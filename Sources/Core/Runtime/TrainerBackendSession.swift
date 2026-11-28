@@ -248,12 +248,19 @@ package final class TrainerBackendSession {
         }
     }
 
+    @discardableResult
+    private func markUnknownTargetOutcome(_ failure: BackendFailure) -> Bool {
+        guard failure.outcomeUnknown,
+              activeRequestRequiresTrustedTarget,
+              let requestTargetLifetimeID = activeRequestTargetLifetimeID,
+              requestTargetLifetimeID == targetLifetimeID else { return false }
+        untrustedTargetLifetimeID = targetLifetimeID
+        return true
+    }
+
     private func preserveUnknownOutcome(_ failure: BackendFailure) {
-        guard failure.outcomeUnknown, activeRequestBelongsToCurrentTarget else { return }
+        guard markUnknownTargetOutcome(failure) else { return }
         if uncertainFailure == nil { uncertainFailure = failure }
-        if activeRequestRequiresTrustedTarget, activeRequestTargetLifetimeID == targetLifetimeID {
-            untrustedTargetLifetimeID = targetLifetimeID
-        }
     }
 
     private var activeRequestBelongsToCurrentTarget: Bool {
