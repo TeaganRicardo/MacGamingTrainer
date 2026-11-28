@@ -61,7 +61,9 @@ def publish_app(source, dist, name):
             destination = Path(f'{name}.app')
             if destination.is_symlink():
                 raise ValueError(f'Build output app must not be a symlink: {destination}')
-            elif destination.exists():
+            previous = Path(temporary) / f'{name}.previous.app'
+            had_previous = destination.exists()
+            if had_previous:
                 if not destination.is_dir():
                     raise ValueError(f'Build output app is not a directory: {destination}')
                 previous_game = _module_id(destination)
@@ -72,10 +74,36 @@ def publish_app(source, dist, name):
                         'Move the existing generated app aside, or build again with '
                         'MGT_BUILD_OUTPUT_DIR set to a fresh output directory.'
                     )
-                shutil.rmtree(destination)
-            os.rename(candidate, destination)
-            _verify_signature(destination)
-            require_same_directory()
+                os.rename(destination, previous)
+            try:
+                os.rename(candidate, destination)
+                _verify_signature(destination)
+                if _module_id(destination) != selected_game:
+                    raise ValueError('Published app selected-module identity changed during publication.')
+                require_same_directory()
+            except BaseException:
+                # Keep the previous verified product available if publication or
+                # its post-rename verification fails. The backup lives outside
+                # TemporaryDirectory cleanup until restoration has succeeded.
+                if destination.exists() and not destination.is_symlink():
+                    failed = Path(temporary) / f'{name}.failed.app'
+                    os.rename(destination, failed)
+                if had_previous:
+                    try:
+                        os.rename(previous, destination)
+                    except BaseException as restore_error:
+                        preserved = Path(f'.{name}.previous-{Path(temporary).name}.app')
+                        try:
+                            os.rename(previous, preserved)
+                        except OSError:
+                            preserved = previous
+                        raise RuntimeError(
+                            f'Publication failed and the previous app could not be restored; '
+                            f'preserved backup at {dist / preserved}'
+                        ) from restore_error
+                raise
+            if had_previous:
+                shutil.rmtree(previous)
     finally:
         os.fchdir(previous_fd)
         os.close(previous_fd)
