@@ -145,6 +145,14 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             shutil.copy2(ROOT / rel, project / rel)
 
         orig_roots = (module_support.ROOT, product_support.ROOT, verify_module_build.ROOT)
+        original_artifact_verifiers = (
+            verify_module_build._verify_shipped_runtime,
+            verify_module_build._verify_native_library_architectures,
+        )
+        # Focused artifact tests own Lua/lipo behavior; this fixture exercises
+        # the independent module-resource packaging rules.
+        verify_module_build._verify_shipped_runtime = lambda _module, _games: None
+        verify_module_build._verify_native_library_architectures = lambda _path, _arches: None
         try:
             module_support.ROOT = project
             product_support.ROOT = project
@@ -298,6 +306,8 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
                 raise AssertionError("isolated build allowed legacy flat ui_terminology.json")
         finally:
             module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
+            (verify_module_build._verify_shipped_runtime,
+             verify_module_build._verify_native_library_architectures) = original_artifact_verifiers
 
 
 for _test in (
