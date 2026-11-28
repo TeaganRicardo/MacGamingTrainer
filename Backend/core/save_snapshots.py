@@ -384,7 +384,7 @@ class SaveSnapshotStore:
 
         raise SaveSnapshotError('Snapshot creation failed.')
 
-    def _read_manifest(self, root):
+    def _read_manifest(self, root, *, capture_contents=False):
         manifest_path = root / 'manifest.json'
         if manifest_path.is_symlink() or not manifest_path.is_file():
             raise SaveSnapshotError('Snapshot manifest is missing or unsafe.')
@@ -472,15 +472,29 @@ class SaveSnapshotStore:
             actual[(root_id, relative_path)] = item
         if set(actual) != set(expected):
             raise SaveSnapshotError('Snapshot file set does not match its manifest.')
+        contents = {}
         for key, (digest, size) in expected.items():
             path = actual[key]
-            if path.stat().st_size != size or _sha256(path) != digest:
+            if capture_contents:
+                source = ResolvedSaveFile(key[0], key[1], path)
+                raw = read_resolved_save_file(root, source)
+                observed = hashlib.sha256(raw).hexdigest()
+                if len(raw) != size or observed != digest:
+                    raise SaveSnapshotError('Snapshot file failed integrity verification.')
+                contents[key] = raw
+            elif path.stat().st_size != size or _sha256(path) != digest:
                 raise SaveSnapshotError('Snapshot file failed integrity verification.')
-        return manifest
+        return (manifest, contents) if capture_contents else manifest
 
     def load_verified_snapshot(self, snapshot_id):
         root = self._path_for_id(snapshot_id).resolve()
         return {'root': root, 'manifest': self._read_manifest(root)}
+
+    def load_verified_snapshot_with_contents(self, snapshot_id):
+        """Verify one snapshot manifest and capture each authenticated member once."""
+        root = self._path_for_id(snapshot_id).resolve()
+        manifest, contents = self._read_manifest(root, capture_contents=True)
+        return {'root': root, 'manifest': manifest, 'contents': contents}
 
     def read_source_file(self, snapshot_id, root_id, relative_path):
         verified = self.load_verified_snapshot(snapshot_id)
