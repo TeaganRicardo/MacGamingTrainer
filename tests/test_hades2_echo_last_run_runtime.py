@@ -302,6 +302,39 @@ local function findRow(name)
   return nil
 end
 
+if arg[3] == "package-owner" then
+  local originalHero, nativePackages = CurrentRun.Hero, LoadPackages
+  local historyCalls = 0
+  LoadPackages = function(...)
+    nativePackages(...)
+    CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+    CurrentRun.Hero.Traits, CurrentRun.Hero.TraitDictionary = {}, {}
+  end
+  local nativeHistory = IncrementTableValue
+  IncrementTableValue = function(...)
+    historyCalls = historyCalls + 1
+    return nativeHistory(...)
+  end
+  local params = { reward = "echo:lastRun:ZeusBoon", requestId = "echo-package-owner", includeCatalogs = false }
+  expectError("MGT_OUTCOME_UNKNOWN", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.packages, 1, "native package preparation count")
+  eq(historyCalls, 0, "Echo history callback continued after owner replacement")
+  eq(CurrentRun.LootTypeHistory.ZeusUpgrade, nil, "Echo history adopted replacement owner")
+  eq(calls.add, 0, "Echo grant continued after package owner replacement")
+  check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "Echo changed replacement Hero")
+  check(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown", "owner change was not terminal")
+  expectError("do not retry", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.packages, 1, "unknown Echo package preparation replayed")
+  eq(calls.add, 0, "unknown Echo acquisition replayed")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "unknown Echo operation allowed another mutation")
+  print("hades2_echo_last_run_runtime_ok")
+  return
+end
+
 -- Exact targets are concrete previous-run boons, not the EchoLastRunBoon shell.
 check(findReward("echo:lastRun:ZeusBoon") ~= nil, "previous-run Zeus exact target missing")
 check(findReward("echo:lastRun:HeraBoon") ~= nil, "previous-run Hera exact target missing")
@@ -461,16 +494,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-echo-last-run-") as td:
     td = Path(td)
     harness = td / "echo_last_run_runtime.lua"
     harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    proc = subprocess.run(
-        [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    assert "hades2_echo_last_run_runtime_ok" in proc.stdout, proc.stdout
-    print(proc.stdout.strip())
+    for scenario in ("normal", "package-owner"):
+        proc = subprocess.run(
+            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            print(scenario)
+            print(proc.stdout)
+            print(proc.stderr)
+            raise SystemExit(proc.returncode)
+        assert "hades2_echo_last_run_runtime_ok" in proc.stdout, proc.stdout
+        print(scenario + ": " + proc.stdout.strip())
