@@ -152,7 +152,8 @@ struct Hades2TrainerView: View {
         // participate in source selection, so language changes and same-name
         // effects cannot move the user's selection.
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        return "\(option.sourceId)|\(mode)|\(option.sortGroup)"
+        let source = ["arcana", "biomeState"].contains(mode) ? "" : option.sourceId
+        return "\(source)|\(mode)|\(option.sortGroup)"
     }
 
     private func exactSourceTitle(_ option: BoonOption) -> String {

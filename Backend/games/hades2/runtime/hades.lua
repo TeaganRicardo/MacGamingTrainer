@@ -2426,6 +2426,23 @@ if __MacGamingTrainerV1 == nil then
           addManagedTrait("weapon:" .. name, name, "weaponAspect", "weaponAspect", weapon, nil, aspectIndex)
         end
       end
+      for card, data in pairs(type(MetaUpgradeCardData) == "table" and MetaUpgradeCardData or {}) do
+        if type(data) == "table" and type(data.TraitName) == "string" and not data.DebugOnly then
+          addManagedTrait("arcana:" .. card, data.TraitName, "arcana", "arcana", card)
+        end
+      end
+      for owner, data in pairs(type(FamiliarData) == "table" and FamiliarData or {}) do
+        local names = type(data) == "table" and data.TraitNames or nil
+        for index, name in ipairs(orderedTraitIds(names)) do
+          addManagedTrait("familiar:" .. owner .. ":" .. name, name, "familiar", "familiar", owner, nil, index)
+        end
+      end
+      local biomeStates = type(BiomeStateData) == "table" and BiomeStateData.BiomeStates or nil
+      for state, data in pairs(type(biomeStates) == "table" and biomeStates or {}) do
+        if type(data) == "table" and type(data.TraitName) == "string" then
+          addManagedTrait("biome:" .. data.TraitName, data.TraitName, "biomeState", "biomeState", state)
+        end
+      end
       table.sort(result, function(a, b)
         local sa, sb = a.sortSection or 999, b.sortSection or 999
         if sa ~= sb then return sa < sb end
@@ -12874,6 +12891,60 @@ if __MacGamingTrainerV1 == nil then
         end
         return { mode = entry.acquisitionMode, weapons = weapons, weaponLookup = weaponLookup }
       end
+      if entry.acquisitionMode == "arcana" then
+        requireFunctions("exact Arcana acquisition", { "GetMetaUpgradeLevel", "AddTraitToHero" })
+        local card = MetaUpgradeCardData[entry.sourceId]
+        local states = GameState.MetaUpgradeState
+        local state = type(states) == "table" and states[entry.sourceId] or nil
+        if type(state) ~= "table" or not state.Unlocked then error("Arcana card is not unlocked") end
+        if not state.Equipped then
+          if type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
+              or (GameState.FatedStatus == "Fated" and type(FatedDisableMetaUpgrades) == "table"
+                and FatedDisableMetaUpgrades[entry.sourceId]) then
+            error("Arcana card is blocked for this run")
+          end
+          if card.OnGrantedFunctionName ~= nil then
+            requireFunctions("exact Arcana grant callback", { "thread", "CallFunctionName" })
+          end
+        end
+        local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
+        local rarity = type(rarities) == "table" and rarities[GetMetaUpgradeLevel(entry.sourceId)] or nil
+        if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
+        local adj = state.Equipped and state.AdjacencyBonuses or nil
+        return { mode = "arcana", grant = not state.Equipped, rarity = rarity,
+          multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0), card = card, state = state }
+      end
+      if entry.acquisitionMode == "familiar" then
+        requireFunctions("exact Familiar acquisition", { "EquipFamiliar", "UnequipFamiliar", "UpdateFamiliarKits" })
+        local kits = type(MapState) == "table" and MapState.FamiliarKits or nil
+        local unit
+        for _, kit in pairs(type(kits) == "table" and kits or {}) do
+          if type(kit) == "table" and kit.Name == entry.sourceId and type(kit.Unit) == "table"
+              and type(kit.Unit.ObjectId) == "number" and kit.Unit.OnUsedFunctionName == "UseFamiliar" then
+            unit = kit.Unit
+            break
+          end
+        end
+        if unit == nil or GameState.EquippedFamiliar == entry.sourceId then
+          error("Familiar is not available in this room")
+        end
+        return { mode = "familiar", unit = unit }
+      end
+      if entry.acquisitionMode == "biomeState" then
+        requireFunctions("exact biome state", { "CheckBiomeStateStart", "IsGameStateEligible" })
+        local room = CurrentRun.CurrentRoom
+        if type(room) ~= "table" or not room.BiomeStartRoom then
+          error("Biome state can only be changed at a region entrance")
+        end
+        local data = BiomeStateData.BiomeStates[entry.sourceId]
+        local traitRequirements = data.TraitGameStateRequirements
+        if (traitRequirements ~= nil and not IsGameStateEligible(data, traitRequirements))
+            or (entry.sourceId == BiomeStateData.DefaultBiomeState and BiomeStateData.DefaultBiomeStateRequirements ~= nil
+              and not IsGameStateEligible(data, BiomeStateData.DefaultBiomeStateRequirements)) then
+          error("Selected boon is not currently eligible")
+        end
+        return { mode = "biomeState", room = room }
+      end
 
       if entry.acquisitionMode == "chaosBlessing" then
         return prepareChaos(entry.trait, nil, nil, acquisition)
@@ -13134,6 +13205,39 @@ if __MacGamingTrainerV1 == nil then
         if not HeroHasTrait(entry.trait) then error("Exact weapon state did not mount") end
         return nil
       end
+      if exactPlan and exactPlan.mode == "arcana" then
+        if exactPlan.grant then
+          exactPlan.state.Equipped = true
+          CurrentRun.TemporaryMetaUpgrades[entry.sourceId] = true
+        end
+        local trait = AddTraitToHero({
+          TraitName = entry.trait, Rarity = exactPlan.rarity, SkipNewTraitHighlight = true,
+          CustomMultiplier = exactPlan.multiplier, SourceName = entry.sourceId,
+        })
+        if type(trait) ~= "table" or not HeroHasTrait(entry.trait) then error("Exact Arcana did not mount") end
+        local card = exactPlan.card
+        if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
+          thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
+        end
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "familiar" then
+        if GameState.EquippedFamiliar ~= nil then UnequipFamiliar(CurrentRun.Hero, { SkipPresentation = true }) end
+        EquipFamiliar(exactPlan.unit, { FamiliarName = entry.sourceId, EnableAI = true })
+        UpdateFamiliarKits()
+        if GameState.EquippedFamiliar ~= entry.sourceId or not HeroHasTrait(entry.trait) then
+          error("Exact Familiar effect did not mount")
+        end
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "biomeState" then
+        GameState.NextBiomeStateName = entry.sourceId
+        CheckBiomeStateStart(exactPlan.room)
+        if CurrentRun.BiomeStateName ~= entry.sourceId or not HeroHasTrait(entry.trait) then
+          error("Exact biome effect did not mount")
+        end
+        return nil
+      end
       if exactPlan and (exactPlan.mode == "ordinaryNative" or exactPlan.mode == "ordinaryReplacement") then
         return addOrdinaryExact(entry, exactPlan)
       end
@@ -13344,7 +13448,8 @@ if __MacGamingTrainerV1 == nil then
       local acquisition = requestedAcquisition(params, exactTrait and entry or noAcquisitionOptions)
       local exactPlan = prepareExactReward(entry, acquisition)
       local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "storeTrait"
-        or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase")
+        or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase"
+        or exactPlan.mode == "familiar" or exactPlan.mode == "biomeState")
       return {
         rewardId = rewardId,
         entry = entry,
