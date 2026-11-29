@@ -421,7 +421,7 @@ class SaveRestoreTransaction:
             raise SaveRestoreError('Save destination escaped its declared root.') from error
         return destination
 
-    def _stage_file(self, source, temporary, digest, directory_fd, *, mode=None):
+    def _stage_file(self, source, temporary, digest, directory_fd, *, metadata_fd=None):
         descriptor = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory_fd)
         try:
             with os.fdopen(descriptor, 'w+b') as staged, Path(source).open('rb') as original:
@@ -433,7 +433,12 @@ class SaveRestoreTransaction:
                     actual.update(chunk)
                 if actual.hexdigest() != digest:
                     raise SaveRestoreError('Staged save file failed integrity verification.')
-                copy_save_metadata(original.fileno(), staged.fileno(), mode=mode)
+                byte_metadata = os.fstat(original.fileno())
+                copy_save_metadata(
+                    original.fileno() if metadata_fd is None else metadata_fd,
+                    staged.fileno(),
+                    timestamps=(byte_metadata.st_atime_ns, byte_metadata.st_mtime_ns),
+                )
                 os.fsync(staged.fileno())
                 return os.fstat(staged.fileno()).st_ino
         except BaseException:
@@ -525,14 +530,18 @@ class SaveRestoreTransaction:
                     logging.exception('Relocated save could not be copied: %s', destination)
         return recovered
 
-    def _install_changes(self, changes, target_entries, progress, *, modes, target_running):
+    def _install_changes(self, changes, target_entries, progress, *, metadata_fds, target_running):
         sources = {key: source for key, source, _ in target_entries}
         keys = list(sources) + sorted(changes.keys() - sources.keys())
         for key in keys:
             change = changes[key]
             if change.installed_digest is not None:
                 change.installed_inode = self._stage_file(
-                    sources[key], change.before, change.installed_digest, change.directory_fd, mode=modes.get(key)
+                    sources[key],
+                    change.before,
+                    change.installed_digest,
+                    change.directory_fd,
+                    metadata_fd=metadata_fds.get(key),
                 )
             if not change.directory_is_current():
                 raise SaveRestoreError('Save directory changed while preparing a file update.')
@@ -587,13 +596,16 @@ class SaveRestoreTransaction:
         result = None
 
         try:
-            # Editor output supplies replacement bytes. The verified pre-write
-            # copy supplies the edited file's mode. A Restore uses snapshot metadata.
-            modes = (
-                {self._key(row): stat.S_IMODE(row.source_path.stat().st_mode) for row in rollback_rows}
-                if owned_keys is not None
-                else {}
-            )
+            # Bind edited-file metadata to the verified pre-write copy before
+            # staging. A Restore takes metadata from its snapshot byte source.
+            metadata_fds = {}
+            if owned_keys is not None:
+                for row in rollback_rows:
+                    descriptor = os.open(row.source_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    destination_stack.callback(os.close, descriptor)
+                    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                        raise SaveRestoreError('Save metadata source is not a regular file.')
+                    metadata_fds[self._key(row)] = descriptor
             self._require_targets_recovered(set(baseline_hashes) | set(target_hashes), exclude_root=rollback_root)
             destinations = self._capture_destinations(set(baseline_hashes) | set(target_hashes), destination_stack)
             if preserve_current and snapshot_rows:
@@ -629,7 +641,9 @@ class SaveRestoreTransaction:
                 'An interrupted transaction may leave staged or displaced save data at these holding paths.',
             )
             fsync_directory(rollback_root.parent)
-            self._install_changes(changes, target_entries, mutated, modes=modes, target_running=target_running)
+            self._install_changes(
+                changes, target_entries, mutated, metadata_fds=metadata_fds, target_running=target_running
+            )
             self._verify_destinations(destinations)
 
             if not self._verify_state(target_hashes, owned_keys):
