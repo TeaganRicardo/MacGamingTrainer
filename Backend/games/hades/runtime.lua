@@ -2302,7 +2302,6 @@ world = (function()
       kind = "reward", original = room, applied = room, room = roomID, rewardID = target, target = target,
       leaseToken = leaseToken, doorToken = doorId(door),
       physicalToken = physicalDoorId(door),
-      originalCanBeRerolled = door.CanBeRerolled,
       originalOfferedRewardsPresent = offered ~= nil,
       originalOfferedReward = offered and offered[door.ObjectId] or nil,
       fields = {}, run = CurrentRun, hero = hero(), sourceRoom = source,
@@ -2317,8 +2316,8 @@ world = (function()
     for _, field in ipairs(rewardFields) do
       room[field] = edit.fields[field].value
     end
+    -- Native assignment and the current force-reroll lease own permission.
     refreshDoor(door, room)
-    door.CanBeRerolled = edit.originalCanBeRerolled
     if type(RefreshUseButton) == "function" then RefreshUseButton(door.ObjectId, door) end
     local source = edit.sourceRoom
     local offered = type(source.OfferedRewards) == "table" and source.OfferedRewards or nil
