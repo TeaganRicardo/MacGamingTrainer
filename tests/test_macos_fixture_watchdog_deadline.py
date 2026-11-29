@@ -104,11 +104,14 @@ for finish, early, exit_status in (
 with tempfile.TemporaryDirectory(prefix="mgt-fixture-deadline-") as temporary:
     temporary = Path(temporary)
     worker = temporary / "worker.py"
+    release = worker.with_suffix(".release")
     worker.write_text(
         "import sys, time\n"
+        "from pathlib import Path\n"
         "print('before', flush=True)\n"
         "print('stderr-before', file=sys.stderr, flush=True)\n"
-        "time.sleep(0.2)\n"
+        "while not Path(__file__).with_suffix('.release').exists():\n"
+        "    time.sleep(0.005)\n"
         "print('after', flush=True)\n"
         "print('stderr-after', file=sys.stderr, flush=True)\n",
         encoding="utf-8",
@@ -127,7 +130,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-deadline-") as temporary:
             def early_wait(*args, timeout=None, **options):
                 attempts.append(timeout)
                 wait = min(timeout, 0.05) if len(attempts) == 1 else timeout
-                return communicate(*args, timeout=wait, **options)
+                try:
+                    return communicate(*args, timeout=wait, **options)
+                except subprocess.TimeoutExpired:
+                    if len(attempts) == 1:
+                        # The worker can finish only after this first timeout,
+                        # regardless of Popen/process-tree snapshot latency.
+                        release.touch()
+                    raise
 
             process.communicate = early_wait
         return process
@@ -147,9 +157,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-deadline-") as temporary:
                 process.kill()
             process.wait(timeout=2)
 
-    # The same early notification must still terminate a genuinely hung child
-    # at the original budget. The deterministic cases above check the deadline
-    # exactly; this case also checks the real process is reaped.
+    # A genuine hang must still terminate and reap the real child. The clock
+    # cases above prove the exact deadline across early notifications; launch
+    # and snapshot latency may consume this case's budget before its first wait.
     worker.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
     processes.clear()
     attempts.clear()
@@ -164,8 +174,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-deadline-") as temporary:
                 assert error.elapsed >= hang_budget.seconds
         assert len(processes) == 1 and processes[0].poll() is not None
         assert processes[0].returncode < 0
-        assert len(attempts) == 3  # Early wait, remaining wait, cleanup drain.
-        assert attempts[1] < attempts[0]
     finally:
         for process in processes:
             if process.poll() is None:
