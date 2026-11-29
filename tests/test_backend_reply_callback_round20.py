@@ -14,26 +14,37 @@ if not SWIFTC or not PYTHON:
 worker = r'''
 import argparse, json, sys
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
+previous_reply = None
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req['command']
+    envelope = {
+        'type':'result','id':req['id'],'protocolVersion':6,
+        'moduleProtocolVersion':5,'gameID':args.game,
+    }
+    if 'receipt' in req['params']:
+        print(json.dumps({**envelope, **req['params']['receipt']}), flush=True)
+        continue
     if command == 'fail':
-        print(json.dumps({
-            'type':'result','id':req['id'],'protocolVersion':6,
-            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+        previous_reply = {
+            **envelope, 'ok':False,
             'error': {
                 'code':'fixture_failure',
                 'presentation':'Visible failure',
                 'diagnostic':'developer detail',
                 'recoveryPath':'/tmp/recovery-copy',
+                'arguments':['first argument', 'second argument'],
+                'outcomeUnknown':False,
+                'terminal':False,
             },
-        }), flush=True)
+            'state':{'observed':True},
+        }
+        print(json.dumps(previous_reply), flush=True)
         continue
+    if command == 'status' and previous_reply is not None:
+        print(json.dumps(previous_reply), flush=True)
     result = {'snapshots':[{'id':'snap-1'}]} if command == 'core.save.list' else {'connected':True}
-    print(json.dumps({
-        'type':'result','id':req['id'],'protocolVersion':6,
-        'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
-    }), flush=True)
+    print(json.dumps({**envelope, 'ok':True, 'result':result}), flush=True)
 '''
 
 # Stands in for Core's GameModuleDescriptor (Host/TrainerGameModule.swift),
@@ -134,14 +145,109 @@ struct Main {
         if failure.presentation != "Visible failure" { fail("wrong failure presentation") }
         if failure.diagnostic != "developer detail" { fail("wrong failure diagnostic") }
         if failure.recoveryPath != "/tmp/recovery-copy" { fail("wrong recovery path") }
+        if failure.presentationArguments != ["first argument", "second argument"] || failure.outcomeUnknown {
+            fail("valid error arguments or outcome flag did not reach the callback")
+        }
+        if applied.count != 1 || applied[0]["observed"] as? Bool != true {
+            fail("optional game state did not reach the payload handler")
+        }
 
         var gameDone = false
         session.send("status", operation: "status", completion: { ok in gameDone = ok })
-        if !waitUntil(waitBudget, { gameDone && applied.count == 1 }) { fail("game payload was not applied") }
-        if applied[0]["connected"] as? Bool != true { fail("wrong game payload") }
+        if !waitUntil(waitBudget, { gameDone && applied.count >= 2 }) { fail("game payload was not applied") }
+        if applied.count != 2 || applied[1]["connected"] as? Bool != true {
+            fail("a late receipt changed the game payload")
+        }
 
         session.stop()
         _ = waitUntil(waitBudget) { !session.isStarted }
+
+        func checkUnconfirmedReceipt(_ name: String, _ receipt: [String: Any],
+                                     requiresTrustedTarget: Bool = true, recover: Bool = false) throws {
+            let fixtureProcess = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), forceKillDelay: 0.10)
+            let fixture = TrainerBackendSession(client: BackendClient(process: fixtureProcess))
+            defer {
+                fixture.stop()
+                if !waitUntil(waitBudget, { !fixture.isStarted }) { fail("\(name): fixture worker did not stop") }
+            }
+            try fixture.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[2]),
+                applyPayload: { _ in fail("\(name): unconfirmed receipt applied a game payload") },
+                resetGameState: {}, log: { _ in })
+            let generation = fixture.lifecycleID
+            let command = requiresTrustedTarget ? "fixture.change" : "core.save.backup"
+            var activeFailure: BackendFailure?
+            var activeDone: [Bool] = []
+            var queuedFailure: BackendFailure?
+            var queuedDone: [Bool] = []
+            fixture.send(command, params: ["receipt": receipt], operation: command,
+                requiresTrustedTarget: requiresTrustedTarget,
+                reply: { _ in fail("\(name): unconfirmed receipt reached the reply callback") },
+                failed: { activeFailure = $0 }, completion: { activeDone.append($0) })
+            fixture.send("fixture.queued", operation: "queued change",
+                started: { fail("\(name): queued change was dispatched") }, failed: { queuedFailure = $0 },
+                completion: { queuedDone.append($0) })
+            if !waitUntil(waitBudget, { !activeDone.isEmpty && !queuedDone.isEmpty }) {
+                fail("\(name): active and queued requests did not settle")
+            }
+            if activeDone != [false] || activeFailure?.code != "backend_protocol_error" || activeFailure?.outcomeUnknown != true {
+                fail("\(name): active request did not retain its unconfirmed outcome")
+            }
+            if queuedDone != [false] || queuedFailure?.code != "backend_cancelled" || queuedFailure?.outcomeUnknown != false {
+                fail("\(name): unsent work did not receive a separate cancellation")
+            }
+            if fixture.currentStatus.requiresTargetRestart != requiresTrustedTarget {
+                fail("\(name): unconfirmed outcome was assigned to the wrong owner")
+            }
+            if recover {
+                if !waitUntil(waitBudget, { fixture.currentStatus.notice == "host.backend.notice.recovered" && fixture.isRunning }) {
+                    fail("\(name): worker did not recover from an unusable receipt")
+                }
+                if fixture.lifecycleID == generation || fixture.currentStatus.requiresTargetRestart != requiresTrustedTarget {
+                    fail("\(name): worker recovery changed target trust")
+                }
+                if requiresTrustedTarget {
+                    var sameTargetFailure: BackendFailure?
+                    fixture.send("fixture.change", operation: "same target",
+                        started: { fail("\(name): same target dispatched new work after recovery") },
+                        failed: { sameTargetFailure = $0 })
+                    if sameTargetFailure?.presentation != "host.backend.error.targetRestartRequired" {
+                        fail("\(name): same target did not receive restart guidance")
+                    }
+                    fixture.targetLifetimeChanged()
+                    if fixture.currentStatus.requiresTargetRestart { fail("\(name): new target did not restore trust") }
+                }
+                var readDone: Bool?
+                fixture.send("core.save.list", operation: "list", requiresTrustedTarget: false,
+                    completion: { readDone = $0 })
+                if !waitUntil(waitBudget, { readDone != nil }) || readDone != true {
+                    fail("\(name): new worker could not deliver a confirmed receipt")
+                }
+            }
+        }
+
+        let failureFields: [String: Any] = ["code": "fixture_failure", "presentation": "Visible failure"]
+        let incompleteReceipts: [(String, [String: Any])] = [
+            ("missing status", ["result": [:]]),
+            ("missing result", ["ok": true]),
+            ("numeric status", ["ok": 1, "result": [:]]),
+            ("missing error", ["ok": false]),
+            ("scalar result", ["ok": true, "result": "saved"]),
+            ("scalar error", ["ok": false, "error": "failed"]),
+            ("missing error code", ["ok": false, "error": ["presentation": "Visible failure"]]),
+            ("wrong error presentation type", ["ok": false, "error": ["code": "fixture_failure", "presentation": 1]]),
+            ("wrong error argument type", ["ok": false, "error": failureFields.merging(["arguments": [1]]) { _, new in new }]),
+            ("wrong error outcome type", ["ok": false, "error": failureFields.merging(["outcomeUnknown": 0]) { _, new in new }]),
+            ("wrong terminal flag type", ["ok": false, "error": failureFields.merging(["terminal": 0]) { _, new in new }]),
+            ("wrong state type", ["ok": false, "error": failureFields, "state": [1, 2]]),
+            ("extra error on success", ["ok": true, "result": [:], "error": failureFields]),
+            ("extra result on failure", ["ok": false, "error": failureFields, "result": [:]]),
+            ("contradictory outcome flag", ["ok": false, "error": ["code": "outcome_unknown",
+                "presentation": "Unknown outcome", "outcomeUnknown": false]]),
+        ]
+        for (name, receipt) in incompleteReceipts {
+            try checkUnconfirmedReceipt(name, receipt, recover: name == "missing status")
+        }
+        try checkUnconfirmedReceipt("unconfirmed disk write", ["ok": true], requiresTrustedTarget: false, recover: true)
         print("backend_reply_callback_round20_ok")
     }
 }
