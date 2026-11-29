@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from fixture_budgets.core_save import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 
 MGT_PLATFORM = "macos"
@@ -630,7 +630,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-save-editor-macos-") as tempor
         MGT_CORE_SAVE_FIXTURE_DIR=str(base),
     )
     run = launch_fixture(
-        [str(binary), PYTHON, str(worker_path), str(base)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path), str(base)],
         journey="native.core_generic_save_editor",
         budgets=JOURNEY_BUDGETS,
         cwd=ROOT,

@@ -1,8 +1,12 @@
 """A premature subprocess timeout cannot spend a fixture's remaining budget."""
 import io
+import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -69,9 +73,9 @@ for finish, early, exit_status in (
     clock = Clock()
     process = TimedProcess(clock, finish, early, exit_status)
     output = io.StringIO()
+
     with patch.object(policy.time, "monotonic", clock.monotonic), \
          patch.object(policy.subprocess, "Popen", return_value=process) as launch, \
-         patch.object(policy, "_descendants", return_value=[]), \
          patch.object(policy, "_record_timing") as record, \
          redirect_stdout(output), redirect_stderr(output):
         if finish is None:
@@ -180,4 +184,213 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-deadline-") as temporary:
                 process.kill()
             process.wait(timeout=2)
 
-print("macos_fixture_watchdog_absolute_deadline_ok")
+# A worker created after the first communication begins can outlive an exited
+# fixture. Synchronize that launch without replacing process creation, pipe
+# handling, or termination: the real worker still inherits its parent's group.
+with tempfile.TemporaryDirectory(prefix="mgt-fixture-worker-") as temporary:
+    temporary = Path(temporary)
+    parent = temporary / "parent.py"
+    worker = temporary / "worker.py"
+    release = temporary / "release"
+    identity = temporary / "worker.json"
+    worker.write_text(
+        "import json, os, signal, sys, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "Path(sys.argv[1]).write_text(json.dumps({'pid': os.getpid(), 'group': os.getpgrp(), 'session': os.getsid(0)}))\n"
+        "print('worker-output', flush=True)\n"
+        "print('worker-error', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    parent.write_text(
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "while not Path(sys.argv[1]).exists(): time.sleep(0.005)\n"
+        "options = {} if sys.argv[5] in ('pipes', 'cancel', 'broken') else {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}\n"
+        "subprocess.Popen([sys.argv[2], '-u', sys.argv[3], sys.argv[4]], process_group=0, **options)\n"
+        "while not Path(sys.argv[4]).exists(): time.sleep(0.005)\n"
+        "print('parent-output', flush=True)\n"
+        "print('parent-error', file=sys.stderr, flush=True)\n"
+        "if sys.argv[5] in ('cancel', 'broken'): time.sleep(60)\n"
+        "os._exit(int(sys.argv[6]))\n",
+        encoding="utf-8",
+    )
+
+    def owned_worker_running():
+        if not identity.exists():
+            return False
+        pid = json.loads(identity.read_text())["pid"]
+        # Inspect only the exact fixture PID, and verify its unique temporary
+        # command before fallback cleanup; a reused PID is not our worker.
+        result = subprocess.run(["ps", "-p", str(pid), "-o", "stat=,args="],
+                                capture_output=True, text=True, check=False)
+        state, _, command = result.stdout.strip().partition(" ")
+        return bool(state and not state.startswith("Z") and str(worker) in command)
+
+    def wait_for_worker_exit():
+        until = time.monotonic() + 2.0
+        while owned_worker_running() and time.monotonic() < until:
+            time.sleep(0.01)
+        return not owned_worker_running()
+
+    real_popen = subprocess.Popen
+    with real_popen([sys.executable, "-c", "import time; time.sleep(60)"]) as unrelated:
+        try:
+            for mode, exit_status in (("pipes", 0), ("closed", 0), ("closed", 7),
+                                      ("cancel", 0), ("broken", 0)):
+                release.unlink(missing_ok=True)
+                identity.unlink(missing_ok=True)
+                command = [sys.executable, "-u", str(parent), str(release),
+                           policy.FixtureWorker(sys.executable), str(worker),
+                           str(identity), mode, str(exit_status)]
+                fixtures = []
+                owned_launches = []
+                failure = KeyboardInterrupt("fixture cancellation") if mode == "cancel" else OSError("fixture pipe failure")
+
+                def launch_late_worker(argv, **kwargs):
+                    process = real_popen(argv, **kwargs)
+                    owned_launches.append(process)
+                    if argv[:4] == command[:4]:
+                        fixtures.append(process)
+                        assert os.getpgid(process.pid) == os.getpgrp(), "fixture changed AppKit's inherited group"
+                        communicate = process.communicate
+                        interrupted = False
+
+                        def communicate_after_release(*args, **options):
+                            nonlocal interrupted
+                            release.touch()
+                            if mode in ("cancel", "broken") and not interrupted:
+                                until = time.monotonic() + 2.0
+                                while not identity.exists() and time.monotonic() < until:
+                                    time.sleep(0.005)
+                                assert identity.exists(), "worker was not ready for cancellation"
+                                interrupted = True
+                                raise failure
+                            return communicate(*args, **options)
+
+                        process.communicate = communicate_after_release
+                    return process
+
+                try:
+                    outcome = None
+                    with patch.object(policy.subprocess, "Popen", launch_late_worker), \
+                         redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        try:
+                            outcome = policy.run_watchdog(command,
+                                budget=policy.FixtureBudget("fixture.worker-ownership", "test", 0.5),
+                                capture_output=True, text=True, check=True)
+                        except (policy.FixtureWatchdogExpired, subprocess.CalledProcessError, KeyboardInterrupt, OSError) as error:
+                            outcome = error
+                    assert identity.exists(), "fixture did not create its late worker"
+                    assert wait_for_worker_exit(), "watchdog left an owned worker after its parent exited"
+                    assert unrelated.poll() is None, "watchdog signalled an unrelated process"
+                    assert json.loads(identity.read_text())["session"] == os.getsid(0), \
+                        "fixture changed the inherited session"
+                    assert json.loads(identity.read_text())["group"] != json.loads(identity.read_text())["pid"], \
+                        "worker stayed in the separate group created by its launcher"
+                    assert all(process.returncode is not None for process in owned_launches), \
+                        "watchdog did not reap every process it launched"
+                    assert len(fixtures) == 1
+                    if mode in ("cancel", "broken"):
+                        assert outcome is failure, "cleanup replaced the original communication failure"
+                        assert fixtures[0].returncode < 0, "cancelled fixture was not terminated"
+                    elif mode == "pipes":
+                        assert fixtures[0].poll() == exit_status
+                        assert isinstance(outcome, policy.FixtureWatchdogExpired), outcome
+                        assert "worker-output" in outcome.stdout and "parent-output" in outcome.stdout
+                        assert "worker-error" in outcome.stderr and "parent-error" in outcome.stderr
+                    elif exit_status:
+                        assert fixtures[0].poll() == exit_status
+                        assert isinstance(outcome, subprocess.CalledProcessError), outcome
+                        assert outcome.returncode == exit_status
+                        assert outcome.stdout == "parent-output\n" and outcome.stderr == "parent-error\n"
+                    else:
+                        assert fixtures[0].poll() == exit_status
+                        assert isinstance(outcome, subprocess.CompletedProcess), outcome
+                        assert outcome.stdout == "parent-output\n" and outcome.stderr == "parent-error\n"
+                finally:
+                    if owned_worker_running():
+                        os.kill(json.loads(identity.read_text())["pid"], signal.SIGKILL)
+                        assert wait_for_worker_exit(), "fixture fallback cleanup did not stop its own worker"
+                    for process in owned_launches:
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait(timeout=2)
+
+            # A fixture that cannot launch still releases its ownership anchor.
+            owned_launches = []
+
+            def capture_launch(argv, **kwargs):
+                process = real_popen(argv, **kwargs)
+                owned_launches.append(process)
+                return process
+
+            try:
+                with patch.object(policy.subprocess, "Popen", capture_launch):
+                    try:
+                        policy.run_watchdog([str(temporary / "missing-fixture"), policy.FixtureWorker(sys.executable)],
+                                            budget=budget)
+                        raise AssertionError("missing fixture unexpectedly launched")
+                    except FileNotFoundError:
+                        pass
+                assert all(process.returncode is not None for process in owned_launches), \
+                    "failed fixture launch left an ownership anchor"
+            finally:
+                for process in owned_launches:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=2)
+        finally:
+            unrelated.terminate()
+            unrelated.wait(timeout=2)
+
+# Stop accepting workers before timeout cleanup starts. A launcher that has
+# joined the group but has not yet published its request cannot start payload
+# work after that boundary. Only the request publication is synchronized here.
+with tempfile.TemporaryDirectory(prefix="mgt-fixture-closing-") as temporary:
+    temporary = Path(temporary)
+    client = temporary / "client.py"
+    ready = temporary / "ready"
+    release = temporary / "release"
+    payload = temporary / "payload"
+    bootstrap = Path(policy.__file__).with_name("macos_fixture_worker.py")
+    client.write_text(
+        "import importlib.util, sys, time\n"
+        "from pathlib import Path\n"
+        "spec = importlib.util.spec_from_file_location('worker_bootstrap', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "directory, ready, release, payload = map(Path, sys.argv[2:])\n"
+        "touch = Path.touch\n"
+        "def publish_late(path, *args, **kwargs):\n"
+        "    if path.suffix == '.joined':\n"
+        "        touch(ready)\n"
+        "        while not release.exists(): time.sleep(0.005)\n"
+        "    return touch(path, *args, **kwargs)\n"
+        "Path.touch = publish_late\n"
+        "sys.argv = [str(spec.origin), str(directory), sys.executable, '-c',\n"
+        "            'import pathlib, sys; pathlib.Path(sys.argv[1]).touch()', str(payload)]\n"
+        "module.main()\n",
+        encoding="utf-8",
+    )
+    with policy._fixture_process_group() as owner:
+        process = subprocess.Popen([sys.executable, str(client), str(bootstrap), str(owner.directory),
+                                    str(ready), str(release), str(payload)],
+                                   process_group=0, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            until = time.monotonic() + 2.0
+            while not ready.exists() and process.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            assert ready.exists(), "worker did not reach its registration boundary"
+            owner.stop_launches()
+            release.touch()
+            stdout, stderr = process.communicate(timeout=2)
+            assert process.returncode != 0 and "fixture owner closed" in stderr, (stdout, stderr)
+            assert not payload.exists(), "closing owner admitted a late worker payload"
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=2)
+
+print("macos_fixture_watchdog_absolute_deadline_and_worker_ownership_ok")

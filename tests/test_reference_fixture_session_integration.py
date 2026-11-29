@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 import json
@@ -604,13 +604,13 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
     with subprocess.Popen([str(target)]) as target_process, subprocess.Popen([str(unrelated)]) as unrelated_process:
         try:
             proc = launch_fixture(
-                [str(binary), str(project / "Backend/core/server.py"), PYTHON, str(target_process.pid), "session"],
+                [str(binary), str(project / "Backend/core/server.py"), FixtureWorker(PYTHON), str(target_process.pid), "session"],
                 cwd=project, env=env, text=True, capture_output=True,
                 journey="native.reference_fixture_session_integration", budgets=JOURNEY_BUDGETS,
             )
             target_process.terminate()
             target_process.wait(timeout=5)
-            launch_fixture([str(binary), str(project / "Backend/core/server.py"), PYTHON, "absent", "identity-only"],
+            launch_fixture([str(binary), str(project / "Backend/core/server.py"), FixtureWorker(PYTHON), "absent", "identity-only"],
                            cwd=project, env=env, check=True, journey="reference_fixture.suffix_identity", budgets=JOURNEY_BUDGETS)
         finally:
             for process in (target_process, unrelated_process):

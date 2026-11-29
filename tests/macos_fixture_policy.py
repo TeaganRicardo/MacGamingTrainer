@@ -9,7 +9,7 @@ Three contracts are deliberately kept apart:
 * **Performance observation** is reported, never asserted.
 
 A budget is resolved once per launch from the verified profile, printed before
-the launch, and enforced against the fixture's observed worker tree so an owned
+the launch, and enforced against the fixture's private worker group so an owned
 worker cannot outlive the watchdog. Expiry raises `FixtureWatchdogExpired`,
 which is a different outcome from a failed semantic assertion.
 """
@@ -18,13 +18,17 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "macos-26"
@@ -52,6 +56,54 @@ DIAGNOSTIC_LINE_COUNT = 12
 
 class FixturePolicyError(RuntimeError):
     """The requested journey or execution profile has no verified watchdog."""
+
+
+@dataclass(frozen=True)
+class FixtureWorker:
+    """An executable argument supplied to a fixture for its owned workers."""
+
+    executable: str
+
+
+class _WorkerOwner:
+    def __init__(self, group: int, directory: Path) -> None:
+        self.group = group
+        self.directory = directory
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+        (directory / "group").write_text(str(group), encoding="ascii")
+
+    def register_workers(self) -> None:
+        while not self._stopping.is_set():
+            for request in self.directory.glob("*.joined"):
+                with self._lock:
+                    if self._stopping.is_set():
+                        return
+                    try:
+                        request.rename(request.with_suffix(".run"))
+                    except FileNotFoundError:
+                        pass
+            self._stopping.wait(0.01)
+
+    def stop_launches(self) -> None:
+        with self._lock:
+            self._stopping.set()
+            (self.directory / "group").unlink(missing_ok=True)
+
+    def arguments(self, argv: Sequence[str | FixtureWorker]) -> list[str]:
+        command: list[str] = []
+        for index, argument in enumerate(argv):
+            if not isinstance(argument, FixtureWorker):
+                command.append(argument)
+                continue
+            launcher = self.directory / f"worker-{index}"
+            bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
+            arguments = [sys.executable, "-I", "-S", str(bootstrap),
+                         str(self.directory), argument.executable]
+            launcher.write_text("#!/bin/sh\nexec " + shlex.join(arguments) + ' "$@"\n', encoding="utf-8")
+            launcher.chmod(0o700)
+            command.append(str(launcher))
+        return command
 
 
 @dataclass(frozen=True)
@@ -241,75 +293,66 @@ def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
               file=sys.stderr, flush=True)
 
 
-def _descendants(pid: int) -> list[int]:
-    """Snapshot the fixture's worker tree before it is signalled.
-
-    Once the fixture exits its children are reparented and the parent link is
-    gone, so the snapshot has to happen first. Only descendants observed here
-    are ever signalled, so an unrelated process is never a target.
-    """
+def _signal_group(group: int, number: int) -> None:
     try:
-        listing = subprocess.run(
-            ["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    children: dict[int, list[int]] = {}
-    for line in listing.stdout.splitlines():
-        fields = line.split()
-        if len(fields) != 2:
-            continue
-        try:
-            child, parent = int(fields[0]), int(fields[1])
-        except ValueError:
-            continue
-        children.setdefault(parent, []).append(child)
-    found: list[int] = []
-    pending = [pid]
-    while pending:
-        for child in children.get(pending.pop(), ()):
-            if child not in found:
-                found.append(child)
-                pending.append(child)
-    return found
-
-
-def _signal(pid: int, number: int) -> None:
-    try:
-        os.kill(pid, number)
-    except (ProcessLookupError, PermissionError):
+        os.killpg(group, number)
+    except ProcessLookupError:
         pass
 
 
-def _terminate(process: subprocess.Popen, fallback: Sequence[int] = ()) -> None:
-    """Stop the fixture and the workers it owns, and nothing else.
+@contextmanager
+def _fixture_process_group() -> Iterator[_WorkerOwner]:
+    """Own declared workers without changing the AppKit fixture's group/session.
 
-    The fixture keeps the harness's process group and session. A new group or a
-    detached session changes AppKit activation and key-window state, which made
-    a native journey fail its own readiness wait, so ownership is tracked by the
-    observed process tree instead. `fallback` holds a snapshot taken at launch,
-    because a fixture that exits before the deadline reparents its workers and
-    they can no longer be found from its pid.
+    Foundation may give each Process a new group. Its supplied executable joins
+    our retained group before receiving permission to exec any worker code.
+    A closing owner denies that permission even if a late launcher has already
+    received the group number. No signal can target a recycled group: the anchor
+    is never polled or reaped until the last group signal has been sent.
     """
-    owned = list(dict.fromkeys([*_descendants(process.pid), *fallback]))
-    if process.poll() is None:
-        for pid in owned:
-            _signal(pid, signal.SIGTERM)
-        try:
-            process.terminate()
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        if process.poll() is None:
+    anchor = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", "import os; os.read(0, 1)"],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        process_group=0,
+    )
+    try:
+        with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
+            directory = Path(temporary)
+            owner = _WorkerOwner(anchor.pid, directory)
+            registrar = threading.Thread(target=owner.register_workers, daemon=True)
+            registrar.start()
             try:
-                process.kill()
-            except (ProcessLookupError, PermissionError):
-                pass
-    for pid in owned:
-        _signal(pid, signal.SIGKILL)
+                yield owner
+            finally:
+                owner.stop_launches()
+                _signal_group(anchor.pid, signal.SIGKILL)
+                registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    finally:
+        _signal_group(anchor.pid, signal.SIGKILL)
+        try:
+            anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+        finally:
+            anchor.stdin.close()
+
+
+def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
+    """Stop the fixture and workers while their group anchor remains owned."""
+    if owner is not None:
+        owner.stop_launches()
+        _signal_group(owner.group, signal.SIGTERM)
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    if owner is not None:
+        _signal_group(owner.group, signal.SIGKILL)
+    if process.poll() is None:
+        process.kill()
+    process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
 
 
 def _drain(process: subprocess.Popen,
@@ -340,17 +383,15 @@ def _drain(process: subprocess.Popen,
         return None, None
 
 
-def run_watchdog(argv: Sequence[str], *, budget: FixtureBudget,
+def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                  environ: Mapping[str, str] | None = None,
                  phase_file: Path | None = None,
                  diagnostics: Iterable[Path] = (), check: bool = False, **kwargs) -> subprocess.CompletedProcess:
     """Run one fixture under an explicit budget and classify the outcome.
 
-    The fixture keeps the harness's process group and session. Owning a new
-    process group, or a detached session, changes AppKit activation and
-    key-window state, so a native journey that passed would fail its own
-    readiness wait; owned workers are tracked through the observed process tree
-    instead.
+    The fixture inherits the harness's group and session. Declared worker
+    executables register before running, including those launched by Foundation
+    in a separate group. Their anchor outlives communication and cleanup.
     """
     if not 0 < budget.seconds <= MAXIMUM_BUDGET_SECONDS:
         raise FixturePolicyError(f"invalid watchdog budget: {budget.describe()}")
@@ -361,39 +402,49 @@ def run_watchdog(argv: Sequence[str], *, budget: FixtureBudget,
         kwargs.setdefault("stderr", subprocess.PIPE)
     started = time.monotonic()
     deadline = started + budget.seconds
-    process = subprocess.Popen(list(argv), **kwargs)
-    # One cheap snapshot at launch: a fixture that exits before its deadline
-    # reparents its workers, and their pids can no longer be recovered from it.
-    launched = _descendants(process.pid)
-    while True:
+    ownership = _fixture_process_group() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
+    with ownership as owner:
+        command = owner.arguments(argv) if owner is not None else list(argv)
+        process = subprocess.Popen(command, **kwargs)
         try:
-            stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
-            break
-        except subprocess.TimeoutExpired:
-            observed = time.monotonic()
-            if observed < deadline:
-                # Python 3.15's kqueue fallback can report an early timeout.
-                # Resume this child's buffered communication using only the
-                # original deadline's remainder; no new budget or launch.
-                continue
-            elapsed = observed - started
-            _terminate(process, launched)
-            stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
-            phase = _read_phase(phase_file)
-            _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
-            _record_timing(budget, elapsed, "watchdog_expired", env)
-            raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
+            while True:
+                try:
+                    stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
+                    break
+                except subprocess.TimeoutExpired:
+                    observed = time.monotonic()
+                    if observed < deadline:
+                        # Python 3.15's kqueue fallback can report an early timeout.
+                        # Resume this child's buffered communication using only the
+                        # original deadline's remainder; no new budget or launch.
+                        continue
+                    elapsed = observed - started
+                    _terminate(process, owner)
+                    stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+                    phase = _read_phase(phase_file)
+                    _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
+                    _record_timing(budget, elapsed, "watchdog_expired", env)
+                    raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
+        except BaseException as error:
+            try:
+                if process.poll() is None:
+                    _terminate(process, owner)
+                    _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+            finally:
+                # Cancellation or a communication failure remains the outcome,
+                # including when cleanup cannot decode the same buffered output.
+                raise error
     elapsed = time.monotonic() - started
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s",
           flush=True)
     _record_timing(budget, elapsed, "completed", env)
-    result = subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
+    result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
         result.check_returncode()
     return result
 
 
-def launch_fixture(argv: Sequence[str], *, journey: str,
+def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
                    budgets: Mapping[str, float] | None = None,
                    provisional: bool = False,
                    environ: Mapping[str, str] | None = None,

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from fixture_budgets.hades import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":
@@ -671,7 +671,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
     )
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     run = launch_fixture(
-        [str(binary), PYTHON, str(worker_path)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
         journey="hades.save_editor_frontend",
         budgets=JOURNEY_BUDGETS,
         cwd=ROOT,
