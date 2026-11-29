@@ -40,14 +40,14 @@ def _resolve_game_app(game_path=None):
     return game
 
 def _sjson_unescape(value):
-    return (value.replace(r'\\"', '"').replace(r'\\n', '\n')
-                 .replace(r'\\r', '\r').replace(r'\\t', '\t').replace(r'\\\\', '\\'))
+    # Match the source once so an escaped backslash cannot start another escape.
+    escapes = {'"': '"', 'n': '\n', 'r': '\r', 't': '\t', '\\': '\\'}
+    return re.sub(r'\\(["nrt\\])', lambda match: escapes[match.group(1)], value)
 
 _MARKUP_TOKEN = re.compile(r'\{#[A-Za-z0-9_]+\}|[（(]\s*#[A-Za-z0-9_]+\s*[)）]|(?<!\w)#[A-Za-z][A-Za-z0-9_]*(?!\w)')
 _BRACE_MARKUP = re.compile(r'\{[^{}]*\}')
 
 def _clean_display_name(value):
-    value = _sjson_unescape(value)
     # DisplayName strings are presentation labels, not dialogue templates.
     # Any brace-delimited control/format token is unrenderable in the trainer
     # and should never leak into picker labels (e.g. {#Emph}, {#Echo}).
@@ -103,9 +103,10 @@ def _load_official_display_names(language, game_path=None):
             end = ids[index + 1].start() if index + 1 < len(ids) else min(len(text), match.end() + 8192)
             display = display_pattern.search(text, match.end(), end)
             if display and identifier not in names:
-                names[identifier] = _clean_display_name(display.group(1))
+                display_name = _sjson_unescape(display.group(1))
+                names[identifier] = _clean_display_name(display_name)
                 if identifier.startswith('Objective_'):
-                    objectives[identifier] = display.group(1)
+                    objectives[identifier] = display_name
             inherit = inherit_pattern.search(text, match.end(), end)
             if inherit and identifier not in inherited_from:
                 inherited_from[identifier] = _sjson_unescape(inherit.group(1))

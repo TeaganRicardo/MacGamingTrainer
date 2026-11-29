@@ -217,4 +217,36 @@ Grandchild = { Id = "ArcanaTrayTrait" InheritFrom = "ArcanaMountedTrait" }
                      "ArcanaMountedTrait": "猎手", "ArcanaTrayTrait": "猎手"}, names
 localization._OFFICIAL_TEXT_CACHE.clear()
 
+# Each SJSON string contributes one escape layer, including labels reused by
+# inheritance and by the tutorial keyword projection.
+with tempfile.TemporaryDirectory(prefix="mgt-localization-escapes-") as temporary:
+    game = Path(temporary)
+    text = game / "Contents/Resources/Content/Game/Text"
+    text.mkdir(parents=True)
+    for language, title in (("en", 'The "Quiet" Shore'), ("zh-CN", '“静谧”之岸的"回声"')):
+        labels = {
+            "Quoted": title,
+            "Newline": "First\nSecond",
+            "CarriageReturn": "First\rSecond",
+            "Tab": "First\tSecond",
+            "LiteralNewline": r"Literal \n marker",
+            "LiteralEscapes": r"Literal \r \t \\ markers",
+            "LiteralQuote": 'A \\"quoted" path',
+            "Markup": r"{#Emph}Literal \n marker",
+            "Objective_Escapes": r"{$Keywords.LiteralNewline} {!Icons.Omega}{!Icons.ObjectiveSeparator}Press {A2}",
+        }
+        records = []
+        expected = {}
+        for identifier, value in labels.items():
+            records.append('{ Id = "' + identifier + '" DisplayName = ' + json.dumps(value, ensure_ascii=False) + ' }')
+            if identifier != "Objective_Escapes":
+                records.append('{ Id = "Child_' + identifier + '" InheritFrom = "' + identifier + '" }')
+                expected[identifier] = value.replace("{#Emph}", "")
+                expected["Child_" + identifier] = expected[identifier]
+        expected["Objective_Escapes"] = r"Literal \n marker Ω"
+        (text / ("Escapes." + language + ".sjson")).write_text("\n".join(records), encoding="utf-8")
+        names = localization.official_display_names(expected, language, game_path=game)
+        assert names == expected, (language, names, expected)
+localization._OFFICIAL_TEXT_CACHE.clear()
+
 print("localization_completeness_ok")

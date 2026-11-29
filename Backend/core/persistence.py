@@ -24,10 +24,11 @@ SHORTCUT_MODIFIER_MASK = (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12)
 _SHORTCUT_ACTION_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
-def atomic_write_text(path, text, *, encoding="utf-8"):
+def atomic_write_text(path, text, *, encoding="utf-8", before_replace=None):
     """Replace *path* with private, fsynced text staged in its own directory.
 
     A failed write/flush/file sync/replacement leaves the old destination intact.
+    An optional inspection runs after staging, immediately before replacement.
     Directory sync is best-effort after replacement: a platform's inability to
     sync the directory must not report failure for an already installed document.
     """
@@ -47,6 +48,8 @@ def atomic_write_text(path, text, *, encoding="utf-8"):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(str(temporary), str(path))
         temporary = None
         fsync_directory(path.parent)
@@ -218,21 +221,19 @@ class VersionedDocumentStore:
             self.write_blocked_error = self._quarantine_failed_error(reason)
 
     def protect_future_overwrite(self):
-        if not self.path.is_file():
-            return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             version = read_schema_version(raw)
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             return
+        except OSError as exc:
+            raise self._read_error("io", exc) from exc
         if version > self.schema_version:
             raise self._newer_schema_error(version, self.schema_version)
 
     def load(self):
         self.unsupported_schema_version = None
         self.write_blocked_error = None
-        if self._fallback_on_error and not self.path.is_file():
-            return self._defaults(), False
         try:
             text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -312,7 +313,7 @@ class VersionedDocumentStore:
         document = self._build_document(value, self.schema_version)
         payload = self._serialize(document)
         try:
-            atomic_write_text(self.path, payload)
+            atomic_write_text(self.path, payload, before_replace=self.protect_future_overwrite)
         except Exception as exc:
             mapped = self._write_error(exc)
             if mapped is exc:
@@ -345,6 +346,7 @@ class ProfileStore:
         include_shortcuts_in_list: bool = True,
         invalid_name_error: Callable[[str], Exception] | None = None,
         corrupt_error: Callable[[str, Exception | None], Exception] | None = None,
+        read_error: Callable[[Exception], Exception] | None = None,
         not_found_error: Callable[[str], Exception] | None = None,
         delete_not_found_error: Callable[[str], Exception] | None = None,
         newer_schema_error: Callable[[int, int], Exception] | None = None,
@@ -374,6 +376,7 @@ class ProfileStore:
         self._include_shortcuts_in_list = include_shortcuts_in_list
         self._invalid_name_error = invalid_name_error or (lambda reason: ValueError(reason))
         self._corrupt_error = corrupt_error or (lambda reason, exc: ValueError(reason))
+        self._read_error = read_error or (lambda exc: exc)
         self._not_found_error = not_found_error or (lambda name: ValueError(f"Profile {name!r} not found"))
         self._delete_not_found_error = delete_not_found_error or self._not_found_error
         self._newer_schema_error = newer_schema_error or (
@@ -427,8 +430,6 @@ class ProfileStore:
             if quarantine:
                 self._quarantine(path, "Unreadable profile")
             raise self._corrupt_error("unreadable", exc) from exc
-        except OSError as exc:
-            raise self._corrupt_error("io", exc) from exc
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -527,13 +528,13 @@ class ProfileStore:
                 )
 
     def protect_future_overwrite(self, path: Path):
-        if not path.is_file():
-            return
         try:
-            payload = self._read_json_dict(path, quarantine=False)
+            payload = json.loads(path.read_text(encoding="utf-8"))
             version = read_schema_version(payload)
-        except Exception:
+        except (FileNotFoundError, ValueError):
             return
+        except OSError as exc:
+            raise self._read_error(exc) from exc
         if version > self.schema_version:
             raise self._newer_schema_error(version, self.schema_version)
         try:
@@ -563,6 +564,8 @@ class ProfileStore:
                 rows.append(row)
             except _UnsupportedProfileSchema:
                 logging.warning("Ignoring unsupported Profile schema %s", path)
+            except OSError:
+                logging.exception("Could not read profile %s; preserving file", path)
             except Exception:
                 logging.exception("Ignoring corrupt profile %s", path)
         rows.sort(key=lambda item: item["name"].casefold())
@@ -570,9 +573,12 @@ class ProfileStore:
 
     def load(self, name: str) -> dict[str, Any]:
         path = self.path(name)
-        if not path.is_file():
-            raise self._not_found_error(name)
-        raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
+        try:
+            raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
+        except FileNotFoundError as exc:
+            raise self._not_found_error(name) from exc
+        except OSError as exc:
+            raise self._read_error(exc) from exc
         try:
             return self._validate_envelope(path, raw, quarantine=self._quarantine_corrupt)
         except _UnsupportedProfileSchema as wrapper:
@@ -601,7 +607,7 @@ class ProfileStore:
             document["shortcuts"] = normalize_shortcut_map(shortcuts, retired_actions=self._retired_shortcut_actions)
         text = self._serialize(document)
         try:
-            atomic_write_text(path, text)
+            atomic_write_text(path, text, before_replace=lambda: self.protect_future_overwrite(path))
         except Exception as exc:
             mapped = self._write_error(exc)
             if mapped is exc:
