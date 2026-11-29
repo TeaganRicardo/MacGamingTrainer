@@ -90,20 +90,32 @@ class BackupRetentionTests(unittest.TestCase):
         self.configure(4, 4096)
         path = self.service.retention.policy_path
         original = path.read_bytes()
-        read_text = Path.read_text
+        read_bytes = Path.read_bytes
 
         def denied(candidate, *args, **kwargs):
             if candidate == path:
                 raise PermissionError('synthetic policy read denial')
-            return read_text(candidate, *args, **kwargs)
+            return read_bytes(candidate, *args, **kwargs)
 
-        with mock.patch.object(Path, 'read_text', denied):
+        with mock.patch.object(Path, 'read_bytes', denied):
             with self.assertRaises(SaveSnapshotError):
                 self.configure(1, 4096)
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list(path.parent.glob('.retention-*')), [])
         self.configure(2, 8192)
         self.assertEqual(self.service.list_state()['retention']['maxCount'], 2)
+
+    def test_recognized_json_encodings_preserve_future_policy(self):
+        path = self.service.retention.policy_path
+        for encoding in ('utf-8-sig', 'utf-16', 'utf-32'):
+            with self.subTest(encoding=encoding):
+                original = '{"schemaVersion":2,"future":"preserve"}'.encode(encoding)
+                self.assertEqual(json.loads(original)['schemaVersion'], 2)
+                path.write_bytes(original)
+                with self.assertRaises(SaveSnapshotError):
+                    self.configure(1, 4096)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(path.parent.glob('.retention-*')), [])
 
     def test_explicit_configuration_can_repair_a_malformed_policy(self):
         path = self.service.retention.policy_path

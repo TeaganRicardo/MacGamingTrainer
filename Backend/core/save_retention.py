@@ -62,7 +62,7 @@ class SaveBackupRetention:
             if path.is_symlink():
                 raise SaveSnapshotError('Automatic backup policy cannot be a symbolic link.')
             try:
-                existing = json.loads(path.read_text(encoding='utf-8'))
+                existing = json.loads(path.read_bytes())
             except FileNotFoundError:
                 existing = None
             except OSError as error:
