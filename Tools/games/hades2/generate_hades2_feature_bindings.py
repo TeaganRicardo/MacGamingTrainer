@@ -185,10 +185,12 @@ def render_lua_multiplier_dispatch():
                 "        end",
                 "        if anyDesired() then installGuard()",
                 "        elseif not anyRuntimeActive() then releaseGuard() end",
+                "        runtimeState.markMutation()",
                 "        return state(params.includeCatalogs)",
             ])
         else:
             lines.extend([
+                "        runtimeState.markMutation()",
                 f"        M.{key} = value",
                 "        return state(params.includeCatalogs)",
             ])
