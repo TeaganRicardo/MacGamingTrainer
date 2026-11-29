@@ -1265,6 +1265,12 @@ local function validateTrait(unit, name, rarity, level)
   end
   return source
 end
+local function validateTraitSlot(unit, source, name)
+  if not source.Slot then return end
+  for _, trait in pairs(unit.Traits or {}) do
+    assert(trait.Slot ~= source.Slot or trait.Name == name, "hades.error.traitSlotOccupied")
+  end
+end
 local function addTraits(unit, name, rarity, level, preserved)
   local processed = GetProcessedTraitData({ Unit = unit, TraitName = name, Rarity = rarity })
   if preserved then
@@ -1310,39 +1316,56 @@ local function equipOwnedTrait(unit, name, source, rarity, level, expectedId)
   local equip = assist and EquipAssist or EquipKeepsake
   local unequip = assist and UnequipAssist or UnequipKeepsake
   assert(type(equip) == "function" and type(unequip) == "function", "hades.error.unsupportedRuntime")
-  local previous
-  for _, trait in pairs(unit.Traits or {}) do
-    if trait.Slot == source.Slot then
-      assert(not previous, "hades.error.unsupportedTrait")
-      previous = trait
+  local function currentSlotTrait()
+    local previous
+    for _, trait in pairs(unit.Traits or {}) do
+      if trait.Slot == source.Slot then
+        assert(not previous, "hades.error.unsupportedTrait")
+        previous = trait
+      end
     end
+    return previous
   end
-  local rank = GetRarityValue(rarity)
-  local currentRank = GetKeepsakeLevel(name)
-  local progressOwner, progressValue
-  if source.KeepsakeRarityGameStateRequirements then
-    local requirements = source.KeepsakeRarityGameStateRequirements[rank]
-    local requirement = requirements and requirements.AssistUpgradeLevel
-    if assist and requirement and requirement.Name == name then
-      for key in pairs(requirements) do assert(key == "AssistUpgradeLevel", "hades.error.unsupportedTrait") end
-      progressOwner, progressValue = GameState.AssistUnlocks, requirement.Level
-    else
-      assert(rank == currentRank, "hades.error.unsupportedTrait")
+  local function currentProgress()
+    local rank = GetRarityValue(rarity)
+    local currentRank = GetKeepsakeLevel(name)
+    local progressOwner, progressValue
+    if source.KeepsakeRarityGameStateRequirements then
+      local requirements = source.KeepsakeRarityGameStateRequirements[rank]
+      local requirement = requirements and requirements.AssistUpgradeLevel
+      if assist and requirement and requirement.Name == name then
+        for key in pairs(requirements) do assert(key == "AssistUpgradeLevel", "hades.error.unsupportedTrait") end
+        progressOwner, progressValue = GameState.AssistUnlocks, requirement.Level
+      else
+        assert(rank == currentRank, "hades.error.unsupportedTrait")
+      end
+    elseif rank ~= currentRank then
+      assert(source.ChamberThresholds, "hades.error.unsupportedTrait")
+      progressOwner, progressValue = GameState.KeepsakeChambers, 0
+      for index = 1, rank - 1 do
+        assert(finite(source.ChamberThresholds[index]), "hades.error.unsupportedTrait")
+        progressValue = progressValue + source.ChamberThresholds[index]
+      end
     end
-  elseif rank ~= currentRank then
-    assert(source.ChamberThresholds, "hades.error.unsupportedTrait")
-    progressOwner, progressValue = GameState.KeepsakeChambers, 0
-    for index = 1, rank - 1 do
-      assert(finite(source.ChamberThresholds[index]), "hades.error.unsupportedTrait")
-      progressValue = progressValue + source.ChamberThresholds[index]
-    end
+    return rank, currentRank, progressOwner, progressValue
   end
+  local previous = currentSlotTrait()
+  local selectionOwner, selectedName = GameState, GameState[ownerKey]
+  local rank, currentRank, progressOwner, progressValue = currentProgress()
   if previous and previous.Name == name and previous.Rarity == rarity
       and GameState[ownerKey] == name and rank == currentRank then return end
-  if closeTraitMenu() and expectedId then
-    local group = selectedTrait(unit, expectedId)
-    assert(group.canEdit, "hades.error.unsupportedTrait")
-    assert(group.trait == previous, "hades.error.staleTrait")
+  if closeTraitMenu() then
+    source = validateTrait(unit, name, rarity, level)
+    assert(GameState == selectionOwner and GameState[ownerKey] == selectedName
+      and currentSlotTrait() == previous, "hades.error.staleTrait")
+    if expectedId then
+      local group = selectedTrait(unit, expectedId)
+      assert(group.canEdit, "hades.error.unsupportedTrait")
+      assert(group.trait == previous, "hades.error.staleTrait")
+    end
+    -- Native progression can replace its ledger or advance rank while close
+    -- yields. Only the current ledger/rank may receive the requested edit.
+    rank, currentRank, progressOwner, progressValue = currentProgress()
   end
   beginTraitMutation()
   suspendProperties(unit)
@@ -1388,11 +1411,7 @@ function runtime.add_trait(name, rarity, level)
     equipOwnedTrait(unit, name, source, rarity, level)
     return runtime.status()
   end
-  if source.Slot then
-    for _, trait in pairs(unit.Traits or {}) do
-      assert(trait.Slot ~= source.Slot or trait.Name == name, "hades.error.traitSlotOccupied")
-    end
-  end
+  validateTraitSlot(unit, source, name)
   local patroclus = false
   for _, choice in ipairs(PresetEventArgs.PatroclusBenefitChoices) do
     for _, action in ipairs(choice) do
@@ -1401,7 +1420,10 @@ function runtime.add_trait(name, rarity, level)
     end
   end
   assert(not patroclus or level == 1, "hades.error.invalidValue")
-  closeTraitMenu()
+  if closeTraitMenu() then
+    source = validateTrait(unit, name, rarity, level)
+    validateTraitSlot(unit, source, name)
+  end
   beginTraitMutation()
   suspendProperties(unit)
   if patroclus then
@@ -1450,10 +1472,13 @@ function runtime.update_trait(id, rarity, level)
   if source.Slot == "Keepsake" or source.Slot == "Assist" then
     equipOwnedTrait(unit, trait.Name, source, rarity, level, id)
   else
+    validateTraitSlot(unit, source, trait.Name)
     if closeTraitMenu() then
       group = selectedTrait(unit, id)
       assert(group.canEdit, "hades.error.unsupportedTrait")
       trait = group.trait
+      source = validateTrait(unit, trait.Name, rarity, level)
+      validateTraitSlot(unit, source, trait.Name)
     end
     beginTraitMutation()
     suspendProperties(unit)
