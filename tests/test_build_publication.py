@@ -102,7 +102,50 @@ def test_successful_publication_replaces_previous_app():
         with patch("Tools.publish_module_build._verify_signature"), patch("Tools.publish_module_build.clean_signing_metadata"):
             published = publish_app(source, dist, "Mac Gaming Trainer")
         assert (published / "Contents/Resources/payload.txt").read_text() == "new"
-        assert not list(dist.glob("*.previous.app"))
+        assert list(dist.iterdir()) == [published]
+
+
+def test_failed_recovery_preserves_previous_app_outside_temporary_cleanup():
+    import Tools.publish_module_build as publisher
+
+    for failure in ("move_failed_candidate", "restore_and_preserve"):
+        with tempfile.TemporaryDirectory(prefix="mgt-publish-recovery-") as temporary:
+            root = Path(temporary)
+            source = app(root / "source.app", "hades2", "new")
+            dist = root / "dist"
+            app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+            original_rename = publisher.os.rename
+            verifications = 0
+
+            def fail_published_verification(path):
+                nonlocal verifications
+                verifications += 1
+                if verifications == 2:
+                    raise RuntimeError("injected post-publication verification failure")
+
+            def fail_recovery_rename(src, dst):
+                if failure == "move_failed_candidate" and Path(dst).name.endswith(".failed.app"):
+                    raise OSError("injected failed-candidate move failure")
+                if failure == "restore_and_preserve" and ".previous" in Path(src).name:
+                    raise OSError("injected restore and preserve rename failure")
+                return original_rename(src, dst)
+
+            with patch.object(publisher, "_verify_signature", side_effect=fail_published_verification), \
+                 patch.object(publisher, "clean_signing_metadata"), \
+                 patch.object(publisher.os, "rename", side_effect=fail_recovery_rename):
+                try:
+                    publisher.publish_app(source, dist, "Mac Gaming Trainer")
+                except (OSError, RuntimeError) as error:
+                    diagnostic = str(error)
+                else:
+                    raise AssertionError("publication failure was not propagated")
+
+            old_payloads = [path for path in dist.rglob("payload.txt") if path.read_text() == "old"]
+            assert len(old_payloads) == 1, (failure, old_payloads)
+            preserved = old_payloads[0].parents[2]
+            assert preserved.parent == dist
+            assert str(preserved) in diagnostic
+            assert not list(dist.glob(".mgt-publish-*"))
 
 
 if __name__ == "__main__":
@@ -110,4 +153,5 @@ if __name__ == "__main__":
     test_failed_candidate_rename_restores_previous_app()
     test_failed_post_publish_verification_restores_previous_app()
     test_successful_publication_replaces_previous_app()
+    test_failed_recovery_preserves_previous_app_outside_temporary_cleanup()
     print("build_publication_ok")

@@ -61,7 +61,7 @@ def publish_app(source, dist, name):
             destination = Path(f'{name}.app')
             if destination.is_symlink():
                 raise ValueError(f'Build output app must not be a symlink: {destination}')
-            previous = Path(temporary) / f'{name}.previous.app'
+            previous = Path(f'.{name}.previous-{Path(temporary).name}.app')
             had_previous = destination.exists()
             if had_previous:
                 if not destination.is_dir():
@@ -85,22 +85,19 @@ def publish_app(source, dist, name):
                 # Keep the previous verified product available if publication or
                 # its post-rename verification fails. The backup lives outside
                 # TemporaryDirectory cleanup until restoration has succeeded.
-                if destination.exists() and not destination.is_symlink():
-                    failed = Path(temporary) / f'{name}.failed.app'
-                    os.rename(destination, failed)
-                if had_previous:
-                    try:
+                try:
+                    if destination.exists() and not destination.is_symlink():
+                        failed = Path(temporary) / f'{name}.failed.app'
+                        os.rename(destination, failed)
+                    if had_previous:
                         os.rename(previous, destination)
-                    except BaseException as restore_error:
-                        preserved = Path(f'.{name}.previous-{Path(temporary).name}.app')
-                        try:
-                            os.rename(previous, preserved)
-                        except OSError:
-                            preserved = previous
+                except BaseException as restore_error:
+                    if had_previous:
                         raise RuntimeError(
                             f'Publication failed and the previous app could not be restored; '
-                            f'preserved backup at {dist / preserved}'
+                            f'preserved backup at {dist / previous}'
                         ) from restore_error
+                    raise
                 raise
             if had_previous:
                 shutil.rmtree(previous)
