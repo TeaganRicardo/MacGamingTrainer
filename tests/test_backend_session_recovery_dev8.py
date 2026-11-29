@@ -35,7 +35,7 @@ for raw in sys.stdin:
         continue
     if command == 'slow':
         time.sleep(0.20)
-    if command == 'unknown-reply':
+    if command in {'unknown-reply', 'read-only-unknown'}:
         print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
             'moduleProtocolVersion':5, 'gameID':args.game, 'ok':False,
             'error':{'code':'outcome_unknown', 'presentation':'host.backend.error.outcomeUnknown'},
@@ -251,6 +251,37 @@ do {
     if !waitUntil(waitBudget, { ping != nil }) || ping != true { fail("manual restart backend cannot accept request") }
 }
 
+// A read-only Save Manager request may have an unknown reply without creating
+// a sticky game-target mutation gate. The next read and offline-intent action
+// remain available because this command never crossed the game boundary.
+do {
+    session.targetLifetimeChanged()
+    var readDone: Bool? = nil
+    var readReply: BackendReply?
+    session.send("read-only-unknown", operation: "save inventory", requiresTrustedTarget: false,
+                 reply: { readReply = $0 }, completion: { readDone = $0 })
+    if !waitUntil(waitBudget, { readDone != nil }) || readDone != false
+        || readReply?.failure?.outcomeUnknown != true {
+        fail("read-only listing did not preserve its individual unknown receipt")
+    }
+    if session.currentStatus.requiresTargetRestart {
+        fail("read-only listing created a game-target mutation gate")
+    }
+    var nextRead: Bool? = nil
+    session.send("ping-after-read-only-unknown", operation: "save inventory", requiresTrustedTarget: false,
+                 completion: { nextRead = $0 })
+    if !waitUntil(waitBudget, { nextRead != nil }) || nextRead != true
+        || session.currentStatus.errorCode == "outcome_unknown" {
+        fail("a successful read remained blocked by a prior read-only unknown result")
+    }
+    var offlineIntent: Bool? = nil
+    session.send("offline-intent-after-read-only-unknown", operation: "desired settings",
+                 requiresTrustedTarget: false, completion: { offlineIntent = $0 })
+    if !waitUntil(waitBudget, { offlineIntent != nil }) || offlineIntent != true {
+        fail("a read-only unknown result blocked a subsequent offline-intent mutation")
+    }
+}
+
 // A trustworthy action receipt precedes exit; recovery retains its success.
 do {
     let startIndex = states.count
@@ -277,6 +308,11 @@ do {
     var unknownDone: Bool?
     var queuedDone: Bool?
     var queuedStarted = false
+    actionReceiptApplied = false
+    errorBeforeActionReceipt = false
+    admittedDuringReply = false
+    duringReplyStarted = false
+    duringReplyDone = nil
     expectingActionReceipt = true
     session.send("unknown-reply", operation: "unknown", completion: { unknownDone = $0 })
     session.send("queued-after-unknown", operation: "must-not-run", coalesceKey: "unknown-queue",

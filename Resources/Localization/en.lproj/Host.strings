@@ -105,6 +105,7 @@
 "host.save.error.invalidFolder" = "The backend returned an invalid or unsafe save folder.";
 "host.save.error.backendUnavailable" = "The backend is not running.";
 "host.save.error.incomplete" = "The save operation did not complete.";
+"host.save.error.writeUnconfirmed" = "The result of this save operation is unconfirmed. Check the save state before repeating it.";
 "host.save.error.failed" = "The save operation failed.";
 "host.save.error.rollbackFailed" = "Restore failed and rollback could not be completed. A recovery copy was preserved at: {0}";
 "host.save.error.recoveryUnresolved" = "A previous structured save edit has unresolved recovery evidence. This editor session is locked because its recovery state could not be inspected.";

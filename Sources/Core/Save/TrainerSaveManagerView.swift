@@ -71,6 +71,24 @@ struct TrainerSaveManagerView: View {
                 }
             }
 
+            ForEach(model.unconfirmedWrites) { write in
+                TrainerInlineNotice(color: theme.warning) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: TrainerSemanticIcon.Feedback.warning)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(localization.localized(write.operation)).font(.caption.bold())
+                            Text(localization.localized("host.save.error.writeUnconfirmed"))
+                                .font(.caption)
+                        }
+                        .foregroundStyle(theme.warning)
+                        Spacer()
+                        Button(localization.localized("host.clearStatus")) {
+                            model.acknowledgeUnconfirmedWrite(id: write.id)
+                        }
+                    }
+                }
+            }
+
             if !model.error.isEmpty {
                 TrainerMessageBanner(text: localization.presentation(model.error, arguments: model.errorArguments), icon: TrainerSemanticIcon.Feedback.warning, color: theme.warning)
             } else if !model.notice.isEmpty {
