@@ -330,6 +330,7 @@
     "hades2.lock.pendingFreeze": "Timer freeze is saved and waiting for game confirmation.",
     "hades2.lock.pendingValue": "Saved target: {0}. Waiting for game confirmation.",
     "hades2.lock.resource": "Resource {0}",
+    "hades2.lock.namedResource": "{1} · {0}",
     "hades2.lock.rerolls": "Lock Change of Fate",
     "hades2.manage.daily": "Game and Save Tools",
     "hades2.manage.diagnostics": "Run Diagnostics",

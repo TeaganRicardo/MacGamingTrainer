@@ -74,8 +74,16 @@ extension Hades2TrainerModel {
             let active = id == "Money" ? moneyLocked : actual?.locked == true
             let count = id == "Money" ? money : actual?.count
             if connected && active && count == target { continue }
-            let title = id == "Money" ? TrainerTextToken(key: "hades2.vital.runGold")
-                : TrainerTextToken(key: "hades2.lock.resource", arguments: [id])
+            let title: TrainerTextToken
+            if id == "Money" {
+                title = TrainerTextToken(key: "hades2.vital.runGold")
+            } else if let actual, !actual.name.isEmpty {
+                title = actual.englishName.isEmpty || actual.englishName == actual.name
+                    ? TrainerTextToken(key: "hades2.lock.resource", arguments: [actual.name])
+                    : TrainerTextToken(key: "hades2.lock.namedResource", arguments: [actual.name, actual.englishName])
+            } else {
+                title = TrainerTextToken(key: "hades2.lock.resource", arguments: [id])
+            }
             append("resource.\(id)", title: title, value: number(target))
         }
         for (id, target) in desiredLocks.elements.sorted(by: { $0.key < $1.key }) {

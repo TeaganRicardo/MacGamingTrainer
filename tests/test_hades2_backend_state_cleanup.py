@@ -67,6 +67,19 @@ struct Main {
               "worker retirement retained live locks or discarded durable targets")
         model.applyBackendPayload(["desiredLocks": [:]])
 
+        // Pending resources use the resident catalog's bilingual names when
+        // available; an unloaded catalog retains an explicit identity fallback.
+        model.applyBackendPayload([
+            "desiredLocks": ["resources": ["MetaCurrency": 50, "UnloadedResource": 7]],
+            "resources": [["id": "MetaCurrency", "name": "原生材料", "englishName": "Native Material", "count": 2]],
+        ])
+        let resourceTitle = model.hostCurrentIssues.first { $0.id == "pendingLock.resource.MetaCurrency" }!.title!
+        check(resourceTitle.key == "hades2.lock.namedResource" && resourceTitle.arguments == ["原生材料", "Native Material"],
+              "pending resource discarded the native catalog's display names")
+        check(model.hostCurrentIssues.first { $0.id == "pendingLock.resource.UnloadedResource" }?.title?.arguments == ["UnloadedResource"],
+              "an unloaded resource lost its pending identity")
+        model.applyBackendPayload(["desiredLocks": [:], "resources": []])
+
         // Full snapshots publish their collections. An unrelated scalar
         // mutation patch must preserve them without another publication or
         // typed collection decode; a changed resource domain publishes once.
