@@ -27,6 +27,7 @@ from lua_runtime_support import require_lua52
 LUA = require_lua52('Hades boon edit lifecycle')
 FIXTURE = r'''
 local fixture = { removals = 0, additions = 0, closes = 0, ticks = 0 }
+local closeYieldEvent
 _threads, _workingThreads = {}, {}
 _worldTime, _screenTime = 0, 0
 SaveIgnores = {}
@@ -60,7 +61,7 @@ function Save()
   assertSerializable(selected, {})
   _saveData = copy(selected)
 end
-GameState = { Resources = {}, RunHistory = {} }
+GameState = { Resources = {}, RunHistory = {}, KeepsakeChambers = {}, AssistUnlocks = {} }
 CurrentRun = { Hero = { ObjectId = 42, Health = 50, MaxHealth = 50,
   Traits = {}, TraitDictionary = {}, IncomingDamageModifiers = {}, OutgoingDamageModifiers = {}, Weapons = {} },
   Money = 25, NumRerolls = 3, CurrentRoom = { Name = 'A_Shop01' } }
@@ -72,8 +73,26 @@ TraitData = {
   SiblingTrait = { Name = 'SiblingTrait', RarityLevels = { Common = {}, Heroic = {} } },
   AddedTrait = { Name = 'AddedTrait', RarityLevels = { Common = {}, Rare = {} } },
   ZeusWeaponTrait = { Name = 'ZeusWeaponTrait', Slot = 'Melee', RarityLevels = { Common = {} } },
+  OtherWeaponTrait = { Name = 'OtherWeaponTrait', Slot = 'Melee', RarityLevels = { Common = {} } },
   SwordDoubleDashAttackTrait = { Name = 'SwordDoubleDashAttackTrait', RequiredWeapon = 'SwordWeapon',
     AddOutgoingDamageModifiers = { ValidWeaponMultiplier = 1.2 } },
+  ChoiceWeaponTrait = { Name = 'ChoiceWeaponTrait', RequiredWeapons = { 'SwordWeapon', 'BowWeapon' } },
+  KeepsakeTrait = { Name = 'KeepsakeTrait', Slot = 'Keepsake', ChamberThresholds = { 25, 50 },
+    RarityLevels = { Common = {}, Rare = {}, Epic = {} } },
+  OtherKeepsakeTrait = { Name = 'OtherKeepsakeTrait', Slot = 'Keepsake', ChamberThresholds = { 25, 50 },
+    RarityLevels = { Common = {}, Rare = {}, Epic = {} } },
+  FuryAssistTrait = { Name = 'FuryAssistTrait', Slot = 'Assist', RemainingUses = 1,
+    AddAssist = { WeaponName = 'FuryAssistWeapon' }, RarityLevels = { Common = {}, Rare = {}, Epic = {} },
+    KeepsakeRarityGameStateRequirements = {
+      { AssistUpgradeLevel = { Name = 'FuryAssistTrait', Level = 0 } },
+      { AssistUpgradeLevel = { Name = 'FuryAssistTrait', Level = 1 } },
+      { AssistUpgradeLevel = { Name = 'FuryAssistTrait', Level = 2 } },
+    } },
+  OtherAssistTrait = { Name = 'OtherAssistTrait', Slot = 'Assist', RemainingUses = 1,
+    AddAssist = { WeaponName = 'OtherAssistWeapon' }, RarityLevels = { Common = {} },
+    KeepsakeRarityGameStateRequirements = {
+      { AssistUpgradeLevel = { Name = 'OtherAssistTrait', Level = 0 } },
+    } },
   TemporaryTrait = { Name = 'TemporaryTrait', RemainingUses = 3, RarityLevels = { Common = {} } },
   CooldownTrait = { Name = 'CooldownTrait', CurrentCooldown = 0, RoomCooldown = 3,
     RarityLevels = { Common = {} } },
@@ -123,6 +142,21 @@ local function tick()
     else table.insert(_workingThreads, info) end
   end
   _threads, _workingThreads = _workingThreads, {}
+  if closeYieldEvent and command and command.state == 'running' then
+    assert(ScreenAnchors.TraitTrayScreen and not ScreenAnchors.TraitTrayScreen.CanClose,
+      'fixture event did not occur during native menu teardown')
+    assert(not command.mutationStarted, 'fixture event ran after Trainer mutation began')
+    local event = closeYieldEvent
+    closeYieldEvent = nil
+    local run, unit, room = CurrentRun, CurrentRun.Hero, CurrentRun.CurrentRoom
+    local additions, removals = fixture.additions, fixture.removals
+    event()
+    assert(CurrentRun == run and CurrentRun.Hero == unit and CurrentRun.CurrentRoom == room,
+      'eligibility fixture replaced the deferred context owner')
+    fixture.nativeEvents = (fixture.nativeEvents or 0) + 1
+    fixture.nativeAdditions = (fixture.nativeAdditions or 0) + fixture.additions - additions
+    fixture.nativeRemovals = (fixture.nativeRemovals or 0) + fixture.removals - removals
+  end
   if fixture.replaceAfterYield and command and command.state == 'running' then
     replaceContext(fixture.replaceAfterYield)
     fixture.replaceAfterYield = nil
@@ -249,13 +283,62 @@ function IncrementTraitCooldown(trait, increment)
   assert(not fixture.inExpression, 'native cooldown refresh ran inside a debugger expression')
   trait.CurrentCooldown = math.min(trait.CurrentCooldown + increment, trait.RoomCooldown or trait.TimeCooldown)
 end
+-- The equipment owners resolve rarity from the current progression ledger.
+function GetRarityValue(rarity)
+  for index, name in ipairs({ 'Common', 'Rare', 'Epic' }) do if name == rarity then return index end end
+end
+function GetRarityKey(rank) return ({ 'Common', 'Rare', 'Epic' })[rank] end
+function GetKeepsakeLevel(name)
+  local source, rank = TraitData[name], 1
+  if source.KeepsakeRarityGameStateRequirements then
+    for index, requirement in ipairs(source.KeepsakeRarityGameStateRequirements) do
+      local upgrade = requirement.AssistUpgradeLevel
+      if GameState.AssistUnlocks[upgrade.Name] and GameState.AssistUnlocks[upgrade.Name] >= upgrade.Level then
+        rank = index
+      end
+    end
+  else
+    local threshold = 0
+    for index, value in ipairs(source.ChamberThresholds) do
+      threshold = threshold + value
+      if threshold > (GameState.KeepsakeChambers[name] or 0) then break end
+      rank = index + 1
+    end
+  end
+  return rank
+end
+function EquipKeepsake(unit, name)
+  AddTraitToHero({ TraitName = name, Rarity = GetRarityKey(GetKeepsakeLevel(name)) })
+end
+function UnequipKeepsake(unit, name)
+  fixture.removals = fixture.removals + 1
+  while unit.TraitDictionary[name] do RemoveTraitData(unit, unit.TraitDictionary[name][1]) end
+end
+function EquipAssist(unit, name) EquipKeepsake(unit, name) end
+function UnequipAssist(unit, name)
+  UnequipKeepsake(unit, name)
+  for index, weapon in pairs(unit.AssistWeapons or {}) do
+    if weapon.TraitName == name then table.remove(unit.AssistWeapons, index); break end
+  end
+end
+function EquipReferencedWeapons(source)
+  CurrentRun.Hero.Weapons[source.AddAssist.WeaponName] = true
+end
+function AddAssistWeapons(unit, trait)
+  unit.AssistWeapons = unit.AssistWeapons or {}
+  for _, weapon in pairs(unit.AssistWeapons) do if weapon.TraitName == trait.Name then return end end
+  local weapon = copy(trait.AddAssist)
+  weapon.TraitName = trait.Name
+  table.insert(unit.AssistWeapons, weapon)
+end
+function UpdateTraitNumber(trait) TraitUIUpdateText(trait) end
 function UpdateMoneyUI() end
 AddTraitToHero({ TraitName = 'TrapDamageTrait', Rarity = 'Common' })
 AddTraitToHero({ TraitName = 'SiblingTrait', Rarity = 'Common' })
 fixture.additions = 0
 function FixtureInspect()
   return MacGamingTrainerHades.json({ fixture = fixture, saved = _saveData,
-    run = CurrentRun, menuOpen = ScreenAnchors.TraitTrayScreen ~= nil,
+    run = CurrentRun, gameState = GameState, menuOpen = ScreenAnchors.TraitTrayScreen ~= nil,
     menuReplacement = ScreenAnchors.TraitTrayScreen and ScreenAnchors.TraitTrayScreen.replacement,
     propertyDepth = MacGamingTrainerHades.propertyDepth,
     queued = #_threads,
@@ -264,6 +347,7 @@ function FixtureInspect()
 end
 function FixtureFailAdd() fixture.failAdd = true end
 function FixtureControl(name, value) fixture[name] = value end
+function FixtureDuringClose(source) closeYieldEvent = assert(load(source, 'fixture-native-event')) end
 while true do
   local line = io.read('*l')
   if not line then break end
@@ -423,6 +507,176 @@ for menu_open in (False, True):
         transport.close()
 
 print('hades_boon_edit_native_menu_and_synthetic_save_reload_ok')
+
+
+def during_menu_close(transport, source):
+    transport.inspect('ScreenAnchors.TraitTrayScreen={CanClose=true}; FixtureDuringClose('
+                      + lua_literal(source) + ')')
+
+
+def refused_after_native_event(worker, transport, method, params, presentation):
+    before = transport.inspect()['fixture']
+    try:
+        worker.dispatch(method, params)
+    except AdapterError as error:
+        assert error.code == 'runtime_not_ready' and error.presentation == 'hades.error.' + presentation, (
+            error.code, error.presentation, error.diagnostic)
+    else:
+        raise AssertionError('a deferred trait edit accepted changed native eligibility or ownership')
+    state = transport.inspect()
+    observed = state['fixture']
+    assert observed['nativeEvents'] == 1 and observed['closes'] == before['closes'] + 1
+    assert observed['additions'] - before['additions'] == observed['nativeAdditions']
+    assert observed['removals'] - before['removals'] == observed['nativeRemovals']
+    assert state['receipt']['state'] == 'error' and state['receipt']['mutationStarted'] is False
+    assert not state['menuOpen'] and state['propertyDepth'] == 0 and not getattr(transport, 'tainted', False)
+    duplicate = transport.execute('return MacGamingTrainerHades.json(MacGamingTrainerHades.submit_trait_command('
+                                  + lua_literal(state['receipt']['id']) + ',' + lua_literal(method) + ',{}))', mutating=True)
+    assert duplicate['state'] == 'error' and duplicate['mutationStarted'] is False
+    after_duplicate = transport.inspect()['fixture']
+    assert (after_duplicate['additions'], after_duplicate['removals']) == (
+        observed['additions'], observed['removals']), 'observing a refusal replayed the mutation'
+    return state
+
+
+# Change only mutable eligibility on the same run/hero/room while the actual
+# native CloseScreen coroutine is suspended. Each refusal precedes mutation.
+for method, name, event, reason in (
+    ('add_trait', 'ZeusWeaponTrait',
+     'AddTraitToHero({TraitName="OtherWeaponTrait",Rarity="Common"})', 'traitSlotOccupied'),
+    ('update_trait', 'ZeusWeaponTrait',
+     'AddTraitToHero({TraitName="OtherWeaponTrait",Rarity="Common"})', 'traitSlotOccupied'),
+    ('update_trait', 'ZeusWeaponTrait',
+     'RemoveTraitData(CurrentRun.Hero,CurrentRun.Hero.TraitDictionary.ZeusWeaponTrait[1]); '
+     'AddTraitToHero({TraitName="ZeusWeaponTrait",Rarity="Common"})', 'staleTrait'),
+    ('update_trait', 'TrapDamageTrait',
+     'RemoveTraitData(CurrentRun.Hero,CurrentRun.Hero.TraitDictionary.TrapDamageTrait[1]); '
+     'AddTraitToHero({TraitName="TrapDamageTrait",Rarity="Common"})', 'staleTrait'),
+    ('add_trait', 'SwordDoubleDashAttackTrait', 'CurrentRun.Hero.Weapons.SwordWeapon=nil', 'traitWeaponRequired'),
+    ('update_trait', 'SwordDoubleDashAttackTrait', 'CurrentRun.Hero.Weapons.SwordWeapon=nil', 'traitWeaponRequired'),
+    ('add_trait', 'ChoiceWeaponTrait', 'CurrentRun.Hero.Weapons={}', 'traitWeaponRequired'),
+    ('update_trait', 'ChoiceWeaponTrait', 'CurrentRun.Hero.Weapons={}', 'traitWeaponRequired'),
+):
+    transport = LuaTransport()
+    try:
+        worker = HadesLLDBWorker(transport)
+        state = worker.dispatch('status', {})
+        transport.inspect('CurrentRun.Hero.Weapons={SwordWeapon=true,BowWeapon=true}')
+        if method == 'update_trait' and name != 'TrapDamageTrait':
+            state = worker.dispatch('add_trait', {'trait': name, 'rarity': 'Common', 'level': 1,
+                                                 'target': state['target']})
+        params = {'rarity': 'Common', 'level': 1, 'target': state['target']}
+        params['trait' if method == 'add_trait' else 'instanceId'] = (
+            name if method == 'add_trait' else boon(state, name)['instanceId'])
+        during_menu_close(transport, event)
+        observed = refused_after_native_event(worker, transport, method, params, reason)
+        physical = list(observed['run']['Hero']['Traits'].values())
+        if method == 'add_trait':
+            assert all(trait['Name'] != name for trait in physical)
+        else:
+            assert len([trait for trait in physical if trait['Name'] == name]) == 1
+        if reason == 'traitSlotOccupied':
+            assert len([trait for trait in physical if trait['Name'] == 'OtherWeaponTrait']) == 1
+    finally:
+        transport.close()
+
+# RequiredWeapons is an alternative set: losing one weapon still admits the
+# operation when another required weapon remains at the mutation boundary.
+for method in ('add_trait', 'update_trait'):
+    transport = LuaTransport()
+    try:
+        worker = HadesLLDBWorker(transport)
+        state = worker.dispatch('status', {})
+        transport.inspect('CurrentRun.Hero.Weapons={SwordWeapon=true,BowWeapon=true}')
+        if method == 'update_trait':
+            state = worker.dispatch('add_trait', {'trait': 'ChoiceWeaponTrait', 'rarity': 'Common',
+                                                 'level': 1, 'target': state['target']})
+        params = {'rarity': 'Common', 'level': 1, 'target': state['target']}
+        params['trait' if method == 'add_trait' else 'instanceId'] = (
+            'ChoiceWeaponTrait' if method == 'add_trait' else boon(state, 'ChoiceWeaponTrait')['instanceId'])
+        during_menu_close(transport, 'CurrentRun.Hero.Weapons.SwordWeapon=nil')
+        state = worker.dispatch(method, params)
+        assert boon(state, 'ChoiceWeaponTrait')['rarity'] == 'Common'
+        observed = transport.inspect()
+        assert observed['fixture']['nativeEvents'] == 1 and observed['receipt']['state'] == 'complete'
+        assert observed['run']['Hero']['Weapons'] == {'BowWeapon': True}
+    finally:
+        transport.close()
+
+print('hades_boon_deferred_slot_weapon_and_physical_selection_revalidated_ok')
+
+
+for name, replacement, owner, progress, native_suffix in (
+    ('KeepsakeTrait', 'OtherKeepsakeTrait', 'LastAwardTrait', 'KeepsakeChambers', 'Keepsake'),
+    ('FuryAssistTrait', 'OtherAssistTrait', 'LastAssistTrait', 'AssistUnlocks', 'Assist'),
+):
+    for method, change in (('add_trait', 'acquire'), ('add_trait', 'replace'),
+                           ('add_trait', 'same_name'), ('update_trait', 'same_name'),
+                           ('update_trait', 'selection')):
+        transport = LuaTransport()
+        try:
+            worker = HadesLLDBWorker(transport)
+            state = worker.dispatch('status', {})
+            if change != 'acquire':
+                state = worker.dispatch('add_trait', {'trait': name, 'rarity': 'Common', 'level': 1,
+                                                     'target': state['target']})
+            params = {'rarity': 'Rare', 'level': 1, 'target': state['target']}
+            params['trait' if method == 'add_trait' else 'instanceId'] = (
+                name if method == 'add_trait' else boon(state, name)['instanceId'])
+            selected = name if change == 'same_name' else replacement
+            event = []
+            if change in ('replace', 'same_name'):
+                event.append('Unequip' + native_suffix + '(CurrentRun.Hero,' + lua_literal(name) + ')')
+            event.append('GameState.' + owner + '=' + lua_literal(selected))
+            if change != 'selection':
+                event.append('Equip' + native_suffix + '(CurrentRun.Hero,' + lua_literal(selected) + ')')
+            during_menu_close(transport, '; '.join(event))
+            observed = refused_after_native_event(worker, transport, method, params, 'staleTrait')
+            assert observed['gameState'][owner] == selected
+            expected_physical = name if change == 'selection' else selected
+            slot = 'Keepsake' if native_suffix == 'Keepsake' else 'Assist'
+            physical = [trait for trait in observed['run']['Hero']['Traits'].values() if trait.get('Slot') == slot]
+            assert len(physical) == 1 and physical[0]['Name'] == expected_physical
+            assert observed['gameState'][progress].get(name, 0) == 0
+        finally:
+            transport.close()
+
+    # Replacing a progression ledger under the same physical selection must
+    # update the current ledger, preserving its retired owner and live rank.
+    for method in ('add_trait', 'update_trait'):
+        transport = LuaTransport()
+        try:
+            worker = HadesLLDBWorker(transport)
+            state = worker.dispatch('status', {})
+            initial = 'Rare' if native_suffix == 'Keepsake' else 'Common'
+            state = worker.dispatch('add_trait', {'trait': name, 'rarity': initial, 'level': 1,
+                                                 'target': state['target']})
+            params = {'rarity': 'Epic', 'level': 1, 'target': state['target']}
+            params['trait' if method == 'add_trait' else 'instanceId'] = (
+                name if method == 'add_trait' else boon(state, name)['instanceId'])
+            event = 'FixtureControl("retiredProgress",GameState.' + progress + '); GameState.' + progress
+            if native_suffix == 'Keepsake':
+                event += '={KeepsakeTrait=30}'
+            else:
+                event += '={FuryAssistTrait=1}; local trait=CurrentRun.Hero.TraitDictionary.FuryAssistTrait[1]; '
+                event += 'trait.Rarity="Rare"; trait.RemainingUses=5'
+            during_menu_close(transport, event)
+            state = worker.dispatch(method, params)
+            assert boon(state, name)['rarity'] == 'Epic'
+            observed = transport.inspect('Save()')
+            assert observed['fixture']['nativeEvents'] == 1 and observed['receipt']['state'] == 'complete'
+            assert observed['gameState'][owner] == name
+            assert observed['gameState'][progress][name] == (75 if native_suffix == 'Keepsake' else 2)
+            assert observed['fixture']['retiredProgress'][name] == (25 if native_suffix == 'Keepsake' else 0)
+            saved = reload_snapshot(observed['saved'])
+            assert saved['GameState'][progress][name] == observed['gameState'][progress][name]
+            if native_suffix == 'Assist':
+                assert boon(state, name)['remainingUses'] == 6, 'assist upgrade used the rank captured before menu close'
+                assert len(observed['run']['Hero']['AssistWeapons']) == 1
+        finally:
+            transport.close()
+
+print('hades_boon_deferred_equipment_selection_and_live_progress_owners_ok')
 
 # Both a partially executed edit and a completed edit with a lost receipt retain
 # the original recovery journal. The client must never send the one-shot again.
