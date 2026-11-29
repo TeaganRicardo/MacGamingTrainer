@@ -78,6 +78,9 @@ for raw in sys.stdin:
    elif req['command'] == 'set_chaos_gate_desired':
     state['chaosGateProbability'] = req['params']['probability']
    elif req['command'] == 'load_profile':
+    state['desiredLocks'] = {'stats': {'grasp': 30}, 'vitals': {'health': {'current': 60, 'max': 100}},
+                             'resources': {'Money': 41, 'MetaCurrency': 52}, 'elements': {'Fire': 10},
+                             'rerolls': 3, 'biomeTime': True}
     state.update(healthLocked=True, moneyLocked=True, money=41, rerollsLocked=True, rerolls=3,
                  biomeTimeLocked=True, biomeTime=700, stats={'grasp': {'locked': True, 'target': 30, 'value': 999},
                                                           'dodge': {'locked': False, 'value': 999}},
@@ -225,13 +228,17 @@ func wait(_ message: String = "worker/model did not reach expected state", _ pre
         wait("offline acknowledgments did not complete") { !offlineModel.busy }
         check(offlineModel.gatheringProbabilities == [.mining: 55, .fishing: 70] && offlineModel.chaosGateProbability == nil,
               "target discovery discarded an acknowledged offline desired probability")
-        check(offlineModel.healthLocked && offlineModel.rerollsLocked && offlineModel.rerolls == 3
-                && offlineModel.moneyLocked && offlineModel.money == 41 && offlineModel.biomeTimeLocked
-                && offlineModel.graspLocked && offlineModel.graspValue == 30,
-              "target discovery discarded a durable profile lock")
-        check(offlineModel.resources.map(\.id) == ["MetaCurrency"] && offlineModel.elements.map(\.id) == ["Fire"]
-                && offlineModel.resources.first?.count == 52 && offlineModel.elements.first?.count == 10,
-              "resource or element lock projection lost its target or adopted stale unlocked rows")
+        check(offlineModel.desiredLocks.vitals["health"] == ["current": 60, "max": 100]
+                && offlineModel.desiredLocks.rerolls == 3 && offlineModel.desiredLocks.resources["Money"] == 41
+                && offlineModel.desiredLocks.biomeTime && offlineModel.desiredLocks.stats["grasp"] == 30,
+              "target discovery discarded a pending durable profile lock")
+        check(!offlineModel.healthLocked && !offlineModel.rerollsLocked && offlineModel.rerolls == nil
+                && !offlineModel.moneyLocked && offlineModel.money == nil && !offlineModel.biomeTimeLocked
+                && !offlineModel.graspLocked && offlineModel.graspValue == nil,
+              "an independent desired acknowledgement created live lock observations")
+        check(offlineModel.resources.isEmpty && offlineModel.elements.isEmpty
+                && offlineModel.desiredLocks.resources["MetaCurrency"] == 52 && offlineModel.desiredLocks.elements["Fire"] == 10,
+              "resource or element lock intent became an observation or lost its pending target")
         check(offlineModel.status == "disconnected" && offlineModel.health == nil && offlineModel.biomeTime == nil
                 && offlineModel.dodgeValue == nil && offlineModel.gardenScopeToken == nil,
               "a durable acknowledgment restored runtime data from the prior observation")

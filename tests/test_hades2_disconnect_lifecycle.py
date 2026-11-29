@@ -242,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-replacement-observation-") as tempo
                 assert state["health"] is None and state["maxHealth"] is None, (
                     transition, state["pid"], state["health"], state["maxHealth"],
                 )
-                assert state["money"] == (33 if locked else None), (transition, locked, state["money"])
+                assert state["money"] is None, (transition, state["money"])
                 assert state["biomeTime"] is None and state["runCount"] is None
                 assert state["currentRunTraits"] == [] and state["gardenScopeToken"] is None
                 assert state["chaosGateTarget"] is None and state["facilityOptions"] == []
@@ -250,15 +250,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-replacement-observation-") as tempo
                 assert state["statAvailable"] == {} and "dodge" not in state["stats"]
                 assert state["resources"] == [
                     {"id": "Ore", "name": "Ore", "count": None, "locked": False},
-                    {"id": "Ash", "name": "Ash", "count": 24 if locked else None, "locked": locked},
+                    {"id": "Ash", "name": "Ash", "count": None, "locked": False},
                 ]
                 assert state["elements"] == [
-                    {"id": "Fire", "name": "Fire", "count": 55 if locked else None, "locked": locked},
+                    {"id": "Fire", "name": "Fire", "count": None, "locked": False},
                 ]
-                assert all(state[key] is locked for key in ("healthLocked", "moneyLocked", "rerollsLocked"))
-                assert state["rerolls"] == (9 if locked else None)
-                stat_value = 30 if locked else None
-                assert state["stats"]["grasp"] == {"locked": locked, "target": stat_value, "value": stat_value}
+                assert all(state[key] is False for key in ("healthLocked", "moneyLocked", "rerollsLocked"))
+                assert state["rerolls"] is None and state["stats"] == {}
+                assert state["desiredLocks"]["resources"] == ({"Ash": 24, "Money": 33} if locked else {})
+                assert state["desiredLocks"]["rerolls"] == (9 if locked else None)
+                assert state["desiredLocks"]["stats"] == ({"grasp": 30} if locked else {})
                 assert state["rewards"] == [{"id": "StaticReward"}] and state["boons"] == [{"id": "StaticBoon"}]
                 assert state["nativeRarityOrder"] == ["Common", "Rare"]
                 assert state["occurrenceTargets"] == [{"id": "StaticOccurrence"}]

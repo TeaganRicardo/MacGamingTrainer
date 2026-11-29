@@ -241,6 +241,8 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var selectedNextOccurrenceTarget = ""
     @Published var statSupport: [String: Bool] = [:]
     @Published var statAvailable: [String: Bool] = [:]
+    @Published private(set) var desiredLocks = Hades2DesiredLocksSnapshot()
+    @Published private(set) var observedStatTargets: [String: Double] = [:]
     @Published var graspValue: Double?
     @Published var dodgeValue: Double?
     @Published var critValue: Double?
@@ -727,21 +729,22 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
         runtimeFeaturePresentationTokens = [:]
-        // Lock flags and locked values mirror durable desired targets from the
-        // backend preference store; retain those projections across a worker
-        // restart. Unlocked values are observations and are cleared below.
-        // Catalog-backed element/resource rows are runtime snapshots and reset.
-        if !healthLocked {
-            health = nil
-            maxHealth = nil
-        }
-        if !manaLocked {
-            mana = nil
-            maxMana = nil
-        }
-        if !armorLocked { armor = nil }
-        if !moneyLocked { money = nil }
-        if !rerollsLocked { rerolls = nil }
+        // Durable targets stay in desiredLocks; every live value and lock
+        // needs a new resident observation after this lifetime ends.
+        health = nil
+        maxHealth = nil
+        mana = nil
+        maxMana = nil
+        armor = nil
+        money = nil
+        rerolls = nil
+        healthLocked = false
+        manaLocked = false
+        armorLocked = false
+        moneyLocked = false
+        rerollsLocked = false
+        biomeTimeLocked = false
+        observedStatTargets = [:]
         biomeTime = nil
         gatheringTargets = [:]
         chaosGateTarget = nil
@@ -749,17 +752,28 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         facilityReason = nil
         selectedFacilityID = ""
         gardenScopeToken = nil
-        if !graspLocked { graspValue = nil }
-        if !dodgeLocked { dodgeValue = nil }
-        if !critLocked { critValue = nil }
-        if !chargeSpeedLocked { chargeSpeedValue = nil }
-        if !moveSpeedLocked { moveSpeedValue = nil }
-        if !sprintSpeedLocked { sprintSpeedValue = nil }
-        if !dashSpeedLocked { dashSpeedValue = nil }
-        if !attackSpeedLocked { attackSpeedValue = nil }
-        if !manaRegenLocked { manaRegenValue = nil }
-        if !enemyDamageLocked { enemyDamageValue = nil }
-        if !enemyHealthLocked { enemyHealthValue = nil }
+        graspValue = nil
+        graspLocked = false
+        dodgeValue = nil
+        dodgeLocked = false
+        critValue = nil
+        critLocked = false
+        chargeSpeedValue = nil
+        chargeSpeedLocked = false
+        moveSpeedValue = nil
+        moveSpeedLocked = false
+        sprintSpeedValue = nil
+        sprintSpeedLocked = false
+        dashSpeedValue = nil
+        dashSpeedLocked = false
+        attackSpeedValue = nil
+        attackSpeedLocked = false
+        manaRegenValue = nil
+        manaRegenLocked = false
+        enemyDamageValue = nil
+        enemyDamageLocked = false
+        enemyHealthValue = nil
+        enemyHealthLocked = false
         spellCharge = nil
         spellChargeCost = nil
         runCount = nil
@@ -786,7 +800,6 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         let patch = Hades2StatePatch(payload)
         applyDesiredPatch(patch)
-        applyLockProjection(patch, includesRuntime: false)
         if let receipt = patch.lastAction { presentActionReceipt(receipt) }
         if payload["checks"] != nil { diagnosticsReport = payload }
         applyManagementPatch(patch)
@@ -936,7 +949,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if payload["checks"] != nil { diagnosticsReport = payload }
         applyManagementPatch(patch)
 
-        applyLockProjection(patch, includesRuntime: true)
+        applyLockProjection(patch)
         if patch.spellCharge.isPresent { spellCharge = patch.spellCharge.value }
         if patch.spellChargeCost.isPresent { spellChargeCost = patch.spellChargeCost.value }
         if patch.runCount.isPresent { runCount = patch.runCount.value }
@@ -960,6 +973,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func applyDesiredPatch(_ patch: Hades2StatePatch) {
+        if let locks = patch.desiredLocks { desiredLocks = locks }
         if let desired = patch.desiredFeatures {
             for (key, value) in desired {
                 // A reply for an earlier hotkey must not overwrite a newer
@@ -976,30 +990,14 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if patch.gatheringProbabilities.isPresent { gatheringProbabilities = patch.gatheringProbabilities.value ?? [:] }
     }
 
-    private func applyLockProjection(_ patch: Hades2StatePatch, includesRuntime: Bool) {
-        if includesRuntime {
-            if patch.health.isPresent { health = patch.health.value }
-            if patch.maxHealth.isPresent { maxHealth = patch.maxHealth.value }
-            if patch.mana.isPresent { mana = patch.mana.value }
-            if patch.maxMana.isPresent { maxMana = patch.maxMana.value }
-            if patch.armor.isPresent { armor = patch.armor.value }
-        } else if !connected {
-            // Offline acknowledgments carry desired vital lock flags. Their
-            // numeric values can still describe the preceding live run.
-            if healthLocked && patch.healthLocked == false { health = nil; maxHealth = nil }
-            if manaLocked && patch.manaLocked == false { mana = nil; maxMana = nil }
-            if armorLocked && patch.armorLocked == false { armor = nil }
-            if moneyLocked && patch.moneyLocked == false { money = nil }
-            if rerollsLocked && patch.rerollsLocked == false { rerolls = nil }
-        }
-        // The backend overlays the persisted target on locked Money and
-        // reroll values. A sparse patch can retain the previous lock flag.
-        if patch.money.isPresent && (includesRuntime || (patch.moneyLocked ?? moneyLocked)) {
-            money = patch.money.value
-        }
-        if patch.rerolls.isPresent && (includesRuntime || (patch.rerollsLocked ?? rerollsLocked)) {
-            rerolls = patch.rerolls.value
-        }
+    private func applyLockProjection(_ patch: Hades2StatePatch) {
+        if patch.health.isPresent { health = patch.health.value }
+        if patch.maxHealth.isPresent { maxHealth = patch.maxHealth.value }
+        if patch.mana.isPresent { mana = patch.mana.value }
+        if patch.maxMana.isPresent { maxMana = patch.maxMana.value }
+        if patch.armor.isPresent { armor = patch.armor.value }
+        if patch.money.isPresent { money = patch.money.value }
+        if patch.rerolls.isPresent { rerolls = patch.rerolls.value }
         if let value = patch.healthLocked { healthLocked = value }
         if let value = patch.manaLocked { manaLocked = value }
         if let value = patch.armorLocked { armorLocked = value }
@@ -1008,47 +1006,21 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if let value = patch.biomeTimeLocked { biomeTimeLocked = value }
 
         if let stats = patch.stats {
-            applyStat(stats["grasp"], value: &graspValue, locked: &graspLocked, includesRuntime: includesRuntime)
-            applyStat(stats["dodge"], value: &dodgeValue, locked: &dodgeLocked, includesRuntime: includesRuntime)
-            applyStat(stats["crit"], value: &critValue, locked: &critLocked, includesRuntime: includesRuntime)
-            applyStat(stats["chargeSpeed"], value: &chargeSpeedValue, locked: &chargeSpeedLocked, includesRuntime: includesRuntime)
-            applyStat(stats["moveSpeed"], value: &moveSpeedValue, locked: &moveSpeedLocked, includesRuntime: includesRuntime)
-            applyStat(stats["sprintSpeed"], value: &sprintSpeedValue, locked: &sprintSpeedLocked, includesRuntime: includesRuntime)
-            applyStat(stats["dashSpeed"], value: &dashSpeedValue, locked: &dashSpeedLocked, includesRuntime: includesRuntime)
-            applyStat(stats["attackSpeed"], value: &attackSpeedValue, locked: &attackSpeedLocked, includesRuntime: includesRuntime)
-            applyStat(stats["manaRegen"], value: &manaRegenValue, locked: &manaRegenLocked, includesRuntime: includesRuntime)
-            applyStat(stats["enemyDamage"], value: &enemyDamageValue, locked: &enemyDamageLocked, includesRuntime: includesRuntime)
-            applyStat(stats["enemyHealth"], value: &enemyHealthValue, locked: &enemyHealthLocked, includesRuntime: includesRuntime)
+            observedStatTargets = stats.compactMapValues(\.target)
+            applyStat(stats["grasp"], value: &graspValue, locked: &graspLocked)
+            applyStat(stats["dodge"], value: &dodgeValue, locked: &dodgeLocked)
+            applyStat(stats["crit"], value: &critValue, locked: &critLocked)
+            applyStat(stats["chargeSpeed"], value: &chargeSpeedValue, locked: &chargeSpeedLocked)
+            applyStat(stats["moveSpeed"], value: &moveSpeedValue, locked: &moveSpeedLocked)
+            applyStat(stats["sprintSpeed"], value: &sprintSpeedValue, locked: &sprintSpeedLocked)
+            applyStat(stats["dashSpeed"], value: &dashSpeedValue, locked: &dashSpeedLocked)
+            applyStat(stats["attackSpeed"], value: &attackSpeedValue, locked: &attackSpeedLocked)
+            applyStat(stats["manaRegen"], value: &manaRegenValue, locked: &manaRegenLocked)
+            applyStat(stats["enemyDamage"], value: &enemyDamageValue, locked: &enemyDamageLocked)
+            applyStat(stats["enemyHealth"], value: &enemyHealthValue, locked: &enemyHealthLocked)
         }
-        if let observed = patch.elements {
-            elements = includesRuntime ? observed : mergeLockedRows(observed, into: elements, locked: \.locked)
-        }
-        if let observed = patch.resources {
-            resources = includesRuntime ? observed : mergeLockedRows(observed, into: resources, locked: \.locked)
-        }
-    }
-
-    /// Locked counts are preference targets. Counts from unlocked rows belong
-    /// to the observation. Keep any already-present row when the payload is
-    /// sparse and supplies no new lock information for that ID.
-    private func mergeLockedRows<Row: Identifiable>(
-        _ observed: [Row], into current: [Row], locked: WritableKeyPath<Row, Bool>
-    ) -> [Row] {
-        var incoming = Dictionary(observed.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        var merged: [Row] = current.compactMap { row in
-            guard let confirmed = incoming.removeValue(forKey: row.id) else { return row }
-            if confirmed[keyPath: locked] { return confirmed }
-            guard row[keyPath: locked] else { return row }
-            guard connected else { return nil }
-            var updated = row
-            updated[keyPath: locked] = false
-            return updated
-        }
-        merged += observed.compactMap { row in
-            guard let confirmed = incoming.removeValue(forKey: row.id), confirmed[keyPath: locked] else { return nil }
-            return confirmed
-        }
-        return merged
+        if let observed = patch.elements { elements = observed }
+        if let observed = patch.resources { resources = observed }
     }
 
     private func rebuildRuntimeIssuePresentations() {
@@ -1168,18 +1140,9 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if let value = rarity.forceDuo { boonForceDuo = value }
     }
 
-    private func applyStat(
-        _ snapshot: Hades2StatSnapshot?, value: inout Double?, locked: inout Bool, includesRuntime: Bool
-    ) {
-        guard let snapshot else { return }
-        if includesRuntime {
-            value = snapshot.value
-        } else if snapshot.locked {
-            if let target = snapshot.target { value = target }
-        } else if !connected && locked {
-            value = nil
-        }
-        locked = snapshot.locked
+    private func applyStat(_ snapshot: Hades2StatSnapshot?, value: inout Double?, locked: inout Bool) {
+        value = snapshot?.value
+        locked = snapshot?.locked ?? false
     }
 
     private func send(

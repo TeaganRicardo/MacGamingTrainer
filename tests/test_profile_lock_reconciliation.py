@@ -355,9 +355,11 @@ else:
 
 assert not locks_are_clear(retry_session.state)
 assert retry_adapter.preference_dirty is True
-assert locks_are_clear(retry_adapter.state), (
-    'failed reconciliation may project desired UI state, but must remain pending'
-)
+assert not locks_are_clear(retry_adapter.state), 'failed reconciliation erased the last resident observation'
+assert retry_adapter.state['stats'] == retry_session.state['stats']
+assert retry_adapter.state['desiredLocks'] == {
+    'stats': {}, 'vitals': {}, 'resources': {}, 'elements': {}, 'rerolls': None, 'biomeTime': False,
+}, 'the unconfirmed profile must remain separate from the still-locked runtime'
 
 second_result = retry_adapter.load_profile('retry-unlocked')
 assert locks_are_clear(retry_session.state)

@@ -181,8 +181,7 @@ class Hades2Adapter(GameAdapter):
             self.preference_initialized and not self.preference_write_blocked
         )
         self._preference_persistence_dirty=False
-        self._target_observations_retired = False
-        self._overlay_preferences()
+        self._retire_target_observations()
 
     def _create_save_workspaces(self) -> SaveEditorWorkspaceRegistry:
         return SaveEditorWorkspaceRegistry(
@@ -296,9 +295,6 @@ class Hades2Adapter(GameAdapter):
         return result
 
     def _overlay_preferences(self):
-        # After retirement, an amount can come only from a current durable lock
-        # until the resident reports a fresh observation.
-        observations_retired = self._target_observations_retired
         defaults=desired_feature_defaults()
         desired={key:bool(self.preferences.get(key,defaults[key])) for key in TOGGLES}
         self.state['desiredFeatures']=desired
@@ -307,37 +303,16 @@ class Hades2Adapter(GameAdapter):
         self.state['boonRarity']=dict(self.preferences.get('boonRarity',{}))
         self.state['gatheringProbabilities']=dict(self.preferences.get('gatheringProbabilities',{}))
         self.state['chaosGateProbability']=self.preferences.get('chaosGateProbability')
-        stat_locks=self.preferences.get('statLocks',{}) if isinstance(self.preferences.get('statLocks'),dict) else {}
-        stats=self.state.get('stats') if isinstance(self.state.get('stats'),dict) else {}
-        for stat,target in stat_locks.items():
-            row=stats.get(stat) if isinstance(stats.get(stat),dict) else {}
-            row=dict(row,locked=True,target=target,value=target);stats[stat]=row
-        for stat,row in stats.items():
-            if stat not in stat_locks and isinstance(row,dict):
-                row['locked'] = False
-                row['target'] = None
-                if observations_retired:
-                    row['value'] = None
-        self.state['stats']=stats
-        vital=self.preferences.get('vitalLocks',{}) if isinstance(self.preferences.get('vitalLocks'),dict) else {}
-        for key in ('health','mana','armor'):
-            self.state[key+'Locked']=key in vital
-        resources=self.preferences.get('resourceLocks',{}) if isinstance(self.preferences.get('resourceLocks'),dict) else {}
-        self.state['biomeTimeLocked']=self.preferences.get('biomeTimerFrozen') is True
-        self.state['moneyLocked']='Money' in resources
-        if observations_retired or 'Money' in resources:
-            self.state['money'] = resources.get('Money')
-        reroll=self.preferences.get('rerollsLock')
-        self.state['rerollsLocked']=reroll is not None
-        if observations_retired or reroll is not None:
-            self.state['rerolls'] = reroll
-        elements=self.preferences.get('elementLocks',{}) if isinstance(self.preferences.get('elementLocks'),dict) else {}
-        for domain, locks in (('resources', resources), ('elements', elements)):
-            for item in self.state.get(domain, []):
-                if isinstance(item, dict) and isinstance(item.get('id'), str):
-                    item['locked'] = item['id'] in locks
-                    if observations_retired or item['locked']:
-                        item['count'] = locks.get(item['id'])
+        # Durable intent is a separate projection. Only a resident observation
+        # may supply live amounts, targets, or active lock flags.
+        self.state['desiredLocks'] = {
+            'stats': copy.deepcopy(self.preferences.get('statLocks', {})),
+            'vitals': copy.deepcopy(self.preferences.get('vitalLocks', {})),
+            'resources': copy.deepcopy(self.preferences.get('resourceLocks', {})),
+            'elements': copy.deepcopy(self.preferences.get('elementLocks', {})),
+            'rerolls': self.preferences.get('rerollsLock'),
+            'biomeTime': self.preferences.get('biomeTimerFrozen') is True,
+        }
         self._project_time_warp()
 
     def _project_time_warp(self):
@@ -808,22 +783,24 @@ class Hades2Adapter(GameAdapter):
         # A waiting connection can publish this cache before the new resident
         # has supplied any observations. Clear the old process's values
         # explicitly so both full snapshots and sparse replies retire them.
-        self._target_observations_retired = True
         self.state.update(dict.fromkeys((
             "health", "maxHealth", "mana", "maxMana", "availableMana", "totalMaxMana",
             "armor", "spellCharge", "spellChargeCost", "biomeTime", "money", "rerolls",
             "runCount", "currentRunTraitsReason", "chaosGateTarget", "lastAction", "runtimeDiagnostics",
+            "healthLock", "manaLock", "armorLock",
         )))
         self.state.update(
             currentRunTraits=[], facilityOptions=[], facilityReason=None, stats={}, statSupport={}, statAvailable={},
             featureSupport={}, featureErrors={}, featureErrorPresentations={},
+            healthLocked=False, manaLocked=False, armorLocked=False, moneyLocked=False,
+            rerollsLocked=False, biomeTimeLocked=False,
         )
         for key in (*ACTION_RESULT_FIELDS, "residentDesiredLocks", "runtimeOutcomeUnknown", "error"):
             self.state.pop(key, None)
         # Row identity and names are catalog data. A count is absent until the
-        # new process reports it or this worker reprojects a durable lock.
+        # new process reports it. Durable lock targets remain in desiredLocks.
         for key in ("resources", "elements"):
-            self.state[key] = [dict(row, count=None) for row in self.state[key]]
+            self.state[key] = [dict(row, count=None, locked=False) for row in self.state[key]]
         self._overlay_preferences()
 
     def scan(self):
@@ -1030,9 +1007,6 @@ class Hades2Adapter(GameAdapter):
                 key: decoded[key] for key in (*ACTION_RESULT_FIELDS, 'lastAction') if key in decoded
             })
             return decoded
-        # The native status projection establishes the new observation baseline.
-        if 'status' in decoded:
-            self._target_observations_retired = False
         prior_warnings=self.state.get('warnings') if isinstance(self.state.get('warnings'),list) else []
         catalog_warnings=decoded.get('warnings') if isinstance(decoded.get('warnings'),list) else []
         if prior_warnings or catalog_warnings:

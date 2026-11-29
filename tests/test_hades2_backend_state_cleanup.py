@@ -38,6 +38,48 @@ struct Main {
             Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
         }
 
+        // Pending targets stay visible without becoming live values. A stale
+        // independent reply can acknowledge intent, never runtime observation.
+        model.applyBackendPayload(["desiredLocks": ["stats": ["moveSpeed": 150], "rerolls": 13], "gameSpeed": 1.5])
+        check(model.rerolls == nil && !model.rerollsLocked && model.moveSpeedValue == nil && !model.moveSpeedLocked,
+              "pending durable locks appeared as live observations")
+        check(model.desiredLocks.rerolls == 13 && model.desiredLocks.stats["moveSpeed"] == 150 &&
+              model.gameSpeed == 1.5 && model.appliedGameSpeed == nil,
+              "pending targets disappeared or supplied an actual process speed")
+        check(model.hostCurrentIssues.contains { $0.id == "pendingLock.rerolls" && $0.text.arguments == ["13"] } &&
+              model.hostCurrentIssues.contains { $0.id == "pendingLock.stat.moveSpeed" && $0.text.arguments == ["150%"] },
+              "pending target values are absent from the existing current-issues presentation")
+        model.applyBackendPayload(["connected": true, "rerolls": 13, "rerollsLocked": true,
+            "stats": ["moveSpeed": ["value": 145, "target": 150, "locked": true]]])
+        check(model.rerolls == 13 && model.moveSpeedValue == 145 && model.moveSpeedLocked &&
+              !model.hostCurrentIssues.contains { $0.id.hasPrefix("pendingLock.") },
+              "resident confirmation was replaced with its desired target")
+        model.applyStaleBackendPayload(["desiredLocks": ["stats": ["moveSpeed": 160], "rerolls": 15],
+            "rerolls": 99, "rerollsLocked": false, "stats": ["moveSpeed": ["value": 999, "locked": false]]])
+        check(model.rerolls == 13 && model.rerollsLocked && model.moveSpeedValue == 145 && model.moveSpeedLocked &&
+              model.desiredLocks.rerolls == 15 && model.desiredLocks.stats["moveSpeed"] == 160,
+              "an independent desired acknowledgement polluted live observations")
+        check(model.hostCurrentIssues.contains { $0.id == "pendingLock.rerolls" && $0.text.arguments == ["15"] },
+              "the newly saved target was not presented as pending")
+        model.backendDidStop()
+        check(model.rerolls == nil && !model.rerollsLocked && model.moveSpeedValue == nil && !model.moveSpeedLocked &&
+              model.desiredLocks.rerolls == 15 && model.desiredLocks.stats["moveSpeed"] == 160,
+              "worker retirement retained live locks or discarded durable targets")
+        model.applyBackendPayload(["desiredLocks": [:]])
+
+        // Pending resources use the resident catalog's bilingual names when
+        // available; an unloaded catalog retains an explicit identity fallback.
+        model.applyBackendPayload([
+            "desiredLocks": ["resources": ["MetaCurrency": 50, "UnloadedResource": 7]],
+            "resources": [["id": "MetaCurrency", "name": "原生材料", "englishName": "Native Material", "count": 2]],
+        ])
+        let resourceTitle = model.hostCurrentIssues.first { $0.id == "pendingLock.resource.MetaCurrency" }!.title!
+        check(resourceTitle.key == "hades2.lock.namedResource" && resourceTitle.arguments == ["原生材料", "Native Material"],
+              "pending resource discarded the native catalog's display names")
+        check(model.hostCurrentIssues.first { $0.id == "pendingLock.resource.UnloadedResource" }?.title?.arguments == ["UnloadedResource"],
+              "an unloaded resource lost its pending identity")
+        model.applyBackendPayload(["desiredLocks": [:], "resources": []])
+
         // Full snapshots publish their collections. An unrelated scalar
         // mutation patch must preserve them without another publication or
         // typed collection decode; a changed resource domain publishes once.
@@ -362,18 +404,18 @@ struct Main {
               "runtime feature state survived termination")
         check(model.featureSupport.isEmpty && model.statSupport.isEmpty && model.statAvailable.isEmpty,
               "runtime support state survived termination")
-        check(model.health == 99 && model.maxHealth == 120 && model.healthLocked,
-              "durable locked health target was cleared")
+        check(model.health == nil && model.maxHealth == nil && !model.healthLocked,
+              "locked health observation survived termination")
         check(model.mana == nil && model.maxMana == nil && !model.manaLocked,
               "unlocked mana observation survived termination")
-        check(model.armor == 7 && model.armorLocked,
-              "durable locked armor target was cleared")
+        check(model.armor == nil && !model.armorLocked,
+              "locked armor observation survived termination")
         check(model.spellCharge == nil && model.spellChargeCost == nil,
               "spell charge state survived termination")
-        check(model.money == 321 && model.moneyLocked && model.rerolls == 4 && model.rerollsLocked,
-              "durable locked resource targets were cleared")
-        check(model.graspValue == 30 && model.graspLocked && model.dodgeValue == nil && !model.dodgeLocked,
-              "stat target or observation termination handling is incorrect")
+        check(model.money == nil && !model.moneyLocked && model.rerolls == nil && !model.rerollsLocked,
+              "locked resource observations survived termination")
+        check(model.graspValue == nil && !model.graspLocked && model.dodgeValue == nil && !model.dodgeLocked,
+              "stat observations survived termination")
         check(model.critValue == nil && model.chargeSpeedValue == nil && model.moveSpeedValue == nil
                 && model.sprintSpeedValue == nil && model.dashSpeedValue == nil
                 && model.attackSpeedValue == nil && model.manaRegenValue == nil
