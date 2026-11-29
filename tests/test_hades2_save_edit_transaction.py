@@ -366,7 +366,7 @@ assert str(recovery_path.resolve()) in service.list_state()["recoveryPaths"]
 # and there is no staged instruction to apply later.
 service, save_path, original, _state, spec, data_root = make_environment("interrupted")
 workspace = Hades2SaveWorkspace.open(
-    service,
+    service, game_path=service.store.data_root / "AbsentGame.app",
     source={"rootId": "main", "relativePath": "Profile1.sav"},
     target={"rootId": "main", "relativePath": "Profile1.sav"},
 )
