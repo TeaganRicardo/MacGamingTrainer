@@ -474,6 +474,19 @@ for raw in sys.stdin:
                  'value': 7, 'valueType': 'integer', 'editable': True,
                  'mutationKinds': ['set'], 'constraints': {'integer': True}},
             ]
+        pagination_total = None
+        if req['params']['search'].startswith('pagination-fixture'):
+            shortened = (req['params']['search'] == 'pagination-fixture-short'
+                         or worker_path.with_suffix('.shorten-page').exists())
+            page_rows = [{
+                'id': 'pagination:' + str(index), 'domain': 'resources', 'rawId': str(index),
+                'path': ['Fixture', index], 'name': 'Page row ' + str(index),
+                'englishName': 'Page row ' + str(index), 'value': index,
+                'valueType': 'integer', 'editable': False, 'mutationKinds': [],
+            } for index in (range(204, 205) if shortened else range(205))]
+            pagination_total = len(page_rows)
+            start = req['params']['offset']
+            items = page_rows[start:start + req['params']['limit']]
         groups = {}
         if domain == 'entities':
             for row in items:
@@ -488,7 +501,7 @@ for raw in sys.stdin:
             'domain': domain,
             'offset': True if req['params']['search'] == 'invalid-offset' else req['params']['offset'],
             'limit': req['params']['limit'],
-            'total': 201 if req['params']['search'] == 'pagination-fixture' else (len(groups) if domain == 'entities' else len(items)),
+            'total': pagination_total if pagination_total is not None else (len(groups) if domain == 'entities' else len(items)),
             'items': [] if domain == 'entities' else items,
             'entities': list(groups.values()) if domain == 'entities' else [],
             'sourceStatus': 'available' if domain == 'investigate' else None,
@@ -1787,10 +1800,10 @@ struct Main {
 
         model.search = "pagination-fixture"
         model.submitSearch()
-        pumpUntil { !model.querying && model.total == 201 }
+        pumpUntil { !model.querying && model.total == 205 }
         for language in [TrainerPresentationLanguage.en, .zhCN] {
             localization.language = language
-            pumpUntil { !model.querying && model.total == 201 }
+            pumpUntil { !model.querying && model.total == 205 }
             pump(0.10)
             let previousName = localization.string("hades2.saveEditor.previousPage")
             let nextName = localization.string("hades2.saveEditor.nextPage")
@@ -1823,6 +1836,84 @@ struct Main {
             }
         }
         localization.language = .en
+        model.setLanguage(.en)
+        pumpUntil { !model.querying }
+        model.nextPage()
+        pumpUntil { !model.querying && model.offset == 100 }
+        guard let retainedPageEntry = model.items.first, model.items.count == 100 else {
+            fail("multi-page browse did not return a complete second page")
+        }
+        model.retainTextDraft("unfinished page draft", for: retainedPageEntry)
+        func pageQueries() -> [[String: Any]] {
+            commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }
+        }
+        let beforePageSearch = pageQueries().count
+        try holdReply("save_editor_query")
+        model.search = "pagination-fixture-interim"
+        model.searchChanged()
+        model.nextPage()
+        model.previousPage()
+        model.search = "pagination-fixture-short"
+        model.searchChanged()
+        if model.canNextPage || model.canPreviousPage { fail("new search retained the previous page's authority") }
+        model.nextPage()
+        model.previousPage()
+        pump(0.05)
+        for key in ["hades2.saveEditor.previousPage", "hades2.saveEditor.nextPage"] {
+            guard let action = namedNativeControl(content, role: "AXButton", name: localization.string(key)),
+                  !action.enabled else { fail("native page action remained enabled during search debounce") }
+        }
+        if pageQueries().count != beforePageSearch { fail("a stale page action cancelled the search debounce") }
+        pumpUntil { pageQueries().count == beforePageSearch + 1 }
+        guard let pendingPageParams = pageQueries().last?["params"] as? [String: Any],
+              pendingPageParams["search"] as? String == "pagination-fixture-short",
+              pendingPageParams["offset"] as? Int == 0 else {
+            fail("debounced search inherited a stale page offset or an intermediate term")
+        }
+        try releaseReply("save_editor_query")
+        pumpUntil { !model.querying && model.offset == 0 && model.total == 1 }
+        if model.items.map(\.id) != ["pagination:204"] || model.canPreviousPage || model.canNextPage
+            || model.textDrafts[retainedPageEntry.id] != "unfinished page draft" {
+            fail("short search lost its result, paging state, or unrelated draft")
+        }
+        pump(0.05)
+        if namedNativeControl(content, role: "AXButton", name: localization.string("hades2.saveEditor.nextPage")) != nil {
+            fail("short search retained a paging bar for the preceding result set")
+        }
+
+        model.search = "pagination-fixture"
+        model.submitSearch()
+        pumpUntil { !model.querying && model.total == 205 }
+        model.nextPage()
+        pumpUntil { !model.querying && model.offset == 100 }
+        let beforePageRefresh = pageQueries().count
+        model.search = "pagination-fixture-short"
+        model.searchChanged()
+        model.query(offset: model.offset)
+        pumpUntil { !model.querying && model.total == 1 && model.offset == 0 }
+        pump(0.30)
+        let refreshedPages = Array(pageQueries().dropFirst(beforePageRefresh))
+        if refreshedPages.count != 1
+            || (refreshedPages[0]["params"] as? [String: Any])?["offset"] as? Int != 0 {
+            fail("refresh racing search debounce used the old offset or left a duplicate query")
+        }
+
+        model.search = "pagination-fixture"
+        model.submitSearch()
+        pumpUntil { !model.querying && model.total == 205 }
+        model.nextPage()
+        pumpUntil { !model.querying && model.offset == 100 }
+        let beforeShortenedRefresh = pageQueries().count
+        try Data().write(to: workerStem.appendingPathExtension("shorten-page"), options: .atomic)
+        model.query(offset: model.offset)
+        pumpUntil { !model.querying && model.offset == 0 && model.total == 1 }
+        let shortenedOffsets = pageQueries().dropFirst(beforeShortenedRefresh).compactMap {
+            ($0["params"] as? [String: Any])?["offset"] as? Int
+        }
+        if shortenedOffsets != [100, 0] || model.items.map(\.id) != ["pagination:204"] {
+            fail("a shortened result set stranded the editor on an empty later page")
+        }
+        try FileManager.default.removeItem(at: workerStem.appendingPathExtension("shorten-page"))
         model.search = "ash"
         model.submitSearch()
         pumpUntil { !model.querying }

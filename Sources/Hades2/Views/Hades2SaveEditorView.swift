@@ -585,8 +585,8 @@ struct Hades2SaveEditorView: View {
             summary: pageSummary,
             previousTitle: text("hades2.saveEditor.previousPage"),
             nextTitle: text("hades2.saveEditor.nextPage"),
-            canPrevious: !model.busy && model.offset > 0,
-            canNext: !model.busy && model.offset + Hades2SaveEditorModel.pageSize < model.total,
+            canPrevious: model.canPreviousPage,
+            canNext: model.canNextPage,
             onPrevious: model.previousPage,
             onNext: model.nextPage
         )
