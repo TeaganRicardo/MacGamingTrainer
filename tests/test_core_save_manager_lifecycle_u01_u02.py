@@ -27,6 +27,35 @@ for raw in sys.stdin:
     req=json.loads(raw)
     command=req.get('command','')
     params=req.get('params',{})
+    if args.game == 'receipt-owner':
+        evidence=pathlib.Path(__file__).parent/'receipt-owner'
+        evidence.mkdir(exist_ok=True)
+        with (evidence/'commands').open('a', encoding='utf-8') as log:
+            log.write(command+'\n')
+        read_attempt=evidence/'read-attempt'
+        if command == 'core.save.list' and not read_attempt.exists():
+            read_attempt.write_text('dispatched', encoding='utf-8')
+            sys.exit(7)
+        if command == 'core.save.backup':
+            name=params['name']
+            (evidence/name).write_text('backup bytes committed', encoding='utf-8')
+            if name == 'lost-backup':
+                sys.exit(7)
+            if name == 'unknown-backup':
+                print(json.dumps({
+                    'type':'result','id':req['id'],'protocolVersion':6,
+                    'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                    'error':{'code':'outcome_unknown','presentation':'host.backend.error.outcomeUnknown'},
+                }), flush=True)
+                continue
+        result={'snapshots':[{'id':p.name,'name':p.name,'valid':True}
+                             for p in evidence.glob('*-backup')], 'pendingRestore':None,
+                'operation':{'applied':False}}
+        print(json.dumps({
+            'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
+        }), flush=True)
+        continue
     recovery=pathlib.Path.home()/'Library/Application Support/MacGamingTrainer/test/transactions/.rollback-fixture'
     result={'snapshots': [], 'pendingRestore': {'indeterminate': True, 'indeterminateCount': 1}, 'recoveryPaths': [str(recovery)]}
     if command == 'core.save.set_retention':
@@ -219,6 +248,18 @@ struct SupportedNoTargetModule: TrainerGameModule {
         targetBundleIdentifier: "",
         expectedHostProtocolVersion: 6,
         expectedModuleProtocolVersion: 5,
+        supportsSaveManagement: true
+    )
+    static let presentation = TrainerGamePresentation()
+    static func makeModel(services: TrainerModuleServices) -> StubHostModel { StubHostModel() }
+    static func makeContent(model: StubHostModel) -> EmptyView { EmptyView() }
+    static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
+}
+
+struct ReceiptOwnerModule: TrainerGameModule {
+    static let descriptor = GameModuleDescriptor(
+        id: "receipt-owner", displayName: "Receipt Owner", targetProcessName: "MGTNoSuchTarget",
+        targetBundleIdentifier: "", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
         supportsSaveManagement: true
     )
     static let presentation = TrainerGamePresentation()
@@ -599,12 +640,100 @@ struct Runner {
             contextF = nil
         }
 
+        // Read failures never own mutation state. A lost write receipt remains
+        // attached to that operation across recovery and automatic no-op reads.
+        do {
+            let receiptSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+                executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.10
+            )))
+            let context = TrainerGameContext<ReceiptOwnerModule>(
+                session: receiptSession, backendScriptURL: URL(fileURLWithPath: args[2]),
+                logSink: fixtureLog(for: ReceiptOwnerModule.descriptor)
+            )
+            let receipts = context.saveManager
+            let evidence = fixtureHome.appendingPathComponent("receipt-owner")
+            func commands() -> [String] {
+                ((try? String(contentsOf: evidence.appendingPathComponent("commands"), encoding: .utf8)) ?? "")
+                    .split(separator: "\n").map(String.init)
+            }
+            func pendingChecks() -> Int { commands().filter { $0 == "core.save.apply_staged" }.count }
+            if !waitUntil(3.0, { pendingChecks() >= 1 && !receipts.busy && receiptSession.isRunning }) {
+                fail("receipt fixture startup did not settle")
+            }
+            let checksBeforeRead = pendingChecks()
+            receipts.refresh()
+            if !waitUntil(3.0, { pendingChecks() > checksBeforeRead && !receipts.busy && receiptSession.isRunning }) {
+                fail("lost listing did not recover through the real pending-restore hook")
+            }
+            if !receipts.unconfirmedWrites.isEmpty || receiptSession.currentStatus.requiresTargetRestart {
+                fail("lost read acquired write or game-target ownership")
+            }
+            receipts.refresh()
+            if !waitUntil(2.0, { !receipts.busy }) || !receipts.error.isEmpty ||
+                receiptSession.currentStatus.errorCode != nil {
+                fail("successful listing retained the prior read failure")
+            }
+            let checksBeforeWrite = pendingChecks()
+            receipts.backup(name: "lost-backup")
+            if !waitUntil(3.0, { pendingChecks() > checksBeforeWrite && !receipts.busy && receiptSession.isRunning }) {
+                fail("lost backup did not recover through the real pending-restore hook")
+            }
+            if !FileManager.default.fileExists(atPath: evidence.appendingPathComponent("lost-backup").path) ||
+                receipts.unconfirmedWrites.count != 1 ||
+                receipts.unconfirmedWrites.first?.operation != "host.save.operation.create" {
+                fail("the automatic no-op erased the committed backup's unknown receipt")
+            }
+            let firstOwner = receipts.unconfirmedWrites[0].id
+            receipts.refresh()
+            if !waitUntil(2.0, { !receipts.busy }) || receipts.unconfirmedWrites.first?.id != firstOwner ||
+                !receipts.snapshots.contains(where: { $0.id == "lost-backup" }) {
+                fail("a refreshed inventory confirmed an unrelated write receipt")
+            }
+            receipts.applyStagedIfPossible()
+            if !waitUntil(2.0, { !receipts.busy }) || receipts.unconfirmedWrites.first?.id != firstOwner {
+                fail("an explicit pending no-op replaced the unknown write owner")
+            }
+            var offlineDone: Bool?
+            receiptSession.send("offline-intent", operation: "fixture intent", requiresTrustedTarget: false,
+                completion: { offlineDone = $0 })
+            if !waitUntil(2.0, { offlineDone != nil }) || offlineDone != true ||
+                receiptSession.currentStatus.requiresTargetRestart || receiptSession.currentStatus.errorCode != nil ||
+                receipts.unconfirmedWrites.first?.id != firstOwner {
+                fail("disk uncertainty leaked into the runtime gate or was erased by an offline intent")
+            }
+            receipts.backup(name: "unknown-backup")
+            if !waitUntil(2.0, { !receipts.busy }) || receipts.unconfirmedWrites.count != 2 ||
+                receipts.unconfirmedWrites[0].id == receipts.unconfirmedWrites[1].id {
+                fail("a backend unknown reply did not retain its own write owner")
+            }
+            let secondOwner = receipts.unconfirmedWrites[1].id
+            receipts.backup(name: "confirmed-backup")
+            if !waitUntil(2.0, { !receipts.busy }) || receipts.notice != "host.save.notice.created" ||
+                receipts.unconfirmedWrites.map(\.id) != [firstOwner, secondOwner] {
+                fail("a new confirmed write replaced unrelated unknown receipts")
+            }
+            let beforeAcknowledgement = commands()
+            receipts.acknowledgeUnconfirmedWrite(id: firstOwner)
+            if receipts.unconfirmedWrites.map(\.id) != [secondOwner] {
+                fail("acknowledgement cleared another operation's receipt")
+            }
+            receipts.acknowledgeUnconfirmedWrite(id: secondOwner)
+            if !receipts.unconfirmedWrites.isEmpty || commands() != beforeAcknowledgement ||
+                commands().filter({ $0 == "core.save.backup" }).count != 3 {
+                fail("acknowledgement replayed an unknown write or retained its presentation")
+            }
+            receiptSession.stop()
+            _ = waitUntil(1.0) { !receiptSession.isStarted }
+        }
+
         model.backup()
         model.refresh()
         if !model.busy { fail("concurrent Save requests did not start before restart") }
         session.restart()
         if model.busy { fail("restarting the backend left cancelled Save requests busy") }
-        if model.error != "host.save.error.incomplete" { fail("restart did not surface request failure") }
+        if model.unconfirmedWrites.count != 1 || model.unconfirmedWrites.first?.operation != "host.save.operation.create" {
+            fail("restart did not retain the active write's uncertainty")
+        }
         if !waitUntil(3.0, { session.currentStatus.notice == "host.backend.notice.restarted" && session.isRunning }) {
             fail("backend did not recover after restart")
         }
@@ -615,7 +744,7 @@ struct Runner {
         session.stop()
         _ = waitUntil(1.0) { !session.isStarted }
         if model.busy { fail("stopping the backend left Save busy") }
-        if model.error != "host.save.error.incomplete" { fail("stopped request did not surface failure") }
+        if model.unconfirmedWrites.count != 2 { fail("stopped write did not retain its own uncertainty") }
         print("core_save_manager_lifecycle_u01_ok")
     }
 }

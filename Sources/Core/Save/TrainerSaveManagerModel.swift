@@ -4,6 +4,11 @@ import Foundation
 
 @MainActor
 final class TrainerSaveManagerModel: ObservableObject {
+    struct UnconfirmedWrite: Identifiable {
+        let id: UUID
+        let operation: String
+    }
+
     @Published private(set) var snapshots: [TrainerSaveSnapshot] = []
     @Published private(set) var pendingRestore: TrainerPendingRestore?
     @Published private(set) var recoveryPaths: [String] = []
@@ -15,6 +20,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     @Published private(set) var notice = ""
     @Published private(set) var noticeArguments: [String] = []
     @Published private(set) var observationWarning = ""
+    @Published private(set) var unconfirmedWrites: [UnconfirmedWrite] = []
 
     private let session: TrainerBackendSession
     private var activeRequestTokens: Set<UUID> = []
@@ -33,7 +39,11 @@ final class TrainerSaveManagerModel: ObservableObject {
     isolated deinit { if let lifecycleObserver { session.removeLifecycleObserver(lifecycleObserver) } }
 
     func refresh() {
-        request("core.save.list", operation: "host.save.operation.refresh", successNotice: nil)
+        request("core.save.list", operation: "host.save.operation.refresh", successNotice: nil, writesToDisk: false)
+    }
+
+    func acknowledgeUnconfirmedWrite(id: UUID) {
+        unconfirmedWrites.removeAll { $0.id == id }
     }
 
     func backup(name: String? = nil) {
@@ -96,7 +106,8 @@ final class TrainerSaveManagerModel: ObservableObject {
             "core.save.open_folder",
             params: params,
             operation: id == nil ? "host.save.operation.openFolder" : "host.save.operation.show",
-            successNotice: nil
+            successNotice: nil,
+            writesToDisk: false
         ) { [weak self] reply in
             guard let self else { return }
             guard reply.success else { return }
@@ -169,6 +180,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         params: [String: Any] = [:],
         operation: String,
         successNotice: String?,
+        writesToDisk: Bool = true,
         onReply: ((BackendReply) -> Void)? = nil,
         onComplete: ((Bool) -> Void)? = nil
     ) {
@@ -185,7 +197,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         errorArguments = []
         notice = ""
         noticeArguments = []
-        var receivedReply = false
+        var receivedOutcome = false
         session.send(
             command,
             params: params,
@@ -197,8 +209,12 @@ final class TrainerSaveManagerModel: ObservableObject {
                 guard let self,
                       self.requests.accepts(ticket),
                       self.activeRequestTokens.contains(token) else { return }
-                receivedReply = true
-                self.consume(reply)
+                receivedOutcome = true
+                if writesToDisk, reply.failure?.outcomeUnknown == true {
+                    self.unconfirmedWrites.append(UnconfirmedWrite(id: token, operation: operation))
+                } else {
+                    self.consume(reply)
+                }
                 onReply?(reply)
                 if reply.success, let successNotice {
                     self.setNotice(successNotice)
@@ -206,14 +222,17 @@ final class TrainerSaveManagerModel: ObservableObject {
             },
             failed: { [weak self] failure in
                 guard let self, self.requests.accepts(ticket), self.activeRequestTokens.contains(token) else { return }
-                if failure.outcomeUnknown || self.error.isEmpty {
+                receivedOutcome = true
+                if writesToDisk, failure.outcomeUnknown {
+                    self.unconfirmedWrites.append(UnconfirmedWrite(id: token, operation: operation))
+                } else if failure.outcomeUnknown || self.error.isEmpty {
                     self.setError(failure.outcomeUnknown ? "host.save.error.incomplete" : "host.backend.error.notSent")
                 }
             },
             completion: { [weak self] success in
                 guard let self,
                       self.activeRequestTokens.remove(token) != nil else { return }
-                if !success, !receivedReply, self.error.isEmpty {
+                if !success, !receivedOutcome, self.error.isEmpty {
                     self.setError("host.save.error.incomplete")
                 }
                 onComplete?(success && self.requests.accepts(ticket))
