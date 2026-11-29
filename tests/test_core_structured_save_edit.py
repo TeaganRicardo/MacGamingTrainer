@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_restore import SaveRestoreError, SaveRestoreTransaction, SaveRollbackError
+from core.save_restore import SaveRestoreError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
 from core.structured_save_edit import StructuredSaveEditSession
 
@@ -153,18 +153,17 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         # original baseline advances only after the later confirmed success.
         saves, service, original = environment(base / "rollback-ok")
         session = open_session(service)
-        real_replace = SaveRestoreTransaction._replace_file
         calls = []
 
-        def fail_once_after_install(self, source, destination, digest, **options):
+        def fail_once_after_install(destination, perform):
             if Path(destination) == (saves / "Profile1.sav").resolve():
                 calls.append(str(destination))
                 if len(calls) == 1:
-                    real_replace(self, source, destination, digest, **options)
+                    perform()
                     raise OSError("simulated lost install acknowledgement")
-            return real_replace(self, source, destination, digest, **options)
+            return perform()
 
-        with patch.object(SaveRestoreTransaction, "_replace_file", fail_once_after_install):
+        with intercept_save_mutations(fail_once_after_install):
             rejects(SaveRestoreError, lambda: session.apply(FixtureDocument(13)))
         assert len(calls) == 2
         assert (saves / "Profile1.sav").read_bytes() == original
@@ -181,16 +180,16 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         session = open_session(service)
         calls = []
 
-        def fail_install_and_rollback(self, source, destination, digest, **options):
+        def fail_install_and_rollback(destination, perform):
             if Path(destination) == (saves / "Profile1.sav").resolve():
                 calls.append(str(destination))
                 if len(calls) == 1:
-                    real_replace(self, source, destination, digest, **options)
+                    perform()
                     raise OSError("simulated lost install acknowledgement")
                 raise OSError("simulated rollback failure")
-            return real_replace(self, source, destination, digest, **options)
+            return perform()
 
-        with patch.object(SaveRestoreTransaction, "_replace_file", fail_install_and_rollback):
+        with intercept_save_mutations(fail_install_and_rollback):
             failure = rejects(SaveRollbackError, lambda: session.apply(FixtureDocument(14)))
             assert session.recovery_path == str(failure.recovery_path)
             assert session.recovery_unresolved is True
@@ -211,16 +210,16 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         session = open_session(service)
         calls = []
 
-        def interrupt_rollback(self, source, destination, digest, **options):
+        def interrupt_rollback(destination, perform):
             if Path(destination) == (saves / "Profile1.sav").resolve():
                 calls.append(str(destination))
                 if len(calls) == 1:
-                    real_replace(self, source, destination, digest, **options)
+                    perform()
                     raise OSError("simulated lost install acknowledgement")
                 raise KeyboardInterrupt()
-            return real_replace(self, source, destination, digest, **options)
+            return perform()
 
-        with patch.object(SaveRestoreTransaction, "_replace_file", interrupt_rollback):
+        with intercept_save_mutations(interrupt_rollback):
             rejects(KeyboardInterrupt, lambda: session.apply(FixtureDocument(15)))
             assert session.recovery_path is not None
             assert session.recovery_unresolved is True
@@ -248,16 +247,16 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         service.recovery_paths = fail_recovery_inspection
         calls = []
 
-        def interrupt_uninspectable_rollback(self, source, destination, digest, **options):
+        def interrupt_uninspectable_rollback(destination, perform):
             if Path(destination) == (saves / "Profile1.sav").resolve():
                 calls.append(str(destination))
                 if len(calls) == 1:
-                    real_replace(self, source, destination, digest, **options)
+                    perform()
                     raise OSError("simulated lost install acknowledgement")
                 raise KeyboardInterrupt()
-            return real_replace(self, source, destination, digest, **options)
+            return perform()
 
-        with patch.object(SaveRestoreTransaction, "_replace_file", interrupt_uninspectable_rollback):
+        with intercept_save_mutations(interrupt_uninspectable_rollback):
             rejects(KeyboardInterrupt, lambda: session.apply(FixtureDocument(16)))
         assert session.recovery_unresolved is True
         assert session.recovery_path is None

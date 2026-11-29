@@ -129,8 +129,8 @@ base_directory.cleanup()
 # transaction. Runtime transport/preferences remain isolated in this fixture.
 import json
 import os
-import core.save_restore as restore_module
 from core.save_restore import SaveRestoreError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from core.save_snapshots import SaveSnapshotError
 from games.hades2.adapter import Hades2Adapter
 from hades2_resident_session_fakes import hades2_adapter_context
@@ -341,44 +341,38 @@ with tempfile.TemporaryDirectory(prefix="mgt-backup-recovery-") as temporary:
     workspace.stage("resource:MetaCurrency", "set", 92)
     post_hot = (saves / "Profile3.sav").read_bytes()
 
-    original_install = restore_module.SaveRestoreTransaction._replace_file
     calls = [0]
-    def fail_after_install(self, source, destination, digest, **options):
+    def fail_after_install(destination, perform):
         calls[0] += 1
-        original_install(self, source, destination, digest, **options)
+        result = perform()
         if calls[0] == 1:
             raise OSError("fixture failed after install")
-    restore_module.SaveRestoreTransaction._replace_file = fail_after_install
-    try:
+        return result
+    with intercept_save_mutations(fail_after_install):
         try:
             workspace.apply()
         except SaveRestoreError:
             pass
         else:
             raise AssertionError("failed install reported success")
-    finally:
-        restore_module.SaveRestoreTransaction._replace_file = original_install
     assert (saves / "Profile3.sav").read_bytes() == post_hot
     assert workspace.review()["count"] == 1
     assert workspace.document.lua_state["GameState"]["Resources"]["MetaCurrency"] == 20
     assert contents(Path(service.folder(snapshot))) == original_backup
 
-    def fail_install_and_rollback(self, source, destination, digest, **options):
+    def fail_install_and_rollback(destination, perform):
         if calls[0] > 0:
             calls[0] = 0
-            original_install(self, source, destination, digest, **options)
+            perform()
         raise OSError("fixture cannot complete install or rollback")
     calls[0] = 1
-    restore_module.SaveRestoreTransaction._replace_file = fail_install_and_rollback
-    try:
+    with intercept_save_mutations(fail_install_and_rollback):
         try:
             workspace.apply()
         except SaveRollbackError as error:
             recovery = Path(error.recovery_path)
         else:
             raise AssertionError("rollback failure reported success")
-    finally:
-        restore_module.SaveRestoreTransaction._replace_file = original_install
     assert recovery.is_dir() and (recovery / "files/main/Profile3.sav").read_bytes() == post_hot
     assert str(recovery.resolve()) in service.list_state()["recoveryPaths"]
     assert workspace.review()["count"] == 1 and contents(Path(service.folder(snapshot))) == original_backup
