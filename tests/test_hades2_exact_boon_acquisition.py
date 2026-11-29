@@ -27,7 +27,7 @@ PresetEventArgs = {
   },
 }
 ScreenData = {}
-MapState = { RoomRequiredObjects = {} }
+MapState = { RoomRequiredObjects = {}, EquippedWeapons = {} }
 LootObjects = {}
 ConsumableData = {}
 RewardStoreData = {}
@@ -242,6 +242,65 @@ end
 
 SetupCostume = function() calls.costume = calls.costume + 1 end
 
+TraitData.AthenaEncounterKeepsake = { Name = "AthenaEncounterKeepsake" }
+TraitData.DoraKeepsake = { Name = "DoraKeepsake" }
+TraitData.TemporaryImprovedCastTrait = { Name = "TemporaryImprovedCastTrait", RemainingUses = 4 }
+TraitData.StaffBaseTrait = { Name = "StaffBaseTrait", CustomTitle = "WeaponStaffSwing" }
+TraitData.StaffAspectTrait = {
+  Name = "StaffAspectTrait", IsWeaponEnchantment = true, RequiredWeapon = "WeaponStaffSwing",
+}
+ScreenData.KeepsakeRack = { ItemOrder = { "DoraKeepsake", "AthenaEncounterKeepsake" } }
+ScreenData.WeaponUpgradeScreen = { DisplayOrder = { WeaponStaffSwing = { "StaffAspectTrait" } } }
+GameState.LastWeaponUpgradeName = {}
+GameState.WeaponsUnlocked = {}
+WeaponData = { WeaponStaffSwing = { DummyTraitName = "StaffBaseTrait" } }
+WeaponSets = {
+  HeroPrimaryWeapons = { "WeaponStaffSwing" },
+  HeroWeaponSets = { WeaponStaffSwing = { "WeaponStaffSpecial" } },
+}
+local keepsakeUnlocked = false
+GetKeepsakeData = function(name)
+  return { GiftLevelData = { Gift = name, GameStateRequirements = {} } }
+end
+IsGameStateEligible = function() return keepsakeUnlocked end
+CanFreeSwapKeepsakes = function() return false end
+CurrentRun.BlockedKeepsakes, CurrentRun.KeepsakeCache = {}, {}
+EquipKeepsake = function(hero, name, args)
+  assert(hero == CurrentRun.Hero and args.AddToCache and args.FromLoot)
+  AddTraitToHero({ TraitName = name, FromLoot = args.FromLoot })
+  table.insert(CurrentRun.KeepsakeCache, name)
+end
+UnequipKeepsake = function(hero, name)
+  assert(hero == CurrentRun.Hero and GameState.LastAwardTrait == "AthenaEncounterKeepsake")
+  RemoveWeaponTrait(name)
+end
+UpdateFateStatus = function() end
+TraitUIAdd = function() end
+RecalculateStoreTraitDurations = function(trait)
+  trait.RemainingUses = TraitData[trait.Name].RemainingUses + 1
+end
+GetEquippedWeapon = function() return "WeaponStaffSwing" end
+EquipWeaponUpgrade = function(hero)
+  assert(hero == CurrentRun.Hero)
+  if GameState.LastWeaponUpgradeName[GetEquippedWeapon()] then RemoveWeaponTrait("StaffBaseTrait") end
+  local name = GameState.LastWeaponUpgradeName[GetEquippedWeapon()] or "StaffBaseTrait"
+  AddTraitToHero({ TraitName = name })
+end
+UnequipWeaponUpgrade = function()
+  RemoveWeaponTrait("StaffAspectTrait")
+end
+UnequipWeapon = function(args)
+  assert(args.DestinationId == CurrentRun.Hero.ObjectId and args.UnloadPackages == false)
+  assert(args.Names[1] == "WeaponStaffSwing" and args.Names[2] == "WeaponStaffSpecial")
+end
+EquipWeapon = function(args)
+  assert(args.DestinationId == CurrentRun.Hero.ObjectId)
+  assert(args.Names[1] == "WeaponStaffSwing" and args.Names[2] == "WeaponStaffSpecial")
+end
+OrderAndApplyPropertyChanges = function(weapons)
+  assert(weapons.WeaponStaffSwing and weapons.WeaponStaffSpecial and MapState.EquippedWeapons.WeaponStaffSpecial)
+end
+
 dofile(runtimePath)
 local M = assert(__MacGamingTrainerV1, "resident runtime did not initialize")
 -- Route every dispatch through the production JSON boundary.
@@ -279,6 +338,42 @@ local function findReward(id)
 end
 
 local function list(values) return table.concat(values or {}, ",") end
+
+-- These domains already appear in Boon Management after their effects
+-- are mounted. Exact acquisition must invoke their source lifecycle.
+do
+  eq(findReward("keepsake:AthenaEncounterKeepsake").family, "keepsake", "keepsake group")
+  eq(findReward("temporary:TemporaryImprovedCastTrait").family, "temporary", "temporary group")
+  eq(findReward("weapon:StaffBaseTrait").displayId, "WeaponStaffSwing", "base weapon native title")
+  expectError("Keepsake is not unlocked", function()
+    M.dispatch("spawn_reward", { reward = "keepsake:AthenaEncounterKeepsake", requestId = "locked-keepsake" })
+  end)
+  keepsakeUnlocked = true
+  GameState.LastAwardTrait = "DoraKeepsake"
+  resetTraits({ Name = "DoraKeepsake" })
+  M.dispatch("spawn_reward", { reward = "keepsake:AthenaEncounterKeepsake", requestId = "exact-keepsake" })
+  eq(GameState.LastAwardTrait, "AthenaEncounterKeepsake", "keepsake owner")
+  check(hasTrait("AthenaEncounterKeepsake") and not hasTrait("DoraKeepsake"), "keepsake replacement")
+  eq(CurrentRun.KeepsakeCache[1], "AthenaEncounterKeepsake", "keepsake run history")
+  M.dispatch("spawn_reward", { reward = "temporary:TemporaryImprovedCastTrait", requestId = "exact-temporary" })
+  eq(CurrentRun.Hero.Traits[2].RemainingUses, 5, "temporary effect native duration")
+  eq(findReward("trait:TemporaryImprovedCastTrait").group, "pickup", "existing Well picker preserved")
+
+  resetTraits({ Name = "StaffAspectTrait", IsWeaponEnchantment = true })
+  GameState.LastWeaponUpgradeName.WeaponStaffSwing = "StaffAspectTrait"
+  M.dispatch("spawn_reward", { reward = "weapon:StaffBaseTrait", requestId = "exact-weapon-base" })
+  check(hasTrait("StaffBaseTrait") and not hasTrait("StaffAspectTrait"), "base weapon replaces aspect")
+  eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, nil, "base weapon owner")
+  expectError("Weapon Aspect is not unlocked", function()
+    M.dispatch("spawn_reward", { reward = "weapon:StaffAspectTrait", requestId = "locked-aspect" })
+  end)
+  GameState.WeaponsUnlocked.StaffAspectTrait = true
+  M.dispatch("spawn_reward", { reward = "weapon:StaffAspectTrait", requestId = "exact-weapon-aspect" })
+  check(hasTrait("StaffAspectTrait") and not hasTrait("StaffBaseTrait"), "exact weapon aspect replaces base")
+  eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, "StaffAspectTrait", "weapon aspect owner")
+  resetTraits()
+  calls.processed, calls.add, calls.remove = 0, 0, 0
+end
 
 -- Catalog projection: individual NPC traits leave the character-reward group,
 -- while ordinary source-owned targets join the same exact-acquisition list.

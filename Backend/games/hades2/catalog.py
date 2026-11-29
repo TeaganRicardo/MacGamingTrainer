@@ -292,6 +292,8 @@ def localize_catalog(decoded, game_path=None):
         if not isinstance(item,dict):continue
         identifier=item.get('trait') if item.get('kind')=='trait' else item.get('id')
         if isinstance(identifier,str) and identifier:lookup.append(identifier)
+        display_id=item.get('displayId')
+        if isinstance(display_id,str) and display_id:lookup.append(display_id)
         source_id=item.get('sourceId')
         if isinstance(source_id,str) and source_id:
             lookup.append(_SPECIAL_SOURCE_LOCALIZATION_IDS.get(source_id,source_id))
@@ -329,8 +331,11 @@ def localize_catalog(decoded, game_path=None):
         for key in ('name','englishName','sourceName','sourceEnglishName','sectionTitle','englishSectionTitle','category','englishCategory','nativeChoiceTitle','nativeChoiceEnglishTitle'):
             if isinstance(item.get(key),str):item[key]=_clean(item[key])
         section_title=item.get('sectionTitle')
-        official_zh=_clean(zh.get(identifier)) if identifier in zh else None
-        official_en=_clean(en.get(identifier)) if identifier in en else None
+        display_id=item.get('displayId')
+        if not isinstance(display_id,str) or not display_id:
+            display_id=identifier
+        official_zh=_clean(zh.get(display_id))
+        official_en=_clean(en.get(display_id))
         if identifier in _PREFERRED_LINKED_OFFICIAL_NAME_IDS:
             official_zh=None
             official_en=None
@@ -367,6 +372,11 @@ def localize_catalog(decoded, game_path=None):
             item['sectionTitle']=_OLYMPIAN_GROUP_TITLE
             item['englishSectionTitle']=_OLYMPIAN_GROUP_TITLE_EN
         elif group in ('special','exact'):
+            managed_mode=item.get('acquisitionMode') in ('keepsake','storeTrait','weaponBase','weaponAspect')
+            if managed_mode:
+                family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS[item['family']]
+                item['sectionTitle']=family_zh
+                item['englishSectionTitle']=family_en
             if group=='special':
                 item['category']=_CHARACTER_REWARD_CATEGORY
                 item['englishCategory']=_CHARACTER_REWARD_CATEGORY_EN
@@ -377,9 +387,9 @@ def localize_catalog(decoded, game_path=None):
             )
             official_source=_clean(zh.get(source_text_id)) if source_text_id else None
             official_source_en=_clean(en.get(source_text_id)) if source_text_id else None
-            preserve_exact_section = group=='exact' and item.get('acquisitionMode') in (
+            preserve_exact_section = managed_mode or (group=='exact' and item.get('acquisitionMode') in (
                 'chaosBlessing','chaosCurse','seleneSpell','seleneTalent','hammerNative','echoLastRunExact'
-            )
+            ))
             if isinstance(official_source,str) and official_source:
                 item['sourceName']=official_source
                 if not preserve_exact_section:
@@ -400,6 +410,11 @@ def localize_catalog(decoded, game_path=None):
                 )
                 item['sectionTitle']=_clean(zh.get(title_text_id)) or item.get('sectionTitle','')
                 item['englishSectionTitle']=_clean(en.get(title_text_id)) or item.get('englishSectionTitle','')
+            if managed_mode and item.get('family') == 'weaponAspect':
+                if official_source:
+                    item['sectionTitle']=f"{item['sectionTitle']} · {official_source}"
+                if official_source_en:
+                    item['englishSectionTitle']=f"{item['englishSectionTitle']} · {official_source_en}"
             if group=='special' or item.get('nativeChoice'):
                 title_text_id=_NATIVE_CHOICE_TITLE_IDS.get(source_id)
                 official_title=_clean(zh.get(title_text_id)) if title_text_id else None
