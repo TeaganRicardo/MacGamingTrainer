@@ -72,7 +72,7 @@ service = CoreSaveService(
     spec,
     base / "data",
     lambda: False,
-    provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2")),
+    provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")),
 )
 
 backup = service.backup()
@@ -86,7 +86,7 @@ source_before = source_path.read_bytes()
 (saves / "activeProfile").write_bytes(_active_profile("Profile1"))
 (saves / "Profile2.sav").write_bytes(_save_bytes(400, 400, "newer-before-open"))
 
-workspace = Hades2SaveWorkspace.open(service, snapshot_id=snapshot_id)
+workspace = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app", snapshot_id=snapshot_id)
 summary = workspace.summary()
 assert summary["profile"] == "Profile2"
 assert summary["source"] == {
