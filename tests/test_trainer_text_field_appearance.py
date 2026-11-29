@@ -256,6 +256,11 @@ func exerciseDisclosureClickHandoff() {
     window.isReleasedWhenClosed = false
     window.contentView = host
     activateNativePickerWindow(window)
+    // AppKit activation is asynchronous. The first mouse-down must target a
+    // key window of the active app, rather than being lost during activation.
+    nativePickerWait("disclosure input window active and key") {
+        NSApp.isActive && window.isKeyWindow
+    }
     nativePickerWait("disclosure input mounted") {
         fields(in: host).contains { $0.placeholderString == "Disclosure number" }
             && nativeAccessibilityControls(host).contains { $0.identifier == "disclosure.click" }
