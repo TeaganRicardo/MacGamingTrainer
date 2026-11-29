@@ -638,6 +638,115 @@ end
 assert(returnDoor.ReadyToUse == true,
   "native UnlockRoomExits left the revisited room return door locked")
 
+-- On a return to N_Hub, native SetupRoomReward restores the previous offer
+-- for the same physical door. An explicit boon must survive that lookup.
+do
+  local setupRoomReward = SetupRoomReward
+  local previousHistory = CurrentRun.RoomHistory
+  local previousHera = LootData.HeraUpgrade
+  LootData.HeraUpgrade = { Name = "HeraUpgrade", GodLoot = true }
+  RoomData.N_Combat01.ChosenRewardType = "Boon"
+  RoomData.N_MiniBoss01.ChosenRewardType = "Boon"
+
+  SetupRoomReward = function(run, room, previously, args)
+    local source = run.CurrentRoom
+    if source.PersistentExitDoorRewards and args and args.Door then
+      local previousHub = run.RoomHistory[1]
+      local previous = previousHub.OfferedRewards[args.Door.ObjectId]
+      if previous then room.ForceLootName = previous.ForceLootName end
+    end
+    return setupRoomReward(run, room, previously, args)
+  end
+
+  local givenLoot
+  local function giveLoot(args)
+    givenLoot = args.ForceLootName
+  end
+
+  local function spawnRoomReward()
+    -- Model the supported build's ordinary post-combat Boon branch. The
+    -- observable result is the concrete god passed to GiveLoot.
+    givenLoot = nil
+    local room = CurrentRun.CurrentRoom
+    if room.ChosenRewardType == "Boon" and not room.DeferReward then
+      giveLoot({ ForceLootName = room.ForceLootName })
+    end
+  end
+
+  local function returnToHub()
+    setRoomSet("N")
+    local hub = CurrentRun.CurrentRoom
+    hub.Name = "N_Hub"
+    hub.PersistentExitDoorRewards = true
+    hub.TimesVisited = 2
+    CurrentRun.RoomHistory = { {
+      Name = "N_Hub",
+      OfferedRewards = {
+        [1] = { Type = "Boon", ForceLootName = "PoseidonUpgrade" },
+        [2] = { Type = "Boon", ForceLootName = "ZeusUpgrade" },
+      },
+    } }
+    for id = 1, 2 do
+      MapState.OfferedExitDoors[id] = {
+        ObjectId = id, ChooseRoomArgs = {}, ForceRoomName = "N_Combat01",
+      }
+    end
+    DoUnlockRoomExits(CurrentRun, hub)
+    return hub, MapState.OfferedExitDoors[1]
+  end
+
+  local hub, chosenDoor = returnToHub()
+  M.dispatch("apply_world_exit", {
+    doorToken = exitRow().doorToken, room = "N_MiniBoss01", reward = "HeraUpgrade",
+    requestId = "n-miniboss-hera", includeCatalogs = true,
+  })
+  assert(chosenDoor.PreviewReward == "HeraUpgrade", "Ephyra door did not preview Hera")
+  local enteredWithHera = AttemptUseDoor(chosenDoor)
+  assert(enteredWithHera.Name == "N_MiniBoss01", "Ephyra door did not lead to Satyr Champion")
+  spawnRoomReward()
+  assert(givenLoot == "HeraUpgrade", "Ephyra history replaced the miniboss's Hera drop")
+  assert(hub.OfferedRewards[1].ForceLootName == "HeraUpgrade"
+    and hub.OfferedRewards[2].ForceLootName == "ZeusUpgrade",
+    "Ephyra route commit must update only the selected door's offer")
+
+  hub, chosenDoor = returnToHub()
+  local edited = M.dispatch("apply_world_exit", {
+    doorToken = exitRow().doorToken, room = "combat", reward = "HeraUpgrade",
+    requestId = "n-current-hera-cancel", includeCatalogs = true,
+  }).worldActions.exits[1]
+  assert(chosenDoor.PreviewReward == "HeraUpgrade" and edited.reward == "HeraUpgrade",
+    "Ephyra history replaced Hera on the existing combat room")
+  M.dispatch("cancel_world_exit", {
+    doorToken = edited.doorToken, leaseToken = edited.activeLease.leaseToken,
+    requestId = "n-cancel-current-hera", includeCatalogs = true,
+  })
+  assert(chosenDoor.Room.ForceLootName == "PoseidonUpgrade"
+    and hub.OfferedRewards[1].ForceLootName == "PoseidonUpgrade"
+    and hub.OfferedRewards[2].ForceLootName == "ZeusUpgrade",
+    "Cancel did not restore the selected Ephyra offer and preserve its sibling")
+  M.dispatch("apply_world_exit", {
+    doorToken = exitRow().doorToken, room = "combat", reward = "HeraUpgrade",
+    requestId = "n-current-hera-enter", includeCatalogs = true,
+  })
+  local enteredInPlace = AttemptUseDoor(chosenDoor)
+  spawnRoomReward()
+  assert(enteredInPlace.Name == "N_Combat01" and givenLoot == "HeraUpgrade",
+    "Ephyra room did not drop Hera after the in-place boon edit")
+
+  hub, chosenDoor = returnToHub()
+  M.dispatch("apply_world_exit", {
+    doorToken = exitRow().doorToken, room = "N_MiniBoss01",
+    requestId = "n-miniboss-any-reward", includeCatalogs = true,
+  })
+  local enteredWithDefault = AttemptUseDoor(chosenDoor)
+  spawnRoomReward()
+  assert(enteredWithDefault.Name == "N_MiniBoss01" and givenLoot == "PoseidonUpgrade",
+    "Any Reward did not keep the native persistent-offer behavior")
+  SetupRoomReward = setupRoomReward
+  CurrentRun.RoomHistory = previousHistory
+  LootData.HeraUpgrade = previousHera
+end
+
 RoomData.N_Hub, RoomData.N_MiniBoss01, RoomData.N_Combat01 =
   prevRoomNHub, prevRoomNMiniBoss01, prevRoomNCombat01
 RoomSets.N = prevRoomSetN

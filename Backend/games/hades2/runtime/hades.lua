@@ -11248,6 +11248,22 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
 
+    local function setupExplicitReward(run, room, previously, door, candidate)
+      room.Reward = type(DeepCopyTable) == "function"
+        and DeepCopyTable(candidate.reward) or candidate.reward
+      room.ChosenRewardType = candidate.rewardType
+      room.ForceLootName = candidate.forceLoot
+      room.RewardOverrides = type(room.Reward) == "table" and room.Reward.Overrides or nil
+      room.RewardPreviewOverride = nil
+      room.DeferReward = nil
+      -- A named boon is already resolved. Native SetupRoomReward would read
+      -- the previous offer for this door in Ephyra and replace its god.
+      local namedBoon = candidate.rewardType == "Boon" and candidate.forceLoot ~= nil
+      if not namedBoon and type(SetupRoomReward) == "function" then
+        SetupRoomReward(run, room, previously, { Door = door })
+      end
+    end
+
     local function materializeRoute(run, door, lease)
       local routes = routeCandidates(door)
       local candidates = routeRooms(type(routes) == "table" and routes[lease.target] or nil)
@@ -11285,18 +11301,7 @@ if __MacGamingTrainerV1 == nil then
       end
       local chosen = lease.reward
       if type(chosen) == "table" then
-        -- The player picked this reward with the room type: force it, as an
-        -- in-place reward edit does, whatever the new room's own rules say.
-        target.Reward = type(DeepCopyTable) == "function"
-          and DeepCopyTable(chosen.reward) or chosen.reward
-        target.ChosenRewardType = chosen.rewardType
-        target.ForceLootName = chosen.forceLoot
-        target.RewardOverrides = type(target.Reward) == "table" and target.Reward.Overrides or nil
-        target.RewardPreviewOverride = nil
-        target.DeferReward = nil
-        if type(SetupRoomReward) == "function" then
-          SetupRoomReward(run, target, previously, { Door = door })
-        end
+        setupExplicitReward(run, target, previously, door, chosen)
       elseif not target.NoReward and not target.DeferReward and type(ChooseRoomReward) == "function" then
         if type(storeName) ~= "string" then error("World exit reward store is unavailable") end
         target.ChosenRewardType = ChooseRoomReward(
@@ -11481,19 +11486,7 @@ if __MacGamingTrainerV1 == nil then
       }
       lease.leaseToken = leaseToken(doorToken, roomID, candidate.id)
       local room = door.Room
-      local reward = type(DeepCopyTable) == "function"
-        and DeepCopyTable(candidate.reward) or candidate.reward
-      room.Reward = reward
-      room.ChosenRewardType = candidate.rewardType
-      room.ForceLootName = candidate.forceLoot
-      room.RewardOverrides = type(reward) == "table" and reward.Overrides or nil
-      -- An explicit reward replaces the room's own preview override, and a
-      -- deferred reward would never spawn (native SpawnRoomReward skips it).
-      room.RewardPreviewOverride = nil
-      room.DeferReward = nil
-      if type(SetupRoomReward) == "function" then
-        SetupRoomReward(CurrentRun, room, {}, { Door = door })
-      end
+      setupExplicitReward(CurrentRun, room, {}, door, candidate)
       -- The installed native AssignRoomToExitDoor assumes ExitDoorRooms exists.
       -- Create it only at mutation time; the lease restores prior absence.
       lease.sourceRoom.ExitDoorRooms = lease.sourceRoom.ExitDoorRooms or {}
