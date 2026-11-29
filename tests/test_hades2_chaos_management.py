@@ -264,6 +264,35 @@ eq(transformed.levelCapability, "increaseOne", "active Chaos blessing not level-
 eq(transformed.rarityCapability, "setExact", "active Chaos blessing not rarity-editable")
 eq(transformed.removalCapability, "singleInstanceForce", "active Chaos blessing not removable")
 
+-- Exact acquisition can queue a level-7 blessing behind a level-1 curse.
+-- Changing rarity must preserve each phase's independently owned level.
+for _, editRarity in ipairs({ false, true }) do
+  local pendingCurse = makeCurse(editRarity and 781 or 780)
+  pendingCurse.OnExpire.TraitData = processed("ChaosHealthBlessing", "Rare", 7)
+  CurrentRun.Hero.Traits = { pendingCurse }
+  local suffix = editRarity and "rarity-first" or "direct"
+  local beforeAcquisition = fromLootCalls
+  if editRarity then
+    local params = paramsFrom(row(), "independent-level-" .. suffix)
+    params.rarity = "Epic"
+    M.dispatch("set_trait_rarity", params)
+    local edited = CurrentRun.Hero.Traits[1]
+    eq(edited.StackNum, 1, "rarity-only edit changed the current curse level")
+    eq(edited.OnExpire.TraitData.StackNum, 7, "rarity-only edit changed the queued blessing level")
+    eq(edited.OnExpire.TraitData.EffectValue, 703, "queued blessing effects lost their level during rarity edit")
+    eq(edited.RemainingUses, 2, "rarity-only edit changed the pending duration")
+    eq(fromLootCalls, beforeAcquisition, "rarity-only edit acquired the pending blessing")
+  end
+  M.dispatch("advance_trait_lifecycle", paramsFrom(row(), "independent-transform-" .. suffix))
+  local settled = CurrentRun.Hero.Traits[1]
+  eq(settled.Name, "ChaosHealthBlessing", "conversion did not settle the pending blessing")
+  eq(settled.StackNum, 7, "conversion lost the pending blessing level")
+  eq(settled.Rarity, editRarity and "Epic" or "Rare", "conversion lost the selected rarity")
+  eq(settled.EffectValue, editRarity and 703 or 702, "conversion used stale blessing effects")
+  eq(tostring(settled.Id), tostring(pendingCurse.Id), "conversion changed the pair instance")
+  eq(fromLootCalls, beforeAcquisition + 1, "conversion did not acquire the pending blessing once")
+end
+
 -- A failure after native expiry is outcome-unknown rather than retryable. The
 -- transformed live state remains authoritative and the same request id cannot
 -- fire expiry a second time.
