@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-advanced-save-journey-") as tempora
     assert first["Members"][1] == "number changed"
     assert first["Members"]["1"] == "string changed"
     assert first["Members"]["\udcff"] == "binary changed"
+    nan_bits = {"QuietNaN": "010000000000f8ff", "SignalingNaN": "020000000000f07f"}
+    float_bits = {**nan_bits, "PositiveInfinity": "000000000000f07f", "NegativeInfinity": "000000000000f0ff"}
     for document in (first, state(base / "saves/Profile2.sav")):
         assert document["NumericZero"] == 0 and type(document["NumericZero"]) is float
         assert document["NumericOne"] == 1 and type(document["NumericOne"]) is float
@@ -69,6 +71,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-advanced-save-journey-") as tempora
         assert precision["Large"] == 2**100 and precision["Huge"] == 2**1023
         assert precision[float(2**100)] == "large numeric key"
         assert struct.pack("<d", precision["Zero"]) == struct.pack("<d", -0.0)
+        for key, bits in float_bits.items():
+            assert struct.pack("<d", precision["FloatBits"][key]).hex() == bits
     installed = state(base / "saves/Profile2.sav")
     assert "Nil" in installed and installed["Nil"] is None
     assert installed["Members"]["Added"] is False
@@ -94,6 +98,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-advanced-save-journey-") as tempora
     assert 'encoding' in values["Large"] and values["Large"]["encoding"] is None
     assert values[float(2**100)]["value"] == "large numeric key"
     assert values["Zero"] == {"luaType": "number", "encoding": "ieee754", "value": "0000000000000080"}
+    nested = {entry["key"]["value"]: entry["value"] for entry in values["FloatBits"]["entries"]}
+    for key, bits in nan_bits.items():
+        assert nested[key] == {"luaType": "number", "encoding": "ieee754", "value": bits}
     scalar_stages = [request["params"]["value"] for request in requests
                      if request["command"] == "save_editor_stage"
                      and request["params"]["entryId"].startswith('advanced:["GameState","AdvancedFixture","LargeScalar"]:')]

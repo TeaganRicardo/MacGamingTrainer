@@ -1,7 +1,9 @@
 """Typed Advanced edits cross the real codec and recoverable Core transaction."""
 import copy
+import json
 import math
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -47,8 +49,13 @@ class AdvancedSaveMutationTests(unittest.TestCase):
         spec = SaveManagementSpec((SaveRootSpec("main", str(self.saves), ("Profile*.sav",)),),
                                   None, True, "stoppedOnly", True)
         self.service = CoreSaveService("hades2", spec, self.root / "data", lambda: False)
-        self.workspace = Hades2SaveWorkspace.open(self.service, game_path=self.service.store.data_root / "AbsentGame.app", source={"rootId": "main", "relativePath": "Profile1.sav"},
-                                                  target={"rootId": "main", "relativePath": "Profile1.sav"})
+        self.open_workspace()
+
+    def open_workspace(self):
+        selection = {"rootId": "main", "relativePath": self.path.name}
+        self.workspace = Hades2SaveWorkspace.open(
+            self.service, game_path=self.service.store.data_root / "AbsentGame.app",
+            source=selection, target=selection)
 
     def rows(self, path=("GameState", "Raw")):
         return self.workspace.query(domain="advanced", path=list(path), language="en")["items"]
@@ -205,11 +212,71 @@ class AdvancedSaveMutationTests(unittest.TestCase):
         self.workspace.stage(self.row("Number")["id"], "set", 4)
         self.assertEqual(self.workspace.review()["actionCount"], 1)
 
+    def test_typed_table_edits_preserve_native_number_bits(self):
+        payload_bits = bytes.fromhex("010000000000f8ff")
+        nested_bits = [(key, bytes.fromhex(bits)) for key, bits in (
+            ("Duplicate", "020000000000f07f"),
+            ("Duplicate", "030000000000f87f"),
+            ("PositiveZero", "0000000000000000"),
+            ("NegativeZero", "0000000000000080"),
+            ("PositiveInfinity", "000000000000f07f"),
+            ("NegativeInfinity", "000000000000f0ff"),
+        )]
+        document = Hades2SaveDocument.load(self.path)
+        unknown = document.lua_state["GameState"]["Raw"]["Unknown"]
+        unknown["Payload"] = struct.unpack("<d", payload_bits)[0]
+        unknown["Nested"] = table((key, struct.unpack("<d", bits)[0]) for key, bits in nested_bits)
+        self.path.write_bytes(document.to_bytes())
+        self.open_workspace()
+
+        row = self.row("Unknown")
+        before = self.workspace.investigate(row["id"], "en")["typedValue"]
+        duplicates = [item for item in self.rows((*row["path"], "Nested")) if item["rawId"] == "Duplicate"]
+        self.assertEqual(len(duplicates), 2)
+        for item in duplicates:
+            detail = self.workspace.investigate(item["id"], "en")
+            self.assertTrue(detail["pathAmbiguous"])
+            self.assertFalse(detail["editable"])
+        self.assertEqual(self.workspace.stage(row["id"], "set", before)["actionCount"], 0)
+
+        replacement = copy.deepcopy(before)
+        keep = next(entry for entry in replacement["entries"] if entry["key"]["value"] == "Keep")
+        keep["value"]["value"] = "changed"
+        review = self.workspace.stage(row["id"], "set", replacement)
+        self.assertEqual(review["actionCount"], 1)
+        self.assertEqual(review["effectCount"], 0)
+        action = review["actions"][0]
+        self.assertEqual(action["typedBefore"], before)
+        self.assertEqual(action["typedAfter"], replacement)
+        json.dumps(review, allow_nan=False)
+        self.assertTrue(self.workspace.apply()["applied"])
+
+        saved = Hades2SaveDocument.load(self.path).lua_state["GameState"]["Raw"]["Unknown"]
+        self.assertEqual(saved["Keep"], "changed")
+        self.assertEqual(struct.pack("<d", saved["Payload"]), payload_bits)
+        self.assertEqual([(key, struct.pack("<d", value)) for key, value in saved["Nested"].entries()], nested_bits)
+
+        payload = self.row("Payload", row["path"])
+        legacy_nan = {"luaType": "number", "encoding": "nonfinite", "value": "nan"}
+        review = self.workspace.stage(payload["id"], "set", legacy_nan)
+        self.assertEqual(review["actionCount"], 1)
+        action = review["actions"][0]
+        self.assertEqual(action["typedBefore"], {
+            "luaType": "number", "encoding": "ieee754", "value": payload_bits.hex()})
+        self.assertEqual(action["typedAfter"], legacy_nan)
+        self.assertTrue(self.workspace.apply()["applied"])
+        saved = Hades2SaveDocument.load(self.path).lua_state["GameState"]["Raw"]["Unknown"]
+        self.assertEqual(struct.pack("<d", saved["Payload"]), struct.pack("<d", float("nan")))
+        self.assertEqual(self.workspace.stage(payload["id"], "set", legacy_nan)["actionCount"], 0)
+
     def test_wrong_types_nonfinite_and_overlapping_intents_preserve_basket(self):
         numeric = self.row("Number")
         for value in (float("nan"), float("inf"), True, "123", 9007199254740993):
             with self.assertRaises(ValueError):
                 self.workspace.stage(numeric["id"], "set", value)
+        for bits in (None, "010000000000f8f", "x10000000000f8ff", " 10000000000f8ff"):
+            with self.assertRaises(ValueError):
+                self.workspace.stage(numeric["id"], "set", {**node("number", bits), "encoding": "ieee754"})
         self.workspace.stage(numeric["id"], "set", 5)
         with self.assertRaisesRegex(ValueError, "overlap"):
             self.workspace.stage(self.row("Raw", ("GameState",))["id"], "unset")
