@@ -149,7 +149,6 @@ def rows(root, language, investigation, game_path=None, *, include_absent=False)
     if include_absent:
         names.update(set(native.get("quests", {})) & QUEST_IDS)
     localized = official_display_names(names, language, game_path=game_path)
-    english = localized if not zh else official_display_names(names, "en", game_path=game_path)
     result = []
     for name in sorted(names):
         title = localized.get(name) or name
