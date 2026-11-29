@@ -35,6 +35,7 @@ import argparse, json, pathlib, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--game', required=True); args = p.parse_args()
 worker_path = pathlib.Path(__file__)
 log_path = worker_path.with_suffix('.commands.jsonl')
+progress_path = worker_path.with_suffix('.progress.jsonl')
 remount_ashes = worker_path.with_suffix('.remount-ashes')
 resource_value = 123
 pending_value = None
@@ -50,6 +51,15 @@ retired_fixture_applied = False
 detail_counts = {}
 refused_recovery_review = False
 refused_large_scalar = False
+
+def progress(phase):
+    with progress_path.open('a', encoding='utf-8') as handle:
+        handle.write(json.dumps({'time': time.monotonic(), 'phase': phase,
+                                 'command': req['command'], 'id': req['id']}) + '\n')
+
+def respond(reply):
+    print(json.dumps(reply), flush=True)
+    progress('replied')
 
 def staged_result():
     if pending_value is None or pending_entry_id is None or pending_operation is None:
@@ -98,7 +108,10 @@ for raw in sys.stdin:
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\\n')
     command = req['command']
+    progress('received')
     reply_gate = worker_path.with_suffix('.hold-' + command)
+    if reply_gate.exists():
+        progress('reply-held')
     deadline = time.monotonic() + 5
     while reply_gate.exists():
         if time.monotonic() >= deadline:
@@ -550,7 +563,7 @@ for raw in sys.stdin:
             refused_large_scalar = True
             time.sleep(0.10)
         if req['params']['value'] == 445 or refuse_large_scalar:
-            print(json.dumps({
+            respond({
                 'type': 'result',
                 'id': req['id'],
                 'protocolVersion': 6,
@@ -562,7 +575,7 @@ for raw in sys.stdin:
                     'presentation': 'hades2.saveEditor.error.invalidMutation',
                     'arguments': [],
                 },
-            }), flush=True)
+            })
             continue
         pending_entry_id = req['params']['entryId']
         pending_operation = req['params']['operation']
@@ -577,12 +590,12 @@ for raw in sys.stdin:
     elif command == 'save_editor_review':
         if pending_value == 600 and not refused_recovery_review:
             refused_recovery_review = True
-            print(json.dumps({
+            respond({
                 'type': 'result', 'id': req['id'], 'protocolVersion': 6,
                 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
                 'error': {'code': 'invalid_request',
                           'presentation': 'hades2.saveEditor.error.invalidResponse', 'arguments': []},
-            }), flush=True)
+            })
             continue
         result = staged_result()
     elif command == 'save_editor_cancel':
@@ -593,7 +606,7 @@ for raw in sys.stdin:
     elif command == 'save_editor_apply':
         apply_count += 1
         if pending_value == 600:
-            print(json.dumps({
+            respond({
                 'type': 'result',
                 'id': req['id'],
                 'protocolVersion': 6,
@@ -606,7 +619,7 @@ for raw in sys.stdin:
                     'arguments': ['/tmp/mgt-recovery/save-600'],
                     'recoveryPath': '/tmp/mgt-recovery/save-600',
                 },
-            }), flush=True)
+            })
             continue
         baseline_generation += 1
         retired_fixture_applied = pending_value == 777
@@ -635,7 +648,7 @@ for raw in sys.stdin:
             pathlib.Path(__file__).with_suffix('.applied-evidence').write_text(str(resource_value))
             drop_reply.unlink()
             sys.exit(7)
-    print(json.dumps({
+    respond({
         'type': 'result',
         'id': req['id'],
         'protocolVersion': 6,
@@ -643,7 +656,7 @@ for raw in sys.stdin:
         'gameID': args.game,
         'ok': True,
         'result': result,
-    }), flush=True)
+    })
 '''
 
 harness = r'''
@@ -651,12 +664,22 @@ import Foundation
 import SwiftUI
 import AppKit
 
+func recordPhase(_ name: String, line: UInt = #line) {
+    let phase = "\(ProcessInfo.processInfo.systemUptime) \(name) line=\(line)"
+    let worker = URL(fileURLWithPath: CommandLine.arguments[2])
+    try? phase.write(to: worker.deletingPathExtension().appendingPathExtension("phase"),
+                     atomically: true, encoding: .utf8)
+    FileHandle.standardError.write(Data("save_editor_frontend_phase: \(phase)\n".utf8))
+}
+
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\\n", stderr)
     exit(1)
 }
 
-func pump(_ seconds: TimeInterval) {
+func pump(_ seconds: TimeInterval, line: UInt = #line) {
+    recordPhase("pump \(seconds)s start", line: line)
+    defer { recordPhase("pump complete", line: line) }
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if let event = NSApp.nextEvent(matching: .any,
@@ -672,6 +695,7 @@ func pumpUntil(
     line: UInt = #line,
     _ condition: () -> Bool
 ) {
+    recordPhase("wait \(timeout)s start", line: line)
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline {
         RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.02)))
@@ -679,6 +703,7 @@ func pumpUntil(
     if !condition() {
         fail("pumpUntil timed out at harness line \(line)")
     }
+    recordPhase("wait complete", line: line)
 }
 
 func commands(at url: URL) -> [[String: Any]] {
@@ -715,6 +740,7 @@ struct Main {
     static func main() throws {
         let args = CommandLine.arguments
         guard args.count == 3 else { fail("expected python + worker") }
+        recordPhase("typed values and entity grouping")
         for input in [#"{"luaType":"number","value":9007199254740993}"#,
                       #"{"luaType":"table","entries":[{"key":{"luaType":"number","value":9.007199254740993e15},"value":{"luaType":"nil"}}]}"#] {
             if Hades2SaveTypedValue(text: input) != nil { fail("typed JSON silently rounded an integral input") }
@@ -858,6 +884,7 @@ struct Main {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         let app = NSApplication.shared
+        recordPhase("native window and initial document")
         app.setActivationPolicy(.regular)
         app.finishLaunching()
         enableNativeAccessibility()
@@ -924,6 +951,7 @@ struct Main {
             fail("query page contract drifted")
         }
 
+        recordPhase("draft validation and stage")
         var draft = "123"
         let entry = model.items[0]
         let fieldHost = NSHostingView(rootView: TrainerTextField(
@@ -999,6 +1027,7 @@ struct Main {
             fail("stage params drifted: \(stageParams)")
         }
 
+        recordPhase("review and cancellation")
         model.review()
         pump(0.20)
         if model.pendingCount != 1 || model.pendingActions.first?.after != AnyHashable(500) {
@@ -1129,6 +1158,7 @@ struct Main {
             fail("Native basket field did not revise the authoritative staged action")
         }
 
+        recordPhase("entry lock and review collapse")
         let removeTarget = SaveUnstageAction(
             model: model,
             entryID: "resource:MetaCurrency"
@@ -1233,6 +1263,7 @@ struct Main {
             fail("Removing an unrelated action cleared the invalid draft's correction feedback")
         }
 
+        recordPhase("stage lock across row remount")
         let previousBaseline = model.baselineGeneration!
         let previousEntry = model.items.first!
         guard window.makeFirstResponder(retainedDraft),
@@ -1314,6 +1345,7 @@ struct Main {
         }
         let capturedDraftIDs = Set(model.textDrafts.keys)
             .union(model.typedDrafts.keys).union(model.membershipDrafts.keys)
+        recordPhase("apply lock and retained drafts")
         let beforeHeldApply = commands(at: commandLog).count
         try holdReply("save_editor_apply")
         model.apply(baseline: model.baselineGeneration)
@@ -1429,6 +1461,7 @@ struct Main {
             fail("Discarding requested edits erased a failed disk transaction's recovery path")
         }
 
+        recordPhase("structural apply and retired drafts")
         // This Apply replaces structural identities while an unrelated scalar
         // retains its editable correction. Detail finishes before Apply; captured
         // controls from that old baseline cannot submit afterward.
@@ -1528,6 +1561,7 @@ struct Main {
         model.cancel(baseline: model.baselineGeneration)
         pumpUntil { !model.busy }
 
+        recordPhase("entity scopes and narrative evidence")
         model.selectScope("all")
         pump(0.20)
         model.search = "Nemesis"
@@ -1651,6 +1685,7 @@ struct Main {
             fail("narrative evidence did not follow active UI language")
         }
 
+        recordPhase("typed scalar preservation and refusal")
         model.selectDomain(.playerStats)
         pump(0.20)
         if model.items.first?.id != "playerStat:GameplayTime"
@@ -1798,6 +1833,7 @@ struct Main {
             fail("The Save enum control kept its old native name after a language reload")
         }
 
+        recordPhase("native pagination and search authority")
         model.search = "pagination-fixture"
         model.submitSearch()
         pumpUntil { !model.querying && model.total == 205 }
@@ -1918,6 +1954,7 @@ struct Main {
         model.submitSearch()
         pumpUntil { !model.querying }
 
+        recordPhase("advanced navigation and evidence warnings")
         model.selectDomain(.advanced)
         pump(0.20)
         if model.advancedPath != [] || model.items.first?.rawID != "GameState"
@@ -1985,6 +2022,7 @@ struct Main {
             fail("All-content discovery could not inspect narrative evidence")
         }
 
+        recordPhase("detail request ownership races")
         // Non-occupying detail reads must remain owned by the exact request,
         // language, workspace and baseline captured when the entry was read.
         model.selectScope("all")
@@ -2056,6 +2094,7 @@ struct Main {
             fail("A source selection did not load the pinned document in one action")
         }
 
+        recordPhase("manual source selection and pinned inventory")
         // An inventory can offer selectable files without a default profile.
         // This must open through the mounted workbench's first source change,
         // while the ordinary default above still opens exactly once.
@@ -2119,6 +2158,7 @@ struct Main {
             }
         }
 
+        recordPhase("managed backup source and target ownership")
         // A managed backup uses the same session and semantic model. Source
         // selection remains an explicit proposal in an unmounted model; targets
         // are independent.
@@ -2186,6 +2226,7 @@ struct Main {
             fail("explicit read did not replace the document and reset its staged batch")
         }
 
+        recordPhase("source switching and close reopen races")
         // A delayed query and two consecutive source reads race on the same
         // persistent model. Only the final source may update its projection;
         // stale first-read workspaces are released rather than adopted.
@@ -2266,6 +2307,7 @@ struct Main {
         }
         backupModel.close()
         pump(0.05)
+        recordPhase("worker replacement and lost apply reply")
         let fixtureGeneration = session.lifecycleID
         session.restart()
         pumpUntil { session.currentStatus.backendAvailable && !session.currentStatus.busy && session.lifecycleID != fixtureGeneration }
@@ -2314,6 +2356,7 @@ struct Main {
         firstDocument.close()
         session.stop()
         pump(0.10)
+        recordPhase("complete")
         print("hades2_save_editor_frontend_ok")
     }
 }
@@ -2345,6 +2388,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     proc = launch_fixture(
         [str(binary), PYTHON, str(worker_path)],
         journey="hades2.save_editor", budgets=JOURNEY_BUDGETS,
+        phase_file=worker_path.with_suffix(".phase"),
+        diagnostics=(worker_path.with_suffix(".progress.jsonl"),),
         cwd=ROOT,
         env=env,
         text=True,
@@ -2354,4 +2399,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
         print(proc.stdout)
         print(proc.stderr)
         raise SystemExit(proc.returncode)
+    print(proc.stderr, end="")
     print(proc.stdout.strip())
