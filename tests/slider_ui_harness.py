@@ -64,6 +64,8 @@ func exerciseModuleSlider<Content: View>(
     NSApp.activate(ignoringOtherApps: true)
     sliderJourneyPump(0.3)
     defer { window.contentView = nil; window.close() }
+    let input = NativeInputOwnership(window: window)
+    defer { input.stop() }
     func slider() -> NativeAccessibilityControl? {
         namedNativeControl(host, role: "AXSlider", name: sliderLabel)
     }
@@ -78,14 +80,27 @@ func exerciseModuleSlider<Content: View>(
     }
     func value(_ text: String) -> Bool { field()?.stringValue == text }
     func mouse(_ type: NSEvent.EventType, position: Double) {
+        if let interruption = input.issue() {
+            nativeInputInconclusive("module slider", reason: interruption)
+        }
         let bounds = window.convertFromScreen(slider()!.frame)
         sliderJourneyCheck(bounds.width > 20 && bounds.height > 0, "missing native slider geometry")
         let point = NSPoint(x: bounds.minX + 10 + (bounds.width - 20) * position, y: bounds.midY)
         let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+        input.expect(event)
         NSApp.sendEvent(event)
         sliderJourneyPump(0.06)
+        if let interruption = input.issue() {
+            nativeInputInconclusive("module slider", reason: interruption,
+                context: ["targetInWindow": NSStringFromRect(bounds), "eventPoint": NSStringFromPoint(point)])
+        }
+        if !input.didReceive(event) {
+            nativeInputInconclusive("module slider", reason: "synthetic mouse event was not delivered",
+                context: ["targetInWindow": NSStringFromRect(bounds), "eventPoint": NSStringFromPoint(point),
+                          "eventType": type.rawValue])
+        }
     }
     sliderJourneyWait(host, "real speed field and enabled slider") {
         slider()?.enabled == true && field()?.isEnabled == true && value("1.0") && !busy()

@@ -61,3 +61,67 @@ func enableNativeAccessibility() {
     // enables VoiceOver nor changes a user preference or another application.
     NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
 }
+
+/// A fixture can assert control behavior only while its window and input
+/// episode remain owned. Unexpected input produces a nonpassing attempt.
+@MainActor
+final class NativeInputOwnership {
+    private weak var window: NSWindow?
+    private var monitor: Any?
+    private var expected: Set<String> = []
+    private var received: Set<String> = []
+    private(set) var interruption: String?
+    var delivered: Int { received.count }
+
+    init(window: NSWindow) {
+        self.window = window
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .keyDown, .keyUp]
+        ) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                let identity = Self.identity(event)
+                if self.expected.remove(identity) != nil || self.received.contains(identity) {
+                    self.received.insert(identity)
+                } else if self.interruption == nil {
+                    self.interruption = "unexpected input type=\(event.type.rawValue) window=\(event.windowNumber)"
+                }
+                return event
+            }
+        }
+    }
+
+    private static func identity(_ event: NSEvent) -> String {
+        "\(event.type.rawValue):\(event.timestamp):\(event.windowNumber)"
+    }
+
+    func expect(_ event: NSEvent) { expected.insert(Self.identity(event)) }
+    func didReceive(_ event: NSEvent) -> Bool { received.contains(Self.identity(event)) }
+
+    func issue(allowingKeyWindows: [NSWindow] = []) -> String? {
+        if let interruption { return interruption }
+        guard monitor != nil else { return "input monitor unavailable" }
+        guard let window, window.isVisible else { return "fixture window unavailable" }
+        guard NSApp.isActive else { return "fixture application lost foreground" }
+        guard window.isKeyWindow || allowingKeyWindows.contains(where: \.isKeyWindow) else {
+            return "fixture window lost keyboard ownership"
+        }
+        return nil
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+@MainActor
+func nativeInputInconclusive(_ episode: String, reason: String, context: [String: Any] = [:]) -> Never {
+    var details = context
+    details["episode"] = episode
+    details["reason"] = reason
+    let payload = (try? JSONSerialization.data(withJSONObject: details, options: [.sortedKeys]))
+        ?? Data(String(describing: details).utf8)
+    FileHandle.standardError.write(Data("NATIVE_INPUT_INCONCLUSIVE ".utf8) + payload + Data("\n".utf8))
+    exit(77)
+}
