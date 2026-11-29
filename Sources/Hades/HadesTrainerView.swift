@@ -58,7 +58,15 @@ struct HadesTrainerView: View {
         }
         // Drafts are owned through edit completion: an observation refreshes
         // every unfocused value and never replaces the focused draft.
-        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
+        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedObservation)
+    }
+
+    private var focusedObservation: EditField? {
+        guard !model.connected || !model.heroReady else { return focusedField }
+        switch focusedField {
+        case .value, .resource: return nil
+        case .feature, nil: return focusedField
+        }
     }
 
     private var observedDrafts: [EditField: String] {

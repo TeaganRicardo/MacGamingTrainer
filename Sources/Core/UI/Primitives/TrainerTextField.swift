@@ -82,6 +82,9 @@ package struct TrainerTextField: NSViewRepresentable {
             let onEditingChanged: (Bool) -> Void
             let onCommit: (Completion) -> String
             let onCancel: (() -> Void)?
+            let id = UUID()
+            var ownsNativeEditor = false
+            var lastNativeDraft: String?
             var draftBeforeNativeDisable: String? = nil
             var nativeDisableDraftDiscarded = false
         }
@@ -90,6 +93,7 @@ package struct TrainerTextField: NSViewRepresentable {
         private var nativeLifetime: NativeLifetime = .live
         private var suspensionGeneration: UInt = 0
         private var suspendedDraft: SuspendedDraft?
+        private var scheduledEditorLoss: UUID?
         private static var pendingCancellations: [() -> Void] = []
         init(_ parent: TrainerTextField) { self.parent = parent }
 
@@ -142,16 +146,54 @@ package struct TrainerTextField: NSViewRepresentable {
                 onCancel: parent.onCancel)
             edit?.onEditingChanged(true)
         }
+        func beginNativeEditing(_ field: NSTextField) {
+            if let abandoned = edit, scheduledEditorLoss == abandoned.id {
+                scheduledEditorLoss = nil
+                finishAbandonedEdit(abandoned, in: field)
+            }
+            begin(validationMessage: (field as? Field)?.validationMessage)
+            edit?.ownsNativeEditor = true
+        }
+
+        private func finishAbandonedEdit(_ abandoned: Edit, in field: NSTextField) {
+            edit = nil
+            if let lastDraft = abandoned.lastNativeDraft, abandoned.text.wrappedValue == lastDraft {
+                abandoned.text.wrappedValue = abandoned.initial
+            }
+            let source = parent.text
+            if field.currentEditor() == nil { field.stringValue = source }
+            (field as? Field)?.finishEditing(validationMessage: source == abandoned.initial ? abandoned.initialValidationMessage : nil)
+            abandoned.onEditingChanged(false)
+        }
+
+        func reconcileNativeEditor(_ field: NSTextField) {
+            guard let current = edit, current.ownsNativeEditor, scheduledEditorLoss != current.id,
+                  field.currentEditor() == nil else { return }
+            let id = current.id
+            scheduledEditorLoss = id
+            // AppKit can discard the editor without a delegate end-editing
+            // notification. Let a pending disclosure suspension take ownership
+            // first, and never close a replacement's edit from this callback.
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, self.scheduledEditorLoss == id else { return }
+                self.scheduledEditorLoss = nil
+                guard case .live = self.nativeLifetime, let abandoned = self.edit,
+                      abandoned.id == id, field.currentEditor() == nil else { return }
+                self.finishAbandonedEdit(abandoned, in: field)
+            }
+        }
+
         package func control(_ control: NSControl, textShouldBeginEditing fieldEditor: NSText) -> Bool {
-            begin(validationMessage: (control as? Field)?.validationMessage)
+            if let field = control as? NSTextField { beginNativeEditing(field) }
             return true
         }
         package func controlTextDidBeginEditing(_ notification: Notification) {
-            begin(validationMessage: (notification.object as? Field)?.validationMessage)
+            if let field = notification.object as? NSTextField { beginNativeEditing(field) }
         }
         package func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField, let edit else { return }
             discardDraftBeforeNativeDisable()
+            self.edit?.lastNativeDraft = field.stringValue
             edit.text.wrappedValue = field.stringValue
         }
         package func controlTextDidEndEditing(_ notification: Notification) {
@@ -271,12 +313,18 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         override func becomeFirstResponder() -> Bool {
             let acquired = super.becomeFirstResponder()
-            if acquired {
+            if acquired, currentEditor() != nil {
+                onFocus?()
                 editing = true
                 updatePresentation()
-                onFocus?()
             }
             return acquired
+        }
+
+        override func abortEditing() -> Bool {
+            let aborted = super.abortEditing()
+            if aborted { (delegate as? Coordinator)?.reconcileNativeEditor(self) }
+            return aborted
         }
 
         override func updateTrackingAreas() {
@@ -373,7 +421,7 @@ package struct TrainerTextField: NSViewRepresentable {
         let field = Field(frame: .zero)
         field.focusOnAppear = focusOnAppear
         field.onFocus = { [weak coordinator = context.coordinator, weak field] in
-            coordinator?.begin(validationMessage: field?.validationMessage)
+            if let field { coordinator?.beginNativeEditing(field) }
         }
         field.delegate = context.coordinator
         field.isEditable = true
@@ -395,6 +443,7 @@ package struct TrainerTextField: NSViewRepresentable {
             // Busy/capability disabling keeps its existing native semantics.
             // Only a confirmed disclosure retirement may consume the snapshot.
             context.coordinator.discardDraftBeforeNativeDisable()
+            context.coordinator.reconcileNativeEditor(field)
         }
         context.coordinator.observeSource(text)
         // A background observation can update the source without replacing the
