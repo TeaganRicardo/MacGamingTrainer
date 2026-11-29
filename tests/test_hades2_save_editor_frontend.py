@@ -692,13 +692,24 @@ func pump(_ seconds: TimeInterval, line: UInt = #line) {
 
 func pumpUntil(
     timeout: TimeInterval = 2.0,
+    nativeEvents: Bool = false,
     line: UInt = #line,
     _ condition: () -> Bool
 ) {
     recordPhase("wait \(timeout)s start", line: line)
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline {
-        RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.02)))
+        if nativeEvents {
+            // Positive UI readiness replaces a fixed pump without changing
+            // its event delivery. Timed absence checks still use pump(_:).
+            if let event = NSApp.nextEvent(matching: .any,
+                until: min(deadline, Date().addingTimeInterval(0.01)), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+            NSApp.updateWindows()
+        } else {
+            RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.02)))
+        }
     }
     if !condition() {
         fail("pumpUntil timed out at harness line \(line)")
@@ -1039,7 +1050,7 @@ struct Main {
         }
 
         model.cancel(baseline: model.baselineGeneration)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.busy && model.pendingCount == 0 }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("cancel did not clear the authoritative pending batch")
         }
@@ -1361,7 +1372,9 @@ struct Main {
             fail("Apply unlocked native input/closure or changed its captured draft set while busy")
         }
         try releaseReply("save_editor_apply")
-        pump(0.35)
+        pumpUntil(nativeEvents: true) {
+            !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
+        }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("successful Apply did not clear the committed batch")
         }
@@ -1407,7 +1420,9 @@ struct Main {
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 550, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
-        pump(0.35)
+        pumpUntil(nativeEvents: true) {
+            !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
+        }
         guard let coldReceipt = model.lastApplyReceipt else {
             fail("cold Apply did not expose its backend receipt")
         }
@@ -1425,20 +1440,20 @@ struct Main {
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 600, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.busy && model.operationFailures[.saveEditorApply] != nil }
         if model.pendingCount != 1
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("Save Editor lost rollback failure/recovery context")
         }
         model.review()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { model.operationFailures[.saveEditorReview] != nil }
         if model.operationFailures[.saveEditorReview]?.key != "hades2.saveEditor.error.invalidResponse"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("A second failed operation replaced Apply recovery evidence")
         }
         model.review()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { model.operationFailures[.saveEditorReview] == nil }
         if model.operationFailures[.saveEditorReview] != nil
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
@@ -1563,7 +1578,7 @@ struct Main {
 
         recordPhase("entity scopes and narrative evidence")
         model.selectScope("all")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.search = "Nemesis"
         model.submitSearch()
         pumpUntil { model.entityResults.first?.entries.count == 2 && !model.querying }
@@ -1605,7 +1620,7 @@ struct Main {
 
         model.search = "ash"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let searchParams = commands(at: commandLog).last?["params"] as? [String: Any],
               searchParams["search"] as? String == "ash" else {
             fail("search was not delegated to the backend query")
@@ -1613,10 +1628,10 @@ struct Main {
 
         // Raw/unknown data is an explicit read-only diagnostic fallback.
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.search = "MysteryCounter"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let unknown = model.items.first,
               unknown.domain == "advanced",
               unknown.discoveryState == "unknown",
@@ -1624,7 +1639,7 @@ struct Main {
             fail("unknown raw discovery row was not decoded")
         }
         model.openDiscoveryEntry(unknown)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.selectedDomain != .advanced
             || model.advancedPath != [.string("GameState"), .string("UnknownFutureField")]
             || model.search != "MysteryCounter" {
@@ -1632,9 +1647,9 @@ struct Main {
         }
 
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.setDiscoveryFilter("absent")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let discoveryFilterCommand = commands(at: commandLog).last(where: {
                   $0["command"] as? String == "save_editor_query"
               }),
@@ -1644,7 +1659,7 @@ struct Main {
             fail("discovery state filter did not reach Save Workspace")
         }
         model.setDiscoveryFilter("unsupported")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let unsupportedFilterCommand = commands(at: commandLog).last(where: {
                   $0["command"] as? String == "save_editor_query"
               }),
@@ -1654,13 +1669,13 @@ struct Main {
         }
 
         model.selectDomain(.investigate)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.count != 1 || model.items[0].investigationStatus != "recorded"
             || model.items[0].investigationSnippet != "I still remember" {
             fail("searchable narrative entry was not projected to the player model")
         }
         model.inspect(model.items[0])
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { model.investigationDetail != nil || model.detailFailure != nil }
         guard let nativeDetail = model.investigationDetail else {
             fail("on-demand narrative detail did not cross Host command boundary")
         }
@@ -1673,21 +1688,21 @@ struct Main {
             fail("native source, bilingual line or future-eligibility evidence was lost")
         }
         model.setInvestigationFilter("notRecorded")
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let filtering = commands(at: commandLog).last(where: { $0["command"] as? String == "save_editor_query" }),
               let filteringParams = filtering["params"] as? [String: Any],
               filteringParams["stateFilter"] as? String == "notRecorded" else {
             fail("narrative filter did not reach Save Workspace")
         }
         model.setLanguage(.zhCN)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.first?.investigationSnippet != "我从未忘记" {
             fail("narrative evidence did not follow active UI language")
         }
 
         recordPhase("typed scalar preservation and refusal")
         model.selectDomain(.playerStats)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.first?.id != "playerStat:GameplayTime"
             || model.items.first?.valueType != "number"
             || model.items.first?.constraints?.minimum != 0
@@ -1802,7 +1817,7 @@ struct Main {
         }
 
         model.selectDomain(.weapons)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let selector = model.items.first else { fail("equipment selector is missing") }
         if selector.id != "aspectSelection:WeaponDagger"
             || selector.valueType != "enum"
@@ -1820,7 +1835,7 @@ struct Main {
             fail("The actual Save enum control is named only by its generic value label")
         }
         model.setLanguage(.en)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let localizedWeapon = Hades2SaveEditorEntityGrouping.entities(from: model.items).first
         if chosenWeaponID != "weapon:WeaponDagger"
             || localizedWeapon?.id != chosenWeaponID
@@ -1956,14 +1971,14 @@ struct Main {
 
         recordPhase("advanced navigation and evidence warnings")
         model.selectDomain(.advanced)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.advancedPath != [] || model.items.first?.rawID != "GameState"
             || model.items.first?.editable != false || model.items.first?.childCount != 2 {
             fail("Advanced root did not load as a lazy read-only page")
         }
         guard let advancedRoot = model.items.first else { fail("Advanced root row missing") }
         model.enterAdvanced(advancedRoot)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.advancedPath != [.string("GameState")] || model.items.first?.rawID != "Resources" {
             fail("Advanced navigation did not load only the requested child path")
         }
@@ -1974,13 +1989,13 @@ struct Main {
         }
         guard let resourcesNode = model.items.first else { fail("Advanced resource table missing") }
         model.enterAdvanced(resourcesNode)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let numericNode = model.items.first else { fail("Advanced numeric key missing") }
         if numericNode.path.last != .integer(1) {
             fail("Advanced numeric key 1 was decoded as a boolean")
         }
         model.enterAdvanced(numericNode)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let rawCommands = try String(contentsOf: commandLog, encoding: .utf8)
         if !rawCommands.contains(#""path": ["GameState", "Resources", 1]"#) {
             fail("Advanced numeric key 1 was sent to the backend as a boolean")
@@ -1988,7 +2003,7 @@ struct Main {
 
         model.search = "invalid-offset"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.queryFailure == nil {
             fail("A boolean query offset was accepted as a numeric offset")
         }
@@ -2011,13 +2026,13 @@ struct Main {
         // A scene found by the all-content search must open authored details
         // directly, without bouncing through a separate investigation mode.
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let discoveredScene = sample(
             "investigate:NemesisPostTrueEnding01", "investigate",
             "NemesisPostTrueEnding01", "Nemesis", baseline: model.baselineGeneration!
         )
         model.inspect(discoveredScene)
-        pump(0.30)
+        pumpUntil(nativeEvents: true) { model.investigationDetail != nil || model.detailFailure != nil }
         if model.investigationDetail?.scene != "NemesisPostTrueEnding01" {
             fail("All-content discovery could not inspect narrative evidence")
         }
