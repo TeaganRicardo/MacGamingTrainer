@@ -89,6 +89,105 @@ struct InputFixture: View {
     }
 }
 
+private struct ExpandingResourceFixture: View {
+    @ObservedObject var model: InputModel
+    let language: TrainerPresentationLanguage
+
+    var body: some View {
+        TrainerResourceEditor(title: "Geometry Resource", icon: "circle", search: $model.search,
+            selection: $model.selection, amount: $model.text,
+            sections: [.init(id: 0, title: "", items: [
+                InputOption(id: "first", title: language == .en ? "One" : "一"),
+                InputOption(id: "second", title: language == .en
+                    ? "A resource with a much longer native display name"
+                    : "使用较长原生显示名称的第二种材料")])],
+            enabled: model.enabled,
+            lock: TrainerResourceLock(locked: false, toggle: {}),
+            itemLabel: { $0.title })
+            .padding(12)
+    }
+}
+
+@MainActor
+private func exerciseExpandingPickerGeometry() {
+    // Measure the real ResourceEditor popup and trailing native controls. The
+    // allocation probe observes the production role without sizing its bezel.
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    for language in [TrainerPresentationLanguage.en, .zhCN] {
+        localization.language = language
+        var previousWidth: CGFloat?
+        for width in [CGFloat(520), CGFloat(860)] {
+            let model = InputModel()
+            model.text = "42"
+            let host = NSHostingView(rootView: ExpandingResourceFixture(model: model, language: language)
+                .environmentObject(localization))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 150),
+                styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFront(nil)
+            host.layoutSubtreeIfNeeded(); pump()
+            var measuredWidth: CGFloat?
+            for selection in ["first", "second"] {
+                for enabled in [true, false] {
+                    model.selection = selection; model.enabled = enabled
+                    let expectedTitle = selection == "first"
+                        ? (language == .en ? "One" : "一")
+                        : (language == .en ? "A resource with a much longer native display name" : "使用较长原生显示名称的第二种材料")
+                    nativePickerWait("expanding resource selected value and availability") {
+                        host.layoutSubtreeIfNeeded()
+                        guard let popup = namedNativeControl(host, role: "AXPopUpButton", name: "Geometry Resource") else {
+                            return false
+                        }
+                        return popup.valueText == expectedTitle && popup.enabled == enabled
+                    }
+                    guard let popup = namedNativeControl(host, role: "AXPopUpButton", name: "Geometry Resource"),
+                          let allocation = pickerAllocation(host),
+                          let amount = fields(in: host).first(where: { $0.stringValue == "42" }),
+                          let lock = namedNativeControl(host, role: "AXButton",
+                              name: localization.localized("host.lockValue", arguments: ["Geometry Resource"])) else {
+                        fatalError("expanding resource row lost a native control or its allocation")
+                    }
+                    let allocated = window.convertToScreen(allocation.convert(allocation.bounds, to: nil))
+                    let amountFrame = window.convertToScreen(amount.convert(amount.bounds, to: nil))
+                    let gap = amountFrame.minX - popup.frame.maxX
+                    let diagnostic = "expanding_picker_geometry language=\(language.rawValue) width=\(width) "
+                        + "selection=\(selection) enabled=\(enabled) allocation=\(allocated) "
+                        + "native=\(popup.frame) amount=\(amountFrame) lock=\(lock.frame) gap=\(gap)"
+                    print(diagnostic)
+                    check(popup.enabled == enabled && amount.isEnabled == enabled && lock.enabled == enabled,
+                          "resource row availability changed: " + diagnostic)
+                    check(abs(amountFrame.width - 100) <= 1 && abs(lock.frame.width - 26) <= 1
+                          && abs(lock.frame.minX - amountFrame.maxX - 12) <= 1,
+                          "resource row changed its fixed amount/lock widths or spacing: " + diagnostic)
+                    check(!popup.frame.isEmpty && allocated.width >= TrainerTheme.standard.pickerStandardWidth,
+                          "expanding picker lost its native bezel or minimum allocation: " + diagnostic)
+                    if #available(macOS 26.0, *) {
+                        check(abs(popup.frame.minX - allocated.minX) <= 1
+                              && abs(popup.frame.maxX - allocated.maxX) <= 1 && abs(gap - 12) <= 1,
+                              "native expanding popup does not fill the actual resource allocation: " + diagnostic)
+                        if let measuredWidth {
+                            check(abs(popup.frame.width - measuredWidth) <= 1,
+                                  "choice length or availability changed expanding popup width: " + diagnostic)
+                        }
+                        measuredWidth = popup.frame.width
+                    }
+                }
+            }
+            if #available(macOS 26.0, *), let measuredWidth {
+                if let previousWidth {
+                    check(abs(measuredWidth - previousWidth - 340) <= 1,
+                          "native expanding popup did not consume the added row width")
+                }
+                previousWidth = measuredWidth
+            }
+            window.contentView = nil
+            window.close()
+        }
+    }
+    print("expanding_picker_native_geometry_ok")
+}
+
 func edit(_ field: NSTextField, _ text: String, in window: NSWindow) -> NSTextView {
     check(window.makeFirstResponder(field), "native field refused focus")
     guard let editor = field.currentEditor() as? NSTextView else { fatalError("native editor missing") }
@@ -439,6 +538,7 @@ struct Main {
     static func main() {
         _ = NSApplication.shared
         enableNativeAccessibility()
+        exerciseExpandingPickerGeometry()
         exerciseDisclosureClickHandoff()
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             exerciseInput(appearance: appearance)
