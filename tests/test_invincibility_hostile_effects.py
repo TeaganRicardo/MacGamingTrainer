@@ -335,18 +335,66 @@ assert(CurrentRun.Hero.InvulnerableFlags.NativeSkill and CurrentRun.Hero.ImmuneT
   'sampling restored stale flag owners')
 ''',
     "sampling_failure": r'''
-local add, remove, setup = AddEffectBlock, RemoveEffectBlock, SetupHeroObject
+local add, remove, setup, damage = AddEffectBlock, RemoveEffectBlock, SetupHeroObject, Damage
+local nativeSnapshot = __MGTHadesNativeV1.snapshotEffectBlocks
+local reads = 0
 __MGTHadesNativeV1.snapshotEffectBlocks = function(id)
+  reads = reads + 1
   AddEffectBlock({ Id = id, Name = 'Inked' })
   return nil, 'unreadable block set'
 end
 assert(not pcall(enable, true), 'unreadable snapshot was treated as empty')
 assert(not M.terminalActionUnknown, 'read failure before Trainer writes closed trust')
-assert(AddEffectBlock == add and RemoveEffectBlock == remove and SetupHeroObject == setup,
+assert(AddEffectBlock == add and RemoveEffectBlock == remove and SetupHeroObject == setup and Damage == damage,
   'failed sampling retained temporary interception')
 assert(count(1, 'Inked') == 1 and count(1, 'StasisStun') == 0,
   'failed sampling rewrote native membership')
 assert(not next(CurrentRun.Hero.InvulnerableFlags) and not next(CurrentRun.Hero.ImmuneToForceFlags))
+local observed = M.dispatch('status', { includeCatalogs = false })
+assert(not observed.desiredFeatures.invincibility and not observed.activeFeatures.invincibility and reads == 1,
+  'failed preflight retained intent or retried sampling')
+__MGTHadesNativeV1.snapshotEffectBlocks = nativeSnapshot
+enable(true)
+enable(false)
+assert(count(1, 'Inked') == 1, 'later explicit acquisition lost native membership')
+''',
+    "sampling_exception": r'''
+local add, remove, setup, damage = AddEffectBlock, RemoveEffectBlock, SetupHeroObject, Damage
+__MGTHadesNativeV1.snapshotEffectBlocks = function() error('snapshot read failed') end
+local ok, message = pcall(enable, true)
+assert(not ok and tostring(message):find('snapshot read failed', 1, true))
+assert(not M.terminalActionUnknown and not M.desiredFeatures.invincibility,
+  'snapshot exception before native writes closed trust or retained intent')
+assert(AddEffectBlock == add and RemoveEffectBlock == remove and SetupHeroObject == setup and Damage == damage,
+  'snapshot exception retained temporary interception')
+assert(not next(CurrentRun.Hero.InvulnerableFlags) and not next(CurrentRun.Hero.ImmuneToForceFlags))
+''',
+    "sampling_owner_change": r'''
+local add, remove, setup, damage = AddEffectBlock, RemoveEffectBlock, SetupHeroObject, Damage
+local nativeSnapshot = __MGTHadesNativeV1.snapshotEffectBlocks
+__MGTHadesNativeV1.snapshotEffectBlocks = function(id)
+  local snapshot = nativeSnapshot(id)
+  CurrentRun.CurrentRoom = {}
+  return snapshot
+end
+assert(not pcall(enable, true), 'sampling accepted a departed owner')
+assert(not M.terminalActionUnknown and not M.desiredFeatures.invincibility,
+  'owner change before native writes closed trust or retained intent')
+assert(AddEffectBlock == add and RemoveEffectBlock == remove and SetupHeroObject == setup and Damage == damage,
+  'owner change retained temporary interception')
+assert(count(1, 'StasisStun') == 0 and not next(CurrentRun.Hero.InvulnerableFlags)
+  and not next(CurrentRun.Hero.ImmuneToForceFlags), 'sampling changed native protection')
+''',
+    "sampling_failure_after_batch_mutation": r'''
+__MGTHadesNativeV1.snapshotEffectBlocks = function() return nil, 'unreadable block set' end
+local ok, message = pcall(M.dispatchBatch, {
+  { command = 'set_vital', params = { vital = 'health', field = 'current', value = 90 } },
+  { command = 'set_feature', params = { feature = 'invincibility', value = true } },
+}, false)
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN:', 1, true),
+  'sampling cleanup erased the earlier batch effect')
+assert(CurrentRun.Hero.Health == 90 and M.terminalActionUnknown,
+  'partial batch mutation lost uncertainty')
 ''',
     "native_returns_and_all": r'''
 enable(true)

@@ -86,6 +86,7 @@ for weaponName, values in pairs(NATIVE) do
 end
 local failWeaponWrite = nil
 local weaponWrites = 0
+local lastWeaponArgs, lastEffectArgs
 
 GetWeaponDataValue = function(args)
   local weapon = live[args.WeaponName]
@@ -99,6 +100,7 @@ GetBaseDataValue = function(args)
   return values[args.Property]
 end
 SetWeaponProperty = function(args)
+  lastWeaponArgs = args
   weaponWrites = weaponWrites + 1
   if failWeaponWrite ~= nil and args.WeaponName == failWeaponWrite then
     error("synthetic engine rejection for " .. args.WeaponName)
@@ -108,6 +110,7 @@ SetWeaponProperty = function(args)
   weapon[args.Property] = args.Value
 end
 SetEffectProperty = function(args)
+  lastEffectArgs = args
   return true
 end
 
@@ -234,23 +237,7 @@ do
   assertNative("WeaponAnywhereCast", "disable restore variant")
 end
 
--- E: a rejected variant write must fail closed.  The feature must not report
--- itself active, and no half-applied override may leak into the run.
-do
-  setTraits(modifier("CastProjectileBoon", "WeaponCastProjectile"))
-  failWeaponWrite = "WeaponCastProjectile"
-  local beforeWrites = weaponWrites
-  expectError("Feature unavailable", function()
-    M.dispatch("set_feature", { feature = "instantCastCooldown", value = true })
-  end)
-  check(weaponWrites > beforeWrites, "variant write was never attempted")
-  eq(M.desiredFeatures.instantCastCooldown, false, "failed feature stayed desired")
-  assertNative("WeaponCast", "failed install leaked base override")
-  assertNative("WeaponCastProjectile", "failed install leaked variant override")
-  failWeaponWrite = nil
-end
-
--- F: the runtime evidence surface must name the resolved delivery weapon so a
+-- E: the runtime evidence surface must name the resolved delivery weapon so a
 -- modified cast shape is observable without guessing.
 do
   setTraits()
@@ -268,6 +255,43 @@ do
   check(thrown.weaponGateVerified, "thrown cast gate not verified")
 
   M.dispatch("set_feature", { feature = "instantCastCooldown", value = false })
+end
+
+-- F: a native write can fail after earlier properties changed. Preserve the
+-- uncertainty, stop the remaining writes, and never replay from a later tick
+-- or request. A desired-field rollback cannot confirm those native properties.
+do
+  setTraits(modifier("CastProjectileBoon", "WeaponCastProjectile"))
+  failWeaponWrite = "WeaponCastProjectile"
+  local beforeWrites = weaponWrites
+  expectError("MGT_OUTCOME_UNKNOWN", function()
+    M.dispatch("set_feature", { feature = "instantCastCooldown", value = true })
+  end)
+  check(weaponWrites > beforeWrites, "variant write was never attempted")
+  check(M.terminalActionUnknown, "native partial failure remained trusted")
+  local afterFailure = weaponWrites
+  failWeaponWrite = nil
+  UpdateTimers(0.01)
+  local observed = M.dispatch("status", {})
+  check(observed.runtimeOutcomeUnknown, "status lost native uncertainty")
+  expectError("MGT_OUTCOME_UNKNOWN", function()
+    M.dispatch("set_feature", { feature = "instantCastCooldown", value = true })
+  end)
+  eq(weaponWrites, afterFailure, "uncertain native properties were replayed")
+
+  -- Retained hooks forward ordinary game calls unchanged after trust closes.
+  -- Forwarding never re-arms the partial override or attempts restoration.
+  local weaponArgs = { WeaponName = "WeaponCastProjectile", DestinationId = 1,
+    Property = "Cooldown", Value = 0.60, ValueChangeType = "Absolute" }
+  SetWeaponProperty(weaponArgs)
+  eq(lastWeaponArgs, weaponArgs, "terminal weapon hook rewrote the native arguments")
+  eq(live.WeaponCastProjectile.Cooldown, 0.60, "terminal hook re-applied the cast override")
+  eq(weaponWrites, afterFailure + 1, "terminal native call triggered extra property writes")
+  local effectArgs = { WeaponName = "WeaponCast", EffectName = "WeaponCastAttackDisable",
+    DestinationId = 1, Property = "Active", Value = true }
+  check(SetEffectProperty(effectArgs), "terminal effect hook lost the native return")
+  eq(lastEffectArgs, effectArgs, "terminal effect hook rewrote the native arguments")
+  eq(lastEffectArgs.Value, true, "terminal effect hook retained trainer control")
 end
 
 print("hades2_cast_recast_variants_runtime_ok")
