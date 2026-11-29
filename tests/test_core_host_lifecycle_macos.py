@@ -3,7 +3,7 @@
 MGT_PLATFORM = "macos"
 
 from fixture_budgets.core_runtime import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 import os
 from pathlib import Path
@@ -236,7 +236,10 @@ enum DefaultBehaviorStubModule: TrainerGameModule {
 
 func spawnTargetProcess(at url: URL) throws -> Process {
     let process = Process()
-    process.executableURL = url
+    // Use the declared fixture worker launcher while preserving the target's
+    // real executable URL for the identity and copied-App assertions below.
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+    process.arguments = ["-c", "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", url.path]
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -1204,7 +1207,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
     )
 
     result = launch_fixture(
-        [str(executable), str(target_bin), PYTHON, str(worker_py)],
+        [str(executable), str(target_bin), FixtureWorker(PYTHON), str(worker_py)],
         cwd=ROOT,
         capture_output=True,
         text=True,

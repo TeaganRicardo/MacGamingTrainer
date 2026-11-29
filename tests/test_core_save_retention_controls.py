@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_save import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Exercise automatic-backup policy/protection through real native controls.
@@ -632,4 +632,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-retention-controls-") as temporary:
     )
     (directory / "home").mkdir()
     environment = dict(os.environ, HOME=str(directory / "home"))
-    launch_fixture([str(binary), sys.executable, str(worker)], cwd=ROOT, env=environment, check=True, journey='native.core_save_retention_controls', budgets=JOURNEY_BUDGETS)
+    launch_fixture([str(binary), FixtureWorker(sys.executable), str(worker)], cwd=ROOT, env=environment, check=True, journey='native.core_save_retention_controls', budgets=JOURNEY_BUDGETS)

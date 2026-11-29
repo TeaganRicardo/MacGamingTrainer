@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from fixture_budgets.hades import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":
@@ -194,6 +194,9 @@ for raw in sys.stdin:
         rows = make_rows(0)
         match = next((r for r in rows if r["id"] == params["entryId"]), rows[0])
         result = {"row": match}
+    elif cmd == "save_editor_apply" and pathlib.Path(__file__).with_suffix(".running").exists() and not params.get("allowRunning", False):
+        ok = False
+        failure = {"code": "save_target_running", "presentation": "host.save.error.targetRunning", "arguments": []}
     elif cmd == "save_editor_apply":
         state["apply_count"] += 1
         state["baseline"] = f"gen-{state['apply_count'] + 1}"
@@ -206,7 +209,7 @@ for raw in sys.stdin:
             "verified": True,
             "installedSHA256": "def456",
             "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
-            "hot": False,
+            "hot": pathlib.Path(__file__).with_suffix(".running").exists(),
             "runtimeReloaded": False,
             "previousSnapshotId": "snap-1",
             "target": {"rootId": "main", "relativePath": "Profile1.sav"},
@@ -629,6 +632,22 @@ func commands(at url: URL) -> [[String: Any]] {
         check(editor.retiredDrafts.map(\.id) == ["row:retired"] && editor.retiredDrafts.first?.text == "888",
               "repeated Apply created duplicate retiredDrafts IDs or lost latest draft: \(editor.retiredDrafts)")
 
+        var consentValue = false
+        try exerciseSaveEditorRunningApplyConsent(
+            window: window, localization: localization, worker: worker,
+            requests: { commands(at: commandLog) },
+            ready: { !editor.busy && !editor.queryLoading },
+            stage: {
+                consentValue.toggle()
+                editor.stage("row:bool", operation: "set", value: ["luaType": "boolean", "value": consentValue],
+                             workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
+            },
+            apply: { editor.apply(baseline: editor.baselineGeneration) },
+            confirm: editor.confirmRunningApply,
+            consent: { editor.runningApplyConsent }, baseline: { editor.baselineGeneration },
+            pending: { editor.review.count > 0 }, receiptHot: { editor.receipt?.hot }
+        )
+
         editor.search = "fail-query"
         editor.query()
         wait("query failure surfaced") { !editor.queryLoading && !editor.failures.isEmpty }
@@ -661,17 +680,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
     harness_path = base / "main.swift"
     harness_path.write_text(HARNESS, encoding="utf-8")
     binary = base / "hades-save-editor-frontend"
+    for language in ("en", "zh-CN"):
+        localized = binary.parent / f"{language}.lproj"
+        localized.mkdir()
+        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
     compile_swift_test(
         games=("hades",),
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                         ROOT / "tests/fixtures/swift/NativeAccessibility.swift", harness_path],
+                         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                         ROOT / "tests/fixtures/swift/SaveEditorRunningApplyConsent.swift", harness_path],
         output=binary,
         swiftc=SWIFTC,
         cwd=ROOT,
     )
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     run = launch_fixture(
-        [str(binary), PYTHON, str(worker_path)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
         journey="hades.save_editor_frontend",
         budgets=JOURNEY_BUDGETS,
         cwd=ROOT,
@@ -683,4 +707,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
         print(run.stdout)
         print(run.stderr)
         raise SystemExit(run.returncode or 1)
+    print(run.stderr, end="")
     print("hades_save_editor_frontend_ok")

@@ -23,6 +23,7 @@ from .save_restore import (
     SaveRestorePreparationInterrupted,
     SaveRestoreTransaction,
     SaveRollbackError,
+    SaveTargetRunningError,
 )
 from .save_snapshots import SaveSnapshotError, SaveSnapshotStore
 from .save_retention import SaveBackupRetention
@@ -178,7 +179,7 @@ class CoreSaveService:
             raise ValueError('allow_running must be boolean.')
         running = self._running()
         if running and not allow_running:
-            raise SaveBusyError('Game must be stopped before applying a save edit.')
+            raise SaveTargetRunningError('Game must be stopped before applying a save edit.')
         transaction = self._transaction()
         result = transaction.replace_files(
             replacements,

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 from native_picker_harness import NATIVE_PICKER
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_ui import JOURNEY_BUDGETS
 from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 
@@ -1116,7 +1116,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-text-edit-") as temporary:
         home = fixture / "home"; home.mkdir()
         env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
         print(f"runtime_text_edit_completion_launch:{journey}", flush=True)
-        result = launch_fixture([str(binary), PYTHON, str(worker), journey], env=env,
+        result = launch_fixture([str(binary), FixtureWorker(PYTHON), str(worker), journey], env=env,
                                 journey="runtime_text_edit.completion", budgets=JOURNEY_BUDGETS,
                                 capture_output=True, text=True)
         print(result.stdout, end="", flush=True)

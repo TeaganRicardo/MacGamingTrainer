@@ -10,7 +10,7 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_flow import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
@@ -603,7 +603,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
     proc = launch_fixture(
-        [str(binary), PYTHON, str(worker_path)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
         journey="hades2.live_trait_flow", budgets=JOURNEY_BUDGETS,
         cwd=ROOT,
         env=env,
