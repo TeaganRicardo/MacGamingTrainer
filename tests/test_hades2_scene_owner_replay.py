@@ -73,9 +73,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-scene-owner-replay-") as temporary:
         "missing owner sent unsafe replay mutations to the resident"
     )
     assert adapter.preference_dirty, "unavailable Hero-owned locks were discarded"
-    assert observed["healthLocked"] is True and observed["rerollsLocked"] is True, (
-        "public desired projection should remain visible but unconfirmed"
-    )
+    assert observed["healthLocked"] is False and observed["rerollsLocked"] is False
+    assert observed["rerolls"] is None and observed["stats"] == {}
+    assert observed["desiredLocks"]["vitals"] == {"health": {"current": 40, "max": 100}}
+    assert observed["desiredLocks"]["rerolls"] == 2
+    assert observed["desiredLocks"]["stats"] == {"moveSpeed": 150}
     assert adapter.preferences["statLocks"]["moveSpeed"] == 150
     assert observed["status"] == "waiting"
 
