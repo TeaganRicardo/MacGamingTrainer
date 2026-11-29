@@ -41,6 +41,12 @@ for raw in sys.stdin:
             (evidence/name).write_text('backup bytes committed', encoding='utf-8')
             if name == 'lost-backup':
                 sys.exit(7)
+            if name == 'unconfirmed-backup':
+                print(json.dumps({
+                    'type':'result','id':req['id'],'protocolVersion':6,
+                    'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
+                }), flush=True)
+                continue
             if name == 'unknown-backup':
                 print(json.dumps({
                     'type':'result','id':req['id'],'protocolVersion':6,
@@ -115,7 +121,7 @@ for raw in sys.stdin:
                 'type':'result','id':req['id'],'protocolVersion':6,
                 'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
                 'error':{'code':'save_unsafe','presentation':'host.save.error.unsafe'},
-                'result':{'folder':str(pathlib.Path(__file__).parent)},
+                'state':{'folder':str(pathlib.Path(__file__).parent)},
             }), flush=True)
             continue
         if params.get('snapshotId') == 'presentation-pass-through':
@@ -721,6 +727,18 @@ struct Runner {
             if !receipts.unconfirmedWrites.isEmpty || commands() != beforeAcknowledgement ||
                 commands().filter({ $0 == "core.save.backup" }).count != 3 {
                 fail("acknowledgement replayed an unknown write or retained its presentation")
+            }
+            let checksBeforeMalformed = pendingChecks()
+            receipts.backup(name: "unconfirmed-backup")
+            if !waitUntil(3.0, { pendingChecks() > checksBeforeMalformed && !receipts.busy && receiptSession.isRunning }) {
+                fail("a backup without a confirmed receipt did not recover its worker")
+            }
+            if !FileManager.default.fileExists(atPath: evidence.appendingPathComponent("unconfirmed-backup").path) ||
+                receipts.unconfirmedWrites.count != 1 ||
+                receipts.unconfirmedWrites.first?.operation != "host.save.operation.create" ||
+                receiptSession.currentStatus.requiresTargetRestart ||
+                commands().filter({ $0 == "core.save.backup" }).count != 4 {
+                fail("an unconfirmed backup lost its receipt, replayed the write, or blocked the game target")
             }
             receiptSession.stop()
             _ = waitUntil(1.0) { !receiptSession.isStarted }

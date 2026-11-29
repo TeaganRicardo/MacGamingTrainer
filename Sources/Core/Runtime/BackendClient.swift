@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// A language-neutral presentation token contributed by a game module.
@@ -18,8 +19,6 @@ public struct TrainerTextToken: Hashable {
         self.arguments = arguments
     }
 }
-
-import Foundation
 
 struct BackendProtocolExpectation {
     let gameID: String
@@ -74,6 +73,60 @@ final class BackendClient {
         let reply: ((BackendReply) -> Void)?
         let failed: ((BackendFailure) -> Void)?
         let completion: ((Bool) -> Void)?
+    }
+
+    private struct Receipt {
+        let success: Bool
+        let result: [String: Any]?
+        let state: [String: Any]?
+        let failure: BackendFailure?
+        let terminal: Bool
+
+        init?(_ message: [String: Any]) {
+            guard let success = Self.jsonBoolean(message["ok"]) else { return nil }
+            self.success = success
+            state = message["state"] as? [String: Any]
+            guard message["state"] == nil || state != nil else { return nil }
+
+            if success {
+                guard let result = message["result"] as? [String: Any], message["error"] == nil else { return nil }
+                self.result = result
+                failure = nil
+                terminal = false
+            } else {
+                guard message["result"] == nil,
+                      let detail = message["error"] as? [String: Any],
+                      let code = detail["code"] as? String,
+                      let presentation = detail["presentation"] as? String else { return nil }
+                let diagnostic = detail["diagnostic"] as? String
+                let recoveryPath = detail["recoveryPath"] as? String
+                let arguments = detail["arguments"] as? [String]
+                let outcomeUnknown = Self.jsonBoolean(detail["outcomeUnknown"])
+                let terminal = Self.jsonBoolean(detail["terminal"])
+                guard detail["diagnostic"] == nil || diagnostic != nil,
+                      detail["recoveryPath"] == nil || recoveryPath != nil,
+                      detail["arguments"] == nil || arguments != nil,
+                      detail["outcomeUnknown"] == nil || outcomeUnknown != nil,
+                      detail["terminal"] == nil || terminal != nil,
+                      code != "outcome_unknown" || outcomeUnknown != false else { return nil }
+
+                result = nil
+                failure = BackendFailure(
+                    code: code,
+                    presentation: presentation,
+                    diagnostic: diagnostic,
+                    recoveryPath: recoveryPath,
+                    presentationArguments: arguments ?? [],
+                    outcomeUnknown: outcomeUnknown ?? (code == "outcome_unknown")
+                )
+                self.terminal = terminal ?? false
+            }
+        }
+
+        private static func jsonBoolean(_ field: Any?) -> Bool? {
+            guard let number = field as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue
+        }
     }
 
     private let process: BackendProcess
@@ -346,20 +399,9 @@ final class BackendClient {
             return
         }
 
-        let success = message["ok"] as? Bool ?? false
-        let detail = message["error"] as? [String: Any]
-        let failure: BackendFailure?
-        if success {
-            failure = nil
-        } else {
-            failure = BackendFailure(
-                code: detail?["code"] as? String ?? "operation_failed",
-                presentation: detail?["presentation"] as? String ?? "host.backend.error.operationFailed",
-                diagnostic: detail?["diagnostic"] as? String,
-                recoveryPath: detail?["recoveryPath"] as? String,
-                presentationArguments: (detail?["arguments"] as? [Any])?.compactMap { $0 as? String } ?? [],
-                outcomeUnknown: detail?["outcomeUnknown"] as? Bool ?? (detail?["code"] as? String == "outcome_unknown")
-            )
+        guard let receipt = Receipt(message) else {
+            protocolViolation("请求 \(id) 收到无效的结果回执。")
+            return
         }
         let reply = BackendReply(
             requestID: request.id,
@@ -369,25 +411,24 @@ final class BackendClient {
             gameID: gameID!,
             operation: TrainerTextToken(key: request.operation, arguments: request.operationArguments),
             announceSuccess: request.announceSuccess,
-            success: success,
-            result: message["result"] as? [String: Any],
-            state: message["state"] as? [String: Any],
-            failure: failure
+            success: receipt.success,
+            result: receipt.result,
+            state: receipt.state,
+            failure: receipt.failure
         )
 
         cancelCurrentTimeout()
         current = nil
-        let terminal = detail?["terminal"] as? Bool == true
-        if terminal { terminalFailureReported = true }
+        if receipt.terminal { terminalFailureReported = true }
         deliveringReply = true
         let applyStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         onReply?(reply)
-        let cancelled = terminal ? takeQueuedRequests() :
-            (failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
+        let cancelled = receipt.terminal ? takeQueuedRequests() :
+            (receipt.failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
         request.reply?(reply)
-        request.completion?(success)
+        request.completion?(receipt.success)
         complete(cancelled, success: false)
-        if terminal { process.stop() }
+        if receipt.terminal { process.stop() }
         BackendOperationProfile.emit("host.reply_callbacks", id: request.id, command: request.command,
             seconds: BackendOperationProfile.now() - applyStarted, log: onLog)
         BackendOperationProfile.emit("host.end_to_end", id: request.id, command: request.command,
