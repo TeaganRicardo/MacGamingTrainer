@@ -149,8 +149,39 @@ func exerciseInput(appearance: NSAppearance.Name) {
     window.makeFirstResponder(nil); pump()
     check(field.currentEditor() == nil && field.stringValue == "18" && model.text == "18"
           && model.commits == ["17", "18"], "Escape committed a generic numeric draft or lost its original value")
+    let abandoned = edit(field, "99", in: window)
+    check(field.currentEditor() === abandoned && (field.delegate as? TrainerTextField.Coordinator)?.edit != nil,
+          "AppKit abort fixture did not begin a native edit")
+    check(field.abortEditing() && field.currentEditor() == nil,
+          "AppKit did not discard the field editor")
+    pump()
+    check((field.delegate as? TrainerTextField.Coordinator)?.edit == nil
+          && model.commits == ["17", "18"],
+          "AppKit discarded its editor but left the native draft owner active or committed it")
+    check(model.text == "18" && field.stringValue == "18", "AppKit abort did not discard the draft")
+    _ = edit(field, "98", in: window)
+    let coordinator = field.delegate as! TrainerTextField.Coordinator
+    let oldEdit = coordinator.edit?.id
+    check(oldEdit != nil && field.abortEditing(), "rapid-reopen control did not abort its first edit")
+    let reopened = edit(field, "19", in: window)
+    check(coordinator.edit?.id != nil && coordinator.edit?.id != oldEdit,
+          "a replacement native edit reused the aborted draft owner")
+    pump()
+    check(coordinator.edit != nil && field.currentEditor() === reopened,
+          "deferred cleanup closed the replacement native edit")
+    reopened.doCommand(by: #selector(NSResponder.cancelOperation(_:))); pump()
+    check(model.commits == ["17", "18"], "aborted and cancelled drafts did not stay noncommitting")
+    edit(field, "bad", in: window).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    pump()
+    check(field.validationMessage != nil, "validation control did not begin with a rejected value")
+    _ = edit(field, "21", in: window)
+    model.text = "22"; pump()
+    check(field.abortEditing(), "AppKit did not discard the edit with a replacement observation")
+    pump()
+    check(field.stringValue == "22" && model.text == "22" && field.validationMessage == nil,
+          "an orphaned editor erased a newer source observation or retained its old error")
     model.enabled = false; pump()
-    check(!field.isEnabled && field.presentation == .disabled && field.stringValue == "18",
+    check(!field.isEnabled && field.presentation == .disabled && field.stringValue == "22",
           "disabled field lost its native appearance or displayed value")
     model.enabled = true; model.text = "21"; pump()
     check(field.stringValue == "21" && field.validationMessage == nil, "idle observation failed to replace the display")
@@ -256,6 +287,11 @@ func exerciseDisclosureClickHandoff() {
     window.isReleasedWhenClosed = false
     window.contentView = host
     activateNativePickerWindow(window)
+    // AppKit activation is asynchronous. The first mouse-down must target a
+    // key window of the active app, rather than being lost during activation.
+    nativePickerWait("disclosure input window active and key") {
+        NSApp.isActive && window.isKeyWindow
+    }
     nativePickerWait("disclosure input mounted") {
         fields(in: host).contains { $0.placeholderString == "Disclosure number" }
             && nativeAccessibilityControls(host).contains { $0.identifier == "disclosure.click" }
@@ -268,14 +304,29 @@ func exerciseDisclosureClickHandoff() {
         return NSPoint(x: rect.midX, y: rect.midY)
     }
     func click(_ point: NSPoint, releaseAt: NSPoint? = nil) {
-        for (kind, location) in [(NSEvent.EventType.leftMouseDown, point), (.leftMouseUp, releaseAt ?? point)] {
-            let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
-            NSApp.postEvent(event, atStart: false)
+        // Count mouse-down delivery at this fixture window/point, including
+        // cancelled presses. AppKit may copy a posted NSEvent before dispatch.
+        // A dropped event must not satisfy a negative focus/commit assertion.
+        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: releaseAt ?? point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+        var observedDowns = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if event.window === window && event.locationInWindow == point { observedDowns += 1 }
+            return event
         }
+        check(monitor != nil, "disclosure click monitor did not install")
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        NSApp.postEvent(down, atStart: false)
+        NSApp.postEvent(up, atStart: false)
+        nativePickerWait("disclosure mouse-down delivered") { observedDowns > 0 }
+        // Let the real button finish mouse-up tracking and SwiftUI layout.
         nativePickerPump(0.12)
         host.layoutSubtreeIfNeeded()
+        check(observedDowns == 1, "disclosure mouse-down was delivered more than once")
     }
     let blank = NSPoint(x: 4, y: 4)
 
