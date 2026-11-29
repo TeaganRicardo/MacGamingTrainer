@@ -151,7 +151,9 @@ struct Hades2TrainerView: View {
         // Stable machine identity only: localized titles and item names never
         // participate in source selection, so language changes and same-name
         // effects cannot move the user's selection.
-        "\(option.sourceId)|\(option.acquisitionMode)|\(option.sortGroup)"
+        let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
+        let source = ["arcana", "biomeState"].contains(mode) ? "" : option.sourceId
+        return "\(source)|\(mode)|\(option.sortGroup)"
     }
 
     private func exactSourceTitle(_ option: BoonOption) -> String {
