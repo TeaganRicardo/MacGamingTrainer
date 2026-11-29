@@ -703,4 +703,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
         print(run.stdout)
         print(run.stderr)
         raise SystemExit(run.returncode or 1)
+    print(run.stderr, end="")
     print("hades_save_editor_frontend_ok")

@@ -1,6 +1,7 @@
 import AppKit
 import CoreFoundation
 import Foundation
+import ObjectiveC
 
 /// Exercise each product editor's actual alert and model against its synthetic
 /// worker. A running refusal is definite; only the player's next choice writes.
@@ -20,6 +21,7 @@ func exerciseSaveEditorRunningApplyConsent(
     receiptHot: () -> Bool?
 ) throws {
     var phase = "preceding ordinary requests"
+    var nativeActions: [[String: Any]] = []
     func failConsent(_ message: String) -> Never {
         let sheet = window.attachedSheet
         let controls = sheet?.contentView.map { nativeAccessibilityControls($0) } ?? []
@@ -32,6 +34,7 @@ func exerciseSaveEditorRunningApplyConsent(
             "sheetVisible": sheet?.isVisible ?? false, "sheetKey": sheet?.isKeyWindow ?? false,
             "modalWindow": NSApp.modalWindow?.windowNumber ?? -1,
             "consent": consent()?.id.uuidString ?? "none", "baseline": baseline() ?? "none",
+            "nativeActions": nativeActions,
             "buttons": controls.filter { $0.role == "AXButton" }.map { control -> [String: Any] in
                 ["class": NSStringFromClass(type(of: control.object)), "label": control.label ?? "",
                  "value": control.valueText ?? "", "enabled": control.enabled,
@@ -49,6 +52,31 @@ func exerciseSaveEditorRunningApplyConsent(
     }
     func checkConsent(_ condition: Bool, _ message: String) {
         if !condition { failConsent(message) }
+    }
+    func pressOnce(_ control: NativeAccessibilityControl, action: String) {
+        let selector = NSSelectorFromString("accessibilityPerformPress")
+        checkConsent(control.object.responds(to: selector), "native \(action) has no AX press action")
+        let encoding: String
+        if let method = class_getInstanceMethod(type(of: control.object), selector),
+           let raw = method_getTypeEncoding(method) {
+            encoding = String(cString: raw)
+        } else { encoding = "unavailable" }
+        var record: [String: Any] = [
+            "phase": phase, "action": action, "class": NSStringFromClass(type(of: control.object)),
+            "methodTypeEncoding": encoding, "label": control.label ?? "", "enabled": control.enabled,
+            "sheetBefore": window.attachedSheet?.windowNumber ?? -1,
+            "consentBefore": consent()?.id.uuidString ?? "none",
+        ]
+        // Native alerts can dismiss and invoke the selected action while AX
+        // returns false. Send once, then verify the complete outcome below.
+        record["returned"] = control.press()
+        record["sheetAfter"] = window.attachedSheet?.windowNumber ?? -1
+        record["consentAfter"] = consent()?.id.uuidString ?? "none"
+        nativeActions.append(record)
+        if let data = try? JSONSerialization.data(withJSONObject: record, options: .sortedKeys),
+           let text = String(data: data, encoding: .utf8) {
+            fputs("SAVE_CONSENT_NATIVE_ACTION \(text)\n", stderr)
+        }
     }
     func pumpConsent(_ seconds: TimeInterval = 0.01) {
         let end = Date().addingTimeInterval(seconds)
@@ -109,7 +137,7 @@ func exerciseSaveEditorRunningApplyConsent(
         let declinedRequests = applyRequests().count
         guard let cancel = dialogControl("AXButton", "host.cancel") else { failConsent("native Cancel button disappeared") }
         checkConsent(cancel.enabled, "native Cancel button became disabled")
-        checkConsent(cancel.press(), "native Cancel AX press was refused")
+        pressOnce(cancel, action: "Cancel")
         awaitConsent("Cancel did not retire the choice") { consent() == nil && window.attachedSheet == nil }
         confirm(cancelled)
         pumpConsent(0.05)
@@ -124,7 +152,7 @@ func exerciseSaveEditorRunningApplyConsent(
             failConsent("native opt-in disappeared")
         }
         checkConsent(applyButton.enabled, "native opt-in became disabled")
-        checkConsent(applyButton.press(), "native opt-in AX press was refused")
+        pressOnce(applyButton, action: "Apply")
         awaitConsent("explicit choice did not finish one hot Apply") {
             ready() && !pending() && baseline() != before && receiptHot() == true
                 && consent() == nil && window.attachedSheet == nil
