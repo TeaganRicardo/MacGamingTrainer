@@ -256,6 +256,11 @@ func exerciseDisclosureClickHandoff() {
     window.isReleasedWhenClosed = false
     window.contentView = host
     activateNativePickerWindow(window)
+    // AppKit activation is asynchronous. The first mouse-down must target a
+    // key window of the active app, rather than being lost during activation.
+    nativePickerWait("disclosure input window active and key") {
+        NSApp.isActive && window.isKeyWindow
+    }
     nativePickerWait("disclosure input mounted") {
         fields(in: host).contains { $0.placeholderString == "Disclosure number" }
             && nativeAccessibilityControls(host).contains { $0.identifier == "disclosure.click" }
@@ -268,14 +273,29 @@ func exerciseDisclosureClickHandoff() {
         return NSPoint(x: rect.midX, y: rect.midY)
     }
     func click(_ point: NSPoint, releaseAt: NSPoint? = nil) {
-        for (kind, location) in [(NSEvent.EventType.leftMouseDown, point), (.leftMouseUp, releaseAt ?? point)] {
-            let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
-            NSApp.postEvent(event, atStart: false)
+        // Count mouse-down delivery at this fixture window/point, including
+        // cancelled presses. AppKit may copy a posted NSEvent before dispatch.
+        // A dropped event must not satisfy a negative focus/commit assertion.
+        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: releaseAt ?? point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+        var observedDowns = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if event.window === window && event.locationInWindow == point { observedDowns += 1 }
+            return event
         }
+        check(monitor != nil, "disclosure click monitor did not install")
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        NSApp.postEvent(down, atStart: false)
+        NSApp.postEvent(up, atStart: false)
+        nativePickerWait("disclosure mouse-down delivered") { observedDowns > 0 }
+        // Let the real button finish mouse-up tracking and SwiftUI layout.
         nativePickerPump(0.12)
         host.layoutSubtreeIfNeeded()
+        check(observedDowns == 1, "disclosure mouse-down was delivered more than once")
     }
     let blank = NSPoint(x: 4, y: 4)
 

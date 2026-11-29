@@ -11,6 +11,7 @@ import core.save_service as save_service_module
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_resolution import DefaultSaveProvider, SaveProviderContext
 from core.save_restore import SaveBusyError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from core.save_service import (
     CoreSaveService,
     SaveManagementUnsupportedError,
@@ -70,9 +71,8 @@ interrupted_service = CoreSaveService('interrupted-rollback', interrupted_spec, 
 interrupted_target = interrupted_service.backup()
 (interrupted_saves / 'Profile1.sav').write_bytes(b'current-one')
 (interrupted_saves / 'Profile2.sav').write_bytes(b'current-two')
-real_replace = save_restore_module.SaveRestoreTransaction._replace_file
 save_replace_count = 0
-def interrupt_rollback_replace(self, source, destination, digest, **options):
+def interrupt_rollback_replace(destination, perform):
     global save_replace_count
     destination = Path(destination)
     if interrupted_saves.resolve() in destination.parents:
@@ -81,17 +81,14 @@ def interrupt_rollback_replace(self, source, destination, digest, **options):
             raise OSError('simulated target install failure')
         if save_replace_count == 3:
             raise KeyboardInterrupt()
-    return real_replace(self, source, destination, digest, **options)
-save_restore_module.SaveRestoreTransaction._replace_file = interrupt_rollback_replace
-try:
+    return perform()
+with intercept_save_mutations(interrupt_rollback_replace):
     try:
         interrupted_service.restore(interrupted_target['id'], preserve_current=False)
     except KeyboardInterrupt:
         pass
     else:
         raise AssertionError('rollback interruption unexpectedly succeeded')
-finally:
-    save_restore_module.SaveRestoreTransaction._replace_file = real_replace
 interrupted_state = CoreSaveService('interrupted-rollback', interrupted_spec, data, lambda: False).list_state()
 assert len(interrupted_state['recoveryPaths']) == 1
 interrupted_recovery = Path(interrupted_state['recoveryPaths'][0])

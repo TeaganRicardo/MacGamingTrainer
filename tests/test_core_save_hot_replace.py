@@ -210,7 +210,7 @@ for action in ("apply", "restore", "restore delete", "restore create"):
                 incoming.unlink()
             current.write_bytes(b"present-before-restore")
         sibling_inode = sibling.stat().st_ino
-        native = save_restore._rename_hot
+        native = save_restore._rename_retaining
         new_inode = []
 
         def game_saves_in_commit_window(source, destination, directory_fd, *, exchange=False):
@@ -224,7 +224,7 @@ for action in ("apply", "restore", "restore delete", "restore create"):
                 assert incoming.read_bytes() == b"latest-save"
             return native(source, destination, directory_fd, exchange=exchange)
 
-        with patch.object(save_restore, "_rename_hot", side_effect=game_saves_in_commit_window):
+        with patch.object(save_restore, "_rename_retaining", side_effect=game_saves_in_commit_window):
             try:
                 if action == "apply":
                     service.replace_files((row,), allow_running=True)
@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-rollback-displaced-") as t
     folder = Path(temporary)
     service, current = make_service(folder, lambda: True)
     row = replacement(folder)
-    native = save_restore._rename_hot
+    native = save_restore._rename_retaining
     game_writes = []
 
     def game_saves_before_each_exchange(source, destination, directory_fd, *, exchange=False):
@@ -275,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-rollback-displaced-") as t
             game_writes.append(payload)
         return native(source, destination, directory_fd, exchange=exchange)
 
-    with patch.object(save_restore, "_rename_hot", side_effect=game_saves_before_each_exchange):
+    with patch.object(save_restore, "_rename_retaining", side_effect=game_saves_before_each_exchange):
         try:
             service.replace_files((row,), allow_running=True)
         except SaveRollbackError as error:
@@ -284,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-rollback-displaced-") as t
             raise AssertionError("hot rollback did not report its retained competing save")
     assert game_writes == [b"pre-install-save", b"pre-rollback-save"]
     assert current.read_bytes() == b"pre-install-save"
-    assert service.recovery_paths() == (str(recovery),)
+    assert service.recovery_paths() == (str(recovery.resolve()),)
     evidence = json.loads((recovery / "hot-files.json").read_text())
     assert "concurrently with rollback" in evidence["reason"]
     (held,) = evidence["files"]
@@ -298,7 +298,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-original-recovery-") as te
     service, current = make_service(folder, lambda: True)
     snapshot_id = service.backup()["id"]
     current.write_bytes(b"before-restore")
-    native = save_restore._rename_hot
+    native = save_restore._rename_retaining
     published = []
 
     def game_saves_after_exchange(source, destination, directory_fd, *, exchange=False):
@@ -310,7 +310,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-original-recovery-") as te
             os.replace(side, current)
         return result
 
-    with patch.object(save_restore, "_rename_hot", side_effect=game_saves_after_exchange):
+    with patch.object(save_restore, "_rename_retaining", side_effect=game_saves_after_exchange):
         try:
             service.restore(snapshot_id, preserve_current=False)
         except SaveRollbackError as error:
@@ -319,7 +319,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-original-recovery-") as te
             raise AssertionError("failed hot Restore discarded its only pre-write recovery copy")
     assert published == [True]
     assert current.read_bytes() == b"new-game-save"
-    assert service.recovery_paths() == (str(recovery),)
+    assert service.recovery_paths() == (str(recovery.resolve()),)
     assert (recovery / "files/main/Profile1.sav").read_bytes() == b"before-restore"
     evidence = json.loads((recovery / "hot-files.json").read_text())
     assert "original save was preserved" in evidence["reason"]
@@ -339,7 +339,7 @@ for move_after_exchange, second_save, held_bytes, relocated_live_bytes in (
         folder = Path(temporary)
         service, current = make_service(folder, lambda: True)
         row = replacement(folder)
-        native = save_restore._rename_hot
+        native = save_restore._rename_retaining
         moved = folder / "moved"
         exchanges = []
 
@@ -359,7 +359,7 @@ for move_after_exchange, second_save, held_bytes, relocated_live_bytes in (
                     independent.write_bytes(b"after-commit-save")
                     os.replace(independent, moved / current.name)
 
-        with patch.object(save_restore, "_rename_hot", side_effect=redirect_directory):
+        with patch.object(save_restore, "_rename_retaining", side_effect=redirect_directory):
             try:
                 service.replace_files((row,), allow_running=True)
             except SaveRollbackError as error:
@@ -388,7 +388,7 @@ for second_save in (False, True):
         added.unlink()
         removed = current.with_name("unwanted.sav")
         removed.write_bytes(b"before-restore")
-        native = save_restore._rename_hot
+        native = save_restore._rename_retaining
         writes = []
 
         def publish(target, payload):
@@ -406,7 +406,7 @@ for second_save in (False, True):
                 publish(added, b"later-created-slot-save")
             return native(source, destination, directory_fd, exchange=exchange)
 
-        with patch.object(save_restore, "_rename_hot", side_effect=game_saves_around_inverse):
+        with patch.object(save_restore, "_rename_retaining", side_effect=game_saves_around_inverse):
             try:
                 service.restore(snapshot_id)
             except SaveRestoreError as error:
@@ -428,24 +428,26 @@ for second_save in (False, True):
             assert added.read_bytes() == b"created-slot-save"
             assert service.recovery_paths() == ()
 
-# Filesystems without exchange support are handled by the existing
-# close-game or staged-Restore behavior before any live mutation.
+# A filesystem without retaining rename cannot make a safe save write. Restore
+# and Apply report the limitation before changing the live file in either mode.
 with tempfile.TemporaryDirectory(prefix="mgt-core-hot-no-exchange-") as temporary:
     folder = Path(temporary)
-    service, current = make_service(folder, lambda: True)
+    running = True
+    service, current = make_service(folder, lambda: running)
     row = replacement(folder)
     snapshot_id = service.backup()["id"]
     current.write_bytes(b"new-live-save")
-    with patch.object(save_restore, "_rename_hot", side_effect=OSError(errno.ENOTSUP, "exchange unsupported")):
-        try:
-            service.replace_files((row,), allow_running=True)
-        except SaveBusyError as error:
-            assert "filesystem" in str(error)
-        else:
-            raise AssertionError("hot Apply could not safely exchange on this filesystem")
-        assert service.restore(snapshot_id)["staged"]
+    with patch.object(save_restore, "_rename_retaining", side_effect=OSError(errno.ENOTSUP, "exchange unsupported")):
+        for running in (True, False):
+            for mutate in (lambda: service.replace_files((row,), allow_running=True), lambda: service.restore(snapshot_id)):
+                try:
+                    mutate()
+                except SaveRestoreError as error:
+                    assert "filesystem" in str(error)
+                else:
+                    raise AssertionError("save mutation used an unsupported filesystem")
     assert current.read_bytes() == b"new-live-save"
-    assert service.pending_restore()["snapshotId"] == snapshot_id
+    assert service.pending_restore() is None
     assert service.recovery_paths() == ()
     assert not list(current.parent.glob(HOT_SAVE_HOLDING_PREFIX + "*"))
 

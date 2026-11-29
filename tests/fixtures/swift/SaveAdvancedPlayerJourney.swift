@@ -204,6 +204,9 @@ private func fields(_ view: NSView) -> [NSTextField] {
         require(precisionPrefill.contains("1267650600228229401496703205376")
                 && Hades2SaveTypedValue(text: precisionPrefill) != nil,
                 "the actual typed table prefill refused its unchanged exact large number")
+        let nanBits = ["010000000000f8ff", "020000000000f07f"]
+        require(nanBits.allSatisfy { precisionPrefill.contains($0) },
+                "the typed table prefill lost the original NaN sign or payload")
         var precisionDraft = TrainerJSONNumericInput.jsonObject(from: precisionPrefill) as! [String: Any]
         var precisionEntries = precisionDraft["entries"] as! [[String: Any]]
         for index in precisionEntries.indices {
@@ -230,6 +233,11 @@ private func fields(_ view: NSView) -> [NSTextField] {
             !model.busy && model.pendingActions.contains { $0.entryID == precision.id }
         }
         require(model.editFailures[precision.id] == nil, "valid exact-number prefill retained an edit failure")
+        let precisionReview = model.pendingActions.first { $0.entryID == precision.id }!
+        require(nanBits.allSatisfy { bits in
+            precisionReview.typedBefore?.json.contains(bits) == true
+                && precisionReview.typedAfter?.json.contains(bits) == true
+        }, "the typed review lost NaN bits during a sibling-only edit")
         press(precisionSheet, "host.done")
         until("precision structure sheet did not close") { window.attachedSheet == nil }
         let removed = search("Removed")

@@ -22,7 +22,7 @@ from .save_metadata import copy_owned_save_file, copy_save_metadata, remove_owne
 from .save_snapshots import SaveSnapshotError, _safe_relative, _sha256
 
 
-def _rename_hot(source, destination, directory_fd, *, exchange=False):
+def _rename_retaining(source, destination, directory_fd, *, exchange=False):
     # Both variants leave an existing destination intact, either by exchanging
     # it with source or by refusing to rename. A normal rename may discard it.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -39,7 +39,7 @@ def _rename_hot(source, destination, directory_fd, *, exchange=False):
         raise OSError(error, os.strerror(error), destination)
 
 
-def _hot_identity_and_hash(name, directory_fd):
+def _file_identity_and_hash(name, directory_fd):
     try:
         descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     except FileNotFoundError:
@@ -81,7 +81,7 @@ class SaveRestorePreparationInterrupted(KeyboardInterrupt):
 
 
 @dataclass
-class _HotSaveChange:
+class _SaveFileChange:
     destination: Path
     directory_fd: int
     before: str
@@ -102,47 +102,66 @@ class _HotSaveChange:
 
     def verify_displaced(self):
         if self.baseline_digest is not None:
-            _, digest = _hot_identity_and_hash(self.before, self.directory_fd)
+            _, digest = _file_identity_and_hash(self.before, self.directory_fd)
             if digest != self.baseline_digest:
-                raise SaveRestoreError('Game saved new data just before the hot save mutation.')
+                raise SaveRestoreError('Game saved new data just before the save mutation.')
+
+    def install(self, key, progress):
+        progress.add(key)
+        try:
+            if self.installed_digest is None:
+                _rename_retaining(self.name, self.before, self.directory_fd)
+            else:
+                _rename_retaining(
+                    self.before,
+                    self.name,
+                    self.directory_fd,
+                    exchange=self.baseline_digest is not None,
+                )
+        except OSError:
+            progress.remove(key)
+            raise
+        os.fsync(self.directory_fd)
+        self.verify_displaced()
 
     def rollback(self, has_checkpoint):
-        if not self.directory_is_current():
-            raise SaveRestoreError('The save directory changed before hot rollback.')
         # Check whether the mutation ran before an interruption. For a
         # replacement, the incoming inode still occupies the holding name
         # until the exchange. A deletion has no staged incoming inode.
-        before_inode, before_digest = _hot_identity_and_hash(self.before, self.directory_fd)
+        before_inode, before_digest = _file_identity_and_hash(self.before, self.directory_fd)
         if before_inode == self.installed_inode:
             return False, None
+        # Keep an uncheckpointed write available for recovery if its directory moved.
+        if before_digest != self.baseline_digest and not self.directory_is_current():
+            raise SaveRestoreError('The save directory changed before rollback of a concurrent write.')
 
-        live_inode, live_digest = _hot_identity_and_hash(self.name, self.directory_fd)
+        live_inode, live_digest = _file_identity_and_hash(self.name, self.directory_fd)
         if (live_inode, live_digest) != (self.installed_inode, self.installed_digest):
             # An independent writer has already published another version.
             # Leave it in place. A displaced version that lacks a verified
             # pre-write copy must remain available too.
             if self.baseline_digest is not None:
                 if before_digest != self.baseline_digest:
-                    raise SaveRestoreError('Two independently written hot save versions were preserved.')
+                    raise SaveRestoreError('Two independently written save versions were preserved.')
                 if not has_checkpoint:
                     raise SaveRestoreError('A new live save prevented rollback; the original save was preserved.')
             return False, None
 
         if self.baseline_digest is None:
-            _rename_hot(self.name, self.before, self.directory_fd)
+            _rename_retaining(self.name, self.before, self.directory_fd)
         else:
-            _rename_hot(self.before, self.name, self.directory_fd, exchange=self.installed_digest is not None)
+            _rename_retaining(self.before, self.name, self.directory_fd, exchange=self.installed_digest is not None)
         os.fsync(self.directory_fd)
         if self.installed_inode is not None:
             # A writer can publish after the read above and before rollback
             # itself. The inverse rename retains its exact bytes in this case.
-            peer = _hot_identity_and_hash(self.before, self.directory_fd)
+            peer = _file_identity_and_hash(self.before, self.directory_fd)
             if peer != (self.installed_inode, self.installed_digest):
                 if self.baseline_digest is None and self.directory_is_current():
                     # Undo a removal of a game-created file when the live
                     # name is still free. Another save keeps both versions.
                     try:
-                        _rename_hot(self.before, self.name, self.directory_fd)
+                        _rename_retaining(self.before, self.name, self.directory_fd)
                     except FileExistsError:
                         pass
                     else:
@@ -199,7 +218,7 @@ class SaveRestoreTransaction:
 
     def _ensure_cold_target_still_stopped(self, target_running):
         if not target_running and self.target_running_probe is not None and self.target_running_probe():
-            raise SaveBusyError('Game started while preparing restore.')
+            raise SaveBusyError('Game started during a stopped-game save operation.')
 
     def _capture_rollback(self, target_running, require_idle=False):
         self._ensure_cold_target_still_stopped(target_running)
@@ -421,27 +440,6 @@ class SaveRestoreTransaction:
             os.unlink(temporary, dir_fd=directory_fd)
             raise
 
-    def _replace_file(self, source, destination, digest, *, directory_fd, progress=None, key=None, mode=None):
-        temporary = '.trainer-save-' + uuid.uuid4().hex
-        self._stage_file(source, temporary, digest, directory_fd, mode=mode)
-        try:
-            # Both names are relative to the captured directory descriptor.
-            # Renaming or redirecting its pathname cannot redirect mutation.
-            if progress is not None:
-                progress.add(key)
-            try:
-                os.replace(temporary, destination.name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
-            except OSError:
-                if progress is not None:
-                    progress.discard(key)
-                raise
-            os.fsync(directory_fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=directory_fd)
-            except FileNotFoundError:
-                pass
-
     def _target_entries(self, verified):
         root = verified['root']
         entries = []
@@ -477,43 +475,11 @@ class SaveRestoreTransaction:
             if current != destination or (before.st_dev, before.st_ino) != (now.st_dev, now.st_ino):
                 raise SaveRestoreError('Save transaction physical directory changed.')
 
-    def _install_entries(self, entries, destinations, progress=None, *, modes=None):
-        for key, source, digest in entries:
-            destination, descriptor = destinations[key]
-            self._replace_file(
-                source,
-                destination,
-                digest,
-                directory_fd=descriptor,
-                progress=progress,
-                key=key,
-                mode=modes.get(key) if modes is not None else None,
-            )
-
-    def _delete_keys(self, keys, destinations, progress=None):
-        for key in keys:
-            destination, descriptor = destinations[key]
-            try:
-                metadata = os.stat(destination.name, dir_fd=descriptor, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISREG(metadata.st_mode):
-                raise SaveRestoreError('Save deletion target is not a regular file.')
-            if progress is not None:
-                progress.add(key)
-            try:
-                os.unlink(destination.name, dir_fd=descriptor)
-            except OSError:
-                if progress is not None:
-                    progress.discard(key)
-                raise
-            os.fsync(descriptor)
-
-    def _hot_changes(self, destinations, baseline_hashes, target_hashes):
+    def _file_changes(self, destinations, baseline_hashes, target_hashes):
         changes = {}
         for key, (destination, directory_fd) in destinations.items():
             temporary = HOT_SAVE_HOLDING_PREFIX + uuid.uuid4().hex
-            changes[key] = _HotSaveChange(
+            changes[key] = _SaveFileChange(
                 destination,
                 directory_fd,
                 temporary,
@@ -523,7 +489,7 @@ class SaveRestoreTransaction:
         return changes
 
     @staticmethod
-    def _write_hot_recovery_note(rollback_root, changes, reason, recovered=None):
+    def _write_displaced_file_note(rollback_root, changes, reason, recovered=None):
         files = []
         for key, change in changes.items():
             file = {
@@ -539,7 +505,7 @@ class SaveRestoreTransaction:
         )
 
     @staticmethod
-    def _preserve_redirected_hot_files(rollback_root, changes, mutated):
+    def _preserve_redirected_files(rollback_root, changes, mutated):
         recovered = {}
         for key in mutated:
             change = changes[key]
@@ -556,10 +522,10 @@ class SaveRestoreTransaction:
                     if change.copy_recovery_file(name, destination):
                         recovered.setdefault(key, {})[evidence_key] = str(destination)
                 except OSError:
-                    logging.exception('Relocated hot save could not be copied: %s', destination)
+                    logging.exception('Relocated save could not be copied: %s', destination)
         return recovered
 
-    def _install_hot_changes(self, changes, target_entries, progress, *, modes):
+    def _install_changes(self, changes, target_entries, progress, *, modes, target_running):
         sources = {key: source for key, source, _ in target_entries}
         keys = list(sources) + sorted(changes.keys() - sources.keys())
         for key in keys:
@@ -568,27 +534,18 @@ class SaveRestoreTransaction:
                 change.installed_inode = self._stage_file(
                     sources[key], change.before, change.installed_digest, change.directory_fd, mode=modes.get(key)
                 )
-            progress.add(key)
+            if not change.directory_is_current():
+                raise SaveRestoreError('Save directory changed while preparing a file update.')
+            self._ensure_cold_target_still_stopped(target_running)
             try:
-                if change.installed_digest is None:
-                    _rename_hot(change.name, change.before, change.directory_fd)
-                else:
-                    _rename_hot(
-                        change.before,
-                        change.name,
-                        change.directory_fd,
-                        exchange=change.baseline_digest is not None,
-                    )
+                change.install(key, progress)
             except OSError as error:
-                progress.remove(key)
                 if error.errno == errno.ENOTSUP and not progress:
-                    raise SaveBusyError('The filesystem cannot safely mutate saves while the game runs.') from error
+                    raise SaveRestoreError('The filesystem cannot retain displaced save files atomically.') from error
                 raise
-            os.fsync(change.directory_fd)
-            change.verify_displaced()
 
     @staticmethod
-    def _clean_hot_changes(changes):
+    def _clean_changes(changes):
         for change in changes.values():
             try:
                 os.unlink(change.before, dir_fd=change.directory_fd)
@@ -625,7 +582,7 @@ class SaveRestoreTransaction:
         previous_snapshot_id = None
         mutated = set()
         cleanup_rollback = True
-        hot_changes = {}
+        changes = {}
         destination_stack = ExitStack()
         result = None
 
@@ -663,20 +620,16 @@ class SaveRestoreTransaction:
             self._verify_destinations(destinations)
             recovery_marker = self._target_marker(baseline_hashes, target_hashes)
             self._write_target_marker(rollback_root, recovery_marker)
-            if target_running:
-                hot_changes = self._hot_changes(destinations, baseline_hashes, target_hashes)
-                # Keep the names of the exact inodes reachable if this process
-                # exits between the atomic operation and rollback.
-                self._write_hot_recovery_note(
-                    rollback_root,
-                    hot_changes,
-                    'An interrupted hot transaction may leave staged or displaced save data at these holding paths.',
-                )
-                fsync_directory(rollback_root.parent)
-                self._install_hot_changes(hot_changes, target_entries, mutated, modes=modes)
-            else:
-                self._install_entries(target_entries, destinations, progress=mutated, modes=modes)
-                self._delete_keys(set(baseline_hashes) - set(target_hashes), destinations, progress=mutated)
+            changes = self._file_changes(destinations, baseline_hashes, target_hashes)
+            # A game can launch or publish new bytes even after the stopped
+            # check. Retain the inode that the atomic operation actually moves.
+            self._write_displaced_file_note(
+                rollback_root,
+                changes,
+                'An interrupted transaction may leave staged or displaced save data at these holding paths.',
+            )
+            fsync_directory(rollback_root.parent)
+            self._install_changes(changes, target_entries, mutated, modes=modes, target_running=target_running)
             self._verify_destinations(destinations)
 
             if not self._verify_state(target_hashes, owned_keys):
@@ -689,10 +642,11 @@ class SaveRestoreTransaction:
                 time.sleep(0.05)
                 if not self._verify_state(target_hashes, owned_keys):
                     raise SaveRestoreError('Game rewrote save files immediately after hot restore.')
-                for change in hot_changes.values():
-                    change.verify_displaced()
+            for change in changes.values():
+                change.verify_displaced()
 
             self._verify_destinations(destinations)
+            self._ensure_cold_target_still_stopped(target_running)
             result = {
                 **success,
                 'previousSnapshotId': previous_snapshot_id,
@@ -719,30 +673,20 @@ class SaveRestoreTransaction:
             newer_live_preserved = False
             try:
                 rollback_destinations = {key: destinations[key] for key in mutated}
-                if target_running:
-                    rollback_hashes = {}
-                    hot_rollback_error = None
-                    for key in sorted(mutated, reverse=True):
-                        try:
-                            restored, digest = hot_changes[key].rollback(previous_snapshot_id is not None)
-                        except Exception as revert_error:
-                            hot_rollback_error = revert_error
-                            continue
-                        if restored:
-                            rollback_hashes[key] = digest
-                        if not restored or digest != baseline_hashes.get(key):
-                            newer_live_preserved = True
-                    if hot_rollback_error is not None:
-                        raise hot_rollback_error
-                else:
-                    rollback_hashes = {key: baseline_hashes.get(key) for key in mutated}
-                    entries = []
-                    for row in rollback_rows:
-                        key = self._key(row)
-                        if key in rollback_hashes:
-                            entries.append((key, row.source_path, rollback_hashes[key]))
-                    self._install_entries(entries, rollback_destinations)
-                    self._delete_keys(mutated - baseline_hashes.keys(), rollback_destinations)
+                rollback_hashes = {}
+                failed_rollback = None
+                for key in sorted(mutated, reverse=True):
+                    try:
+                        restored, digest = changes[key].rollback(previous_snapshot_id is not None)
+                    except Exception as revert_error:
+                        failed_rollback = revert_error
+                        continue
+                    if restored:
+                        rollback_hashes[key] = digest
+                    if not restored or digest != baseline_hashes.get(key):
+                        newer_live_preserved = True
+                if failed_rollback is not None:
+                    raise failed_rollback
                 self._verify_destinations(rollback_destinations)
                 if not all(
                     self._target_matches_baseline(rollback_destinations[key][0], digest)
@@ -760,9 +704,8 @@ class SaveRestoreTransaction:
                 ]
                 try:
                     self._write_target_marker(rollback_root, recovery_marker)
-                    if target_running:
-                        recovered = self._preserve_redirected_hot_files(rollback_root, hot_changes, mutated)
-                        self._write_hot_recovery_note(rollback_root, hot_changes, str(rollback_error), recovered)
+                    recovered = self._preserve_redirected_files(rollback_root, changes, mutated)
+                    self._write_displaced_file_note(rollback_root, changes, str(rollback_error), recovered)
                 except OSError:
                     logging.exception('Save rollback evidence could not be updated: %s', rollback_root)
                 if not isinstance(rollback_error, Exception):
@@ -782,7 +725,7 @@ class SaveRestoreTransaction:
         finally:
             if cleanup_rollback:
                 try:
-                    self._clean_hot_changes(hot_changes)
+                    self._clean_changes(changes)
                     remove_owned_save_tree(rollback_root)
                 except OSError:
                     logging.exception('Verified save transaction cleanup failed: %s', rollback_root)

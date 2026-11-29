@@ -31,6 +31,7 @@ from core.save_editor import (  # noqa: E402
     discover_mapping_fields,
 )
 from core.save_restore import SaveBusyError, SaveRestoreTransaction  # noqa: E402
+from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEligibility  # noqa: E402
 from games.hades.adapter import HadesAdapter  # noqa: E402
@@ -783,17 +784,16 @@ def main() -> None:
             (sample_saves / "Slot1.json").write_bytes(orig_slot1)
 
             # Lost ack + failed rollback locks workspace and refuses replay.
-            real_replace = SaveRestoreTransaction._replace_file
             replace_calls = []
 
-            def _fail_ack_and_rollback(self, source, destination, digest, **options):
+            def _fail_ack_and_rollback(destination, perform):
                 replace_calls.append(Path(destination))
                 if len(replace_calls) == 1:
-                    real_replace(self, source, destination, digest, **options)
+                    perform()
                     raise OSError("synthetic lost write ack")
                 raise OSError("synthetic failed rollback")
 
-            with patch.object(SaveRestoreTransaction, "_replace_file", _fail_ack_and_rollback):
+            with intercept_save_mutations(_fail_ack_and_rollback):
                 fail_reply = router.handle(
                     {"id": "bak-apply-lost", "command": "save_editor_apply", "params": {"workspaceId": bak_ws, "baselineGeneration": bak_gen}}
                 )

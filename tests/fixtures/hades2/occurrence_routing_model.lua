@@ -39,7 +39,10 @@ RoomData = {
   G_Combat01 = { Name = "G_Combat01", RoomSetName = "G" },
   G_Story01 = { Name = "G_Story01", RoomSetName = "G", MaxCreationsThisRun = 1 },
   G_Shop01 = { Name = "G_Shop01", RoomSetName = "G", MaxCreationsThisRun = 1 },
-  H_Bridge01 = { Name = "H_Bridge01", RoomSetName = "H" },
+  H_Bridge01 = { Name = "H_Bridge01", RoomSetName = "H",
+    ForcedRewards = { { Name = "Story" }, { Name = "Shop" } },
+  },
+  I_Shop01 = { Name = "I_Shop01", RoomSetName = "I" },
   I_Story01 = { Name = "I_Story01", RoomSetName = "I", MaxCreationsThisRun = 1 },
   N_Story01 = { Name = "N_Story01", RoomSetName = "N", MaxCreationsThisRun = 1 },
   N_Shop01 = { Name = "N_Shop01", RoomSetName = "N", MaxCreationsThisRun = 1 },
@@ -52,7 +55,7 @@ RoomSets = {
   F = { "F_Combat01", "F_Forced01", "F_Story01", "F_Shop01" },
   G = { "G_Combat01", "G_Story01", "G_Shop01" },
   H = { "H_Bridge01" },
-  I = { "I_Story01" },
+  I = { "I_Story01", "I_Shop01" },
   N = { "N_Story01", "N_Shop01" },
   O = { "O_Story01", "O_Shop01" },
   P = { "P_Story01", "P_Shop01" },
@@ -62,10 +65,10 @@ EncounterData = {
   CombatNormal = { Name = "CombatNormal" },
   ArachneCombatF = { Name = "ArachneCombatF" },
   ArachneCombatG = { Name = "ArachneCombatG" },
-  ArachneCombatN = { Name = "ArachneCombatN" },
   ArtemisCombatF = { Name = "ArtemisCombatF" },
   ArtemisCombatF2 = { Name = "ArtemisCombatF2" },
   ArtemisCombatIntro = { Name = "ArtemisCombatIntro" },
+  ArtemisCombatN = { Name = "ArtemisCombatN" },
   AthenaCombatP = { Name = "AthenaCombatP" },
   AthenaCombatP02 = { Name = "AthenaCombatP02" },
   AthenaCombatIntro = { Name = "AthenaCombatIntro" },
@@ -80,7 +83,6 @@ EncounterData = {
   NemesisCombatI = { Name = "NemesisCombatI" },
   NemesisCombatIntro = { Name = "NemesisCombatIntro" },
   NemesisRandomEvent = { Name = "NemesisRandomEvent" },
-  BridgeNemesisRandomEvent = { Name = "BridgeNemesisRandomEvent" },
   HeraclesCombatN = { Name = "HeraclesCombatN" },
   HeraclesCombatN2 = { Name = "HeraclesCombatN2" },
   HeraclesCombatIntro = { Name = "HeraclesCombatIntro" },
@@ -88,8 +90,9 @@ EncounterData = {
   HeraclesCombatO2 = { Name = "HeraclesCombatO2" },
   HeraclesCombatP = { Name = "HeraclesCombatP" },
   HeraclesCombatP2 = { Name = "HeraclesCombatP2" },
-  Story_Echo_01 = { Name = "Story_Echo_01" },
-  BridgeShop = { Name = "BridgeShop" },
+  Story_Echo_01 = { Name = "Story_Echo_01", RequireRoomReward = "Story" },
+  BridgeNemesisRandomEvent = { Name = "BridgeNemesisRandomEvent", RequireRoomReward = "Story" },
+  BridgeShop = { Name = "BridgeShop", RequireRoomReward = "Shop" },
 }
 EnemyData = {}
 
@@ -330,6 +333,13 @@ IsRoomRewardEligible = function(run, room, reward, previously, args)
   return type(reward) == "table" and type(reward.Name) == "string"
 end
 ChooseRoomReward = function(run, room, storeName, previously, args)
+  local roomData = RoomData[room.Name] or room
+  for _, reward in ipairs(args and args.ForcedRewards or roomData.ForcedRewards or {}) do
+    if reward.GameStateRequirements == nil or IsGameStateEligible(reward, reward.GameStateRequirements) then
+      room.Reward = reward
+      return reward.Name
+    end
+  end
   return room.ChosenRewardType or "RoomMoneyDrop"
 end
 ChooseNextRewardStore = function(run)
@@ -357,6 +367,14 @@ AttemptUseDoor = function(door)
 end
 local nativeAttemptUseDoor = AttemptUseDoor
 
+local fieldNPCCooldown = false
+IsGameStateEligible = function(_, requirements)
+  for _, key in ipairs(requirements.NamedRequirements or {}) do
+    if key == "NoRecentFieldNPCEncounter" and fieldNPCCooldown then return false end
+  end
+  return not requirements.HardBlock
+end
+
 IsEncounterEligible = function(run, room, data, args)
   if type(data) ~= "table" then return false end
   if encounterEligible[data.Name] == false then return false end
@@ -366,7 +384,11 @@ IsEncounterEligible = function(run, room, data, args)
     for _, name in pairs(legal) do if name == data.Name then found = true; break end end
     if not found then return false end
   end
-  return true
+  if data.RequireRoomReward and data.RequireRoomReward ~= room.ChosenRewardType then return false end
+  for _, reward in ipairs(data.RequireNotRoomReward or {}) do
+    if reward == room.ChosenRewardType then return false end
+  end
+  return data.GameStateRequirements == nil or IsGameStateEligible(data, data.GameStateRequirements)
 end
 
 IsEncounterForced = function(run, room, data)
@@ -419,6 +441,45 @@ RecordEncounter = function(run, encounter)
   return encounter
 end
 local nativeRecordEncounter = RecordEncounter
+
+local athenaAppearances, consumedAthenaKeepsake = 0, 0
+local athenaKeepsake, afterAthenaSpawn, beforeEnemySpawnsComplete
+SpawnUnit = function(args) return 101 end
+LoadPackages = function() end
+AthenaSpawnPresentation = function(encounter)
+  local id = SpawnUnit({ Name = "NPC_Athena_01" })
+  assert(id == 101)
+  athenaAppearances = athenaAppearances + 1
+  if afterAthenaSpawn then afterAthenaSpawn() end
+end
+HandleEnemySpawns = function(encounter)
+  if beforeEnemySpawnsComplete then beforeEnemySpawnsComplete() end
+  encounter.SpawnsComplete = true
+end
+HandleAthenaSpawn = function(encounter, args)
+  if encounter.SpawnsSkipped or (encounter.BlockAthenaEncounterKeepsake and not args.Force) then return end
+  if args.FromTrait then consumedAthenaKeepsake = consumedAthenaKeepsake + 1 end
+  AthenaSpawnPresentation(encounter, args)
+end
+GetHeroTrait = function(name) if name == "AthenaEncounterKeepsake" then return athenaKeepsake end end
+IsTraitActive = function(trait) return trait.Active end
+thread = function(callback, ...) callback(...) end
+StartEncounterEffects = function(encounter)
+  if athenaKeepsake and athenaKeepsake.Active and not encounter.BlockAthenaEncounterKeepsake then
+    HandleAthenaSpawn(encounter, { FromTrait = "AthenaEncounterKeepsake" })
+  end
+end
+HandleArtemisSpawn = function(encounter) if not encounter.SpawnsSkipped then encounter.ArtemisId = 101 end end
+HandleIcarusSpawn = function(encounter) if not encounter.SpawnsSkipped then encounter.IcarusId = 102 end end
+HandleHeraclesSpawn = function(encounter) if not encounter.SpawnsSkipped then encounter.HeraclesId = 103 end end
+HandleNemesisCombatSpawn = function(encounter) if not encounter.SpawnsSkipped then encounter.NemesisId = 104 end end
+SpawnNemesisForRandomEvents = function()
+  SessionMapState = SessionMapState or {}
+  SessionMapState.Nemesis = { ObjectId = 105 }
+end
+SetupArachneCombatEncounter = function(encounter)
+  if not encounter.SpawnsSkipped then CurrentRun.CurrentRoom.SpawnRewardOnId = 106 end
+end
 
 local function setRoomSet(name)
   CurrentRun.CurrentRoom = {

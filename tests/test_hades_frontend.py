@@ -379,7 +379,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
         enableNativeAccessibility()
         guard CommandLine.arguments.count == 4 else { fatalError("expected fixture directory, python and journey") }
         let journey = CommandLine.arguments[3]
-        guard ["frontend", "recovery", "feedback", "interlock", "management", "slider", "hierarchy", "disclosure", "search"].contains(journey) else { fatalError("unknown frontend journey: " + journey) }
+        guard ["frontend", "recovery", "workbench_controls", "feedback", "interlock", "management", "slider", "hierarchy", "disclosure", "search"].contains(journey) else { fatalError("unknown frontend journey: " + journey) }
         if journey == "hierarchy" {
             exerciseVisualHierarchy(descriptor: HadesGameModule.descriptor, presentation: HadesGameModule.presentation)
             exerciseRoomPickerAlignment()
@@ -844,6 +844,672 @@ func pump(_ seconds: TimeInterval = 0.1) {
             print("hades_runtime_interlock_journey_ok")
             return
         }
+        let localization=TrainerLocalizationStore(defaults:InMemoryDefaults())
+        localization.language = .en
+        localization.registerModulePresentation(prefix:HadesGameModule.presentationKeyPrefix,
+            resolver:HadesGameModule.presentationText)
+        let makeWorkbench = {
+            let viewportHeight=min(CGFloat(780),NSScreen.main!.visibleFrame.height-80)
+            let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1150,height:viewportHeight),styleMask:[.titled],backing:.buffered,defer:false)
+            window.isReleasedWhenClosed=false
+            // Keep the same real module and native editors mounted in a bounded
+            // viewport. A full-height workbench window puts lower pointer targets
+            // outside the screen even when their accessibility frames are nonempty.
+            let host=NSHostingView(rootView:ScrollView {
+                HadesTrainerView(model:model).frame(maxWidth:.infinity,alignment:.leading)
+            }.environmentObject(localization))
+            window.contentView=host;host.frame=NSRect(x:0,y:0,width:1150,height:viewportHeight)
+            window.center()
+            diagnosticWindows.append(("trainer",window))
+            host.layoutSubtreeIfNeeded();pump()
+            return (window, host, viewportHeight)
+        }
+        if journey == "workbench_controls" {
+            // A fresh worker owns this scenario. Do not replay the unrelated
+            // native health-draft, rarity, and profile workflows to reach it.
+            let (window, host, _) = makeWorkbench()
+            let currentLife=localization.localized("host.input.currentValue",arguments:[
+                HadesPresentation.text("hades.health",language:.en)])
+            // Gathering and Chaos Gate place their shortcut before Generate, and the
+            // fishing action explains its availability from the room observation.
+            recordPhase("workbench_controls: generate shortcut placement and fishing availability")
+            let fishingTitle=HadesPresentation.text("hades.generateFishing",language:.en)
+            func fishingButton() -> NativeAccessibilityControl? { accessibilityButton(named:fishingTitle,in:host) }
+            func checkBadgePrecedes(_ chord: String, action name: String) {
+                let badge=requireNativeControl("shortcut badge "+chord,in:host) { view in
+                    nativeAccessibilityControls(view).first { $0.role=="AXStaticText" && $0.text==chord }
+                }
+                let action=nativeAccessibilityControls(host).filter { $0.role=="AXButton" && $0.label==name }
+                    .min { abs($0.frame.midY-badge.frame.midY) < abs($1.frame.midY-badge.frame.midY) }
+                check(action != nil && abs(action!.frame.midY-badge.frame.midY) < 12 && badge.frame.maxX <= action!.frame.minX,
+                      "shortcut badge did not precede its row action: "+chord)
+            }
+            checkBadgePrecedes(model.shortcutText(.generateFishing),action:fishingTitle)
+            checkBadgePrecedes(model.shortcutText(.generateChaosGate),action:HadesPresentation.text("hades.generateChaosGate",language:.en))
+            check(fishingButton()?.enabled==true && fishingButton()?.help==HadesPresentation.text("hades.fishingHelp",language:.en),
+                  "available fishing Generate lost its action help")
+            func setFishing(_ available: Bool) throws {
+                var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+                var room=state["world"] as! [String:Any]
+                room["canFish"]=available;state["world"]=room
+                try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
+                model.refreshFromHost()
+            }
+            try setFishing(false)
+            wait("unavailable fishing explains its room reason") {
+                host.layoutSubtreeIfNeeded()
+                return !model.busy && model.world?.canFish==false && fishingButton()?.enabled==false
+                    && fishingButton()?.help==HadesPresentation.text("hades.fishing.unavailable.room",language:.en)
+            }
+            try setFishing(true)
+            wait("restored fishing returns to its action help") {
+                host.layoutSubtreeIfNeeded()
+                return !model.busy && fishingButton()?.enabled==true
+                    && fishingButton()?.help==HadesPresentation.text("hades.fishingHelp",language:.en)
+            }
+
+            // Generate reward follows Hades II: one Core grouped row per world
+            // catalog group with its sections and active-language labels, the
+            // shortcut badge before Generate, and a shortcut acting on the selection
+            // the row shows.
+            recordPhase("workbench_controls: Generate reward rows")
+            let generateTitle=HadesPresentation.text("hades.generate",language:.en)
+            func spawnRequests() -> [[String:Any]] { commands().filter { $0["command"] as? String == "spawn_reward" } }
+            let rewardRows: [(HadesRewardGroup,String)] = [(.olympian,"hades.spawn.olympianBoons"),
+                (.pickup,"hades.spawn.pickupRewards"),(.special,"hades.spawn.characterRewards")]
+            func rewardPicker(_ key: String) -> NativeAccessibilityControl? {
+                host.layoutSubtreeIfNeeded()
+                let title=HadesPresentation.text(key,language:localization.language)
+                return nativeAccessibilityControls(host).first { $0.role=="AXPopUpButton" && nativePickerHasName($0,title) }
+            }
+            /// The catalog's sections in order, each header "# title" then active-language labels.
+            func expectedMenu(_ group: HadesRewardGroup, headers: [String]) -> [String] {
+                let offered=model.rewards(in:group)
+                let sections=offered.map(\.section).reduce(into:[String]()) { if !$0.contains($1) { $0.append($1) } }
+                check(sections.count==headers.count,"Generate row sections drifted from the catalog: \(sections)")
+                let currentLanguage = localization.language
+                return zip(sections,headers).flatMap { section, header in
+                    ["# "+header]+offered.filter { $0.section==section }.map { $0.label(for: currentLanguage) }
+                }
+            }
+            func generateButton(near chord: String) -> NativeAccessibilityControl? {
+                host.layoutSubtreeIfNeeded()
+                guard let badge=nativeAccessibilityControls(host).first(where: { $0.role=="AXStaticText" && $0.text==chord }) else { return nil }
+                return nativeAccessibilityControls(host).filter { $0.role=="AXButton" && $0.label==generateTitle }
+                    .min { abs($0.frame.midY-badge.frame.midY) < abs($1.frame.midY-badge.frame.midY) }
+            }
+            for (group,key) in rewardRows {
+                let shown=model.rewards(in:group).first!
+                let picker=requireNativeControl("Generate row picker "+key,in:host) { _ in rewardPicker(key) }
+                let expectedLabel = shown.label(for: localization.language)
+                check(model.selectedRewards[group]==shown.id && picker.valueText==expectedLabel && picker.enabled,
+                      "Generate row did not show its first catalog reward in active language: "+key+" value="+(picker.valueText ?? "nil"))
+                checkBadgePrecedes(model.shortcutText(group.shortcut),action:generateTitle)
+                check(generateButton(near:model.shortcutText(group.shortcut))?.enabled==true,"Generate row action unavailable: "+key)
+            }
+            check(HadesShortcutAction.spawnOlympian.defaultChord.displayText=="⌃⌥O"
+                  && HadesShortcutAction.spawnPickup.defaultChord.displayText=="⌃⌥P"
+                  && HadesShortcutAction.spawnSpecial.defaultChord.displayText=="⌃⌥A",
+                  "Generate row shortcuts did not take the next free derived defaults")
+            // A real menu shows the catalog sections and moves the model-held
+            // selection that both the button and the shortcut generate.
+            let pickupExpected=expectedMenu(.pickup,headers:["Resources & Standard Drops","Meta Resources"])
+            let gems=model.rewards(in:.pickup).first { $0.id=="GemDrop" }!
+            let gemsEnglish = gems.label(for: .en)
+            let pickupMoves=pickupExpected.filter { !$0.hasPrefix("# ") }.firstIndex(of:gemsEnglish)!
+            let pickupMenu=selectNativePicker(rewardPicker("hades.spawn.pickupRewards")!,in:window,moving:pickupMoves,opening:.accessibility)
+            check(pickupMenu==pickupExpected,"Generate row menu lost its catalog sections or active-language items: \(pickupMenu)")
+            wait("native pickup choice selects Gemstones") {
+                model.selectedRewards[.pickup]=="GemDrop" && rewardPicker("hades.spawn.pickupRewards")?.valueText==gemsEnglish
+            }
+            localization.language = .zhCN;host.layoutSubtreeIfNeeded();pump()
+            let poseidon=model.rewards(in:.olympian)[1]
+            let poseidonChinese = poseidon.label(for: .zhCN)
+            let olympianMenu=selectNativePicker(rewardPicker("hades.spawn.olympianBoons")!,in:window,moving:1,opening:.accessibility)
+            check(olympianMenu==expectedMenu(.olympian,headers:["奥林匹斯诸神"]),
+                  "Chinese Generate row lost its section title or 中文 · English items: \(olympianMenu)")
+            wait("native Olympian choice selects the next god") {
+                model.selectedRewards[.olympian]==poseidon.id && rewardPicker("hades.spawn.olympianBoons")?.valueText==poseidonChinese
+            }
+            check(rewardPicker("hades.spawn.characterRewards")?.valueText=="卡俄斯 · Chaos",
+                  "the character-reward row lost Chaos's bilingual label")
+            localization.language = .en;host.layoutSubtreeIfNeeded();pump()
+            // The row button generates its shown selection in the observed room.
+            let spawnBaseline=spawnRequests().count
+            check(generateButton(near:model.shortcutText(.spawnOlympian))!.press(),"Olympian Generate refused native AX input")
+            wait("native Olympian Generate reply") { !model.busy && spawnRequests().count==spawnBaseline+1 }
+            let pressedArgs=spawnRequests().last?["params"] as? [String:Any]
+            check(pressedArgs?["reward"] as? String==poseidon.id && pressedArgs?["roomId"] as? String=="run:room:1"
+                  && (pressedArgs?["target"] as? [String:String])?["heroId"]==model.target?.heroId
+                  && model.feedback?.text.key=="host.backend.notice.completed",
+                  "native Generate lost its selection, room or hero, or its completion notice")
+            // The shortcut acts on the selection its row shows, with the same feedback.
+            model.performShortcut(HadesShortcutAction.spawnPickup.rawValue)
+            wait("pickup shortcut spawn reply") { !model.busy && spawnRequests().count==spawnBaseline+2 }
+            let shortcutArgs=spawnRequests().last?["params"] as? [String:Any]
+            check(shortcutArgs?["reward"] as? String=="GemDrop" && shortcutArgs?["roomId"] as? String=="run:room:1"
+                  && model.feedback?.text.key=="host.backend.notice.completed" && model.feedback?.tone == .success,
+                  "the pickup shortcut did not generate the row's shown selection with completion feedback")
+            // Shortcut assignment follows Hades II: an unmodified key is a valid chord.
+            var monitor: ((NSEvent) -> NSEvent?)?
+            let capture=TrainerShortcutCaptureController(installMonitor: { handler in monitor=handler; return NSObject() },
+                                                         removeMonitor: { _ in monitor=nil })
+            capture.begin(actionID:HadesShortcutAction.spawnSpecial.rawValue) { actionID, chord in
+                model.setShortcut(HadesShortcutAction(rawValue:actionID)!, chord:chord)
+            }
+            let plainKey=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:window.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:97)!
+            check(monitor?(plainKey)==nil,"shortcut capture forwarded an unmodified key")
+            wait("unmodified Generate shortcut assignment") { capture.capturingActionID==nil }
+            check(capture.issue==nil && model.shortcutText(.spawnSpecial)=="F6",
+                  "an unmodified shortcut was refused or not applied: \(String(describing:capture.issue))")
+            checkBadgePrecedes("F6",action:generateTitle)
+            model.resetShortcuts();host.layoutSubtreeIfNeeded();pump()
+            check(model.shortcutText(.spawnSpecial)=="⌃⌥A","shortcut reset did not restore the derived default")
+
+            // Core metric cards commit through Hades I's completion owner: a live
+            // amount routes to the hero captured when its edit began, a multiplier
+            // edits the durable desired value in its native unit.
+            recordPhase("workbench_controls: Core metric cards commit through their owners")
+            func nativeCommit(_ input: NSTextField, _ value: String) {
+                guard let coordinator=input.delegate as? TrainerTextField.Coordinator else {
+                    fatalError("native field lost its Core coordinator: "+(input.accessibilityLabel() ?? "unlabelled"))
+                }
+                coordinator.begin();input.stringValue=value
+                coordinator.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:input))
+                coordinator.controlTextDidEndEditing(Notification(name:NSControl.textDidEndEditingNotification,object:input))
+            }
+            func requests(_ command: String) -> [[String:Any]] {
+                commands().filter { $0["command"] as? String == command }
+            }
+            let moneyTitle=HadesPresentation.text("hades.money",language:.en)
+            let moneyField=requireNativeControl("Core gold card field",in:host) { view in
+                fields(in:view).first { $0.accessibilityLabel()==moneyTitle }
+            }
+            let liveHero=model.target!.heroId
+            let moneyBaseline=requests("set_value").count
+            nativeCommit(moneyField,"77")
+            wait("Core gold card set_value reply: 77 observed") { !model.busy && model.money==77 }
+            let moneyParams=requests("set_value").last?["params"] as? [String:Any]
+            check(requests("set_value").count==moneyBaseline+1 && moneyParams?["field"] as? String == "money"
+                  && moneyParams?["value"] as? Double == 77
+                  && (moneyParams?["target"] as? [String:String])?["heroId"]==liveHero,
+                  "Core gold card commit lost its field, value or captured hero")
+            host.layoutSubtreeIfNeeded();pump()
+            check(moneyField.stringValue=="77","Core gold card did not show its committed observation")
+            model.numericControlsExpanded=true;host.layoutSubtreeIfNeeded();pump()
+            let dashTitle=HadesPresentation.text("hades.dashBonus",language:.en)
+            let dashField=requireNativeControl("Core additional-dashes card field",in:host) { view in
+                fields(in:view).first { $0.accessibilityLabel()==dashTitle }
+            }
+            check(dashField.stringValue=="0" && dashField.isEnabled,"multiplier card did not show its desired neutral value")
+            nativeCommit(dashField,"3")
+            wait("Core multiplier set_feature reply: three additional dashes") { !model.busy && model.number(.dashBonus)==3 }
+            let dashParams=requests("set_feature").last?["params"] as? [String:Any]
+            check(dashParams?["feature"] as? String == "dashBonus" && dashParams?["value"] as? Double == 3
+                  && dashParams?["target"] == nil,
+                  "Core multiplier commit lost its desired feature or carried a hero")
+            let beforeFractionalDash=commands().count
+            nativeCommit(dashField,"1.5");pump()
+            check(commands().count==beforeFractionalDash && dashField.stringValue=="3"
+                  && model.feedback?.text.key=="hades.input.invalid",
+                  "a fractional dash count crossed its native unit or kept its rejected draft")
+            model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
+
+            // Common toggles use the shared Core phase model with per-phase help.
+            recordPhase("workbench_controls: feature toggle phases")
+            func featureSwitch(_ feature: HadesFeature) -> NativeAccessibilityControl? {
+                let title=HadesPresentation.text(feature.key,language:.en)
+                return nativeAccessibilityControls(host).first {
+                    $0.label==title && ($0.role=="AXCheckBox" || $0.role=="AXSwitch")
+                }
+            }
+            func phase(_ feature: HadesFeature) -> TrainerFeaturePhase { model.featurePresentation(feature).phase }
+            func observeFeatures(active: [String:Bool], dormant: [String:Bool], slow: Bool = false) throws {
+                var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+                state["activeFeatures"]=active;state["dormantFeatures"]=dormant;state["slowFeature"]=slow
+                try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
+            }
+            func waitPhase(_ feature: HadesFeature, _ expected: TrainerFeaturePhase, help key: String?) {
+                wait("\(feature.rawValue) reads as \(expected)") {
+                    host.layoutSubtreeIfNeeded()
+                    guard !model.busy, phase(feature)==expected, let control=featureSwitch(feature) else { return false }
+                    return key.map { control.help==localization.localized($0) } ?? true
+                }
+            }
+            check(phase(.infiniteHealth) == .off,"a disabled feature did not read as off")
+            try observeFeatures(active:[:],dormant:[:],slow:true)
+            let lifeSwitch=requireNativeControl("Infinite Life native switch",in:host) { _ in featureSwitch(.infiniteHealth) }
+            check(lifeSwitch.press(),"Infinite Life switch refused native AX input")
+            wait("in-flight enable reads as pending") { model.busy && phase(.infiniteHealth) == .pending && model.isEnabled(.infiniteHealth) }
+            waitPhase(.infiniteHealth,.mismatch,help:"host.feature.phase.mismatch")
+            try observeFeatures(active:["infiniteHealth":true],dormant:[:]);model.refreshFromHost()
+            waitPhase(.infiniteHealth,.active,help:nil)
+            try observeFeatures(active:[:],dormant:["infiniteHealth":true]);model.refreshFromHost()
+            waitPhase(.infiniteHealth,.waiting,help:"host.feature.phase.waiting")
+            try setConnection(false,heroReady:false);model.refreshFromHost()
+            waitPhase(.infiniteHealth,.detached,help:"host.feature.phase.detached")
+            try setConnection(true,heroReady:true);try observeFeatures(active:[:],dormant:[:]);model.refreshFromHost()
+            waitPhase(.infiniteHealth,.mismatch,help:"host.feature.phase.mismatch")
+            check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life switch refused native AX input")
+            waitPhase(.infiniteHealth,.off,help:nil)
+            check(requests("set_feature").suffix(2).compactMap { ($0["params"] as? [String:Any])?["value"] as? Bool } == [true,false],
+                  "the native switch did not send one enable and one disable intent")
+            var worldState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+            worldState["slowFeature"]=true
+            worldState["world"]=[
+                "roomId":"run:room:1",
+                "doors":[[
+                    "id":"door:1","doorToken":"fixture-exit:1","number":1,
+                    "roomName":"A_Combat02","roomKind":"combat","reward":"RoomRewardMoneyDrop",
+                    "rewardWarning":"room_has_forced_reward",
+                    "targets":[
+                        ["kind":"reward","id":"PoseidonUpgrade","enabled":true,"warning":"god_not_eligible"],
+                        ["kind":"reward","id":"ZeusUpgrade","enabled":true,"warning":"god_not_eligible"],
+                        ["kind":"reward","id":"StackUpgrade","enabled":false,"reason":"reward_eligibility_probe_error"],
+                        ["kind":"reward","id":"RoomRewardMaxHealthDrop","enabled":true],
+                        ["kind":"roomCategory","id":"combat","enabled":true,"acceptsReward":true],
+                        ["kind":"roomCategory","id":"miniboss","enabled":true,"acceptsReward":true,"warning":"native_forced_room_present"],
+                        ["kind":"roomCategory","id":"story","enabled":true,"acceptsReward":false]
+                    ]
+                ]],
+                "canFish":true,"canChaos":true,"objects":[],
+                "occurrenceTargets":[["id":"charon","kind":"shop","sourceId":"charon"]]
+            ]
+            try JSONSerialization.data(withJSONObject:worldState).write(to:stateURL,options:.atomic)
+            model.refreshFromHost()
+            wait("Hades world actions fixture observed") {
+                !model.busy && model.canSelectWorldExit && model.canSelectWorldOccurrence
+            }
+            host.layoutSubtreeIfNeeded();pump()
+            // Verify Hades I Modify Exit left picker shows room type + reward, and right picker uses
+            // two-level nested submenus (room type -> Any Reward / Gods / Rewards), disabled reasons,
+            // and warnings in secondaryLabelColor.
+            if let hadesExitPopup = nativeAccessibilityControls(host).first(where: {
+                $0.role == "AXPopUpButton" && $0.identifier == "hades.worldActions.currentExit"
+            }) {
+                let nsExitPopup = (hadesExitPopup.object as? NSPopUpButton)
+                    ?? (hadesExitPopup.object as? NSPopUpButtonCell)?.controlView as? NSPopUpButton
+                let exitTitle = hadesExitPopup.valueText ?? nsExitPopup?.title ?? hadesExitPopup.text ?? ""
+                let combatText = HadesPresentation.text("hades.worldActions.route.combat", language: localization.language)
+                check(exitTitle.contains(combatText),
+                      "Hades I currentExit did not show room kind: \(exitTitle)")
+            } else {
+                fatalError("Hades I Modify Exit currentExit missing AXPopUpButton")
+            }
+            if let hadesTargetPopup = nativeAccessibilityControls(host).first(where: {
+                $0.role == "AXPopUpButton" && $0.identifier == "hades.worldActions.target"
+            }) {
+                let nsPopup = (hadesTargetPopup.object as? NSPopUpButton)
+                    ?? (hadesTargetPopup.object as? NSPopUpButtonCell)?.controlView as? NSPopUpButton
+                let menu = nsPopup?.menu
+                let topItems = menu?.items ?? []
+                let combatLabel = HadesPresentation.text("hades.worldActions.route.combat", language: localization.language)
+                let minibossLabel = HadesPresentation.text("hades.worldActions.route.miniboss", language: localization.language)
+                let storyLabel = HadesPresentation.text("hades.worldActions.route.story", language: localization.language)
+                let combatItem = topItems.first { $0.title == combatLabel }
+                let minibossItem = topItems.first { $0.title.hasPrefix(minibossLabel) }
+                let storyItem = topItems.first { $0.title == storyLabel }
+                check(combatItem?.submenu != nil && minibossItem?.submenu != nil && storyItem?.submenu == nil,
+                      "Hades I Modify Exit top-level menu did not nest combat/miniboss and keep story flat: \(topItems.map(\.title))")
+                let combatSubItems = combatItem?.submenu?.items ?? []
+                let subTitles = combatSubItems.map(\.title)
+                let anyRewardLabel = HadesPresentation.text("hades.worldActions.anyReward", language: localization.language)
+                let godsHeader = HadesPresentation.text("hades.worldActions.gods", language: localization.language)
+                let rewardsHeader = HadesPresentation.text("hades.worldActions.rewards", language: localization.language)
+                check(subTitles.contains(anyRewardLabel) && subTitles.contains(godsHeader) && subTitles.contains(rewardsHeader),
+                      "Hades I Modify Exit submenu missing Any Reward / Gods / Rewards: \(subTitles)")
+                if let zeusIdx = subTitles.firstIndex(where: { $0.contains("Zeus") || $0.contains("宙斯") }),
+                   let posIdx = subTitles.firstIndex(where: { $0.contains("Poseidon") || $0.contains("波塞冬") }) {
+                    check(zeusIdx < posIdx, "Hades I Modify Exit gods not in catalog order: \(subTitles)")
+                    let zeusAttr = combatSubItems[zeusIdx].attributedTitle
+                    let warnRange = (zeusAttr?.string as NSString?)?.range(of: " · ⚠︎ ") ?? NSRange(location: NSNotFound, length: 0)
+                    check(warnRange.location != NSNotFound
+                          && (zeusAttr?.attribute(.foregroundColor, at: warnRange.location, effectiveRange: nil) as? NSColor) == NSColor.secondaryLabelColor,
+                          "Hades I Modify Exit warning suffix did not render in secondaryLabelColor")
+                } else {
+                    fatalError("Hades I Modify Exit missing Zeus/Poseidon in combat submenu: \(subTitles)")
+                }
+                if let disabledItem = combatSubItems.first(where: { $0.title.contains("Pom") || $0.title.contains("石榴") }) {
+                    check(!disabledItem.isEnabled && !disabledItem.title.contains("⚠︎"),
+                          "Hades I Modify Exit disabled reward item was enabled or used warning glyph: \(disabledItem.title)")
+                }
+                model.selectedWorldExitTarget = "miniboss>ZeusUpgrade"
+                host.layoutSubtreeIfNeeded();pump()
+                let updatedTitle = nsPopup?.attributedTitle.string ?? nsPopup?.title ?? ""
+                check(updatedTitle.contains(minibossLabel) && (updatedTitle.contains("Zeus") || updatedTitle.contains("宙斯")),
+                      "Hades I Modify Exit target button did not show room + reward: \(updatedTitle)")
+            } else {
+                fatalError("Hades I Modify Exit target missing AXPopUpButton")
+            }
+            // Verify Hades I Exact Boons UI parity: "Reward"/"奖励" label, aligned Chaos/Exact pickers,
+            // and Row 1 controls placed right next to the search field.
+            check(HadesPresentation.text("hades.selectTrait", language: .zhCN) == "奖励"
+                  && HadesPresentation.text("hades.selectTrait", language: .en) == "Reward",
+                  "Hades I selectTrait localization did not match Hades II parity")
+            let blessingPicker = namedNativeControl(host, role: "AXPopUpButton",
+                name: HadesPresentation.text("hades.chaosBlessing", language: localization.language))
+            let cursePicker = namedNativeControl(host, role: "AXPopUpButton",
+                name: HadesPresentation.text("hades.chaosCurse", language: localization.language))
+            let sourcePicker = namedNativeControl(host, role: "AXPopUpButton",
+                name: HadesPresentation.text("hades.exactSource", language: localization.language))
+            let exactPicker = namedNativeControl(host, role: "AXPopUpButton",
+                name: HadesPresentation.text("hades.selectTrait", language: localization.language))
+            if let b = blessingPicker, let c = cursePicker, let s = sourcePicker, let e = exactPicker {
+                check(abs(b.frame.width - s.frame.width) <= 2 && abs(c.frame.width - e.frame.width) <= 2,
+                      "Hades I Exact Boons pickers are not equal width: b=\(b.frame) c=\(c.frame) s=\(s.frame) e=\(e.frame)")
+            }
+            if let levelField = fields(in: host).first(where: { $0.accessibilityIdentifier() == "hades.acquisition.level" }) {
+                let levelScreen = window.convertToScreen(levelField.convert(levelField.bounds, to: nil))
+                let searchPlaceholder = HadesPresentation.text("hades.search", language: localization.language)
+                if let searchField = fields(in: host)
+                    .filter({ $0.placeholderString == searchPlaceholder })
+                    .min(by: {
+                        let y0 = window.convertToScreen($0.convert($0.bounds, to: nil)).midY
+                        let y1 = window.convertToScreen($1.convert($1.bounds, to: nil)).midY
+                        return abs(y0 - levelScreen.midY) < abs(y1 - levelScreen.midY)
+                    }) {
+                    let searchScreen = window.convertToScreen(searchField.convert(searchField.bounds, to: nil))
+                    check(abs(levelScreen.midY - searchScreen.midY) < 20 && levelScreen.maxX < searchScreen.minX,
+                          "Hades I Exact Boons Row 1 controls misaligned with search: level=\(levelScreen) search=\(searchScreen)")
+                } else {
+                    fatalError("Hades I Exact Boons Row 1 search field missing")
+                }
+            }
+            check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life switch refused slow blocking press")
+            wait("blocking request leaves canAcceptRuntimeAction false while keeping Hades world pickers interactive") {
+                model.busy && !model.canAcceptRuntimeAction
+            }
+            check(model.canSelectWorldExit && model.canSelectWorldOccurrence,
+                  "blocking runtime action incorrectly disabled Hades world pickers")
+            wait("slow feature reply completed before restoring fixture") { !model.busy }
+            worldState["slowFeature"]=false
+            worldState["world"]=["roomId":"run:room:1","doors":[],"canFish":true,"canChaos":true,"objects":[]]
+            try JSONSerialization.data(withJSONObject:worldState).write(to:stateURL,options:.atomic)
+            check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life restore switch press failed")
+            waitPhase(.infiniteHealth,.off,help:nil)
+
+            // Permanent resources use the Core TrainerResourceEditor (searchable, grouped, with per-resource lock).
+            recordPhase("workbench_controls: Core TrainerResourceEditor permanent resource editing and locking")
+            let resourceEditorTitle = HadesPresentation.text("hades.resources", language: .en)
+            let resourcePlaceholder = localization.localized("host.amount")
+            func resourceAmountField() -> NSTextField? {
+                fields(in: host).first { $0.placeholderString == resourcePlaceholder }
+            }
+            func resourceSearchField() -> NSTextField? {
+                let placeholder = localization.localized("host.resource.searchPlaceholder")
+                return fields(in: host).first { $0.placeholderString == placeholder }
+            }
+            func resourceLockButton() -> NativeAccessibilityControl? {
+                nativeAccessibilityControls(host).first { control in
+                    control.role == "AXButton"
+                        && ((control.label ?? "").contains(resourceEditorTitle)
+                            || (control.label ?? "").contains(HadesPresentation.text("hades.resources", language: .zhCN)))
+                }
+            }
+            host.layoutSubtreeIfNeeded(); pump()
+            check(resourceSearchField() != nil && resourceAmountField() != nil && resourceLockButton() != nil,
+                  "TrainerResourceEditor controls missing from Resources section")
+            check(resourceAmountField()?.stringValue == "12" && resourceAmountField()?.isEnabled == true,
+                  "TrainerResourceEditor did not pre-select and observe live Gems count")
+            let resourceBaseline = requests("set_resource").count
+            nativeCommit(resourceAmountField()!, "40")
+            wait("Core resource editor set_resource reply: 40 Gemstones observed") {
+                !model.busy && model.resources["Gems"] == 40
+            }
+            let resourceParams = requests("set_resource").last?["params"] as? [String: Any]
+            check(requests("set_resource").count == resourceBaseline + 1 && resourceParams?["resource"] as? String == "Gems"
+                  && resourceParams?["value"] as? Double == 40
+                  && (resourceParams?["target"] as? [String: String])?["heroId"] == liveHero,
+                  "Core resource editor commit lost its resource, amount or captured hero")
+            host.layoutSubtreeIfNeeded(); pump()
+            check(resourceAmountField()?.stringValue == "40", "TrainerResourceEditor did not refresh its committed count")
+
+            let lockBaseline = requests("lock_resource").count
+            guard let initialLockBtn = resourceLockButton(), initialLockBtn.press() else {
+                fatalError("resource lock button missing or refused AX input")
+            }
+            wait("per-resource lock reply: Gems locked at 40") {
+                !model.busy && model.resourceLocks["Gems"] == 40
+            }
+            check(requests("lock_resource").count == lockBaseline + 1, "per-resource lock did not send lock_resource")
+            guard let unlockBtn = resourceLockButton(), unlockBtn.press() else {
+                fatalError("resource unlock button missing or refused AX input")
+            }
+            wait("per-resource unlock reply: Gems unlocked") {
+                !model.busy && model.resourceLocks["Gems"] == nil
+            }
+
+            let amountField = resourceAmountField()!
+            let amountCoordinator = amountField.delegate as! TrainerTextField.Coordinator
+            amountCoordinator.begin(); amountField.stringValue = "41"
+            amountCoordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: amountField))
+            try updateState(hero: "run:hero:3", health: model.health ?? 1)
+            model.refreshFromHost(); wait("resource hero replacement status") { !model.busy && model.target?.heroId == "run:hero:3" }
+            amountCoordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: amountField)); pump()
+            check(requests("set_resource").count == resourceBaseline + 1 && amountField.stringValue == "40"
+                  && model.feedback?.text.key == "hades.error.staleHero",
+                  "a stale resource draft mutated the replacement hero or kept its draft")
+            try updateState(hero: liveHero, health: model.health ?? 1)
+            model.refreshFromHost(); wait("resource editor hero restored") { !model.busy && model.target?.heroId == liveHero }
+
+            var lifetimeState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+            lifetimeState["traits"]=[["instanceId":"effect:temporary:1","name":"TemporaryImprovedWeaponTrait",
+                "rarity":"Common","level":1,"canEdit":true,"canRemove":true,"limitation":"",
+                "remainingUses":3,"canSetUses":true,"canExpire":true]]
+            try JSONSerialization.data(withJSONObject:lifetimeState).write(to:stateURL,options:.atomic)
+            model.refreshFromHost();wait("temporary-effect status reply: three remaining uses") { !model.busy && model.traits.first?.remainingUses==3 }
+            host.layoutSubtreeIfNeeded();pump()
+            let usesLabel=HadesPresentation.text("hades.remainingUses",language:localization.language)
+            guard let usesField=fields(in:host).first(where:{$0.accessibilityLabel()==usesLabel}),
+                  let usesCoordinator=usesField.delegate as? TrainerTextField.Coordinator else {
+                fatalError("native remaining-use control missing")
+            }
+            check(usesField.stringValue=="3","remaining-use observation missing")
+            let usesBefore=commands().filter { $0["command"] as? String == "set_trait_uses" }.count
+            usesCoordinator.begin();usesField.stringValue="6"
+            usesCoordinator.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:usesField))
+            usesCoordinator.controlTextDidEndEditing(Notification(name:NSControl.textDidEndEditingNotification,object:usesField))
+            pump()
+            check(commands().filter { $0["command"] as? String == "set_trait_uses" }.count==usesBefore,
+                  "remaining-use draft committed on blur instead of waiting for Apply")
+            let usesFrame=window.convertToScreen(usesField.convert(usesField.bounds,to:nil))
+            let applyTitle=HadesPresentation.text("hades.apply",language:localization.language)
+            let applyCandidates=nativeAccessibilityControls(host).filter {
+                $0.role=="AXButton" && $0.label==applyTitle && $0.enabled
+            }
+            guard let usesApply=applyCandidates.min(by:{
+                abs($0.frame.midY-usesFrame.midY) < abs($1.frame.midY-usesFrame.midY)
+            }), abs(usesApply.frame.midY-usesFrame.midY) < 50 else {
+                fatalError("remaining-use Apply action missing beside its native field")
+            }
+            check(usesApply.press(),"remaining-use Apply refused native AX input")
+            wait("native remaining-use set_trait_uses reply: six uses observed") { !model.busy && model.traits.first?.remainingUses==6 }
+            host.layoutSubtreeIfNeeded();pump()
+            check(usesField.stringValue=="6","remaining-use Apply did not refresh observation")
+            let usesRequests=commands().filter { $0["command"] as? String == "set_trait_uses" }
+            let usesParams=usesRequests.last?["params"] as? [String:Any]
+            check(usesRequests.count==1 && usesParams?["instanceId"] as? String == "effect:temporary:1"
+                && (usesParams?["target"] as? [String:String])?["heroId"]==liveHero,
+                "remaining-use commit lost its selected effect or hero")
+
+            // #7: Empty chamber facility placeholder, accessibility identifier, and generate button metadata.
+            if let chamberPopup = nativeAccessibilityControls(host).first(where: {
+                $0.role == "AXPopUpButton" && $0.identifier == "hades.chamberObject.selection"
+            }) {
+                let emptyFacility = HadesPresentation.text("hades.chamberObject.empty", language: localization.language)
+                check(chamberPopup.valueText == emptyFacility,
+                      "offline/empty chamber facility picker did not show placeholder: \(chamberPopup.valueText ?? "nil")")
+            } else {
+                fatalError("chamberObject picker missing hades.chamberObject.selection identifier")
+            }
+            let chamberGenButton = accessibilityButton(named: HadesPresentation.text("hades.chamberObject", language: localization.language), in: host)
+            check(chamberGenButton?.help == HadesPresentation.text("hades.chamberObject.help", language: localization.language),
+                  "chamber facility button missing help text")
+
+            // #8: Current Trait default upgrade prefill (+1 level & next rarity), unified remove copy, and Pool of Purging.
+            var traitState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            traitState["canOpenSellTraits"] = true
+            traitState["traits"] = [
+                ["instanceId": "trait:ArtemisWeaponTrait:1", "name": "ArtemisWeaponTrait",
+                 "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""],
+            ]
+            try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("single trait upgrade prefill and Pool of Purging state observed") {
+                !model.busy && model.traits.count == 1 && model.canOpenSellTraits
+            }
+            host.layoutSubtreeIfNeeded(); pump()
+            check(fields(in: host).contains {
+                $0.accessibilityIdentifier() == "hades.currentTrait.level" && $0.stringValue == "2"
+            }, "Current Trait did not prefill level + 1")
+            let setLevelTitle = HadesPresentation.text("hades.setLevel", language: .en)
+            let setRarityTitle = HadesPresentation.text("hades.setRarity", language: .en)
+            check(nativeAccessibilityControls(host).contains { $0.role == "AXButton" && $0.label == setLevelTitle && $0.enabled },
+                  "Current Trait Set Level button did not start enabled with prefilled level + 1")
+            check(nativeAccessibilityControls(host).contains { $0.role == "AXButton" && $0.label == setRarityTitle && $0.enabled },
+                  "Current Trait Set Rarity button did not start enabled with prefilled next rarity")
+            let singleRemoveEN = HadesPresentation.text("hades.remove", language: .en)
+            let purgeOpenTitle = HadesPresentation.text("hades.open", language: .en)
+            let beforePurge = commands().filter { $0["command"] as? String == "open_sell_traits" }.count
+            check(accessibilityButton(named: singleRemoveEN, in: host) != nil, "single-stack remove button missing")
+            localization.language = .zhCN; host.layoutSubtreeIfNeeded(); pump()
+            check(accessibilityButton(named: HadesPresentation.text("hades.remove", language: .zhCN), in: host)?.label == "移除",
+                  "Chinese single-stack remove label was not unified to 移除")
+            localization.language = .en; host.layoutSubtreeIfNeeded(); pump()
+
+            traitState["traits"] = [
+                ["instanceId": "trait:ArtemisSecondaryTrait:1,2", "name": "ArtemisSecondaryTrait",
+                 "rarity": "Heroic", "level": 2, "canEdit": true, "canRemove": true, "limitation": ""],
+            ]
+            try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("multi-stack trait observed") {
+                !model.busy && model.traits.first?.level == 2
+            }
+            host.layoutSubtreeIfNeeded(); pump()
+            check(fields(in: host).contains {
+                $0.accessibilityIdentifier() == "hades.currentTrait.level" && $0.stringValue == "3"
+            }, "Level 2 Current Trait did not prefill level + 1")
+            let multiNameEN = model.traitName(model.traits[0], language: .en)
+            check(accessibilityButton(named: localization.string("hades.removeAllMatching", arguments: [multiNameEN], language: .en), in: host) != nil,
+                  "multi-stack Remove all {0} button missing")
+            localization.language = .zhCN; host.layoutSubtreeIfNeeded(); pump()
+            let multiNameZH = model.traitName(model.traits[0], language: .zhCN)
+            check(accessibilityButton(named: localization.string("hades.removeAllMatching", arguments: [multiNameZH], language: .zhCN), in: host)?.label == "移除全部同名的 \(multiNameZH)",
+                  "Chinese multi-stack remove label did not use 移除全部同名的 {0}")
+            localization.language = .en; host.layoutSubtreeIfNeeded(); pump()
+
+            check(accessibilityButton(named: purgeOpenTitle, in: host)?.press() == true,
+                  "Pool of Purging Open button refused native AX click")
+            wait("open_sell_traits command completed") {
+                !model.busy && commands().filter { $0["command"] as? String == "open_sell_traits" }.count == beforePurge + 1
+            }
+            model.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
+            wait("open_sell_traits shortcut completed") {
+                !model.busy && commands().filter { $0["command"] as? String == "open_sell_traits" }.count == beforePurge + 2
+            }
+
+            // #9: Switching Exact Boons source clears selectedExactTrait to placeholder when item isn't in new source.
+            if let srcPicker = nativeAccessibilityControls(host).first(where: {
+                $0.role == "AXPopUpButton" && $0.label == HadesPresentation.text("hades.exactSource", language: localization.language)
+            }) {
+                model.selectedExactTrait = "ArtemisWeaponTrait"
+                selectNativePicker(srcPicker, in: window, moving: 1, opening: .accessibility); pump()
+                check(model.selectedExactTrait == "",
+                      "switching Exact Boons source did not clear selectedExactTrait to placeholder: \(model.selectedExactTrait)")
+            }
+
+            // #12: backendWillRestart clears transient state, and prepareForTermination guards re-entrancy & changed PID.
+            model.backendWillRestart()
+            check(model.feedback == nil, "backendWillRestart did not clear transient notice")
+            let changedTargetSession = TrainerBackendSession(client: BackendClient(
+                process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
+            let termLog = TrainerLogSink(url: folder.appendingPathComponent("term.log"))
+            let termServices = TrainerModuleServices(
+                descriptor: HadesGameModule.descriptor,
+                session: changedTargetSession,
+                logSink: termLog,
+                targetObservation: TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+            )
+            let termModel = HadesTrainerModel(services: termServices, defaults: InMemoryDefaults(), hotkeyFeedback: { _ in })
+            try changedTargetSession.start(
+                descriptor: HadesGameModule.descriptor,
+                backendScriptURL: folder.appendingPathComponent("worker.py"),
+                applyPayload: { [weak termModel] in termModel?.applyBackendPayload($0) },
+                resetGameState: { [weak termModel] in termModel?.backendDidStop() },
+                log: { termLog.append($0) },
+                backendLog: { termLog.append($0, source: "BACKEND") }
+            )
+            termModel.backendDidStart()
+            wait("termination guard model ready") { termModel.connected && !termModel.busy }
+            termModel.beginTerminationFromHost()
+            termServices.targetObservation = TrainerTargetObservation(isRunning: true, launchGeneration: 2, processIdentifier: 999)
+            var termComplete1 = false, termComplete2 = false
+            let disableBeforeMismatch = commands().filter { $0["command"] as? String == "disable_all" }.count
+            termModel.prepareForTermination {
+                changedTargetSession.stop()
+                termComplete1 = true
+            }
+            termModel.prepareForTermination {
+                termComplete2 = true
+            }
+            wait("re-entrant prepareForTermination completed") { termComplete1 && termComplete2 }
+            check(commands().filter { $0["command"] as? String == "disable_all" }.count == disableBeforeMismatch,
+                  "prepareForTermination sent disable_all to a different PID after terminationTargetObservation")
+
+            traitState["canOpenSellTraits"] = false
+            traitState["traits"] = lifetimeState["traits"]!
+            try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("restored pre-check state") { !model.busy }
+            for connected in [true,false] {
+                try setConnection(connected,heroReady:false)
+                model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
+                check(model.hostActionsEnabled && !model.canMutate,"offline shortcut fixture retained a hero")
+                // Without an observation each live card reads "—" and refuses edits,
+                // while the desired multiplier stays visible and editable.
+                model.numericControlsExpanded=true;host.layoutSubtreeIfNeeded();pump()
+                for label in [currentLife, localization.localized("host.input.maximumValue",arguments:[
+                                  HadesPresentation.text("hades.health",language:.en)]),
+                              HadesPresentation.text("hades.money",language:.en), HadesPresentation.text("hades.rerolls",language:.en),
+                              HadesPresentation.text("hades.godGauge",language:.en)] {
+                    let metric=fields(in:host).first { $0.accessibilityLabel()==label }
+                    check(metric?.stringValue=="" && metric?.placeholderString=="—" && metric?.isEnabled==false,
+                          "\(label) fabricated a value or stayed editable without an observation (connected=\(connected))")
+                }
+                let desiredDash=fields(in:host).first { $0.accessibilityLabel()==HadesPresentation.text("hades.dashBonus",language:.en) }
+                check(desiredDash?.stringValue=="3" && desiredDash?.isEnabled==true,
+                      "the desired multiplier was hidden or gated by the missing hero (connected=\(connected))")
+                check(resourceAmountField()?.stringValue == "" && resourceAmountField()?.isEnabled == false,
+                      "an offline or unobserved TrainerResourceEditor fabricated value or stayed editable (connected=\(connected))")
+                model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
+                let beforeOneShot=commands().count
+                let issuesBeforeOneShot=model.currentIssues
+                // Without a hero every one-shot is refused as in Hades II: no
+                // request, a transient warning and no retained issue. The Generate
+                // rows share that gate with their shortcuts.
+                for action in [HadesShortcutAction.generateFishing,.applyWorldExit,.applyWorldOccurrence,
+                               .generateChamberObject,.generateChaosGate,.spawnOlympian,.spawnPickup,.spawnSpecial] {
+                    model.dismissFeedback(model.feedback?.id ?? UUID())
+                    model.performShortcut(action.rawValue);pump()
+                    check(model.feedback?.text.key=="hades.shortcut.unavailable" && model.feedback?.tone == .warning,
+                          "a refused \(action.rawValue) shortcut lacked Hades II's warning notice (connected=\(connected))")
+                }
+                check(commands().count==beforeOneShot && model.currentIssues==issuesBeforeOneShot,
+                      "a one-shot shortcut escaped live-owner gating")
+                host.layoutSubtreeIfNeeded()
+                check(nativeAccessibilityControls(host).filter { $0.role=="AXButton"
+                        && $0.label==HadesPresentation.text("hades.generate",language:.en) }.allSatisfy { !$0.enabled },
+                      "a Generate action stayed available without a hero (connected=\(connected))")
+            }
+            // Connection interlocks and feedback/sidebar ownership have separate
+            // workers; this journey retains native editor and offline-value gates.
+            stopBackend()
+            window.close()
+            print("hades_workbench_controls_ok")
+            return
+        }
         model.listProfiles()
         wait("list_profiles reply: one profile, trainer idle") { !model.busy && model.profiles.count == 1 }
         check(model.connected && model.health==50,"profile inventory erased runtime state")
@@ -906,10 +1572,6 @@ func pump(_ seconds: TimeInterval = 0.1) {
         store.reset()
         check(HadesShortcutStore(defaults:defaults).chord(.invincibility)==HadesShortcutAction.invincibility.defaultChord,"shortcut reset failed")
 
-        let localization=TrainerLocalizationStore(defaults:InMemoryDefaults())
-        localization.language = .en
-        localization.registerModulePresentation(prefix:HadesGameModule.presentationKeyPrefix,
-            resolver:HadesGameModule.presentationText)
         if journey == "slider" {
             recordPhase("slider: real Hades workbench and backend")
             try exerciseModuleSlider(HadesTrainerView(model: model), localization: localization,
@@ -1344,19 +2006,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
         wait("restored invincibility after queue check") { !model.busy && model.isEnabled(.invincibility) == prevInvincibility }
         model.selectedExactTrait = ""
         model.acquisitionRarity = "Heroic"
-        let viewportHeight=min(CGFloat(780),NSScreen.main!.visibleFrame.height-80)
-        let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1150,height:viewportHeight),styleMask:[.titled],backing:.buffered,defer:false)
-        window.isReleasedWhenClosed=false
-        // Keep the same real module and native editors mounted in a bounded
-        // viewport. A full-height workbench window puts lower pointer targets
-        // outside the screen even when their accessibility frames are nonempty.
-        let host=NSHostingView(rootView:ScrollView {
-            HadesTrainerView(model:model).frame(maxWidth:.infinity,alignment:.leading)
-        }.environmentObject(localization))
-        window.contentView=host;host.frame=NSRect(x:0,y:0,width:1150,height:viewportHeight)
-        window.center()
-        diagnosticWindows.append(("trainer",window))
-        host.layoutSubtreeIfNeeded();pump()
+        let (window, host, viewportHeight) = makeWorkbench()
         check(fields(in:host).contains { $0.accessibilityLabel()==HadesPresentation.text("hades.money",language:.en) },
               "Obol metric missing from the compact run dashboard")
         let legendaryBox = nativeAccessibilityControls(host).first { $0.identifier == "hades.feature.forceLegendary" }
@@ -2246,641 +2896,6 @@ func pump(_ seconds: TimeInterval = 0.1) {
         return
         }
 
-        // Gathering and Chaos Gate place their shortcut before Generate, and the
-        // fishing action explains its availability from the room observation.
-        recordPhase("recovery: generate shortcut placement and fishing availability")
-        let fishingTitle=HadesPresentation.text("hades.generateFishing",language:.en)
-        func fishingButton() -> NativeAccessibilityControl? { accessibilityButton(named:fishingTitle,in:host) }
-        func checkBadgePrecedes(_ chord: String, action name: String) {
-            let badge=requireNativeControl("shortcut badge "+chord,in:host) { view in
-                nativeAccessibilityControls(view).first { $0.role=="AXStaticText" && $0.text==chord }
-            }
-            let action=nativeAccessibilityControls(host).filter { $0.role=="AXButton" && $0.label==name }
-                .min { abs($0.frame.midY-badge.frame.midY) < abs($1.frame.midY-badge.frame.midY) }
-            check(action != nil && abs(action!.frame.midY-badge.frame.midY) < 12 && badge.frame.maxX <= action!.frame.minX,
-                  "shortcut badge did not precede its row action: "+chord)
-        }
-        checkBadgePrecedes(model.shortcutText(.generateFishing),action:fishingTitle)
-        checkBadgePrecedes(model.shortcutText(.generateChaosGate),action:HadesPresentation.text("hades.generateChaosGate",language:.en))
-        check(fishingButton()?.enabled==true && fishingButton()?.help==HadesPresentation.text("hades.fishingHelp",language:.en),
-              "available fishing Generate lost its action help")
-        func setFishing(_ available: Bool) throws {
-            var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
-            var room=state["world"] as! [String:Any]
-            room["canFish"]=available;state["world"]=room
-            try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
-            model.refreshFromHost()
-        }
-        try setFishing(false)
-        wait("unavailable fishing explains its room reason") {
-            host.layoutSubtreeIfNeeded()
-            return !model.busy && model.world?.canFish==false && fishingButton()?.enabled==false
-                && fishingButton()?.help==HadesPresentation.text("hades.fishing.unavailable.room",language:.en)
-        }
-        try setFishing(true)
-        wait("restored fishing returns to its action help") {
-            host.layoutSubtreeIfNeeded()
-            return !model.busy && fishingButton()?.enabled==true
-                && fishingButton()?.help==HadesPresentation.text("hades.fishingHelp",language:.en)
-        }
-
-        // Generate reward follows Hades II: one Core grouped row per world
-        // catalog group with its sections and active-language labels, the
-        // shortcut badge before Generate, and a shortcut acting on the selection
-        // the row shows.
-        recordPhase("recovery: Generate reward rows")
-        let generateTitle=HadesPresentation.text("hades.generate",language:.en)
-        func spawnRequests() -> [[String:Any]] { commands().filter { $0["command"] as? String == "spawn_reward" } }
-        let rewardRows: [(HadesRewardGroup,String)] = [(.olympian,"hades.spawn.olympianBoons"),
-            (.pickup,"hades.spawn.pickupRewards"),(.special,"hades.spawn.characterRewards")]
-        func rewardPicker(_ key: String) -> NativeAccessibilityControl? {
-            host.layoutSubtreeIfNeeded()
-            let title=HadesPresentation.text(key,language:localization.language)
-            return nativeAccessibilityControls(host).first { $0.role=="AXPopUpButton" && nativePickerHasName($0,title) }
-        }
-        /// The catalog's sections in order, each header "# title" then active-language labels.
-        func expectedMenu(_ group: HadesRewardGroup, headers: [String]) -> [String] {
-            let offered=model.rewards(in:group)
-            let sections=offered.map(\.section).reduce(into:[String]()) { if !$0.contains($1) { $0.append($1) } }
-            check(sections.count==headers.count,"Generate row sections drifted from the catalog: \(sections)")
-            let currentLanguage = localization.language
-            return zip(sections,headers).flatMap { section, header in
-                ["# "+header]+offered.filter { $0.section==section }.map { $0.label(for: currentLanguage) }
-            }
-        }
-        func generateButton(near chord: String) -> NativeAccessibilityControl? {
-            host.layoutSubtreeIfNeeded()
-            guard let badge=nativeAccessibilityControls(host).first(where: { $0.role=="AXStaticText" && $0.text==chord }) else { return nil }
-            return nativeAccessibilityControls(host).filter { $0.role=="AXButton" && $0.label==generateTitle }
-                .min { abs($0.frame.midY-badge.frame.midY) < abs($1.frame.midY-badge.frame.midY) }
-        }
-        for (group,key) in rewardRows {
-            let shown=model.rewards(in:group).first!
-            let picker=requireNativeControl("Generate row picker "+key,in:host) { _ in rewardPicker(key) }
-            let expectedLabel = shown.label(for: localization.language)
-            check(model.selectedRewards[group]==shown.id && picker.valueText==expectedLabel && picker.enabled,
-                  "Generate row did not show its first catalog reward in active language: "+key+" value="+(picker.valueText ?? "nil"))
-            checkBadgePrecedes(model.shortcutText(group.shortcut),action:generateTitle)
-            check(generateButton(near:model.shortcutText(group.shortcut))?.enabled==true,"Generate row action unavailable: "+key)
-        }
-        check(HadesShortcutAction.spawnOlympian.defaultChord.displayText=="⌃⌥O"
-              && HadesShortcutAction.spawnPickup.defaultChord.displayText=="⌃⌥P"
-              && HadesShortcutAction.spawnSpecial.defaultChord.displayText=="⌃⌥A",
-              "Generate row shortcuts did not take the next free derived defaults")
-        // A real menu shows the catalog sections and moves the model-held
-        // selection that both the button and the shortcut generate.
-        let pickupExpected=expectedMenu(.pickup,headers:["Resources & Standard Drops","Meta Resources"])
-        let gems=model.rewards(in:.pickup).first { $0.id=="GemDrop" }!
-        let gemsEnglish = gems.label(for: .en)
-        let pickupMoves=pickupExpected.filter { !$0.hasPrefix("# ") }.firstIndex(of:gemsEnglish)!
-        let pickupMenu=selectNativePicker(rewardPicker("hades.spawn.pickupRewards")!,in:window,moving:pickupMoves,opening:.accessibility)
-        check(pickupMenu==pickupExpected,"Generate row menu lost its catalog sections or active-language items: \(pickupMenu)")
-        wait("native pickup choice selects Gemstones") {
-            model.selectedRewards[.pickup]=="GemDrop" && rewardPicker("hades.spawn.pickupRewards")?.valueText==gemsEnglish
-        }
-        localization.language = .zhCN;host.layoutSubtreeIfNeeded();pump()
-        let poseidon=model.rewards(in:.olympian)[1]
-        let poseidonChinese = poseidon.label(for: .zhCN)
-        let olympianMenu=selectNativePicker(rewardPicker("hades.spawn.olympianBoons")!,in:window,moving:1,opening:.accessibility)
-        check(olympianMenu==expectedMenu(.olympian,headers:["奥林匹斯诸神"]),
-              "Chinese Generate row lost its section title or 中文 · English items: \(olympianMenu)")
-        wait("native Olympian choice selects the next god") {
-            model.selectedRewards[.olympian]==poseidon.id && rewardPicker("hades.spawn.olympianBoons")?.valueText==poseidonChinese
-        }
-        check(rewardPicker("hades.spawn.characterRewards")?.valueText=="卡俄斯 · Chaos",
-              "the character-reward row lost Chaos's bilingual label")
-        localization.language = .en;host.layoutSubtreeIfNeeded();pump()
-        // The row button generates its shown selection in the observed room.
-        let spawnBaseline=spawnRequests().count
-        check(generateButton(near:model.shortcutText(.spawnOlympian))!.press(),"Olympian Generate refused native AX input")
-        wait("native Olympian Generate reply") { !model.busy && spawnRequests().count==spawnBaseline+1 }
-        let pressedArgs=spawnRequests().last?["params"] as? [String:Any]
-        check(pressedArgs?["reward"] as? String==poseidon.id && pressedArgs?["roomId"] as? String=="run:room:1"
-              && (pressedArgs?["target"] as? [String:String])?["heroId"]==model.target?.heroId
-              && model.feedback?.text.key=="host.backend.notice.completed",
-              "native Generate lost its selection, room or hero, or its completion notice")
-        // The shortcut acts on the selection its row shows, with the same feedback.
-        model.performShortcut(HadesShortcutAction.spawnPickup.rawValue)
-        wait("pickup shortcut spawn reply") { !model.busy && spawnRequests().count==spawnBaseline+2 }
-        let shortcutArgs=spawnRequests().last?["params"] as? [String:Any]
-        check(shortcutArgs?["reward"] as? String=="GemDrop" && shortcutArgs?["roomId"] as? String=="run:room:1"
-              && model.feedback?.text.key=="host.backend.notice.completed" && model.feedback?.tone == .success,
-              "the pickup shortcut did not generate the row's shown selection with completion feedback")
-        // Shortcut assignment follows Hades II: an unmodified key is a valid chord.
-        var monitor: ((NSEvent) -> NSEvent?)?
-        let capture=TrainerShortcutCaptureController(installMonitor: { handler in monitor=handler; return NSObject() },
-                                                     removeMonitor: { _ in monitor=nil })
-        capture.begin(actionID:HadesShortcutAction.spawnSpecial.rawValue) { actionID, chord in
-            model.setShortcut(HadesShortcutAction(rawValue:actionID)!, chord:chord)
-        }
-        let plainKey=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
-            windowNumber:window.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:97)!
-        check(monitor?(plainKey)==nil,"shortcut capture forwarded an unmodified key")
-        wait("unmodified Generate shortcut assignment") { capture.capturingActionID==nil }
-        check(capture.issue==nil && model.shortcutText(.spawnSpecial)=="F6",
-              "an unmodified shortcut was refused or not applied: \(String(describing:capture.issue))")
-        checkBadgePrecedes("F6",action:generateTitle)
-        model.resetShortcuts();host.layoutSubtreeIfNeeded();pump()
-        check(model.shortcutText(.spawnSpecial)=="⌃⌥A","shortcut reset did not restore the derived default")
-
-        // Core metric cards commit through Hades I's completion owner: a live
-        // amount routes to the hero captured when its edit began, a multiplier
-        // edits the durable desired value in its native unit.
-        recordPhase("recovery: Core metric cards commit through their owners")
-        func nativeCommit(_ input: NSTextField, _ value: String) {
-            guard let coordinator=input.delegate as? TrainerTextField.Coordinator else {
-                fatalError("native field lost its Core coordinator: "+(input.accessibilityLabel() ?? "unlabelled"))
-            }
-            coordinator.begin();input.stringValue=value
-            coordinator.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:input))
-            coordinator.controlTextDidEndEditing(Notification(name:NSControl.textDidEndEditingNotification,object:input))
-        }
-        func requests(_ command: String) -> [[String:Any]] {
-            commands().filter { $0["command"] as? String == command }
-        }
-        let moneyTitle=HadesPresentation.text("hades.money",language:.en)
-        let moneyField=requireNativeControl("Core gold card field",in:host) { view in
-            fields(in:view).first { $0.accessibilityLabel()==moneyTitle }
-        }
-        let liveHero=model.target!.heroId
-        let moneyBaseline=requests("set_value").count
-        nativeCommit(moneyField,"77")
-        wait("Core gold card set_value reply: 77 observed") { !model.busy && model.money==77 }
-        let moneyParams=requests("set_value").last?["params"] as? [String:Any]
-        check(requests("set_value").count==moneyBaseline+1 && moneyParams?["field"] as? String == "money"
-              && moneyParams?["value"] as? Double == 77
-              && (moneyParams?["target"] as? [String:String])?["heroId"]==liveHero,
-              "Core gold card commit lost its field, value or captured hero")
-        host.layoutSubtreeIfNeeded();pump()
-        check(moneyField.stringValue=="77","Core gold card did not show its committed observation")
-        model.numericControlsExpanded=true;host.layoutSubtreeIfNeeded();pump()
-        let dashTitle=HadesPresentation.text("hades.dashBonus",language:.en)
-        let dashField=requireNativeControl("Core additional-dashes card field",in:host) { view in
-            fields(in:view).first { $0.accessibilityLabel()==dashTitle }
-        }
-        check(dashField.stringValue=="0" && dashField.isEnabled,"multiplier card did not show its desired neutral value")
-        nativeCommit(dashField,"3")
-        wait("Core multiplier set_feature reply: three additional dashes") { !model.busy && model.number(.dashBonus)==3 }
-        let dashParams=requests("set_feature").last?["params"] as? [String:Any]
-        check(dashParams?["feature"] as? String == "dashBonus" && dashParams?["value"] as? Double == 3
-              && dashParams?["target"] == nil,
-              "Core multiplier commit lost its desired feature or carried a hero")
-        let beforeFractionalDash=commands().count
-        nativeCommit(dashField,"1.5");pump()
-        check(commands().count==beforeFractionalDash && dashField.stringValue=="3"
-              && model.feedback?.text.key=="hades.input.invalid",
-              "a fractional dash count crossed its native unit or kept its rejected draft")
-        model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
-
-        // Common toggles use the shared Core phase model with per-phase help.
-        recordPhase("recovery: feature toggle phases")
-        func featureSwitch(_ feature: HadesFeature) -> NativeAccessibilityControl? {
-            let title=HadesPresentation.text(feature.key,language:.en)
-            return nativeAccessibilityControls(host).first {
-                $0.label==title && ($0.role=="AXCheckBox" || $0.role=="AXSwitch")
-            }
-        }
-        func phase(_ feature: HadesFeature) -> TrainerFeaturePhase { model.featurePresentation(feature).phase }
-        func observeFeatures(active: [String:Bool], dormant: [String:Bool], slow: Bool = false) throws {
-            var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
-            state["activeFeatures"]=active;state["dormantFeatures"]=dormant;state["slowFeature"]=slow
-            try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
-        }
-        func waitPhase(_ feature: HadesFeature, _ expected: TrainerFeaturePhase, help key: String?) {
-            wait("\(feature.rawValue) reads as \(expected)") {
-                host.layoutSubtreeIfNeeded()
-                guard !model.busy, phase(feature)==expected, let control=featureSwitch(feature) else { return false }
-                return key.map { control.help==localization.localized($0) } ?? true
-            }
-        }
-        check(phase(.infiniteHealth) == .off,"a disabled feature did not read as off")
-        try observeFeatures(active:[:],dormant:[:],slow:true)
-        let lifeSwitch=requireNativeControl("Infinite Life native switch",in:host) { _ in featureSwitch(.infiniteHealth) }
-        check(lifeSwitch.press(),"Infinite Life switch refused native AX input")
-        wait("in-flight enable reads as pending") { model.busy && phase(.infiniteHealth) == .pending && model.isEnabled(.infiniteHealth) }
-        waitPhase(.infiniteHealth,.mismatch,help:"host.feature.phase.mismatch")
-        try observeFeatures(active:["infiniteHealth":true],dormant:[:]);model.refreshFromHost()
-        waitPhase(.infiniteHealth,.active,help:nil)
-        try observeFeatures(active:[:],dormant:["infiniteHealth":true]);model.refreshFromHost()
-        waitPhase(.infiniteHealth,.waiting,help:"host.feature.phase.waiting")
-        try setConnection(false,heroReady:false);model.refreshFromHost()
-        waitPhase(.infiniteHealth,.detached,help:"host.feature.phase.detached")
-        try setConnection(true,heroReady:true);try observeFeatures(active:[:],dormant:[:]);model.refreshFromHost()
-        waitPhase(.infiniteHealth,.mismatch,help:"host.feature.phase.mismatch")
-        check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life switch refused native AX input")
-        waitPhase(.infiniteHealth,.off,help:nil)
-        check(requests("set_feature").suffix(2).compactMap { ($0["params"] as? [String:Any])?["value"] as? Bool } == [true,false],
-              "the native switch did not send one enable and one disable intent")
-        var worldState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
-        worldState["slowFeature"]=true
-        worldState["world"]=[
-            "roomId":"run:room:1",
-            "doors":[[
-                "id":"door:1","doorToken":"fixture-exit:1","number":1,
-                "roomName":"A_Combat02","roomKind":"combat","reward":"RoomRewardMoneyDrop",
-                "rewardWarning":"room_has_forced_reward",
-                "targets":[
-                    ["kind":"reward","id":"PoseidonUpgrade","enabled":true,"warning":"god_not_eligible"],
-                    ["kind":"reward","id":"ZeusUpgrade","enabled":true,"warning":"god_not_eligible"],
-                    ["kind":"reward","id":"StackUpgrade","enabled":false,"reason":"reward_eligibility_probe_error"],
-                    ["kind":"reward","id":"RoomRewardMaxHealthDrop","enabled":true],
-                    ["kind":"roomCategory","id":"combat","enabled":true,"acceptsReward":true],
-                    ["kind":"roomCategory","id":"miniboss","enabled":true,"acceptsReward":true,"warning":"native_forced_room_present"],
-                    ["kind":"roomCategory","id":"story","enabled":true,"acceptsReward":false]
-                ]
-            ]],
-            "canFish":true,"canChaos":true,"objects":[],
-            "occurrenceTargets":[["id":"charon","kind":"shop","sourceId":"charon"]]
-        ]
-        try JSONSerialization.data(withJSONObject:worldState).write(to:stateURL,options:.atomic)
-        model.refreshFromHost()
-        wait("Hades world actions fixture observed") {
-            !model.busy && model.canSelectWorldExit && model.canSelectWorldOccurrence
-        }
-        host.layoutSubtreeIfNeeded();pump()
-        // Verify Hades I Modify Exit left picker shows room type + reward, and right picker uses
-        // two-level nested submenus (room type -> Any Reward / Gods / Rewards), disabled reasons,
-        // and warnings in secondaryLabelColor.
-        if let hadesExitPopup = nativeAccessibilityControls(host).first(where: {
-            $0.role == "AXPopUpButton" && $0.identifier == "hades.worldActions.currentExit"
-        }) {
-            let nsExitPopup = (hadesExitPopup.object as? NSPopUpButton)
-                ?? (hadesExitPopup.object as? NSPopUpButtonCell)?.controlView as? NSPopUpButton
-            let exitTitle = hadesExitPopup.valueText ?? nsExitPopup?.title ?? hadesExitPopup.text ?? ""
-            let combatText = HadesPresentation.text("hades.worldActions.route.combat", language: localization.language)
-            check(exitTitle.contains(combatText),
-                  "Hades I currentExit did not show room kind: \(exitTitle)")
-        } else {
-            fatalError("Hades I Modify Exit currentExit missing AXPopUpButton")
-        }
-        if let hadesTargetPopup = nativeAccessibilityControls(host).first(where: {
-            $0.role == "AXPopUpButton" && $0.identifier == "hades.worldActions.target"
-        }) {
-            let nsPopup = (hadesTargetPopup.object as? NSPopUpButton)
-                ?? (hadesTargetPopup.object as? NSPopUpButtonCell)?.controlView as? NSPopUpButton
-            let menu = nsPopup?.menu
-            let topItems = menu?.items ?? []
-            let combatLabel = HadesPresentation.text("hades.worldActions.route.combat", language: localization.language)
-            let minibossLabel = HadesPresentation.text("hades.worldActions.route.miniboss", language: localization.language)
-            let storyLabel = HadesPresentation.text("hades.worldActions.route.story", language: localization.language)
-            let combatItem = topItems.first { $0.title == combatLabel }
-            let minibossItem = topItems.first { $0.title.hasPrefix(minibossLabel) }
-            let storyItem = topItems.first { $0.title == storyLabel }
-            check(combatItem?.submenu != nil && minibossItem?.submenu != nil && storyItem?.submenu == nil,
-                  "Hades I Modify Exit top-level menu did not nest combat/miniboss and keep story flat: \(topItems.map(\.title))")
-            let combatSubItems = combatItem?.submenu?.items ?? []
-            let subTitles = combatSubItems.map(\.title)
-            let anyRewardLabel = HadesPresentation.text("hades.worldActions.anyReward", language: localization.language)
-            let godsHeader = HadesPresentation.text("hades.worldActions.gods", language: localization.language)
-            let rewardsHeader = HadesPresentation.text("hades.worldActions.rewards", language: localization.language)
-            check(subTitles.contains(anyRewardLabel) && subTitles.contains(godsHeader) && subTitles.contains(rewardsHeader),
-                  "Hades I Modify Exit submenu missing Any Reward / Gods / Rewards: \(subTitles)")
-            if let zeusIdx = subTitles.firstIndex(where: { $0.contains("Zeus") || $0.contains("宙斯") }),
-               let posIdx = subTitles.firstIndex(where: { $0.contains("Poseidon") || $0.contains("波塞冬") }) {
-                check(zeusIdx < posIdx, "Hades I Modify Exit gods not in catalog order: \(subTitles)")
-                let zeusAttr = combatSubItems[zeusIdx].attributedTitle
-                let warnRange = (zeusAttr?.string as NSString?)?.range(of: " · ⚠︎ ") ?? NSRange(location: NSNotFound, length: 0)
-                check(warnRange.location != NSNotFound
-                      && (zeusAttr?.attribute(.foregroundColor, at: warnRange.location, effectiveRange: nil) as? NSColor) == NSColor.secondaryLabelColor,
-                      "Hades I Modify Exit warning suffix did not render in secondaryLabelColor")
-            } else {
-                fatalError("Hades I Modify Exit missing Zeus/Poseidon in combat submenu: \(subTitles)")
-            }
-            if let disabledItem = combatSubItems.first(where: { $0.title.contains("Pom") || $0.title.contains("石榴") }) {
-                check(!disabledItem.isEnabled && !disabledItem.title.contains("⚠︎"),
-                      "Hades I Modify Exit disabled reward item was enabled or used warning glyph: \(disabledItem.title)")
-            }
-            model.selectedWorldExitTarget = "miniboss>ZeusUpgrade"
-            host.layoutSubtreeIfNeeded();pump()
-            let updatedTitle = nsPopup?.attributedTitle.string ?? nsPopup?.title ?? ""
-            check(updatedTitle.contains(minibossLabel) && (updatedTitle.contains("Zeus") || updatedTitle.contains("宙斯")),
-                  "Hades I Modify Exit target button did not show room + reward: \(updatedTitle)")
-        } else {
-            fatalError("Hades I Modify Exit target missing AXPopUpButton")
-        }
-        // Verify Hades I Exact Boons UI parity: "Reward"/"奖励" label, aligned Chaos/Exact pickers,
-        // and Row 1 controls placed right next to the search field.
-        check(HadesPresentation.text("hades.selectTrait", language: .zhCN) == "奖励"
-              && HadesPresentation.text("hades.selectTrait", language: .en) == "Reward",
-              "Hades I selectTrait localization did not match Hades II parity")
-        let blessingPicker = namedNativeControl(host, role: "AXPopUpButton",
-            name: HadesPresentation.text("hades.chaosBlessing", language: localization.language))
-        let cursePicker = namedNativeControl(host, role: "AXPopUpButton",
-            name: HadesPresentation.text("hades.chaosCurse", language: localization.language))
-        let sourcePicker = namedNativeControl(host, role: "AXPopUpButton",
-            name: HadesPresentation.text("hades.exactSource", language: localization.language))
-        let exactPicker = namedNativeControl(host, role: "AXPopUpButton",
-            name: HadesPresentation.text("hades.selectTrait", language: localization.language))
-        if let b = blessingPicker, let c = cursePicker, let s = sourcePicker, let e = exactPicker {
-            check(abs(b.frame.width - s.frame.width) <= 2 && abs(c.frame.width - e.frame.width) <= 2,
-                  "Hades I Exact Boons pickers are not equal width: b=\(b.frame) c=\(c.frame) s=\(s.frame) e=\(e.frame)")
-        }
-        if let levelField = fields(in: host).first(where: { $0.accessibilityIdentifier() == "hades.acquisition.level" }) {
-            let levelScreen = window.convertToScreen(levelField.convert(levelField.bounds, to: nil))
-            let searchPlaceholder = HadesPresentation.text("hades.search", language: localization.language)
-            if let searchField = fields(in: host)
-                .filter({ $0.placeholderString == searchPlaceholder })
-                .min(by: {
-                    let y0 = window.convertToScreen($0.convert($0.bounds, to: nil)).midY
-                    let y1 = window.convertToScreen($1.convert($1.bounds, to: nil)).midY
-                    return abs(y0 - levelScreen.midY) < abs(y1 - levelScreen.midY)
-                }) {
-                let searchScreen = window.convertToScreen(searchField.convert(searchField.bounds, to: nil))
-                check(abs(levelScreen.midY - searchScreen.midY) < 20 && levelScreen.maxX < searchScreen.minX,
-                      "Hades I Exact Boons Row 1 controls misaligned with search: level=\(levelScreen) search=\(searchScreen)")
-            } else {
-                fatalError("Hades I Exact Boons Row 1 search field missing")
-            }
-        }
-        check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life switch refused slow blocking press")
-        wait("blocking request leaves canAcceptRuntimeAction false while keeping Hades world pickers interactive") {
-            model.busy && !model.canAcceptRuntimeAction
-        }
-        check(model.canSelectWorldExit && model.canSelectWorldOccurrence,
-              "blocking runtime action incorrectly disabled Hades world pickers")
-        wait("slow feature reply completed before restoring fixture") { !model.busy }
-        worldState["slowFeature"]=false
-        worldState["world"]=["roomId":"run:room:1","doors":[],"canFish":true,"canChaos":true,"objects":[]]
-        try JSONSerialization.data(withJSONObject:worldState).write(to:stateURL,options:.atomic)
-        check(featureSwitch(.infiniteHealth)!.press(),"Infinite Life restore switch press failed")
-        waitPhase(.infiniteHealth,.off,help:nil)
-
-        // Permanent resources use the Core TrainerResourceEditor (searchable, grouped, with per-resource lock).
-        recordPhase("recovery: Core TrainerResourceEditor permanent resource editing and locking")
-        let resourceEditorTitle = HadesPresentation.text("hades.resources", language: .en)
-        let resourcePlaceholder = localization.localized("host.amount")
-        func resourceAmountField() -> NSTextField? {
-            fields(in: host).first { $0.placeholderString == resourcePlaceholder }
-        }
-        func resourceSearchField() -> NSTextField? {
-            let placeholder = localization.localized("host.resource.searchPlaceholder")
-            return fields(in: host).first { $0.placeholderString == placeholder }
-        }
-        func resourceLockButton() -> NativeAccessibilityControl? {
-            nativeAccessibilityControls(host).first { control in
-                control.role == "AXButton"
-                    && ((control.label ?? "").contains(resourceEditorTitle)
-                        || (control.label ?? "").contains(HadesPresentation.text("hades.resources", language: .zhCN)))
-            }
-        }
-        host.layoutSubtreeIfNeeded(); pump()
-        check(resourceSearchField() != nil && resourceAmountField() != nil && resourceLockButton() != nil,
-              "TrainerResourceEditor controls missing from Resources section")
-        check(resourceAmountField()?.stringValue == "12" && resourceAmountField()?.isEnabled == true,
-              "TrainerResourceEditor did not pre-select and observe live Gems count")
-        let resourceBaseline = requests("set_resource").count
-        nativeCommit(resourceAmountField()!, "40")
-        wait("Core resource editor set_resource reply: 40 Gemstones observed") {
-            !model.busy && model.resources["Gems"] == 40
-        }
-        let resourceParams = requests("set_resource").last?["params"] as? [String: Any]
-        check(requests("set_resource").count == resourceBaseline + 1 && resourceParams?["resource"] as? String == "Gems"
-              && resourceParams?["value"] as? Double == 40
-              && (resourceParams?["target"] as? [String: String])?["heroId"] == liveHero,
-              "Core resource editor commit lost its resource, amount or captured hero")
-        host.layoutSubtreeIfNeeded(); pump()
-        check(resourceAmountField()?.stringValue == "40", "TrainerResourceEditor did not refresh its committed count")
-
-        let lockBaseline = requests("lock_resource").count
-        guard let initialLockBtn = resourceLockButton(), initialLockBtn.press() else {
-            fatalError("resource lock button missing or refused AX input")
-        }
-        wait("per-resource lock reply: Gems locked at 40") {
-            !model.busy && model.resourceLocks["Gems"] == 40
-        }
-        check(requests("lock_resource").count == lockBaseline + 1, "per-resource lock did not send lock_resource")
-        guard let unlockBtn = resourceLockButton(), unlockBtn.press() else {
-            fatalError("resource unlock button missing or refused AX input")
-        }
-        wait("per-resource unlock reply: Gems unlocked") {
-            !model.busy && model.resourceLocks["Gems"] == nil
-        }
-
-        let amountField = resourceAmountField()!
-        let amountCoordinator = amountField.delegate as! TrainerTextField.Coordinator
-        amountCoordinator.begin(); amountField.stringValue = "41"
-        amountCoordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: amountField))
-        try updateState(hero: "run:hero:3", health: model.health ?? 1)
-        model.refreshFromHost(); wait("resource hero replacement status") { !model.busy && model.target?.heroId == "run:hero:3" }
-        amountCoordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: amountField)); pump()
-        check(requests("set_resource").count == resourceBaseline + 1 && amountField.stringValue == "40"
-              && model.feedback?.text.key == "hades.error.staleHero",
-              "a stale resource draft mutated the replacement hero or kept its draft")
-        try updateState(hero: liveHero, health: model.health ?? 1)
-        model.refreshFromHost(); wait("resource editor hero restored") { !model.busy && model.target?.heroId == liveHero }
-
-        var lifetimeState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
-        lifetimeState["traits"]=[["instanceId":"effect:temporary:1","name":"TemporaryImprovedWeaponTrait",
-            "rarity":"Common","level":1,"canEdit":true,"canRemove":true,"limitation":"",
-            "remainingUses":3,"canSetUses":true,"canExpire":true]]
-        try JSONSerialization.data(withJSONObject:lifetimeState).write(to:stateURL,options:.atomic)
-        model.refreshFromHost();wait("temporary-effect status reply: three remaining uses") { !model.busy && model.traits.first?.remainingUses==3 }
-        host.layoutSubtreeIfNeeded();pump()
-        let usesLabel=HadesPresentation.text("hades.remainingUses",language:localization.language)
-        guard let usesField=fields(in:host).first(where:{$0.accessibilityLabel()==usesLabel}),
-              let usesCoordinator=usesField.delegate as? TrainerTextField.Coordinator else {
-            fatalError("native remaining-use control missing")
-        }
-        check(usesField.stringValue=="3","remaining-use observation missing")
-        let usesBefore=commands().filter { $0["command"] as? String == "set_trait_uses" }.count
-        usesCoordinator.begin();usesField.stringValue="6"
-        usesCoordinator.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:usesField))
-        usesCoordinator.controlTextDidEndEditing(Notification(name:NSControl.textDidEndEditingNotification,object:usesField))
-        pump()
-        check(commands().filter { $0["command"] as? String == "set_trait_uses" }.count==usesBefore,
-              "remaining-use draft committed on blur instead of waiting for Apply")
-        let usesFrame=window.convertToScreen(usesField.convert(usesField.bounds,to:nil))
-        let applyTitle=HadesPresentation.text("hades.apply",language:localization.language)
-        let applyCandidates=nativeAccessibilityControls(host).filter {
-            $0.role=="AXButton" && $0.label==applyTitle && $0.enabled
-        }
-        guard let usesApply=applyCandidates.min(by:{
-            abs($0.frame.midY-usesFrame.midY) < abs($1.frame.midY-usesFrame.midY)
-        }), abs(usesApply.frame.midY-usesFrame.midY) < 50 else {
-            fatalError("remaining-use Apply action missing beside its native field")
-        }
-        check(usesApply.press(),"remaining-use Apply refused native AX input")
-        wait("native remaining-use set_trait_uses reply: six uses observed") { !model.busy && model.traits.first?.remainingUses==6 }
-        host.layoutSubtreeIfNeeded();pump()
-        check(usesField.stringValue=="6","remaining-use Apply did not refresh observation")
-        let usesRequests=commands().filter { $0["command"] as? String == "set_trait_uses" }
-        let usesParams=usesRequests.last?["params"] as? [String:Any]
-        check(usesRequests.count==1 && usesParams?["instanceId"] as? String == "effect:temporary:1"
-            && (usesParams?["target"] as? [String:String])?["heroId"]=="run:hero:2",
-            "remaining-use commit lost its selected effect or hero")
-
-        // #7: Empty chamber facility placeholder, accessibility identifier, and generate button metadata.
-        if let chamberPopup = nativeAccessibilityControls(host).first(where: {
-            $0.role == "AXPopUpButton" && $0.identifier == "hades.chamberObject.selection"
-        }) {
-            let emptyFacility = HadesPresentation.text("hades.chamberObject.empty", language: localization.language)
-            check(chamberPopup.valueText == emptyFacility,
-                  "offline/empty chamber facility picker did not show placeholder: \(chamberPopup.valueText ?? "nil")")
-        } else {
-            fatalError("chamberObject picker missing hades.chamberObject.selection identifier")
-        }
-        let chamberGenButton = accessibilityButton(named: HadesPresentation.text("hades.chamberObject", language: localization.language), in: host)
-        check(chamberGenButton?.help == HadesPresentation.text("hades.chamberObject.help", language: localization.language),
-              "chamber facility button missing help text")
-
-        // #8: Current Trait default upgrade prefill (+1 level & next rarity), unified remove copy, and Pool of Purging.
-        var traitState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
-        traitState["canOpenSellTraits"] = true
-        traitState["traits"] = [
-            ["instanceId": "trait:ArtemisWeaponTrait:1", "name": "ArtemisWeaponTrait",
-             "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""],
-        ]
-        try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
-        model.refreshFromHost()
-        wait("single trait upgrade prefill and Pool of Purging state observed") {
-            !model.busy && model.traits.count == 1 && model.canOpenSellTraits
-        }
-        host.layoutSubtreeIfNeeded(); pump()
-        check(fields(in: host).contains {
-            $0.accessibilityIdentifier() == "hades.currentTrait.level" && $0.stringValue == "2"
-        }, "Current Trait did not prefill level + 1")
-        let setLevelTitle = HadesPresentation.text("hades.setLevel", language: .en)
-        let setRarityTitle = HadesPresentation.text("hades.setRarity", language: .en)
-        check(nativeAccessibilityControls(host).contains { $0.role == "AXButton" && $0.label == setLevelTitle && $0.enabled },
-              "Current Trait Set Level button did not start enabled with prefilled level + 1")
-        check(nativeAccessibilityControls(host).contains { $0.role == "AXButton" && $0.label == setRarityTitle && $0.enabled },
-              "Current Trait Set Rarity button did not start enabled with prefilled next rarity")
-        let singleRemoveEN = HadesPresentation.text("hades.remove", language: .en)
-        let purgeOpenTitle = HadesPresentation.text("hades.open", language: .en)
-        let beforePurge = commands().filter { $0["command"] as? String == "open_sell_traits" }.count
-        check(accessibilityButton(named: singleRemoveEN, in: host) != nil, "single-stack remove button missing")
-        localization.language = .zhCN; host.layoutSubtreeIfNeeded(); pump()
-        check(accessibilityButton(named: HadesPresentation.text("hades.remove", language: .zhCN), in: host)?.label == "移除",
-              "Chinese single-stack remove label was not unified to 移除")
-        localization.language = .en; host.layoutSubtreeIfNeeded(); pump()
-
-        traitState["traits"] = [
-            ["instanceId": "trait:ArtemisSecondaryTrait:1,2", "name": "ArtemisSecondaryTrait",
-             "rarity": "Heroic", "level": 2, "canEdit": true, "canRemove": true, "limitation": ""],
-        ]
-        try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
-        model.refreshFromHost()
-        wait("multi-stack trait observed") {
-            !model.busy && model.traits.first?.level == 2
-        }
-        host.layoutSubtreeIfNeeded(); pump()
-        check(fields(in: host).contains {
-            $0.accessibilityIdentifier() == "hades.currentTrait.level" && $0.stringValue == "3"
-        }, "Level 2 Current Trait did not prefill level + 1")
-        let multiNameEN = model.traitName(model.traits[0], language: .en)
-        check(accessibilityButton(named: localization.string("hades.removeAllMatching", arguments: [multiNameEN], language: .en), in: host) != nil,
-              "multi-stack Remove all {0} button missing")
-        localization.language = .zhCN; host.layoutSubtreeIfNeeded(); pump()
-        let multiNameZH = model.traitName(model.traits[0], language: .zhCN)
-        check(accessibilityButton(named: localization.string("hades.removeAllMatching", arguments: [multiNameZH], language: .zhCN), in: host)?.label == "移除全部同名的 \(multiNameZH)",
-              "Chinese multi-stack remove label did not use 移除全部同名的 {0}")
-        localization.language = .en; host.layoutSubtreeIfNeeded(); pump()
-
-        check(accessibilityButton(named: purgeOpenTitle, in: host)?.press() == true,
-              "Pool of Purging Open button refused native AX click")
-        wait("open_sell_traits command completed") {
-            !model.busy && commands().filter { $0["command"] as? String == "open_sell_traits" }.count == beforePurge + 1
-        }
-        model.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
-        wait("open_sell_traits shortcut completed") {
-            !model.busy && commands().filter { $0["command"] as? String == "open_sell_traits" }.count == beforePurge + 2
-        }
-
-        // #9: Switching Exact Boons source clears selectedExactTrait to placeholder when item isn't in new source.
-        if let srcPicker = nativeAccessibilityControls(host).first(where: {
-            $0.role == "AXPopUpButton" && $0.label == HadesPresentation.text("hades.exactSource", language: localization.language)
-        }) {
-            model.selectedExactTrait = "ArtemisWeaponTrait"
-            selectNativePicker(srcPicker, in: window, moving: 1, opening: .accessibility); pump()
-            check(model.selectedExactTrait == "",
-                  "switching Exact Boons source did not clear selectedExactTrait to placeholder: \(model.selectedExactTrait)")
-        }
-
-        // #12: backendWillRestart clears transient state, and prepareForTermination guards re-entrancy & changed PID.
-        model.backendWillRestart()
-        check(model.feedback == nil, "backendWillRestart did not clear transient notice")
-        let changedTargetSession = TrainerBackendSession(client: BackendClient(
-            process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
-        let termLog = TrainerLogSink(url: folder.appendingPathComponent("term.log"))
-        let termServices = TrainerModuleServices(
-            descriptor: HadesGameModule.descriptor,
-            session: changedTargetSession,
-            logSink: termLog,
-            targetObservation: TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
-        )
-        let termModel = HadesTrainerModel(services: termServices, defaults: InMemoryDefaults(), hotkeyFeedback: { _ in })
-        try changedTargetSession.start(
-            descriptor: HadesGameModule.descriptor,
-            backendScriptURL: folder.appendingPathComponent("worker.py"),
-            applyPayload: { [weak termModel] in termModel?.applyBackendPayload($0) },
-            resetGameState: { [weak termModel] in termModel?.backendDidStop() },
-            log: { termLog.append($0) },
-            backendLog: { termLog.append($0, source: "BACKEND") }
-        )
-        termModel.backendDidStart()
-        wait("termination guard model ready") { termModel.connected && !termModel.busy }
-        termModel.beginTerminationFromHost()
-        termServices.targetObservation = TrainerTargetObservation(isRunning: true, launchGeneration: 2, processIdentifier: 999)
-        var termComplete1 = false, termComplete2 = false
-        let disableBeforeMismatch = commands().filter { $0["command"] as? String == "disable_all" }.count
-        termModel.prepareForTermination {
-            changedTargetSession.stop()
-            termComplete1 = true
-        }
-        termModel.prepareForTermination {
-            termComplete2 = true
-        }
-        wait("re-entrant prepareForTermination completed") { termComplete1 && termComplete2 }
-        check(commands().filter { $0["command"] as? String == "disable_all" }.count == disableBeforeMismatch,
-              "prepareForTermination sent disable_all to a different PID after terminationTargetObservation")
-
-        traitState["canOpenSellTraits"] = false
-        traitState["traits"] = lifetimeState["traits"]!
-        try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
-        model.refreshFromHost()
-        wait("restored pre-check state") { !model.busy }
-        for connected in [true,false] {
-            try setConnection(connected,heroReady:false)
-            model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
-            check(model.hostActionsEnabled && !model.canMutate,"offline shortcut fixture retained a hero")
-            // Without an observation each live card reads "—" and refuses edits,
-            // while the desired multiplier stays visible and editable.
-            model.numericControlsExpanded=true;host.layoutSubtreeIfNeeded();pump()
-            for label in [currentLife, localization.localized("host.input.maximumValue",arguments:[
-                              HadesPresentation.text("hades.health",language:.en)]),
-                          HadesPresentation.text("hades.money",language:.en), HadesPresentation.text("hades.rerolls",language:.en),
-                          HadesPresentation.text("hades.godGauge",language:.en)] {
-                let metric=fields(in:host).first { $0.accessibilityLabel()==label }
-                check(metric?.stringValue=="" && metric?.placeholderString=="—" && metric?.isEnabled==false,
-                      "\(label) fabricated a value or stayed editable without an observation (connected=\(connected))")
-            }
-            let desiredDash=fields(in:host).first { $0.accessibilityLabel()==HadesPresentation.text("hades.dashBonus",language:.en) }
-            check(desiredDash?.stringValue=="3" && desiredDash?.isEnabled==true,
-                  "the desired multiplier was hidden or gated by the missing hero (connected=\(connected))")
-            check(resourceAmountField()?.stringValue == "" && resourceAmountField()?.isEnabled == false,
-                  "an offline or unobserved TrainerResourceEditor fabricated value or stayed editable (connected=\(connected))")
-            model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
-            let beforeOneShot=commands().count
-            let issuesBeforeOneShot=model.currentIssues
-            // Without a hero every one-shot is refused as in Hades II: no
-            // request, a transient warning and no retained issue. The Generate
-            // rows share that gate with their shortcuts.
-            for action in [HadesShortcutAction.generateFishing,.applyWorldExit,.applyWorldOccurrence,
-                           .generateChamberObject,.generateChaosGate,.spawnOlympian,.spawnPickup,.spawnSpecial] {
-                model.dismissFeedback(model.feedback?.id ?? UUID())
-                model.performShortcut(action.rawValue);pump()
-                check(model.feedback?.text.key=="hades.shortcut.unavailable" && model.feedback?.tone == .warning,
-                      "a refused \(action.rawValue) shortcut lacked Hades II's warning notice (connected=\(connected))")
-            }
-            check(commands().count==beforeOneShot && model.currentIssues==issuesBeforeOneShot,
-                  "a one-shot shortcut escaped live-owner gating")
-            host.layoutSubtreeIfNeeded()
-            check(nativeAccessibilityControls(host).filter { $0.role=="AXButton"
-                    && $0.label==HadesPresentation.text("hades.generate",language:.en) }.allSatisfy { !$0.enabled },
-                  "a Generate action stayed available without a hero (connected=\(connected))")
-        }
-        // Connection interlocks and feedback/sidebar ownership have separate
-        // workers; this journey retains native editor and offline-value gates.
         stopBackend()
         window.close()
         print("hades_frontend_native_drafts_and_target_ownership_ok")
@@ -2934,6 +2949,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
         'frontend': 'hades.save_editor',
         # Independent process variants retain the existing recovery-family budget.
         'recovery': 'hades.recovery',
+        'workbench_controls': 'hades.recovery',
         'feedback': 'hades.recovery',
         'interlock': 'hades.interlock',
         'management': 'hades.management',
@@ -2949,6 +2965,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
     for journey, completion_marker in (
         ('frontend', 'hades_save_editor_native_control_journeys_ok'),
         ('recovery', 'hades_frontend_native_drafts_and_target_ownership_ok'),
+        ('workbench_controls', 'hades_workbench_controls_ok'),
         ('feedback', 'hades_feedback_notice_and_current_issues_ok'),
         ('interlock', 'hades_runtime_interlock_journey_ok'),
         ('management', 'hades_management_native_workflows_ok'),

@@ -45,7 +45,8 @@ from core.save_editor import (
     SaveFieldSpec,
     discover_mapping_fields,
 )
-from core.save_restore import SaveRestoreTransaction
+from core.save_restore import _SaveFileChange
+from unittest.mock import patch
 from core.structured_save_edit import StructuredSaveEligibility
 
 FIXTURE_DIR = Path(os.environ["MGT_CORE_SAVE_FIXTURE_DIR"])
@@ -195,22 +196,16 @@ class SampleJsonGameAdapter(GameAdapter):
                 while GATE_FILE.exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
             if command == "save_editor_apply" and ROLLBACK_FAIL_FLAG.exists():
-                real_replace = SaveRestoreTransaction._replace_file
-                calls = []
+                install = _SaveFileChange.install
 
-                def _fail_ack_and_rollback(tx_self, source, destination, digest, **options):
-                    calls.append(destination)
-                    if len(calls) == 1:
-                        real_replace(tx_self, source, destination, digest, **options)
-                        raise OSError("synthetic lost ack")
-                    raise OSError("synthetic rollback failure")
+                def _fail_ack(change, key, progress):
+                    install(change, key, progress)
+                    raise OSError("synthetic lost ack")
 
-                orig = SaveRestoreTransaction._replace_file
-                SaveRestoreTransaction._replace_file = _fail_ack_and_rollback
-                try:
+                with patch.object(_SaveFileChange, "install", _fail_ack), patch.object(
+                    _SaveFileChange, "rollback", side_effect=OSError("synthetic rollback failure")
+                ):
                     return self.dispatch_save_editor(command, params)
-                finally:
-                    SaveRestoreTransaction._replace_file = orig
             return self.dispatch_save_editor(command, params)
         if command == "status":
             return {"connected": False}

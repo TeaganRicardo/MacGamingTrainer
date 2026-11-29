@@ -224,9 +224,11 @@ for raw in sys.stdin:
         "moduleProtocolVersion": MODULE_VERSION,
         "gameID": "hades",
         "ok": ok,
-        "result": result,
     }
-    if not ok and failure:
+    if ok:
+        reply["result"] = result
+    else:
+        assert failure is not None, "fixture failure must provide an error receipt"
         reply["error"] = failure
     print(json.dumps(reply), flush=True)
 '''

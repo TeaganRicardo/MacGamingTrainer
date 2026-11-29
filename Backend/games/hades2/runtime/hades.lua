@@ -380,6 +380,28 @@ if __MacGamingTrainerV1 == nil then
     { id = "TrialUpgrade", name = "卡俄斯的祝福", category = "角色奖励", kind = "loot", group = "special", family = "Chaos", familyOrder = 20, itemOrder = 10, sourceId = "Chaos", sourceName = "卡俄斯" },
   }
   catalogs.elementNames = { Fire = "火", Water = "水", Earth = "土", Air = "风", Aether = "以太" }
+  catalogs.standaloneEffects = {
+    AirEssence = { pickup = "AirBoost", operation = "AddTraitToHero" },
+    EarthEssence = { pickup = "EarthBoost", operation = "AddTraitToHero" },
+    ElementalEssence = { pickup = "ElementalBoost", operation = "AddTraitToHero" },
+    FireEssence = { pickup = "FireBoost", operation = "AddTraitToHero" },
+    WaterEssence = { pickup = "WaterBoost", operation = "AddTraitToHero" },
+    RoomRewardMaxHealthTrait = { pickup = "MaxHealthDrop", operation = "AddMaxHealth" },
+    RoomRewardEmptyMaxHealthTrait = { pickup = "EmptyMaxHealthDrop", operation = "AddMaxHealth", noHealing = true },
+    RoomRewardMaxManaTrait = { pickup = "MaxManaDrop", operation = "AddMaxMana" },
+    MinorArmorBoon = { pickup = "ArmorBoost", operation = "AddArmor", family = "costume" },
+    SuitInherentSpeedBoon = { operation = "ApplySprintSpeedIncrease", weapon = "WeaponSuit" },
+    UnusedWeaponBonusTrait = { operation = "AddTrait", thirstTier = 1 },
+    UnusedWeaponBonusTrait2 = { operation = "AddTrait", thirstTier = 2 },
+    DummyBloodDisplayBoon = { operation = "SetupBloodDropDisplay" },
+    GodModeTrait = { operation = "AddTraitToHero" },
+    InfernalContractBoon = { nativeEvent = "contract" },
+    SurfacePenalty = { nativeEvent = "surfacePenalty" },
+    ManaOverTimeRefundTrait = { pickup = "LimitedManaRegenDrop", operation = "AddLimitedManaRegen",
+      counter = "TotalManaRecovered", source = "WellShop" },
+    LimitedSwapBonusTrait = { pickup = "LimitedSwapTraitDrop", operation = "AddLimitedSwapTrait",
+      counter = "Uses", source = "WellShop", family = "temporary" },
+  }
   catalogs.specialSourceDefinitions = {
     { id = "Artemis", name = "阿尔忒弥斯", order = 30 },
     { id = "Athena", name = "雅典娜", order = 40 },
@@ -1122,19 +1144,19 @@ if __MacGamingTrainerV1 == nil then
     M.boonRarityEnabled = false
     releaseHook("SetTraitsOnLoot")
   end
-  -- Named room occurrences own StartRoom only while their native room selector
-  -- is installed. Exact-exit World Actions commit separately at LeaveRoom.
-  local function releaseRoomAdmissionIfUnused()
-    if not owns("ChooseNextRoomData") then releaseHook("StartRoom") end
-  end
   local function releaseOccurrenceRouting()
     releaseHook("ChooseNextRoomData")
     releaseHook("IsRoomForced")
     releaseHook("IsEncounterForced")
     releaseHook("ChooseEncounter")
-    releaseHook("RecordEncounter")
+    releaseHook("IsEncounterEligible")
+    releaseHook("IsRoomEligible")
+    releaseHook("ChooseRoomReward")
     releaseHook("GetRandomValue")
-    releaseRoomAdmissionIfUnused()
+    if M.occurrenceRouting then
+      for _, name in ipairs(M.occurrenceRouting.realizationHooks) do releaseHook(name) end
+    end
+    releaseHook("StartRoom")
   end
   local function releaseEconomyRuntime()
     M.infiniteMoney, M.moneyMultiplierEnabled, M.resourceMultiplierEnabled = false, false, false
@@ -1551,7 +1573,7 @@ if __MacGamingTrainerV1 == nil then
       or owns("AddResource") or owns("SpendResource") or owns("UpdateRerollUI")
       or owns("CreateRoom") or owns("GetHarvestPointSpawnChance") or owns("IsSecretDoorEligible")
       or owns("ChooseNextRoomData") or owns("IsRoomForced") or owns("StartRoom")
-      or owns("IsEncounterForced") or owns("ChooseEncounter") or owns("RecordEncounter") or owns("GetRandomValue")
+      or owns("IsEncounterForced") or owns("ChooseEncounter") or owns("GetRandomValue")
       or owns("LeaveRoom") or owns("CreateDoorRewardPreview")
       or owns("GetMaxMetaUpgradeCost") or owns("CalculateCritChance")
       or owns("GetTotalHeroTraitValue") or M.statRuntime.dodge ~= nil or M.statRuntime.chargeSpeed ~= nil
@@ -2376,6 +2398,74 @@ if __MacGamingTrainerV1 == nil then
             }
             allowed[id] = item; result[#result + 1] = item
           end
+        end
+      end
+      local function addManagedTrait(id, name, family, mode, sourceId, displayId, order)
+        if allowed[id] ~= nil or type(TraitData) ~= "table" or type(TraitData[name]) ~= "table" then
+          return
+        end
+        local item = {
+          id = id, name = name, group = "exact", kind = "trait", trait = name,
+          displayId = displayId, family = family, sourceId = sourceId, acquisitionMode = mode,
+          rarities = setmetatable({}, arrayMeta), supportsLevel = false,
+          sortSection = 25, sortGroup = 900, sortOrder = order or 0,
+        }
+        allowed[id] = item
+        result[#result + 1] = item
+      end
+      for name, effect in pairs(catalogs.standaloneEffects) do
+        addManagedTrait("effect:" .. name, name, effect.family or "other", "standaloneEffect", effect.source or effect.weapon)
+      end
+      local rack = type(ScreenData) == "table" and ScreenData.KeepsakeRack or nil
+      for index, name in ipairs(orderedTraitIds(type(rack) == "table" and rack.ItemOrder or nil)) do
+        addManagedTrait("keepsake:" .. name, name, "keepsake", "keepsake", nil, nil, index)
+      end
+      for _, entry in ipairs(catalogs.rewardDefinitions) do
+        if entry.storeTrait then
+          addManagedTrait("temporary:" .. entry.trait, entry.trait, "temporary", "storeTrait", nil, nil, entry.itemOrder)
+        end
+      end
+      if type(StoreData) == "table" and type(StoreData.RoomShop) == "table" then
+        local shop = StoreData.RoomShop
+        for _, name in ipairs(orderedTraitIds(shop.Traits)) do
+          addManagedTrait("temporary:" .. name, name, "temporary", "storeTrait")
+        end
+        local healing = type(shop.HealingOffers) == "table" and shop.HealingOffers.WeightedList or nil
+        for _, offer in ipairs(type(healing) == "table" and healing or {}) do
+          if type(offer) == "table" and offer.Type == "Trait" and type(offer.Name) == "string" then
+            addManagedTrait("temporary:" .. offer.Name, offer.Name, "temporary", "storeTrait")
+          end
+        end
+      end
+      local primaryWeapons = type(WeaponSets) == "table" and WeaponSets.HeroPrimaryWeapons or nil
+      local weaponScreen = type(ScreenData) == "table" and ScreenData.WeaponUpgradeScreen or nil
+      local aspectsByWeapon = type(weaponScreen) == "table" and weaponScreen.DisplayOrder or nil
+      for _, weapon in ipairs(type(primaryWeapons) == "table" and primaryWeapons or {}) do
+        local data = type(WeaponData) == "table" and WeaponData[weapon] or nil
+        local base = type(data) == "table" and data.DummyTraitName or nil
+        if type(base) == "string" then
+          addManagedTrait("weapon:" .. base, base, "weaponAspect", "weaponBase", weapon, weapon, 0)
+        end
+        local aspects = type(aspectsByWeapon) == "table" and aspectsByWeapon[weapon] or nil
+        for aspectIndex, name in ipairs(orderedTraitIds(aspects)) do
+          addManagedTrait("weapon:" .. name, name, "weaponAspect", "weaponAspect", weapon, nil, aspectIndex)
+        end
+      end
+      for card, data in pairs(type(MetaUpgradeCardData) == "table" and MetaUpgradeCardData or {}) do
+        if type(data) == "table" and type(data.TraitName) == "string" and not data.DebugOnly then
+          addManagedTrait("arcana:" .. card, data.TraitName, "arcana", "arcana", card)
+        end
+      end
+      for owner, data in pairs(type(FamiliarData) == "table" and FamiliarData or {}) do
+        local names = type(data) == "table" and data.TraitNames or nil
+        for index, name in ipairs(orderedTraitIds(names)) do
+          addManagedTrait("familiar:" .. owner .. ":" .. name, name, "familiar", "familiar", owner, nil, index)
+        end
+      end
+      local biomeStates = type(BiomeStateData) == "table" and BiomeStateData.BiomeStates or nil
+      for state, data in pairs(type(biomeStates) == "table" and biomeStates or {}) do
+        if type(data) == "table" and type(data.TraitName) == "string" then
+          addManagedTrait("biome:" .. data.TraitName, data.TraitName, "biomeState", "biomeState", state)
         end
       end
       table.sort(result, function(a, b)
@@ -8800,9 +8890,10 @@ if __MacGamingTrainerV1 == nil then
           room = owns("ChooseNextRoomData") and owns("IsRoomForced")
             and owns("StartRoom") and owns("GetRandomValue"),
           encounter = owns("ChooseEncounter") and owns("IsEncounterForced")
-            and owns("RecordEncounter") and owns("GetRandomValue"),
+            and owns("GetRandomValue"),
         },
         nextOccurrenceToken = M.nextOccurrenceToken or jsonNull,
+        nextOccurrenceDecision = M.occurrenceRouting and M.occurrenceRouting.decision or jsonNull,
         lastConsumedNextOccurrenceToken = M.lastConsumedNextOccurrenceToken or jsonNull,
       },
     }
@@ -9378,43 +9469,50 @@ if __MacGamingTrainerV1 == nil then
     ["npc:Arachne"] = {
       kind = "character", sourceId = "Arachne",
       rooms = { F_Story01 = true },
-      encounters = { ArachneCombatF = true, ArachneCombatG = true, ArachneCombatN = true },
+      encounters = { ArachneCombatF = true, ArachneCombatG = true },
+      realization = { SetupArachneCombatEncounter = "cocoons" },
     },
     ["npc:Narcissus"] = { kind = "character", sourceId = "Narcissus", rooms = { G_Story01 = true } },
     ["npc:Hades"] = { kind = "character", sourceId = "Hades", rooms = { I_Story01 = true } },
     ["npc:Medea"] = { kind = "character", sourceId = "Medea", rooms = { N_Story01 = true } },
     ["npc:Circe"] = { kind = "character", sourceId = "Circe", rooms = { O_Story01 = true } },
     ["npc:Dionysus"] = { kind = "character", sourceId = "Dionysus", rooms = { P_Story01 = true } },
-    ["npc:Echo"] = { kind = "character", sourceId = "Echo", encounters = { Story_Echo_01 = true } },
+    ["npc:Echo"] = { kind = "character", sourceId = "Echo", encounters = { Story_Echo_01 = true },
+      bridge = "Story_Echo_01", admission = { Story_Echo_01 = true } },
     ["npc:Artemis"] = { kind = "character", sourceId = "Artemis", encounters = {
       ArtemisCombatF = true, ArtemisCombatF2 = true, ArtemisCombatIntro = true,
       ArtemisCombatG = true, ArtemisCombatG2 = true,
       ArtemisCombatN = true, ArtemisCombatN2 = true,
-    } },
+    }, realization = { HandleArtemisSpawn = "ArtemisId" } },
     ["npc:Athena"] = { kind = "character", sourceId = "Athena", encounters = {
       AthenaCombatP = true, AthenaCombatP02 = true, AthenaCombatIntro = true,
-    } },
+    }, intervention = true },
     ["npc:Icarus"] = { kind = "character", sourceId = "Icarus", encounters = {
       IcarusCombatO = true, IcarusCombatO2 = true, IcarusCombatIntro = true,
       IcarusCombatP = true, IcarusCombatP2 = true,
-    } },
+    }, realization = { HandleIcarusSpawn = "IcarusId" } },
     ["npc:Nemesis"] = { kind = "character", sourceId = "Nemesis", encounters = {
       NemesisCombatF = true, NemesisCombatG = true, NemesisCombatH = true,
       NemesisCombatI = true, NemesisCombatIntro = true,
       NemesisRandomEvent = true, BridgeNemesisRandomEvent = true,
-    } },
+    }, realization = { HandleNemesisCombatSpawn = "NemesisId", SpawnNemesisForRandomEvents = "nemesis" },
+      bridge = "BridgeNemesisRandomEvent" },
     ["npc:Heracles"] = { kind = "character", sourceId = "Heracles", encounters = {
       HeraclesCombatN = true, HeraclesCombatN2 = true, HeraclesCombatIntro = true,
       HeraclesCombatO = true, HeraclesCombatO2 = true,
       HeraclesCombatP = true, HeraclesCombatP2 = true,
-    } },
+    }, realization = { HandleHeraclesSpawn = "HeraclesId" } },
     ["shop:Charon"] = {
       kind = "shop", sourceId = "Charon",
       rooms = {
-        F_Shop01 = true, G_Shop01 = true, N_Shop01 = true,
-        O_Shop01 = true, P_Shop01 = true,
+        F_Shop01 = true, G_Shop01 = true, I_Shop01 = true,
+        N_Shop01 = true, O_Shop01 = true, P_Shop01 = true,
       },
-      encounters = { BridgeShop = true },
+      naturalRooms = {
+        F_PreBoss01 = true, G_PreBoss01 = true, H_PreBoss01 = true,
+        N_PreBoss01 = true, O_PreBoss01 = true, P_PreBoss01 = true,
+      },
+      encounters = { BridgeShop = true }, bridge = "BridgeShop", admission = { BridgeShop = true },
     },
   }
 
@@ -9433,7 +9531,9 @@ if __MacGamingTrainerV1 == nil then
   end
 
   local function consumeNextOccurrence(target, token)
-    if M.nextOccurrenceTarget ~= target or M.nextOccurrenceToken ~= token then return false end
+    if M.nextOccurrenceTarget ~= target or M.nextOccurrenceToken ~= token
+        or not M.occurrenceRouting.liveOwner() then return false end
+    M.occurrenceRouting.report("fulfilled", CurrentRun.CurrentRoom)
     M.lastConsumedNextOccurrenceToken = token
     M.occurrenceRouting.roomClaim = nil
     M.occurrenceRouting.encounterClaim = nil
@@ -9446,20 +9546,87 @@ if __MacGamingTrainerV1 == nil then
     return true
   end
 
-  -- Native ChooseNextRoomData / ChooseEncounter select randomly from a complete
-  -- forced pool before trying the eligible pool. Observe the native force
-  -- predicates unchanged, and choose the requested target only from the native
-  -- eligible pool when *no* candidate was natively forced. This preserves
-  -- linked-room, explicit-force, priority, eligibility and SetupEncounter owners.
   M.occurrenceRouting = {
     selection = nil, roomClaim = nil, encounterClaim = nil,
     ownerRun = nil, ownerHero = nil,
+    realizationHooks = {
+      "HandleArtemisSpawn", "HandleIcarusSpawn", "HandleHeraclesSpawn", "HandleNemesisCombatSpawn",
+      "SpawnNemesisForRandomEvents", "SetupArachneCombatEncounter",
+      "AthenaSpawnPresentation", "SpawnUnit", "HandleEnemySpawns",
+    },
+    cooldowns = {
+      NoRecentArachneEncounter = true, NoRecentFieldNPCEncounter = true,
+      NoRecentHeraclesEncounter = true, NoRecentNemesisEncounter = true,
+    },
   }
+
+  function M.occurrenceRouting.report(reason, room, encounter)
+    M.occurrenceRouting.decision = {
+      target = M.nextOccurrenceTarget, reason = reason,
+      room = type(room) == "table" and room.Name or nil, encounter = encounter,
+    }
+  end
+
+  function M.occurrenceRouting.matches(kind, definition, candidate)
+    if kind == "room" then return occurrenceRoomMatches(definition, candidate) end
+    return occurrenceEncounterMatches(definition, candidate)
+  end
+
+  function M.occurrenceRouting.withoutPacing(candidate)
+    local requirements = candidate.GameStateRequirements
+    if type(requirements) ~= "table" and candidate.MinRoomsBetweenType == nil then return candidate end
+    local scoped = {}
+    for key, value in pairs(candidate) do scoped[key] = value end
+    scoped.MinRoomsBetweenType = nil
+    if type(requirements) ~= "table" then return scoped end
+    local filtered = {}
+    for key, value in pairs(requirements) do
+      if type(key) ~= "number" and key ~= "NamedRequirements" and key ~= "ChanceToPlay" then
+        filtered[key] = value
+      end
+    end
+    for _, requirement in ipairs(requirements.NamedRequirements or {}) do
+      if not M.occurrenceRouting.cooldowns[requirement] then
+        filtered.NamedRequirements = filtered.NamedRequirements or {}
+        table.insert(filtered.NamedRequirements, requirement)
+      end
+    end
+    -- Named field cooldowns and the fallback variants' previous-run counters
+    -- control ordinary appearance pacing. Run limits, narrative and reward rules stay native.
+    for _, requirement in ipairs(requirements) do
+      if requirement.SumPrevRuns == nil then table.insert(filtered, requirement) end
+    end
+    scoped.GameStateRequirements = filtered
+    return scoped
+  end
+
+  function M.occurrenceRouting.eligible(kind, original, run, room, candidate, ...)
+    local selection = M.occurrenceRouting.selection
+    if M.terminalActionUnknown or selection == nil or selection.kind ~= kind
+        or selection.token ~= M.nextOccurrenceToken
+        or not M.occurrenceRouting.matches(kind, occurrenceTargets[selection.target], candidate) then
+      return original(run, room, candidate, ...)
+    end
+    local eligible = original(run, room, M.occurrenceRouting.withoutPacing(candidate), ...)
+    if not eligible then selection.incompatible = true end
+    return eligible
+  end
+
+  function M.occurrenceRouting.optionalRoomForce(run, room, candidate)
+    if candidate.AlwaysForce or candidate.AlwaysForceRequirements or candidate.AlwaysForceOncePerRoom
+        or candidate.ForceIfEncounterNotCompleted or candidate.ForceAtRunDepth or candidate.ForceAtBiomeDepth
+        or candidate.RequiresLinked or room.LinkedRoom or room.LinkedRooms then return false end
+    if candidate.ForceAtRunDepthMax and run.RunDepthCache >= candidate.ForceAtRunDepthMax then return false end
+    if candidate.ForceAtBiomeDepthMax and run.BiomeDepthCache >= candidate.ForceAtBiomeDepthMax then return false end
+    return candidate.ForceIfUnseenForRuns ~= nil or candidate.ForceAtRunDepthMin ~= nil
+      or candidate.ForceAtBiomeDepthMin ~= nil
+  end
 
   function M.occurrenceRouting.liveOwner()
     if M.nextOccurrenceTarget == nil then return false end
     if M.occurrenceRouting.ownerRun ~= CurrentRun
         or M.occurrenceRouting.ownerHero ~= (type(CurrentRun) == "table" and CurrentRun.Hero) then
+      M.occurrenceRouting.report("run_ended", CurrentRun and CurrentRun.CurrentRoom)
       M.nextOccurrenceTarget, M.nextOccurrenceToken = nil, nil
       M.occurrenceRouting.roomClaim = nil
       M.occurrenceRouting.encounterClaim = nil
@@ -9511,10 +9678,6 @@ if __MacGamingTrainerV1 == nil then
       M.occurrenceRouting.encounterClaim = nil
       return nil
     end
-    if type(claim.room.Encounter) == "table" and claim.room.Encounter.Name ~= claim.name then
-      M.occurrenceRouting.encounterClaim = nil
-      return nil
-    end
     local current = type(CurrentRun) == "table" and CurrentRun.CurrentRoom or nil
     -- Once the source room changes, only admission into the exact claimed room
     -- may retain this reversible encounter owner. Old OfferedExitDoors entries
@@ -9529,15 +9692,15 @@ if __MacGamingTrainerV1 == nil then
     for _, door in pairs(type(doors) == "table" and doors or {}) do
       if type(door) == "table" and door.Room == claim.room then return claim end
     end
-    -- ChooseEncounter may run while a native room is being built, before that
-    -- room is assigned to an exit. The source still owns that generation window.
-    return claim
+    -- An unattached speculative room must not reserve a subsequent selection.
+    M.occurrenceRouting.encounterClaim = nil
+    return nil
   end
 
   function M.occurrenceRouting.choose(kind, original, ...)
     local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
     local definition = occurrenceTargets[target]
-    if M.terminalActionUnknown or definition == nil or token == nil
+    if M.terminalActionUnknown or definition == nil or token == nil or select(1, ...) ~= CurrentRun
         or not M.occurrenceRouting.liveOwner() then return original(...) end
     -- One run-scoped request may expose several native strategies. The first
     -- reversible room or encounter selection owns this request until it is
@@ -9548,12 +9711,33 @@ if __MacGamingTrainerV1 == nil then
     end
     local previous = M.occurrenceRouting.selection
     M.occurrenceRouting.selection = {
-      kind = kind, target = target, token = token, eligible = {}, nativeForced = false,
-      room = kind == "encounter" and select(2, ...) or nil,
+      kind = kind, target = target, token = token, eligible = {}, candidates = {}, nativeForced = false,
+      room = kind == "encounter" and select(2, ...) or CurrentRun.CurrentRoom,
     }
+    local selection = M.occurrenceRouting.selection
+    if kind == "room" then
+      local args = select(2, ...)
+      local nativeRoomData = RoomData[selection.room.Name] or selection.room
+      selection.nativeForced = (ForceNextRoom ~= nil and RoomData[ForceNextRoom] ~= nil)
+        or (type(args) == "table" and args.ForceNextRoom ~= nil and RoomData[args.ForceNextRoom] ~= nil)
+        or (nativeRoomData.LinkedRoom ~= nil and not (type(args) == "table" and args.ForceNextRoomSet ~= nil))
+    else
+      selection.nativeForced = ForceNextEncounter ~= nil or CurrentRun.ForceNextEncounterData ~= nil
+    end
     local packed = table.pack(pcall(original, ...))
     M.occurrenceRouting.selection = previous
     if not packed[1] then error(packed[2]) end
+    if M.nextOccurrenceToken == token and not M.terminalActionUnknown then
+      local selected = packed[2]
+      if M.occurrenceRouting.matches(kind, definition, selected) then
+        M.occurrenceRouting.report("selected", selection.room, selected.Name)
+      else
+        if M.occurrenceRouting.encounterClaim and M.occurrenceRouting.encounterClaim.room == selection.room
+            and kind == "encounter" then M.occurrenceRouting.encounterClaim = nil end
+        M.occurrenceRouting.report(selection.nativeForced and "required_progression"
+          or selection.incompatible and "incompatible" or "waiting", selection.room)
+      end
+    end
     return table.unpack(packed, 2, packed.n)
   end
 
@@ -9562,10 +9746,13 @@ if __MacGamingTrainerV1 == nil then
     local selection = M.occurrenceRouting.selection
     if selection ~= nil and selection.kind == kind and M.nextOccurrenceTarget == selection.target
         and M.nextOccurrenceToken == selection.token then
-      if native then selection.nativeForced = true end
-      -- These calls originate only after native Is*Eligible has admitted the
-      -- candidate. The identical data table must appear in the chosen pool.
-      if type(candidate) == "table" then selection.eligible[candidate] = true end
+      if type(candidate) == "table" then
+        selection.eligible[candidate] = true
+        table.insert(selection.candidates, candidate)
+        if native and (kind ~= "room" or not M.occurrenceRouting.optionalRoomForce(currentRun, room, candidate)) then
+          selection.nativeForced = true
+        end
+      end
     end
     return native
   end
@@ -9577,16 +9764,15 @@ if __MacGamingTrainerV1 == nil then
         and type(pool) == "table" then
       local definition = occurrenceTargets[selection.target]
       local choices = {}
+      local roomNames = selection.kind == "room" and type(pool[1]) == "string"
       for _, candidate in ipairs(pool) do
-        local data = candidate
-        if selection.kind == "room" and type(candidate) == "string" then
-          data = type(RoomData) == "table" and RoomData[candidate] or nil
-        end
-        if selection.eligible[data] then
-          local matched = selection.kind == "room"
-            and occurrenceRoomMatches(definition, data)
-            or selection.kind == "encounter" and occurrenceEncounterMatches(definition, data)
-          if matched then choices[#choices + 1] = candidate end
+        local data = roomNames and RoomData[candidate] or candidate
+        if not selection.eligible[data] then return original(pool, ...) end
+      end
+      if #pool == 0 then return original(pool, ...) end
+      for _, data in ipairs(selection.candidates) do
+        if M.occurrenceRouting.matches(selection.kind, definition, data) then
+          choices[#choices + 1] = roomNames and data.Name or data
         end
       end
       if #choices > 0 then
@@ -9628,35 +9814,186 @@ if __MacGamingTrainerV1 == nil then
       local result = table.pack(original(run, room, ...))
       if run == CurrentRun and token ~= nil and M.nextOccurrenceTarget == target
           and M.nextOccurrenceToken == token
-          and occurrenceRoomMatches(occurrenceTargets[target], room) then
-        -- The request names the occurrence, not the strategy that happened to
-        -- be selected first. A naturally admitted matching story/shop room
-        -- fulfills the same one-shot and prevents a later duplicate delivery.
+          and M.occurrenceRouting.admitted(occurrenceTargets[target], room) then
         consumeNextOccurrence(target, token)
       else
         -- Taking another native exit abandons this source-room opportunity but
         -- keeps the run-scoped request available in the destination.
         if roomClaim and roomClaim.room ~= room then M.occurrenceRouting.roomClaim = nil end
-        if encounterClaim and encounterClaim.room ~= room then
-          M.occurrenceRouting.encounterClaim = nil
+        if encounterClaim and encounterClaim.room ~= room then M.occurrenceRouting.encounterClaim = nil end
+        if run == CurrentRun and token ~= nil and M.nextOccurrenceToken == token
+            and ((roomClaim and roomClaim.room ~= room) or (encounterClaim and encounterClaim.room ~= room)) then
+          M.occurrenceRouting.report("waiting", room)
         end
       end
       return table.unpack(result, 1, result.n)
     end)
   end
 
+  function M.occurrenceRouting.admitted(definition, room)
+    if type(definition) ~= "table" or type(room) ~= "table" then return false end
+    if occurrenceRoomMatches(definition, room)
+        or (definition.naturalRooms and definition.naturalRooms[room.Name]) then return true end
+    if type(definition.admission) ~= "table" then return false end
+    for _, encounter in ipairs(room.Encounters or { room.Encounter }) do
+      if definition.admission[encounter.Name] and not encounter.SpawnsSkipped then return true end
+    end
+    return false
+  end
+
+  function M.occurrenceRouting.realizationId(kind, room, encounter)
+    if kind == "cocoons" then return room.SpawnRewardOnId end
+    if kind == "nemesis" then
+      local nemesis = SessionMapState and SessionMapState.Nemesis
+      return nemesis and nemesis.ObjectId
+    end
+    return encounter[kind]
+  end
+
+  function M.occurrenceRouting.installRealization(name, kind)
+    installHook(name, function(original, encounter, ...)
+      local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
+      local room = CurrentRun and CurrentRun.CurrentRoom
+      if token == nil or type(room) ~= "table" or type(encounter) ~= "table"
+          or not (kind == "nemesis" or occurrenceEncounterMatches(occurrenceTargets[target], encounter)) then
+        return original(encounter, ...)
+      end
+      local before = M.occurrenceRouting.realizationId(kind, room, encounter)
+      local result = table.pack(original(encounter, ...))
+      local after = M.occurrenceRouting.realizationId(kind, room, encounter)
+      if CurrentRun and CurrentRun.CurrentRoom == room and not encounter.SpawnsSkipped and after and after ~= before then
+        consumeNextOccurrence(target, token)
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  M.occurrenceRouting.athenaPresentation = setmetatable({}, { __mode = "k" })
+
+  function M.occurrenceRouting.observeAthenaSpawn()
+    installHook("AthenaSpawnPresentation", function(original, encounter, ...)
+      local token, room = M.nextOccurrenceToken, CurrentRun.CurrentRoom
+      if token == nil or not M.occurrenceRouting.liveOwner() then return original(encounter, ...) end
+      local frames, threadOwner = M.occurrenceRouting.athenaPresentation, coroutine.running()
+      local previous = frames[threadOwner]
+      frames[threadOwner] = { token = token, room = room }
+      local result = table.pack(pcall(original, encounter, ...))
+      frames[threadOwner] = previous
+      if not result[1] then error(result[2]) end
+      return table.unpack(result, 2, result.n)
+    end)
+    installHook("SpawnUnit", function(original, args, ...)
+      local frames, threadOwner = M.occurrenceRouting.athenaPresentation, coroutine.running()
+      local frame = frames[threadOwner]
+      local result = table.pack(original(args, ...))
+      if frame and type(args) == "table" and args.Name == "NPC_Athena_01"
+          and finite(result[1]) and result[1] > 0 and frame.room == CurrentRun.CurrentRoom then
+        -- Native Athena presentation yields after creating the NPC. A cancel
+        -- during those animations must observe the occurrence as fulfilled.
+        frames[threadOwner] = nil
+        consumeNextOccurrence("npc:Athena", frame.token)
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  function M.occurrenceRouting.athenaKeepsakeWillRun()
+    local trait = GetHeroTrait("AthenaEncounterKeepsake")
+    local unique = type(trait) == "table" and trait.UniqueEncounterArgs
+    return type(unique) == "table" and IsTraitActive(trait)
+      and IsGameStateEligible(trait, unique.GameStateRequirements)
+  end
+
+  function M.occurrenceRouting.installAthenaIntervention()
+    M.occurrenceRouting.observeAthenaSpawn()
+    installHook("HandleEnemySpawns", function(original, encounter, ...)
+      local room, token = CurrentRun.CurrentRoom, M.nextOccurrenceToken
+      local definition = occurrenceDefinition()
+      local request = not M.terminalActionUnknown and token ~= nil and definition and definition.intervention
+        and M.occurrenceRouting.liveOwner() and room and room.Encounter == encounter
+      local compatible = request and type(encounter) == "table" and encounter.EncounterType == "Default"
+        and not room.BlockAthenaEncounterKeepsake and not encounter.BlockAthenaEncounterKeepsake
+        and not encounter.Completed and not CurrentRun.IsDreamRun
+        and IsGameStateEligible(encounter, { NamedRequirementsFalse = { "SurfaceRouteLockedByTyphonKill" } })
+      local nativeAthena = false
+      if compatible then
+        nativeAthena = occurrenceEncounterMatches(definition, encounter)
+          or M.occurrenceRouting.athenaKeepsakeWillRun()
+        for _, stage in ipairs(room.Encounters or {}) do
+          if occurrenceEncounterMatches(definition, stage) then nativeAthena = true end
+        end
+      end
+      local result = table.pack(original(encounter, ...))
+      if request and M.nextOccurrenceToken == token and not M.terminalActionUnknown
+          and M.occurrenceRouting.liveOwner() and CurrentRun.CurrentRoom == room then
+        if compatible and not nativeAthena and encounter.SpawnsComplete and not encounter.SpawnsSkipped
+            and not encounter.ForceEnd and not encounter.Completed and not CurrentRun.Hero.IsDead then
+          -- The explicit request waits for actual enemy waves without altering
+          -- their cap or consuming the keepsake. Native spawn and presentation
+          -- run before regular combat cleanup can advance the room.
+          M.occurrenceRouting.report("selected", room, encounter.Name)
+          LoadPackages({ Names = { "Athena" }, IgnoreAssert = true })
+          AthenaSpawnPresentation(encounter, {})
+        elseif not compatible or encounter.SpawnsSkipped or encounter.ForceEnd then
+          M.occurrenceRouting.report("incompatible", room, encounter and encounter.Name)
+        end
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  function M.occurrenceRouting.installBridgeReward()
+    installHook("ChooseRoomReward", function(original, run, room, store, previous, args, ...)
+      local definition = occurrenceDefinition()
+      -- The bridge room and offered reward stay native. Select an existing
+      -- compatible ForcedRewards entry before the normal preview is created.
+      if not M.terminalActionUnknown and definition and definition.bridge and run == CurrentRun
+          and M.occurrenceRouting.liveOwner() and type(room) == "table" and room.Name == "H_Bridge01"
+          and not (args and (args.ForcedRewards or args.IgnoreForcedReward)) then
+        local encounter = EncounterData[definition.bridge]
+        local bridge = RoomData.H_Bridge01
+        if encounter and bridge and encounter.RequireRoomReward ~= nil then
+          local candidate = {}
+          for key, value in pairs(room) do candidate[key] = value end
+          candidate.ChosenRewardType = encounter.RequireRoomReward
+          local eligibility = M.hooks.IsEncounterEligible
+          eligibility = eligibility and eligibility.original or IsEncounterEligible
+          if eligibility(run, candidate, M.occurrenceRouting.withoutPacing(encounter)) then
+            for _, reward in ipairs(bridge.ForcedRewards or {}) do
+              if reward.Name == encounter.RequireRoomReward then
+                local options = {}
+                for key, value in pairs(args or {}) do options[key] = value end
+                options.ForcedRewards = { reward }
+                for _, alternate in ipairs(bridge.ForcedRewards) do
+                  if alternate ~= reward then table.insert(options.ForcedRewards, alternate) end
+                end
+                return original(run, room, store, previous, options, ...)
+              end
+            end
+          end
+        end
+      end
+      return original(run, room, store, previous, args, ...)
+    end)
+  end
+
   M.occurrenceRouting.availableFor = function(target)
     local definition = type(target) == "string" and occurrenceTargets[target] or nil
-    if definition == nil then return false end
-    local hasRooms = type(definition.rooms) == "table" and next(definition.rooms) ~= nil
-    local hasEncounters = type(definition.encounters) == "table" and next(definition.encounters) ~= nil
-    if hasRooms and not M.nativeFunctionsAvailable({
-        "ChooseNextRoomData", "IsRoomForced", "GetRandomValue", "StartRoom",
+    if definition == nil or type(StartRoom) ~= "function" or type(GetRandomValue) ~= "function" then return false end
+    if definition.rooms and not M.nativeFunctionsAvailable({
+        "ChooseNextRoomData", "IsRoomEligible", "IsRoomForced",
       }) then return false end
-    if hasEncounters and not M.nativeFunctionsAvailable({
-        "ChooseEncounter", "IsEncounterForced", "RecordEncounter", "GetRandomValue",
+    if definition.encounters and not M.nativeFunctionsAvailable({
+        "ChooseEncounter", "IsEncounterEligible", "IsEncounterForced",
       }) then return false end
-    return hasRooms or hasEncounters
+    for name in pairs(definition.realization or {}) do
+      if type(_G[name]) ~= "function" then return false end
+    end
+    if definition.bridge and type(ChooseRoomReward) ~= "function" then return false end
+    return not definition.intervention or M.nativeFunctionsAvailable({
+      "HandleEnemySpawns", "AthenaSpawnPresentation", "SpawnUnit", "LoadPackages",
+      "GetHeroTrait", "IsTraitActive", "IsGameStateEligible",
+    })
   end
 
   M.occurrenceRouting.available = function()
@@ -9666,74 +10003,35 @@ if __MacGamingTrainerV1 == nil then
   local function installOccurrenceRouting()
     local definition = occurrenceDefinition()
     if definition == nil then error("Unsupported next occurrence target") end
-    local hasRooms = type(definition.rooms) == "table" and next(definition.rooms) ~= nil
-    local hasEncounters = type(definition.encounters) == "table" and next(definition.encounters) ~= nil
-
-    if hasRooms then
-      requireFunctions("next occurrence room routing",
-        { "ChooseNextRoomData", "IsRoomForced", "GetRandomValue", "StartRoom" })
-      installRoomAdmission()
-      if not owns("ChooseNextRoomData") then
-        installHook("ChooseNextRoomData", function(original, ...)
-          return M.occurrenceRouting.choose("room", original, ...)
-        end)
-      end
-      if not owns("IsRoomForced") then
-        installHook("IsRoomForced", function(original, ...)
-          return M.occurrenceRouting.observeForced("room", original, ...)
-        end)
-      end
-    else
-      releaseHook("ChooseNextRoomData")
-      releaseHook("IsRoomForced")
-      releaseRoomAdmissionIfUnused()
+    installRoomAdmission()
+    if definition.rooms then
+      installHook("ChooseNextRoomData", function(original, ...)
+        return M.occurrenceRouting.choose("room", original, ...)
+      end)
+      installHook("IsRoomEligible", function(original, ...)
+        return M.occurrenceRouting.eligible("room", original, ...)
+      end)
+      installHook("IsRoomForced", function(original, ...)
+        return M.occurrenceRouting.observeForced("room", original, ...)
+      end)
     end
-
-    if hasEncounters then
-      requireFunctions("next occurrence encounter routing",
-        { "ChooseEncounter", "IsEncounterForced", "RecordEncounter", "GetRandomValue" })
-      if not owns("ChooseEncounter") then
-        installHook("ChooseEncounter", function(original, ...)
-          -- Selection is reversible: room generation, reward cages and other
-          -- native callers may choose an encounter that the player never enters.
-          return M.occurrenceRouting.choose("encounter", original, ...)
-        end)
-      end
-      if not owns("RecordEncounter") then
-        installHook("RecordEncounter", function(original, run, encounter, ...)
-          local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
-          local definitionAtStart = occurrenceTargets[target]
-          -- Native occurrence bookkeeping is the commitment owner. Preserve its
-          -- error/yield semantics and acknowledge only after it succeeds.
-          local result = table.pack(original(run, encounter, ...))
-          if run == CurrentRun and token ~= nil
-              and M.nextOccurrenceTarget == target and M.nextOccurrenceToken == token
-              and occurrenceEncounterMatches(definitionAtStart, encounter) then
-            consumeNextOccurrence(target, token)
-          end
-          return table.unpack(result, 1, result.n)
-        end)
-      end
-      if not owns("IsEncounterForced") then
-        installHook("IsEncounterForced", function(original, ...)
-          return M.occurrenceRouting.observeForced("encounter", original, ...)
-        end)
-      end
-    else
-      releaseHook("ChooseEncounter")
-      releaseHook("RecordEncounter")
-      releaseHook("IsEncounterForced")
+    if definition.encounters then
+      installHook("ChooseEncounter", function(original, ...)
+        return M.occurrenceRouting.choose("encounter", original, ...)
+      end)
+      installHook("IsEncounterEligible", function(original, ...)
+        return M.occurrenceRouting.eligible("encounter", original, ...)
+      end)
+      installHook("IsEncounterForced", function(original, ...)
+        return M.occurrenceRouting.observeForced("encounter", original, ...)
+      end)
     end
-
-    if hasRooms or hasEncounters then
-      if not owns("GetRandomValue") then
-        installHook("GetRandomValue", function(original, ...)
-          return M.occurrenceRouting.random(original, ...)
-        end)
-      end
-    else
-      releaseHook("GetRandomValue")
-    end
+    for name, kind in pairs(definition.realization or {}) do M.occurrenceRouting.installRealization(name, kind) end
+    if definition.bridge then M.occurrenceRouting.installBridgeReward() end
+    if definition.intervention then M.occurrenceRouting.installAthenaIntervention() end
+    installHook("GetRandomValue", function(original, ...)
+      return M.occurrenceRouting.random(original, ...)
+    end)
   end
 
   worldActions = (function()
@@ -11248,6 +11546,22 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
 
+    local function setupExplicitReward(run, room, previously, door, candidate)
+      room.Reward = type(DeepCopyTable) == "function"
+        and DeepCopyTable(candidate.reward) or candidate.reward
+      room.ChosenRewardType = candidate.rewardType
+      room.ForceLootName = candidate.forceLoot
+      room.RewardOverrides = type(room.Reward) == "table" and room.Reward.Overrides or nil
+      room.RewardPreviewOverride = nil
+      room.DeferReward = nil
+      -- A named boon is already resolved. Native SetupRoomReward would read
+      -- the previous offer for this door in Ephyra and replace its god.
+      local namedBoon = candidate.rewardType == "Boon" and candidate.forceLoot ~= nil
+      if not namedBoon and type(SetupRoomReward) == "function" then
+        SetupRoomReward(run, room, previously, { Door = door })
+      end
+    end
+
     local function materializeRoute(run, door, lease)
       local routes = routeCandidates(door)
       local candidates = routeRooms(type(routes) == "table" and routes[lease.target] or nil)
@@ -11285,18 +11599,7 @@ if __MacGamingTrainerV1 == nil then
       end
       local chosen = lease.reward
       if type(chosen) == "table" then
-        -- The player picked this reward with the room type: force it, as an
-        -- in-place reward edit does, whatever the new room's own rules say.
-        target.Reward = type(DeepCopyTable) == "function"
-          and DeepCopyTable(chosen.reward) or chosen.reward
-        target.ChosenRewardType = chosen.rewardType
-        target.ForceLootName = chosen.forceLoot
-        target.RewardOverrides = type(target.Reward) == "table" and target.Reward.Overrides or nil
-        target.RewardPreviewOverride = nil
-        target.DeferReward = nil
-        if type(SetupRoomReward) == "function" then
-          SetupRoomReward(run, target, previously, { Door = door })
-        end
+        setupExplicitReward(run, target, previously, door, chosen)
       elseif not target.NoReward and not target.DeferReward and type(ChooseRoomReward) == "function" then
         if type(storeName) ~= "string" then error("World exit reward store is unavailable") end
         target.ChosenRewardType = ChooseRoomReward(
@@ -11481,19 +11784,7 @@ if __MacGamingTrainerV1 == nil then
       }
       lease.leaseToken = leaseToken(doorToken, roomID, candidate.id)
       local room = door.Room
-      local reward = type(DeepCopyTable) == "function"
-        and DeepCopyTable(candidate.reward) or candidate.reward
-      room.Reward = reward
-      room.ChosenRewardType = candidate.rewardType
-      room.ForceLootName = candidate.forceLoot
-      room.RewardOverrides = type(reward) == "table" and reward.Overrides or nil
-      -- An explicit reward replaces the room's own preview override, and a
-      -- deferred reward would never spawn (native SpawnRoomReward skips it).
-      room.RewardPreviewOverride = nil
-      room.DeferReward = nil
-      if type(SetupRoomReward) == "function" then
-        SetupRoomReward(CurrentRun, room, {}, { Door = door })
-      end
+      setupExplicitReward(CurrentRun, room, {}, door, candidate)
       -- The installed native AssignRoomToExitDoor assumes ExitDoorRooms exists.
       -- Create it only at mutation time; the lease restores prior absence.
       lease.sourceRoom.ExitDoorRooms = lease.sourceRoom.ExitDoorRooms or {}
@@ -11758,6 +12049,7 @@ if __MacGamingTrainerV1 == nil then
       local token = params.requestId
       M.nextOccurrenceTarget = target
       M.nextOccurrenceToken = token
+      M.occurrenceRouting.report("waiting", currentSource())
       M.occurrenceRouting.ownerRun = CurrentRun
       M.occurrenceRouting.ownerHero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       M.occurrenceRouting.roomClaim = nil
@@ -11770,6 +12062,9 @@ if __MacGamingTrainerV1 == nil then
 
     local function preflightOccurrenceCancel(params)
       if M.nextOccurrenceTarget ~= nil then M.occurrenceRouting.liveOwner() end
+      if type(params.leaseToken) == "string" and params.leaseToken == M.lastConsumedNextOccurrenceToken then
+        return nil
+      end
       if type(params.leaseToken) ~= "string" or params.leaseToken == ""
           or M.nextOccurrenceTarget == nil or M.nextOccurrenceToken ~= params.leaseToken then
         error("World occurrence lease is invalid or stale")
@@ -11778,7 +12073,8 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function cancelOccurrence(params)
-      preflightOccurrenceCancel(params)
+      if preflightOccurrenceCancel(params) == nil then return end
+      M.occurrenceRouting.report("cancelled", currentSource())
       M.nextOccurrenceTarget = nil
       M.nextOccurrenceToken = nil
       M.occurrenceRouting.roomClaim = nil
@@ -11799,6 +12095,7 @@ if __MacGamingTrainerV1 == nil then
         result.occurrence = {
           target = M.nextOccurrenceTarget,
           leaseToken = M.nextOccurrenceToken,
+          reason = M.occurrenceRouting.decision and M.occurrenceRouting.decision.reason or "waiting",
         }
       end
       if type(MapState) ~= "table"
@@ -12734,6 +13031,76 @@ if __MacGamingTrainerV1 == nil then
       return nil
     end
 
+    local function prepareStandaloneEffect(entry, effect)
+      if effect.nativeEvent == "contract" then error("Infernal Contract is awarded by its native encounter") end
+      if effect.nativeEvent == "surfacePenalty" then error("Surface curse is applied by the opening story event") end
+      requireFunctions("exact standalone effect", { effect.operation })
+      local plan = { mode = "standaloneEffect", effect = effect }
+      if effect.pickup then
+        local pickup = type(ConsumableData) == "table" and ConsumableData[effect.pickup] or nil
+        if type(pickup) ~= "table" then error("Selected effect has no native pickup definition") end
+        if effect.counter then
+          local args = pickup.UseFunctionArgs
+          if pickup.UseFunctionName ~= effect.operation or type(args) ~= "table"
+              or not finite(args.Amount) or args.Amount <= 0 then
+            error("Selected effect has no native pickup definition")
+          end
+          requireFunctions("exact well effect", { "GetHeroTrait" })
+          local existing = GetHeroTrait(entry.trait)
+          if existing and not finite(existing[effect.counter]) then
+            error("Selected boon is not currently eligible")
+          end
+          plan.args = args
+          plan.oldCounter = existing and existing[effect.counter] or 0
+        elseif effect.operation == "AddTraitToHero" then
+          requireFunctions("exact elemental eligibility", { "IsGameStateEligible" })
+          local args = type(pickup.UseFunctionArgs) == "table" and pickup.UseFunctionArgs[1] or nil
+          if type(pickup.UseFunctionNames) ~= "table" or pickup.UseFunctionNames[1] ~= effect.operation
+              or type(args) ~= "table" or args.TraitName ~= entry.trait then
+            error("Selected effect has no native pickup definition")
+          end
+          if not IsGameStateEligible(pickup, pickup.GameStateRequirements) then
+            error("Elemental essence requires Divination of the Elements")
+          end
+        else
+          plan.amount = pickup[effect.operation]
+          if not finite(plan.amount) or plan.amount <= 0 then error("Selected effect has no native pickup definition") end
+          if effect.operation == "AddArmor" then
+            requireFunctions("exact armor acquisition", { "GetHeroTrait" })
+            local current = GetHeroTrait(entry.trait)
+            if current and not finite(current.CurrentArmor) then error("Existing armor value is unavailable") end
+            plan.oldArmor = current and current.CurrentArmor or nil
+          end
+        end
+      elseif effect.weapon then
+        requireFunctions("exact sprint effect weapon", { "GetEquippedWeapon" })
+        if GetEquippedWeapon() ~= effect.weapon then error("Sprint speed effect requires the Black Coat") end
+      elseif effect.thirstTier then
+        local upgrades = GameState.WorldUpgrades
+        local history = GameState.RunHistory
+        local previous = PrevRun or (type(history) == "table" and history[#history] or nil)
+        local weapon = type(previous) == "table" and previous.BonusUnusedWeaponName or nil
+        local tier = type(upgrades) == "table" and upgrades.WorldUpgradeUnusedWeaponBonus
+          and (upgrades.WorldUpgradeUnusedWeaponBonusT2 and 2 or 1) or nil
+        local otherBonus = effect.thirstTier == 1 and "UnusedWeaponBonusTrait2" or "UnusedWeaponBonusTrait"
+        if tier ~= effect.thirstTier or type(weapon) ~= "string"
+            or type(CurrentRun.Hero.Weapons) ~= "table" or not CurrentRun.Hero.Weapons[weapon]
+            or HeroHasTrait(otherBonus) then
+          error("Unused weapon effect requires the marked weapon and matching incantation")
+        end
+      elseif entry.trait == "DummyBloodDisplayBoon" then
+        if not (HeroHasTrait("RendBloodDropBoon") or HeroHasTrait("AresManaBoon")
+            or HeroHasTrait("BloodDropRevengeBoon")) then
+          error("Blood Drop status requires an active Ares boon")
+        end
+      elseif entry.trait == "GodModeTrait" then
+        if type(ConfigOptionCache) ~= "table" or not ConfigOptionCache.EasyMode then
+          error("God Mode status requires the native God Mode setting")
+        end
+      end
+      return plan
+    end
+
     local function prepareExactReward(entry, acquisition)
       if entry.kind ~= "trait" or entry.group ~= "exact" then return nil end
       if type(entry.trait) ~= "string" or type(TraitData) ~= "table"
@@ -12741,8 +13108,158 @@ if __MacGamingTrainerV1 == nil then
         error("Exact boon target is unavailable")
       end
       requireFunctions("exact boon ownership", { "HeroHasTrait" })
-      if entry.acquisitionMode ~= "seleneTalent" and HeroHasTrait(entry.trait) then
+      local definition = TraitData[entry.trait]
+      local effect = entry.acquisitionMode == "standaloneEffect" and catalogs.standaloneEffects[entry.trait] or nil
+      if entry.acquisitionMode ~= "seleneTalent"
+          and not (entry.acquisitionMode == "storeTrait" and definition.IncreaseUsesOnStack)
+          and not (effect and effect.pickup)
+          and HeroHasTrait(entry.trait) then
         error("Selected boon is already owned")
+      end
+
+      if effect then return prepareStandaloneEffect(entry, effect) end
+
+      if entry.acquisitionMode == "keepsake" then
+        requireFunctions("exact keepsake acquisition", {
+          "GetKeepsakeData", "IsGameStateEligible", "EquipKeepsake", "UnequipKeepsake",
+          "CanFreeSwapKeepsakes", "UpdateFateStatus",
+        })
+        local data = GetKeepsakeData(entry.trait)
+        local gift = type(data) == "table" and data.GiftLevelData or nil
+        if type(gift) ~= "table" or (not SessionState.AllKeepsakeUnlocked
+            and not IsGameStateEligible(gift, gift.GameStateRequirements)) then
+          error("Keepsake is not unlocked")
+        end
+        local freeSwap = CanFreeSwapKeepsakes()
+        if not freeSwap and (listContains(CurrentRun.BlockedKeepsakes, entry.trait)
+            or (entry.trait == "AthenaEncounterKeepsake" and type(CurrentRun.UseRecord) == "table"
+              and CurrentRun.UseRecord.NPC_Athena_01)) then
+          error("Keepsake is blocked for this run")
+        end
+        if definition.BlockedByEnding and not IsGameStateEligible(gift, {
+          NamedRequirementsFalse = { "SurfaceRouteLockedByTyphonKill" },
+        }) then
+          error("Keepsake is blocked for this run")
+        end
+        if type(FatedEnableKeepsakes) == "table" and FatedEnableKeepsakes[entry.trait] then
+          requireFunctions("exact Fated keepsake acquisition", { "IsFateValid" })
+          if not IsFateValid() and not freeSwap then error("Keepsake is blocked for this run") end
+        end
+        local previous = GameState.LastAwardTrait
+        local cache = CurrentHubRoom == nil
+        if (cache and type(CurrentRun.KeepsakeCache) ~= "table")
+            or (not freeSwap and type(CurrentRun.BlockedKeepsakes) ~= "table") then
+          error("Selected boon is not currently eligible")
+        end
+        if previous ~= nil and HeroHasTrait(previous) then
+          requireFunctions("keepsake tray restoration", { "TraitUIAdd" })
+        end
+        if definition.SwapInvalidateCheckpoint then
+          requireFunctions("keepsake checkpoint invalidation", { "InvalidateCheckpoint" })
+        end
+        if not freeSwap and entry.trait == "BonusMoneyKeepsake" then
+          requireFunctions("keepsake currency grant", { "AddResource", "GetHeroTrait", "GetTotalHeroTraitValue", "round" })
+        end
+        return { mode = "keepsake", previous = previous, freeSwap = freeSwap, cache = cache }
+      end
+      if entry.acquisitionMode == "storeTrait" then
+        requireFunctions("exact temporary effect", {
+          "GetProcessedTraitData", "AddTraitToHero", "RecalculateStoreTraitDurations",
+        })
+        return { mode = "storeTrait" }
+      end
+      if entry.acquisitionMode == "weaponAspect" or entry.acquisitionMode == "weaponBase" then
+        requireFunctions("exact weapon state", {
+          "GetEquippedWeapon", "EquipWeaponUpgrade", "UnequipWeaponUpgrade",
+          "EquipWeapon", "UnequipWeapon", "OrderAndApplyPropertyChanges",
+        })
+        local weapon = entry.sourceId
+        local room = CurrentRun.CurrentRoom
+        if GetEquippedWeapon() ~= weapon then error("Equip the matching weapon first") end
+        if type(room) == "table" and type(room.Encounter) == "table" and room.Encounter.InProgress then
+          error("Weapon state cannot be changed during combat")
+        end
+        if type(GameState.LastWeaponUpgradeName) ~= "table"
+            or type(MapState) ~= "table" or type(MapState.EquippedWeapons) ~= "table" then
+          error("Selected boon is not currently eligible")
+        end
+        local weaponScreen = type(ScreenData) == "table" and ScreenData.WeaponUpgradeScreen or nil
+        local free = type(weaponScreen) == "table" and weaponScreen.FreeUnlocks or nil
+        if entry.acquisitionMode == "weaponAspect"
+            and not (type(free) == "table" and free[weapon] == entry.trait)
+            and not (type(GameState.WeaponsUnlocked) == "table" and GameState.WeaponsUnlocked[entry.trait]) then
+          error("Weapon Aspect is not unlocked")
+        end
+        local related = type(WeaponSets.HeroWeaponSets) == "table" and WeaponSets.HeroWeaponSets[weapon] or nil
+        local weapons, weaponLookup = { weapon }, { [weapon] = true }
+        for _, name in ipairs(related or {}) do
+          if not weaponLookup[name] then weapons[#weapons + 1] = name end
+          weaponLookup[name] = true
+        end
+        return { mode = entry.acquisitionMode, weapons = weapons, weaponLookup = weaponLookup }
+      end
+      if entry.acquisitionMode == "arcana" then
+        requireFunctions("exact Arcana acquisition", { "GetMetaUpgradeLevel", "AddTraitToHero" })
+        local card = MetaUpgradeCardData[entry.sourceId]
+        local states = GameState.MetaUpgradeState
+        local state = type(states) == "table" and states[entry.sourceId] or nil
+        if type(state) ~= "table" or not state.Unlocked then error("Arcana card is not unlocked") end
+        if not state.Equipped then
+          if CurrentHubRoom ~= nil or CurrentRun.Hero.IsDead or M.runtimeOwners.currentRoom() == nil
+              or type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
+              or (GameState.FatedStatus == "Fated" and type(FatedDisableMetaUpgrades) == "table"
+                and FatedDisableMetaUpgrades[entry.sourceId]) then
+            error("Arcana card is blocked for this run")
+          end
+          if card.OnGrantedFunctionName ~= nil then
+            requireFunctions("exact Arcana grant callback", { "thread", "CallFunctionName" })
+          end
+        end
+        local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
+        local rarity = type(rarities) == "table" and rarities[GetMetaUpgradeLevel(entry.sourceId)] or nil
+        if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
+        local adj = state.Equipped and state.AdjacencyBonuses or nil
+        return { mode = "arcana", grant = not state.Equipped, rarity = rarity,
+          multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0), card = card, state = state }
+      end
+      if entry.acquisitionMode == "familiar" then
+        requireFunctions("exact Familiar acquisition", {
+          "EquipFamiliar", "UnequipFamiliar", "UpdateFamiliarKits", "IsUseable",
+        })
+        local kits = type(MapState) == "table" and MapState.FamiliarKits or nil
+        local unit
+        for _, kit in pairs(type(kits) == "table" and kits or {}) do
+          if type(kit) == "table" and kit.Name == entry.sourceId and type(kit.Unit) == "table"
+              and type(kit.Unit.ObjectId) == "number" and kit.Unit.OnUsedFunctionName == "UseFamiliar"
+              and IsUseable({ Id = kit.Unit.ObjectId }) then
+            unit = kit.Unit
+            break
+          end
+        end
+        if unit == nil or GameState.EquippedFamiliar == entry.sourceId then
+          error("Familiar is not available in this room")
+        end
+        return { mode = "familiar", unit = unit }
+      end
+      if entry.acquisitionMode == "biomeState" then
+        requireFunctions("exact biome state", { "CheckBiomeStateStart", "IsGameStateEligible" })
+        local room = CurrentHubRoom == nil and M.runtimeOwners.currentRoom() or nil
+        if type(room) ~= "table" or not room.BiomeStartRoom then
+          error("Biome state can only be changed at a region entrance")
+        end
+        local states = BiomeStateData.BiomeStates
+        local previous = CurrentRun.BiomeStateName and states[CurrentRun.BiomeStateName] or nil
+        if type(previous) == "table" and previous.PreGeneratePresentationFunctionName ~= nil then
+          error("Active weather must end before changing biome state")
+        end
+        local data = states[entry.sourceId]
+        local traitRequirements = data.TraitGameStateRequirements
+        if (traitRequirements ~= nil and not IsGameStateEligible(data, traitRequirements))
+            or (entry.sourceId == BiomeStateData.DefaultBiomeState and BiomeStateData.DefaultBiomeStateRequirements ~= nil
+              and not IsGameStateEligible(data, BiomeStateData.DefaultBiomeStateRequirements)) then
+          error("Selected boon is not currently eligible")
+        end
+        return { mode = "biomeState", room = room }
       end
 
       if entry.acquisitionMode == "chaosBlessing" then
@@ -12937,6 +13454,39 @@ if __MacGamingTrainerV1 == nil then
       return nil
     end
 
+    local function applyStandaloneEffect(entry, plan)
+      local operation = plan.effect.operation
+      local hero = CurrentRun.Hero
+      local count = #hero.Traits
+      if plan.args then
+        _G[operation](plan.args)
+      elseif operation == "AddTraitToHero" then
+        AddTraitToHero({ TraitName = entry.trait })
+      elseif operation == "AddMaxHealth" then
+        AddMaxHealth(plan.amount, nil, { NoHealing = plan.effect.noHealing, Silent = true })
+      elseif operation == "AddMaxMana" then
+        AddMaxMana(plan.amount, nil, { Silent = true })
+      elseif operation == "AddArmor" then
+        AddArmor(plan.amount, { Silent = true })
+      elseif operation == "ApplySprintSpeedIncrease" then
+        ApplySprintSpeedIncrease()
+      elseif operation == "SetupBloodDropDisplay" then
+        SetupBloodDropDisplay()
+      else
+        AddTrait(hero, entry.trait)
+      end
+      if not HeroHasTrait(entry.trait) then error("Exact effect did not mount") end
+      if plan.oldCounter ~= nil then
+        local value = GetHeroTrait(entry.trait)[plan.effect.counter]
+        if not finite(value) or value <= plan.oldCounter then error("Exact effect did not mount") end
+      elseif plan.oldArmor ~= nil then
+        local armor = GetHeroTrait(entry.trait).CurrentArmor
+        if not finite(armor) or armor <= plan.oldArmor then error("Exact effect did not mount") end
+      elseif #hero.Traits <= count then
+        error("Exact effect did not mount")
+      end
+    end
+
     local function addTraitReward(entry, exactPlan)
       if type(TraitData) ~= "table" or type(TraitData[entry.trait]) ~= "table" then
         error("Trait reward is unavailable")
@@ -12960,6 +13510,84 @@ if __MacGamingTrainerV1 == nil then
       end
       if exactPlan and exactPlan.mode == "costume" then
         traitManagement.applyCostume(entry.trait)
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "standaloneEffect" then
+        return applyStandaloneEffect(entry, exactPlan)
+      end
+      if exactPlan and exactPlan.mode == "keepsake" then
+        local hero = CurrentRun.Hero
+        local previous = exactPlan.previous
+        GameState.LastAwardTrait = entry.trait
+        local reAdd = previous and HeroHasTrait(previous) and UnequipKeepsake(hero, previous) or nil
+        EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache })
+        if not HeroHasTrait(entry.trait) then error("Exact keepsake did not mount") end
+        if TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
+        if reAdd ~= nil then TraitUIAdd(reAdd) end
+        if previous ~= nil and not exactPlan.freeSwap then
+          CurrentRun.BlockedKeepsakes[#CurrentRun.BlockedKeepsakes + 1] = previous
+        end
+        if type(CurrentRun.ExpiredKeepsakes) == "table" then
+          CurrentRun.ExpiredKeepsakes[entry.trait] = nil
+        end
+        if not exactPlan.freeSwap and entry.trait == "BonusMoneyKeepsake" then
+          local trait = GetHeroTrait(entry.trait)
+          AddResource("Money", round(trait.BonusMoney * GetTotalHeroTraitValue("MoneyMultiplier", {
+            IsMultiplier = true,
+          })), entry.trait)
+        end
+        UpdateFateStatus()
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "storeTrait" then
+        addStoreTrait(entry)
+        if not HeroHasTrait(entry.trait) then error("Exact temporary effect did not mount") end
+        return nil
+      end
+      if exactPlan and (exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase") then
+        local hero = CurrentRun.Hero
+        UnequipWeaponUpgrade()
+        UnequipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons, UnloadPackages = false })
+        for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = nil end
+        EquipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons })
+        for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = true end
+        OrderAndApplyPropertyChanges(exactPlan.weaponLookup)
+        GameState.LastWeaponUpgradeName[entry.sourceId] = exactPlan.mode == "weaponAspect" and entry.trait or nil
+        EquipWeaponUpgrade(hero, { SkipTraitHighlight = true, SkipQuestStatusCheck = true })
+        if not HeroHasTrait(entry.trait) then error("Exact weapon state did not mount") end
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "arcana" then
+        if exactPlan.grant then
+          exactPlan.state.Equipped = true
+          CurrentRun.TemporaryMetaUpgrades[entry.sourceId] = true
+        end
+        local trait = AddTraitToHero({
+          TraitName = entry.trait, Rarity = exactPlan.rarity, SkipNewTraitHighlight = true,
+          CustomMultiplier = exactPlan.multiplier, SourceName = entry.sourceId,
+        })
+        if type(trait) ~= "table" or not HeroHasTrait(entry.trait) then error("Exact Arcana did not mount") end
+        local card = exactPlan.card
+        if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
+          thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
+        end
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "familiar" then
+        if GameState.EquippedFamiliar ~= nil then UnequipFamiliar(CurrentRun.Hero, { SkipPresentation = true }) end
+        EquipFamiliar(exactPlan.unit, { FamiliarName = entry.sourceId, EnableAI = true })
+        UpdateFamiliarKits()
+        if GameState.EquippedFamiliar ~= entry.sourceId or not HeroHasTrait(entry.trait) then
+          error("Exact Familiar effect did not mount")
+        end
+        return nil
+      end
+      if exactPlan and exactPlan.mode == "biomeState" then
+        GameState.NextBiomeStateName = entry.sourceId
+        CheckBiomeStateStart(exactPlan.room)
+        if CurrentRun.BiomeStateName ~= entry.sourceId or not HeroHasTrait(entry.trait) then
+          error("Exact biome effect did not mount")
+        end
         return nil
       end
       if exactPlan and (exactPlan.mode == "ordinaryNative" or exactPlan.mode == "ordinaryReplacement") then
@@ -13170,11 +13798,17 @@ if __MacGamingTrainerV1 == nil then
       end
       -- Pickups and loot carry no acquisition options, so they accept neither.
       local acquisition = requestedAcquisition(params, exactTrait and entry or noAcquisitionOptions)
+      local exactPlan = prepareExactReward(entry, acquisition)
+      local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "storeTrait"
+        or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase"
+        or exactPlan.mode == "familiar" or exactPlan.mode == "biomeState"
+        or (exactPlan.mode == "arcana" and exactPlan.grant)
+        or (exactPlan.mode == "standaloneEffect" and exactPlan.effect.operation == "AddArmor"))
       return {
         rewardId = rewardId,
         entry = entry,
-        exactPlan = prepareExactReward(entry, acquisition),
-        ownerKeys = exactTrait
+        exactPlan = exactPlan,
+        ownerKeys = exactTrait and not roomScoped
           and { "session", "run", "hero" }
           or { "session", "run", "hero", "room", "map" },
       }
