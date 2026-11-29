@@ -61,8 +61,10 @@ struct Hades2SaveTypedValue: Hashable {
             return CFGetTypeID(number) == CFBooleanGetTypeID()
         case "number":
             if let encoding = node["encoding"] as? String {
-                return (encoding == "nonfinite" && ["nan", "inf", "-inf"].contains(node["value"] as? String ?? ""))
-                    || (encoding == "ieee754" && node["value"] as? String == "0000000000000080")
+                guard let text = node["value"] as? String else { return false }
+                if encoding == "nonfinite" { return ["nan", "inf", "-inf"].contains(text) }
+                return encoding == "ieee754" && text.utf8.count == 16
+                    && text.utf8.allSatisfy { "0123456789abcdefABCDEF".utf8.contains($0) }
             }
             guard let number = node["value"] as? NSNumber,
                   CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
