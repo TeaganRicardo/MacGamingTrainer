@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
@@ -198,7 +198,7 @@ private func renderAndMeasure<V: View>(
 }
 
 @MainActor
-private func runGeometryVerification(workerURL: URL, tmpDir: URL) {
+private func runGeometryVerification(workerURL: URL, pythonURL: URL, tmpDir: URL) {
     NSApp.setActivationPolicy(.regular)
     NSApp.finishLaunching()
     enableNativeAccessibility()
@@ -213,14 +213,14 @@ private func runGeometryVerification(workerURL: URL, tmpDir: URL) {
         resolver: Hades2GameModule.presentationText
     )
 
-    let h1Session = TrainerBackendSession(client: BackendClient())
+    let h1Session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: pythonURL)))
     let h1Model = makeFixtureModel(HadesGameModule.self, session: h1Session,
         logSink: TrainerLogSink(url: tmpDir.appendingPathComponent("h1.log")),
         backendScriptURL: workerURL) {
         HadesTrainerModel(services: $0, defaults: InMemoryDefaults())
     }
 
-    let h2Session = TrainerBackendSession(client: BackendClient())
+    let h2Session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: pythonURL)))
     let h2Model = makeFixtureModel(Hades2GameModule.self, session: h2Session,
         logSink: TrainerLogSink(url: tmpDir.appendingPathComponent("h2.log")),
         backendScriptURL: workerURL) {
@@ -407,11 +407,12 @@ private func runGeometryVerification(workerURL: URL, tmpDir: URL) {
 struct CrossModuleGeometryRunner {
     static func main() {
         let args = CommandLine.arguments
-        guard args.count == 3 else { fatalError("usage: <binary> <worker.py> <tmpDir>") }
+        guard args.count == 4 else { fatalError("usage: <binary> <worker.py> <tmpDir> <python>") }
         let workerURL = URL(fileURLWithPath: args[1])
         let tmpDir = URL(fileURLWithPath: args[2], isDirectory: true)
+        let pythonURL = URL(fileURLWithPath: args[3])
         DispatchQueue.main.async {
-            runGeometryVerification(workerURL: workerURL, tmpDir: tmpDir)
+            runGeometryVerification(workerURL: workerURL, pythonURL: pythonURL, tmpDir: tmpDir)
             NSApp.terminate(nil)
         }
         NSApplication.shared.run()
@@ -448,7 +449,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-cross-geometry-") as directory:
     home.mkdir()
     env = {**os.environ, "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
     result = launch_fixture(
-        [str(binary), str(worker), str(folder)],
+        [str(binary), str(worker), str(folder), FixtureWorker(sys.executable)],
         journey="multi_game.cross_module_geometry",
         budgets=JOURNEY_BUDGETS,
         cwd=ROOT,

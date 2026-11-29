@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_save import JOURNEY_BUDGETS
 import os
 import shutil
@@ -897,7 +897,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-behavior-") as td:
     environment["HOME"] = str(home)
     compile_swift_test(harness_sources=[main_path], output=binary, swiftc=SWIFTC, cwd=ROOT)
     proc = launch_fixture(
-        [str(binary), PYTHON, str(worker_path), str(recovery), str(target_binary), target_suffix],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path), str(recovery), FixtureWorker(str(target_binary)), target_suffix],
         cwd=ROOT, env=environment, text=True, capture_output=True, journey='native.core_save_manager_lifecycle_u01_u02.1', budgets=JOURNEY_BUDGETS
     )
     if proc.returncode != 0:

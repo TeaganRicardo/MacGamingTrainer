@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_ui import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import ctypes
@@ -964,7 +964,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-viewport-feedback-") as td:
         cwd=ROOT,
     )
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    launch_fixture([str(binary), PYTHON, str(stub)], check=True, cwd=ROOT, env=env, journey='native.viewport_feedback', budgets=JOURNEY_BUDGETS)
+    launch_fixture([str(binary), FixtureWorker(PYTHON), str(stub)], check=True, cwd=ROOT, env=env, journey='native.viewport_feedback', budgets=JOURNEY_BUDGETS)
     interaction_directory = td / "interactions"
     interaction_directory.mkdir()
     interaction_worker = interaction_directory / "worker.py"
@@ -977,10 +977,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-viewport-feedback-") as td:
         negative_worker = directory / "worker.py"
         shutil.copy2(stub, negative_worker)
         result = run_with_restored_pointer(
-            [str(binary), PYTHON, str(negative_worker), "interactions-" + mode],
+            [str(binary), FixtureWorker(PYTHON), str(negative_worker), "interactions-" + mode],
             cwd=ROOT, env=env, capture_output=True, text=True)
         if result.returncode != 77 or "NATIVE_INPUT_INCONCLUSIVE" not in result.stderr or reason not in result.stderr:
             raise AssertionError((mode, result.returncode, result.stdout, result.stderr))
     print("feedback_input_displacement_target_movement_and_unowned_event_classified_ok")
-    run_with_restored_pointer([str(binary), PYTHON, str(interaction_worker), "interactions"],
+    run_with_restored_pointer([str(binary), FixtureWorker(PYTHON), str(interaction_worker), "interactions"],
                               check=True, cwd=ROOT, env=env)

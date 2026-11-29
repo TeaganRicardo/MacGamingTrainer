@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from macos_fixture_policy import FixtureWatchdogExpired, launch_fixture
+from macos_fixture_policy import FixtureWatchdogExpired, launch_fixture, FixtureWorker
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
@@ -640,7 +640,7 @@ def run_real_module_navigation(root: Path, *, startup_only: bool = False) -> Non
         home = project / "home"
         home.mkdir()
         env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
-        arguments = [str(binary), str(project), sys.executable] + (["startup"] if startup_only else [])
+        arguments = [str(binary), str(project), FixtureWorker(sys.executable)] + (["startup"] if startup_only else [])
         completion = "context_startup_availability_ok" if startup_only else "hades_and_hades2_host_navigation_ok"
         # Startup-only validates one bounded ownership handshake. The full native
         # journey also traverses every section, two delayed reads, retained focus,

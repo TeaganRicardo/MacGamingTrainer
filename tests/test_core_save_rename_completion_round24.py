@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_save import JOURNEY_BUDGETS
 import shutil
 import tempfile
@@ -129,7 +129,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-rename-completion-") as td:
     worker_path.write_text(textwrap.dedent(worker), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
     compile_swift_test(harness_sources=[main_path], output=binary, swiftc=SWIFTC, cwd=ROOT)
-    proc=launch_fixture([str(binary), PYTHON, str(worker_path)], cwd=ROOT, text=True, capture_output=True, journey='native.core_save_rename_completion_round24', budgets=JOURNEY_BUDGETS)
+    proc=launch_fixture([str(binary), FixtureWorker(PYTHON), str(worker_path)], cwd=ROOT, text=True, capture_output=True, journey='native.core_save_rename_completion_round24', budgets=JOURNEY_BUDGETS)
     if proc.returncode != 0:
         print(proc.stdout)
         print(proc.stderr)

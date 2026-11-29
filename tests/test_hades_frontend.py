@@ -12,7 +12,7 @@ from room_picker_alignment_harness import ROOM_PICKER_ALIGNMENT_JOURNEY
 from disclosure_ui_harness import DISCLOSURE_JOURNEY
 from search_ui_harness import SEARCH_JOURNEY
 from native_picker_harness import NATIVE_PICKER
-from macos_fixture_policy import FixtureWatchdogExpired, launch_fixture
+from macos_fixture_policy import FixtureWatchdogExpired, launch_fixture, FixtureWorker
 from fixture_budgets.hades import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import shutil
@@ -3001,7 +3001,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
         env = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home)}
         print('hades_frontend_launch:' + journey, flush=True)
         try:
-            proc = launch_fixture([str(binary), str(case_folder), sys.executable, journey],
+            proc = launch_fixture([str(binary), str(case_folder), FixtureWorker(sys.executable), journey],
                                   journey=JOURNEY_IDS[journey], budgets=JOURNEY_BUDGETS,
                                   phase_file=case_folder / 'native-phase.txt',
                                   diagnostics=(case_folder / 'commands.jsonl',

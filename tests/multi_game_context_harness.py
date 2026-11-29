@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 
@@ -805,7 +805,7 @@ def run_context_journey(*, state_only=False):
         )
         env = {**os.environ, "HOME": str(project / "home"), "PYTHONDONTWRITEBYTECODE": "1"}
         Path(env["HOME"]).mkdir()
-        launch_fixture([str(binary), str(project / "Backend/core/server.py"), sys.executable,
+        launch_fixture([str(binary), str(project / "Backend/core/server.py"), FixtureWorker(sys.executable),
                         "state-only" if state_only else "navigation"],
                        journey="multi_game.context_state" if state_only else "multi_game.context_navigation", budgets=JOURNEY_BUDGETS,
                        cwd=project, env=env, check=True)

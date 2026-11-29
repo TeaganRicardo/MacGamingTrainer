@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_panels import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import json
@@ -159,6 +159,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-force-enable-rerolls-frontend-') as
         swiftc=SWIFTC,
     )
     launch_fixture([
-        str(binary), PYTHON, str(worker),
+        str(binary), FixtureWorker(PYTHON), str(worker),
     ], env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
        check=True, journey='native.hades2_force_enable_rerolls_frontend', budgets=JOURNEY_BUDGETS)
