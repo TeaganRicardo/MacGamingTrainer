@@ -63,6 +63,7 @@ for raw in sys.stdin:
 HARNESS = r'''
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 
@@ -234,6 +235,20 @@ enum DefaultBehaviorStubModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+func waitForTargetExecutable(_ process: Process, at url: URL) {
+    let expected = url.resolvingSymlinksInPath().standardizedFileURL.path
+    waitUntil(message: "native target executable at \(expected)") {
+        guard process.isRunning else {
+            fail("target launcher exited before native exec (status \(process.terminationStatus))")
+        }
+        var buffer = [CChar](repeating: 0, count: 1024)
+        guard proc_pidpath(process.processIdentifier, &buffer, UInt32(buffer.count)) > 0 else { return false }
+        let actual = URL(fileURLWithPath: String(cString: buffer))
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        return actual == expected
+    }
+}
+
 func spawnTargetProcess(at url: URL) throws -> Process {
     let process = Process()
     // Use the declared fixture worker launcher while preserving the target's
@@ -244,8 +259,9 @@ func spawnTargetProcess(at url: URL) throws -> Process {
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()
-    // Ensure proc_pidpath and pgrep see the running target before refreshing.
-    pump(0.05)
+    // Process.run starts the registered launcher; discovery requires the
+    // requested native image to have replaced it at this exact child PID.
+    waitForTargetExecutable(process, at: url)
     return process
 }
 
@@ -313,6 +329,44 @@ struct Runner {
             waitUntil(message: "worker stops with a restartable configuration") {
                 !session.isStarted && !session.currentStatus.busy && session.canRestart
             }
+        }
+
+        // Keep a live launcher before exec so launch readiness proves the
+        // native image, including when ownership registration has completed.
+        do {
+            let folder = workerURL.deletingLastPathComponent()
+            let ready = folder.appendingPathComponent("target-launcher-ready")
+            let release = folder.appendingPathComponent("target-launcher-release")
+            let delayed = Process()
+            delayed.executableURL = pythonURL
+            delayed.arguments = ["-c", """
+                import os, pathlib, sys, time
+                pathlib.Path(sys.argv[1]).touch()
+                while not pathlib.Path(sys.argv[2]).exists():
+                    time.sleep(0.005)
+                os.execv(sys.argv[3], [sys.argv[3]])
+                """, ready.path, release.path, targetURL.path]
+            delayed.standardInput = FileHandle.nullDevice
+            delayed.standardOutput = FileHandle.nullDevice
+            delayed.standardError = FileHandle.nullDevice
+            try delayed.run()
+            defer { terminateTarget(delayed) }
+            waitUntil(message: "target launcher is waiting before native exec") {
+                FileManager.default.fileExists(atPath: ready.path)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                do { try Data().write(to: release) }
+                catch { fail("could not release target launcher: \(error)") }
+            }
+            waitForTargetExecutable(delayed, at: targetURL)
+            check(FileManager.default.fileExists(atPath: release.path),
+                  "target readiness returned while the launcher was still held before exec")
+            let monitor = TrainerTargetProcessMonitor(
+                processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
+                executablePathSuffix: LifecycleModuleSpec.suffix
+            )
+            check(monitor.isRunning && monitor.targetObservation.processIdentifier == delayed.processIdentifier,
+                  "released native target was not discoverable immediately after launch readiness")
         }
 
         // A known conflicting bundle identity cannot fall back to an otherwise
