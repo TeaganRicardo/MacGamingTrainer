@@ -1,4 +1,5 @@
 """A premature subprocess timeout cannot spend a fixture's remaining budget."""
+import errno
 import io
 import json
 import os
@@ -344,6 +345,107 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-worker-") as temporary:
         finally:
             unrelated.terminate()
             unrelated.wait(timeout=2)
+
+# Darwin reports EPERM when killpg targets an unreaped, zombie-only group.
+# Model that result while keeping real children and real first signals: an
+# unused declared worker leaves only the anchor, including on fixture timeout.
+real_popen = subprocess.Popen
+real_killpg = os.killpg
+with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_temporary, \
+     real_popen([sys.executable, "-c", "import time; time.sleep(60)"]) as unrelated:
+    try:
+        for mode in ("complete", "timeout", "cancel", "complete-signal-error", "cancel-signal-error"):
+            owned_launches = []
+            delivered = []
+            cancellation = KeyboardInterrupt("cancel before worker launch")
+            signal_failure = PermissionError(errno.EPERM, "first group signal denied")
+            source = "print('fixture-done', flush=True)" if mode.startswith("complete") else "import time; time.sleep(60)"
+            signal_ready = Path(signal_temporary) / "ready"
+            signal_ready.unlink(missing_ok=True)
+            if mode == "cancel-signal-error":
+                source = ("import signal, time\nfrom pathlib import Path\n"
+                          "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                          f"Path({str(signal_ready)!r}).touch()\n"
+                          "time.sleep(60)\n")
+            command = [sys.executable, "-c", source, policy.FixtureWorker(sys.executable)]
+
+            def capture_owned_launch(argv, **kwargs):
+                process = real_popen(argv, **kwargs)
+                owned_launches.append(process)
+                if argv[:3] == command[:3] and mode.startswith("cancel"):
+                    communicate = process.communicate
+                    interrupted = False
+
+                    def cancel_once(*args, **options):
+                        nonlocal interrupted
+                        if not interrupted:
+                            if mode == "cancel-signal-error":
+                                until = time.monotonic() + 2.0
+                                while not signal_ready.exists() and time.monotonic() < until:
+                                    time.sleep(0.005)
+                                assert signal_ready.exists(), "fixture did not install its SIGTERM handler"
+                            interrupted = True
+                            raise cancellation
+                        return communicate(*args, **options)
+
+                    process.communicate = cancel_once
+                return process
+
+            def anchor_state(group):
+                # Exact retained child only; do not poll/reap it before the
+                # owning helper finishes its last group signal.
+                with real_popen(["ps", "-p", str(group), "-o", "stat="],
+                                stdout=subprocess.PIPE, text=True) as inspection:
+                    return inspection.communicate(timeout=2)[0].strip()
+
+            def darwin_group_signal(group, number):
+                assert group == owned_launches[0].pid, "cleanup signalled an unowned group"
+                if mode.endswith("signal-error"):
+                    raise signal_failure
+                if signal.SIGKILL in delivered or anchor_state(group).startswith("Z"):
+                    raise PermissionError(errno.EPERM, "Darwin zombie-only group")
+                real_killpg(group, number)
+                delivered.append(number)
+                if number == signal.SIGTERM:
+                    until = time.monotonic() + 2.0
+                    while not anchor_state(group).startswith("Z") and time.monotonic() < until:
+                        time.sleep(0.005)
+                    assert anchor_state(group).startswith("Z"), "anchor did not exit after SIGTERM"
+
+            try:
+                outcome = None
+                with patch.object(policy.subprocess, "Popen", capture_owned_launch), \
+                     patch.object(policy.os, "killpg", darwin_group_signal), \
+                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    try:
+                        outcome = policy.run_watchdog(command,
+                            budget=policy.FixtureBudget("fixture.darwin-cleanup", "test", 0.2 if mode == "timeout" else 2.0),
+                            capture_output=True, text=True, check=True)
+                    except (policy.FixtureWatchdogExpired, PermissionError, KeyboardInterrupt) as error:
+                        outcome = error
+                assert len(owned_launches) == 2
+                assert all(process.returncode is not None for process in owned_launches), \
+                    "group cleanup did not reap the fixture and anchor"
+                assert unrelated.poll() is None, "cleanup signalled an unrelated child"
+                if mode.startswith("cancel"):
+                    assert outcome is cancellation, "cleanup replaced the original cancellation"
+                elif mode == "complete-signal-error":
+                    assert outcome is signal_failure, "a genuine group signal error was suppressed"
+                elif mode == "timeout":
+                    assert isinstance(outcome, policy.FixtureWatchdogExpired), outcome
+                else:
+                    assert isinstance(outcome, subprocess.CompletedProcess) and outcome.returncode == 0, outcome
+                    assert outcome.stdout == "fixture-done\n"
+                if not mode.endswith("signal-error"):
+                    assert delivered.count(signal.SIGKILL) == 1
+            finally:
+                for process in owned_launches:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=2)
+    finally:
+        unrelated.terminate()
+        unrelated.wait(timeout=2)
 
 # Stop accepting workers before timeout cleanup starts. A launcher that has
 # joined the group but has not yet published its request cannot start payload

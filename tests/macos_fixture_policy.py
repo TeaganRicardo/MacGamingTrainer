@@ -71,6 +71,7 @@ class _WorkerOwner:
         self.directory = directory
         self._lock = threading.Lock()
         self._stopping = threading.Event()
+        self._kill_attempted = False
         (directory / "group").write_text(str(group), encoding="ascii")
 
     def register_workers(self) -> None:
@@ -89,6 +90,15 @@ class _WorkerOwner:
         with self._lock:
             self._stopping.set()
             (self.directory / "group").unlink(missing_ok=True)
+
+    def kill_workers(self) -> None:
+        with self._lock:
+            if self._kill_attempted:
+                return
+            # Darwin rejects another killpg once only zombies remain. Keep one
+            # final signal attempt; an actual failure still propagates.
+            self._kill_attempted = True
+            _signal_group(self.group, signal.SIGKILL)
 
     def arguments(self, argv: Sequence[str | FixtureWorker]) -> list[str]:
         command: list[str] = []
@@ -315,6 +325,7 @@ def _fixture_process_group() -> Iterator[_WorkerOwner]:
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         process_group=0,
     )
+    pending_error: BaseException | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
             directory = Path(temporary)
@@ -323,23 +334,42 @@ def _fixture_process_group() -> Iterator[_WorkerOwner]:
             registrar.start()
             try:
                 yield owner
+            except BaseException as error:
+                pending_error = error
+                raise
             finally:
-                owner.stop_launches()
-                _signal_group(anchor.pid, signal.SIGKILL)
-                registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+                try:
+                    owner.stop_launches()
+                    owner.kill_workers()
+                finally:
+                    registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    except BaseException as error:
+        if pending_error is not None:
+            raise pending_error
+        pending_error = error
+        raise
     finally:
-        _signal_group(anchor.pid, signal.SIGKILL)
         try:
-            anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
-        finally:
-            anchor.stdin.close()
+            try:
+                # All group signals are finished. Popen can now reap a dead
+                # anchor or kill this exact child if setup/cleanup failed.
+                anchor.kill()
+            finally:
+                try:
+                    anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+                finally:
+                    anchor.stdin.close()
+        except BaseException:
+            if pending_error is None:
+                raise
 
 
 def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
     """Stop the fixture and workers while their group anchor remains owned."""
     if owner is not None:
         owner.stop_launches()
-        _signal_group(owner.group, signal.SIGTERM)
+    # Keep the group anchor alive until its single final SIGKILL. The main
+    # fixture gets the graceful termination window before workers are stopped.
     try:
         process.terminate()
     except ProcessLookupError:
@@ -348,11 +378,15 @@ def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
         process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
         pass
-    if owner is not None:
-        _signal_group(owner.group, signal.SIGKILL)
-    if process.poll() is None:
-        process.kill()
-    process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    try:
+        if owner is not None:
+            owner.kill_workers()
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+        finally:
+            process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
 
 
 def _drain(process: subprocess.Popen,
