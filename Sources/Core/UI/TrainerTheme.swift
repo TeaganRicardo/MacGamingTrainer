@@ -189,7 +189,9 @@ private struct TrainerPickerWidthModifier: ViewModifier {
                     maxWidth: theme.pickerWideWidth
                 )
             case .expanding:
-                content.frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
+                content
+                    .modifier(TrainerNativeFlexiblePickerSizing())
+                    .frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
             }
         }
         .transaction { transaction in
