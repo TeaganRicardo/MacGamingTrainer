@@ -471,6 +471,9 @@ enum TrainerTextEditingDismissal {
         guard event.window === window, event.type == .leftMouseDown,
               let editor = window.firstResponder as? NSTextView,
               editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return event }
+        // Let a disclosure collapse retire its own editor without completing
+        // the draft. Ordinary outside clicks retain native commit-on-blur.
+        if TrainerDisclosureClickIntent.contains(event) { return event }
         let point = field.convert(event.locationInWindow, from: nil)
         if !field.bounds.contains(point) { window.makeFirstResponder(nil) }
         return event

@@ -52,6 +52,9 @@ package struct TrainerDisclosure<Content: View>: View {
 
 package struct TrainerDisclosureButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.trainerDisclosureExpanded) private var parentExpanded
+    @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Binding var isExpanded: Bool
     let expandTitle: String
@@ -77,9 +80,45 @@ package struct TrainerDisclosureButton: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
+            .background(TrainerDisclosureClickIntent(isCollapse: isExpanded && enabled && parentExpanded,
+                pageVisibility: pageVisibility).allowsHitTesting(false).accessibilityHidden(true))
         }
         .buttonStyle(.plain)
         .accessibilityValue(localization.localized(isExpanded ? "host.disclosure.expanded" : "host.disclosure.collapsed"))
+    }
+}
+
+/// The click-away observer runs before a SwiftUI button's action. Describe the
+/// collapse hit region there, so the existing disclosure update can suspend its
+/// field's draft. A cancelled press leaves the original editor untouched.
+struct TrainerDisclosureClickIntent: NSViewRepresentable {
+    let isCollapse: Bool
+    let pageVisibility: TrainerGamePageVisibility?
+    private static let probes = NSHashTable<Probe>.weakObjects()
+
+    final class Probe: NSView {
+        var isCollapse = false
+        weak var pageVisibility: TrainerGamePageVisibility?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    static func contains(_ event: NSEvent) -> Bool {
+        probes.allObjects.contains { probe in
+            let point = probe.convert(event.locationInWindow, from: nil)
+            return probe.window === event.window && probe.isCollapse && probe.pageVisibility?.isVisible != false
+                && !probe.isHiddenOrHasHiddenAncestor
+                && probe.bounds.contains(point) && probe.visibleRect.contains(point)
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        Self.probes.add(probe)
+        return probe
+    }
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.isCollapse = isCollapse
+        probe.pageVisibility = pageVisibility
     }
 }
 
