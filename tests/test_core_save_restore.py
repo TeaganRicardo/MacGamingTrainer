@@ -15,6 +15,7 @@ from core.save_restore import (
     SaveRestoreTransaction,
     SaveRollbackError,
 )
+from save_transaction_fixture import intercept_save_mutations
 from core.save_snapshots import SaveSnapshotStore
 
 base = Path(tempfile.mkdtemp(prefix='mgt-save-restore-'))
@@ -98,45 +99,41 @@ else:
 assert (save_root / 'Profile1.sav').read_bytes() == b'race-changed'
 
 (save_root / 'Profile1.sav').write_bytes(b'continuity-current')
-real_replace = restore_module.os.replace
+real_replace = restore_module._rename_retaining
 root_gap = []
-def guarding_replace(source, destination, **options):
+def guarding_replace(source, destination, directory_fd, **options):
     existed = save_root.exists()
-    result = real_replace(source, destination, **options)
+    result = real_replace(source, destination, directory_fd, **options)
     if existed and not save_root.exists():
         root_gap.append((source, destination))
     return result
-restore_module.os.replace = guarding_replace
+restore_module._rename_retaining = guarding_replace
 try:
     transaction.restore(target['id'], preserve_current=False, target_running=False)
 finally:
-    restore_module.os.replace = real_replace
+    restore_module._rename_retaining = real_replace
 assert root_gap == [] and save_root.is_dir()
 
 
-real_install = restore_module.SaveRestoreTransaction._replace_file
 (save_root / 'Profile1.sav').write_bytes(b'rollback-profile')
 (save_root / 'restored-only.sav').write_bytes(b'rollback-restored-only')
 (save_root / 'obsolete.sav').write_bytes(b'rollback-obsolete')
 replace_calls = 0
-def fail_second_target_replace(self, source, destination, digest, **options):
+def fail_second_target_replace(destination, perform):
     global replace_calls
     destination = Path(destination)
     if save_root.resolve() in destination.parents:
         replace_calls += 1
         if replace_calls == 2:
             raise OSError('forced target replace failure')
-    return real_install(self, source, destination, digest, **options)
-restore_module.SaveRestoreTransaction._replace_file = fail_second_target_replace
-try:
+    return perform()
+with intercept_save_mutations(fail_second_target_replace):
     try:
         transaction.restore(target['id'], preserve_current=False, target_running=False)
     except SaveRestoreError:
         pass
     else:
         raise AssertionError('partial target install unexpectedly succeeded')
-finally:
-    restore_module.SaveRestoreTransaction._replace_file = real_install
 assert (save_root / 'Profile1.sav').read_bytes() == b'rollback-profile'
 assert (save_root / 'restored-only.sav').read_bytes() == b'rollback-restored-only'
 assert (save_root / 'obsolete.sav').read_bytes() == b'rollback-obsolete'
@@ -148,24 +145,21 @@ assert (save_root / 'obsolete.sav').read_bytes() == b'rollback-obsolete'
 (save_root / 'restored-only.sav').write_bytes(b'interrupt-restored-only')
 (save_root / 'obsolete.sav').write_bytes(b'interrupt-obsolete')
 replace_calls = 0
-def interrupt_second_target_replace(self, source, destination, digest, **options):
+def interrupt_second_target_replace(destination, perform):
     global replace_calls
     destination = Path(destination)
     if save_root.resolve() in destination.parents:
         replace_calls += 1
         if replace_calls == 2:
             raise KeyboardInterrupt()
-    return real_install(self, source, destination, digest, **options)
-restore_module.SaveRestoreTransaction._replace_file = interrupt_second_target_replace
-try:
+    return perform()
+with intercept_save_mutations(interrupt_second_target_replace):
     try:
         transaction.restore(target['id'], preserve_current=False, target_running=False)
     except KeyboardInterrupt:
         pass
     else:
         raise AssertionError('interrupted restore unexpectedly succeeded')
-finally:
-    restore_module.SaveRestoreTransaction._replace_file = real_install
 assert (save_root / 'Profile1.sav').read_bytes() == b'interrupt-profile'
 assert (save_root / 'restored-only.sav').read_bytes() == b'interrupt-restored-only'
 assert (save_root / 'obsolete.sav').read_bytes() == b'interrupt-obsolete'
@@ -174,24 +168,21 @@ assert (save_root / 'obsolete.sav').read_bytes() == b'interrupt-obsolete'
 (save_root / 'restored-only.sav').write_bytes(b'preserve-me-too')
 (save_root / 'obsolete.sav').write_bytes(b'preserve-obsolete')
 replace_calls = 0
-def fail_target_then_rollback(self, source, destination, digest, **options):
+def fail_target_then_rollback(destination, perform):
     global replace_calls
     destination = Path(destination)
     if save_root.resolve() in destination.parents:
         replace_calls += 1
         if replace_calls >= 2:
             raise OSError('forced target/rollback failure')
-    return real_install(self, source, destination, digest, **options)
-restore_module.SaveRestoreTransaction._replace_file = fail_target_then_rollback
-try:
+    return perform()
+with intercept_save_mutations(fail_target_then_rollback):
     try:
         transaction.restore(target['id'], preserve_current=False, target_running=False)
     except SaveRollbackError as error:
         recovery_path = Path(error.recovery_path)
     else:
         raise AssertionError('double failure unexpectedly succeeded')
-finally:
-    restore_module.SaveRestoreTransaction._replace_file = real_install
 assert recovery_path.is_dir()
 assert (recovery_path / 'files/main/Profile1.sav').read_bytes() == b'preserve-me'
 assert (recovery_path / 'files/main/obsolete.sav').read_bytes() == b'preserve-obsolete'

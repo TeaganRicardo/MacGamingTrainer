@@ -13,14 +13,15 @@ import os
 import tempfile
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
 logging.disable(logging.CRITICAL)
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec  # noqa: E402
-from core.save_resolution import ResolvedSaveFile  # noqa: E402
-from core.save_restore import SaveRestoreError, SaveRollbackError  # noqa: E402
+from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile  # noqa: E402
+from core.save_restore import SaveRestoreError, SaveRollbackError, _SaveFileChange  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEditSession  # noqa: E402
 
@@ -32,7 +33,7 @@ def refuse_staging(only=None, on_failure=None):
     attempts = []
 
     def opener(path, flags, *args, **kwargs):
-        if isinstance(path, str) and path.startswith('.trainer-save-'):
+        if isinstance(path, str) and path.startswith(HOT_SAVE_HOLDING_PREFIX) and flags & os.O_CREAT:
             attempts.append(path)
             if only is None or len(attempts) - 1 == only:
                 if on_failure is not None:
@@ -172,7 +173,7 @@ for fail_rollback in (False, True):
 
         def fail_after_first_replacement(path, flags, *args, **kwargs):
             global attempts
-            if isinstance(path, str) and path.startswith('.trainer-save-'):
+            if isinstance(path, str) and path.startswith(HOT_SAVE_HOLDING_PREFIX) and flags & os.O_CREAT:
                 attempts += 1
                 if attempts == 2:
                     if fail_rollback:
@@ -181,13 +182,19 @@ for fail_rollback in (False, True):
                         second.unlink()
                         second.symlink_to(external)
                     raise PermissionError(errno.EACCES, 'Second target rejected staging', path)
-                if attempts == 3 and fail_rollback:
-                    raise PermissionError(errno.EACCES, 'First target rejected rollback', path)
             return REAL_OPEN(path, flags, *args, **kwargs)
+
+        real_rollback = _SaveFileChange.rollback
+
+        def fail_requested_rollback(change, has_checkpoint):
+            if fail_rollback:
+                raise PermissionError(errno.EACCES, 'First target rejected rollback')
+            return real_rollback(change, has_checkpoint)
 
         os.open = fail_after_first_replacement
         try:
-            service.restore(snapshot['id'])
+            with patch.object(_SaveFileChange, 'rollback', fail_requested_rollback):
+                service.restore(snapshot['id'])
         except SaveRollbackError as error:
             assert fail_rollback, error
             recovery = Path(error.recovery_path)
