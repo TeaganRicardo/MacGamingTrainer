@@ -222,7 +222,6 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             target=target,
             default_target=default_target,
             version_pinned=True,
-            allow_running=True,
         )
         identity = profile_file_identity(session.source["relativePath"])
         if identity is None:
@@ -1992,7 +1991,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 candidates[entry_id] = descriptor
         return candidates
 
-    def apply(self, draft_entry_ids=()):
+    def apply(self, draft_entry_ids=(), *, allow_running=False):
         if not self._pending:
             raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor has no changes to apply.")
 
@@ -2015,5 +2014,6 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         change_count = len(self._pending)
         return self.commit_candidate(
             candidate,
+            allow_running=allow_running,
             extra={"continuousDraftEntryIds": continuous, "changeCount": change_count},
         )

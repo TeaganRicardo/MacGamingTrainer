@@ -339,14 +339,14 @@ def main() -> None:
         running["value"] = False
         assert policy_editor.apply(baseline_generation=policy_generation)["hot"] is False
 
-        # An owning module may opt in; the same verified transaction retains the exact prior bytes.
+        # An individual Apply may opt in; the same verified transaction retains the exact prior bytes.
         running["value"] = True
         hot_editor = CatalogSaveWorkspace.open(
-            policy_service, replace(_sample_spec(), allow_running=True), source=selected, target=selected,
+            policy_service, _sample_spec(), source=selected, target=selected,
         )
         hot_before = (policy_saves / "Slot1.json").read_bytes()
         hot_editor.stage("inventory.gold", "set", 72, baseline_generation=hot_editor.baseline_generation)
-        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation)
+        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation, allow_running=True)
         assert hot_receipt["hot"] is True and hot_receipt["runtimeReloaded"] is False
         prior = policy_service.store.load_verified_snapshot(hot_receipt["previousSnapshotId"])
         assert (prior["root"] / "files/main/Slot1.json").read_bytes() == hot_before

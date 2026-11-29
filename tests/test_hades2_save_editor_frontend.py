@@ -603,6 +603,13 @@ for raw in sys.stdin:
         pending_entry_id = None
         pending_operation = None
         result = staged_result()
+    elif command == 'save_editor_apply' and pathlib.Path(__file__).with_suffix('.running').exists() and not req['params'].get('allowRunning', False):
+        respond({
+            'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+            'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
+            'error': {'code': 'save_target_running', 'presentation': 'host.save.error.targetRunning', 'arguments': []},
+        })
+        continue
     elif command == 'save_editor_apply':
         apply_count += 1
         if pending_value == 600:
@@ -632,7 +639,7 @@ for raw in sys.stdin:
             'changeCount': 1,
             'fileCount': 1,
             'relativePath': 'Profile1.sav',
-            'hot': apply_count == 1,
+            'hot': apply_count == 1 or pathlib.Path(__file__).with_suffix('.running').exists(),
             'runtimeReloaded': False,
             'previousSnapshotId': 'snapshot-hot' if apply_count == 1 else 'snapshot-cold',
         }
@@ -1444,10 +1451,28 @@ struct Main {
             fail("cold Apply did not reload the installed page")
         }
 
+        recordPhase("per-Apply running consent")
+        var consentAmount = 570
+        try exerciseSaveEditorRunningApplyConsent(
+            window: window, localization: localization, worker: worker,
+            requests: { commands(at: commandLog) },
+            ready: { !model.busy && !model.querying },
+            stage: {
+                consentAmount += 1
+                model.stage(entryID: "resource:MetaCurrency", operation: "set", value: consentAmount,
+                            baseline: model.baselineGeneration!)
+            },
+            apply: { model.apply(baseline: model.baselineGeneration) },
+            confirm: model.confirmRunningApply,
+            consent: { model.runningApplyConsent }, baseline: { model.baselineGeneration },
+            pending: { model.pendingCount > 0 }, receiptHot: { model.lastApplyReceipt?.hot }
+        )
+
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 600, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
         pumpUntil(nativeEvents: true) { !model.busy && model.operationFailures[.saveEditorApply] != nil }
+        if model.runningApplyConsent != nil { fail("failed rollback offered a hot-write retry") }
         if model.pendingCount != 1
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
@@ -2373,6 +2398,7 @@ struct Main {
         pumpUntil { !firstDocument.busy && firstDocument.operationFailures[.saveEditorApply]?.key == "host.save.error.applyUnconfirmed"
             && session.currentStatus.backendAvailable && !session.currentStatus.busy }
         let installedEvidence = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("applied-evidence"), encoding: .utf8)
+        if firstDocument.runningApplyConsent != nil { fail("unknown Apply outcome offered a hot-write retry") }
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         firstDocument.close()
@@ -2394,11 +2420,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
 
+    for language in ("en", "zh-CN"):
+        localized = binary.parent / f"{language}.lproj"
+        localized.mkdir()
+        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            ROOT / "tests/fixtures/swift/SaveEditorRunningApplyConsent.swift",
             main_path,
         ],
         output=binary,
