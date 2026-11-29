@@ -315,9 +315,13 @@ struct Runner {
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         if !model.busy { fail("busy cleared while a concurrent Save request was still pending") }
         if !waitUntil(2.0, { !model.busy }) { fail("concurrent Save requests did not finish") }
-        let recoveryPath = args[3]
-        if model.recoveryPaths != [recoveryPath] { fail("alternate HOME hid a valid recovery copy") }
-        if TrainerSavePathValidator.validatedDirectoryURL(for: recoveryPath)?.path != recoveryPath {
+        let rawRecoveryPath = args[3]
+        // Resolved recovery URLs have Foundation's canonical spelling. Error
+        // arguments retain the original path received from the backend.
+        let canonicalRecoveryPath = URL(fileURLWithPath: rawRecoveryPath)
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        if model.recoveryPaths != [canonicalRecoveryPath] { fail("alternate HOME hid a valid recovery copy") }
+        if TrainerSavePathValidator.validatedDirectoryURL(for: rawRecoveryPath)?.path != canonicalRecoveryPath {
             fail("alternate HOME rejected a valid directory reveal")
         }
 
@@ -331,7 +335,7 @@ struct Runner {
             model.observationWarning != "host.save.warning.refreshFailed" {
             fail("post-commit observation loss erased successful operation feedback")
         }
-        if model.snapshots != observedSnapshots || model.recoveryPaths != [recoveryPath] ||
+        if model.snapshots != observedSnapshots || model.recoveryPaths != [canonicalRecoveryPath] ||
             model.pendingRestore?.indeterminate != true {
             fail("an absent observation erased retained inventory or recovery state")
         }
@@ -465,7 +469,7 @@ struct Runner {
         model.restore(id: "rollback-with-path", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy }) ||
             model.error != "host.save.error.rollbackFailed" ||
-            model.errorArguments != [recoveryPath] {
+            model.errorArguments != [rawRecoveryPath] {
             fail("rollback_failed with recoveryPath did not surface arguments: \(model.error) \(model.errorArguments)")
         }
         model.restore(id: "rollback-blank-path", preserveCurrent: true)
