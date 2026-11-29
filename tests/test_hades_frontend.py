@@ -1589,7 +1589,8 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 sliderLabel: HadesPresentation.text("hades.gameSpeed", language: localization.language),
                 fieldLabel: HadesPresentation.text("hades.gameSpeed", language: localization.language),
                 gameID: "hades", mutation: "set_feature", currentValue: { model.number(.gameSpeed) },
-                busy: { model.busy }, commands: commands, observe: { speed in
+                busy: { model.busy }, commands: commands,
+                retainedRejectedDrafts: ["nan", "inf", "-inf"], observe: { speed in
                     var state = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
                     var features = state["features"] as! [String: Any]
                     features["gameSpeed"] = ["desired": speed, "actual": speed, "active": true] as [String: Any]
