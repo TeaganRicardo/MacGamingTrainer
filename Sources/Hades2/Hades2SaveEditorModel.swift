@@ -477,6 +477,34 @@ final class Hades2SaveEditorModel: ObservableObject {
     private var knownDisplayNames: [String: String] = [:]
     private var lastRequestedSearch: String?
     private var scheduledSearch: DispatchWorkItem?
+    private struct PageScope: Equatable {
+        let workspaceID: String?
+        let domain: Hades2SaveEditorDomain
+        let scope: String
+        let search: String
+        let language: TrainerPresentationLanguage
+        let path: [Hades2SaveEditorPathComponent]
+        let stateFilter: String
+    }
+    private var acceptedPageScope: PageScope?
+    private var currentPageScope: PageScope {
+        let stateFilter: String
+        switch selectedDomain {
+        case .discover: stateFilter = discoveryFilter
+        case .investigate: stateFilter = investigationFilter
+        default: stateFilter = "all"
+        }
+        return PageScope(
+            workspaceID: workspaceID,
+            domain: selectedDomain, scope: selectedScope, search: search, language: language,
+            path: selectedDomain == .advanced ? advancedPath : [], stateFilter: stateFilter
+        )
+    }
+    private var canPage: Bool {
+        !busy && !querying && documentCurrent && acceptedPageScope == currentPageScope
+    }
+    var canPreviousPage: Bool { canPage && offset > 0 }
+    var canNextPage: Bool { canPage && offset + Self.pageSize < total }
 
     init(session: TrainerBackendSession, snapshotID: String? = nil) {
         client = TrainerStructuredSaveEditorClient(
@@ -669,41 +697,26 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     func query(offset requestedOffset: Int = 0) {
-        guard !profile.isEmpty, workspaceID != nil else { return }
+        guard !profile.isEmpty, workspaceID != nil, let requestedBaseline = baselineGeneration else { return }
         scheduledSearch?.cancel()
         scheduledSearch = nil
-        let workspace = workspaceID
-        let requestedBaseline = baselineGeneration
-        let requestedDomain = selectedDomain
-        let requestedScope = selectedScope
-        let requestedSearch = search
-        lastRequestedSearch = requestedSearch
-        let requestedLanguage = language
-        let boundedOffset = max(0, requestedOffset)
-        let path = requestedDomain == .advanced
-            ? advancedPath.map(\.jsonValue)
-            : []
-        let stateFilter: String
-        switch requestedDomain {
-        case .discover:
-            stateFilter = discoveryFilter
-        case .investigate:
-            stateFilter = investigationFilter
-        default:
-            stateFilter = "all"
-        }
+        let scope = currentPageScope
+        lastRequestedSearch = scope.search
+        // Refresh may race the search debounce. Only the accepted query scope
+        // can supply its old page offset; every changed scope starts at zero.
+        let boundedOffset = acceptedPageScope == scope ? max(0, requestedOffset) : 0
         querying = true
         queryFailure = nil
         perform(
             .saveEditorQuery(
-                domain: requestedDomain.rawValue,
-                scope: requestedScope,
-                search: requestedSearch,
+                domain: scope.domain.rawValue,
+                scope: scope.scope,
+                search: scope.search,
                 offset: boundedOffset,
                 limit: Self.pageSize,
-                path: path,
-                language: requestedLanguage.rawValue,
-                stateFilter: stateFilter
+                path: scope.path.map(\.jsonValue),
+                language: scope.language.rawValue,
+                stateFilter: scope.stateFilter
             ),
             operation: "hades2.saveEditor.operation.query",
             announceSuccess: false,
@@ -711,11 +724,8 @@ final class Hades2SaveEditorModel: ObservableObject {
             presentFailure: false,
             lane: .query
         ) { [weak self] reply in
-            guard let self, self.workspaceID == workspace,
-                  self.selectedDomain == requestedDomain,
-                  self.selectedScope == requestedScope,
-                  self.search == requestedSearch,
-                  self.language == requestedLanguage else { return }
+            guard let self, self.currentPageScope == scope,
+                  self.baselineGeneration == requestedBaseline else { return }
             self.querying = false
             guard reply.success, let result = reply.result else {
                 if let error = reply.failure {
@@ -731,9 +741,9 @@ final class Hades2SaveEditorModel: ObservableObject {
                 return
             }
             guard let domain = result["domain"] as? String,
-                  domain == requestedDomain.rawValue,
+                  domain == scope.domain.rawValue,
                   result["baselineGeneration"] as? String == requestedBaseline,
-                  let total = Self.intValue(result["total"]),
+                  let total = Self.intValue(result["total"]), total >= 0,
                   let offset = Self.intValue(result["offset"]), offset == boundedOffset
             else {
                 self.queryFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
@@ -741,8 +751,8 @@ final class Hades2SaveEditorModel: ObservableObject {
             }
             var decoded: [Hades2SaveEditorEntry] = []
             var entities: [Hades2SaveEditorEntity] = []
-            if requestedDomain == .entities {
-                guard result["scope"] as? String == requestedScope,
+            if scope.domain == .entities {
+                guard result["scope"] as? String == scope.scope,
                       let groups = result["entities"] as? [[String: Any]],
                       groups.count <= Self.pageSize else {
                     self.queryFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
@@ -757,7 +767,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                         self.queryFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                         return
                     }
-                    let entries = fields.compactMap { Self.decodeEntry($0, baseline: requestedBaseline!) }
+                    let entries = fields.compactMap { Self.decodeEntry($0, baseline: requestedBaseline) }
                     guard entries.count == fields.count, entries.allSatisfy({
                         ($0.entityID ?? "entry:" + $0.id) == id
                     }) else {
@@ -772,19 +782,26 @@ final class Hades2SaveEditorModel: ObservableObject {
                     self.queryFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                     return
                 }
-                decoded = rows.compactMap { Self.decodeEntry($0, baseline: requestedBaseline!) }
+                decoded = rows.compactMap { Self.decodeEntry($0, baseline: requestedBaseline) }
                 guard decoded.count == rows.count else {
                     self.queryFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                     return
                 }
                 entities = Hades2SaveEditorEntityGrouping.entities(from: decoded)
             }
+            if offset > 0, offset >= total {
+                // A refresh can shorten the accepted result set. Re-read its
+                // first page once instead of publishing an unreachable page.
+                self.query(offset: 0)
+                return
+            }
             self.total = total
             self.offset = offset
             self.items = decoded
             self.entityResults = entities
+            self.acceptedPageScope = scope
             self.investigationSourceStatus = result["sourceStatus"] as? String ?? "missing"
-            if requestedDomain == .investigate,
+            if scope.domain == .investigate,
                let selected = decoded.first(where: { $0.rawID == self.selectedInvestigationID }) {
                 self.inspect(selected)
             } else {
@@ -913,13 +930,12 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     func nextPage() {
-        let next = offset + Self.pageSize
-        guard next < total else { return }
-        query(offset: next)
+        guard canNextPage else { return }
+        query(offset: offset + Self.pageSize)
     }
 
     func previousPage() {
-        guard offset > 0 else { return }
+        guard canPreviousPage else { return }
         query(offset: max(0, offset - Self.pageSize))
     }
 
