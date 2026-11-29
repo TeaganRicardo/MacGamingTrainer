@@ -1220,11 +1220,6 @@ struct Hades2TrainerView: View {
         "ZeusUpgrade",
     ]
 
-    private static let worldActionRoomIDs: Set<String> = [
-        "P_MiniBoss01",
-        "P_MiniBoss02",
-    ]
-
     /// Every reason the resident reports on a Modify Exit item (#832): the
     /// game's own selection rules, shown as warnings, and the few refusals
     /// (a native probe that threw, no buildable room).
@@ -1284,24 +1279,27 @@ struct Hades2TrainerView: View {
         return localized == key ? text("hades2.worldActions.unavailable.native_ineligible") : localized
     }
 
-    private func worldActionRoomLabel(_ id: String) -> String {
+    private func worldActionRoomLabel(_ id: String, kind: String = "") -> String {
         if id == "current" { return text("hades2.worldActions.currentRoom") }
-        if id.contains("_MiniBoss") {
-            if Self.worldActionRoomIDs.contains(id) {
-                let key = "hades2.worldActions.room.\(id)"
-                let localized = text(key)
-                if localized != key { return localized }
-            }
-            return "\(text("hades2.worldActions.route.miniboss")) · \(id)"
+        let roomKey = "hades2.worldActions.room.\(id)"
+        let room = text(roomKey)
+        if room != roomKey { return room }
+
+        let routeKey = "hades2.worldActions.route.\(kind.isEmpty ? id : kind)"
+        let route = text(routeKey)
+        if route != routeKey { return route }
+
+        guard let separator = id.firstIndex(of: "_") else {
+            return text("hades2.worldActions.unknownTarget")
         }
-        switch id {
-        case "H_Bridge01":
-            return text("hades2.worldActions.room.H_Bridge01")
-        case "combat", "miniboss", "story", "shop", "reprieve":
-            return text("hades2.worldActions.route.\(id)")
-        default:
-            return id
-        }
+        let regionID = id[..<separator]
+        let roomRole = id[id.index(after: separator)...].prefix(while: { !$0.isNumber })
+        let roleKey = "hades2.worldActions.roomRole.\(roomRole)"
+        let localizedRole = text(roleKey)
+        let role = localizedRole == roleKey ? text("hades2.worldActions.roomRole.unknown") : localizedRole
+        let regionKey = "hades2.worldActions.region.\(regionID)"
+        let region = text(regionKey)
+        return region == regionKey ? role : text("hades2.worldActions.regionalRoom", arguments: [region, role])
     }
 
     private func worldActionRewardLabel(_ id: String) -> String {
@@ -1374,11 +1372,7 @@ struct Hades2TrainerView: View {
             )
         }
         var parts = [prefix]
-        if !exit.roomKind.isEmpty {
-            parts.append(worldActionRoomLabel(exit.roomKind))
-        } else {
-            parts.append(exit.roomName.isEmpty ? text("hades2.worldActions.unknownTarget") : worldActionRoomLabel(exit.roomName))
-        }
+        parts.append(worldActionRoomLabel(exit.roomName, kind: exit.roomKind))
         if exit.reward.isEmpty {
             parts.append(text("hades2.worldActions.noReward"))
         } else if exit.reward != "Empty",
