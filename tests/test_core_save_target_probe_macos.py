@@ -8,7 +8,7 @@ and whose executable name exceeds the kernel's 16-byte process name.
 MGT_PLATFORM = "macos"
 
 import os
-import shutil
+import select
 import subprocess
 import sys
 import tempfile
@@ -23,6 +23,20 @@ PROBE = (
     "from core.target_probe import target_process_running\n"
     "print(target_process_running(sys.argv[2], sys.argv[3]))\n"
 )
+READY = b"ready\n"
+SLEEPER = r"""
+#include <unistd.h>
+
+int main(void) {
+    const char ready[] = "ready\n";
+    if (write(STDOUT_FILENO, ready, sizeof(ready) - 1) != sizeof(ready) - 1) {
+        return 1;
+    }
+    for (;;) {
+        pause();
+    }
+}
+"""
 
 
 def probe(process_name, executable_path_suffix=""):
@@ -41,16 +55,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-probe-") as temporary:
     suffix = f"{name}/{name}.app/Contents/MacOS/{name}"
     executable = Path(temporary, "Library/Application Support/Steam/steamapps/common", suffix)
     executable.parent.mkdir(parents=True)
-    # Content and mode only: the system binary's protected file flags cannot
-    # be applied to a copy (chflags is not permitted), and the probe needs none.
-    shutil.copy("/bin/sleep", executable)
+    source = Path(temporary, "target.c")
+    source.write_text(SLEEPER, encoding="utf-8")
+    subprocess.run(["/usr/bin/xcrun", "clang", str(source), "-o", str(executable)], check=True, timeout=60)
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(executable)], check=True, timeout=30)
     assert len(str(executable)) > 120 and len(name.encode()) > 16
-    target = subprocess.Popen([str(executable), "60"], stdin=subprocess.DEVNULL)
-    try:
-        assert probe(name) == "True", "a running long-path target was reported stopped (executable name)"
-        assert probe(name, suffix) == "True", "a running long-path target was reported stopped (path suffix)"
-    finally:
-        target.kill()
-        target.wait(timeout=10)
+    with subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as target:
+        try:
+            ready, _, _ = select.select([target.stdout], [], [], 5)
+            assert ready and os.read(target.stdout.fileno(), len(READY)) == READY and target.poll() is None, (
+                f"synthetic target did not become ready (exit status: {target.poll()})"
+            )
+            assert probe(name) == "True", "a running long-path target was reported stopped (executable name)"
+            assert probe(name, suffix) == "True", "a running long-path target was reported stopped (path suffix)"
+        finally:
+            target.kill()
+            target.wait(timeout=10)
     assert probe(name) == "False", "a stopped target was reported running"
 print("core_save_target_probe_macos_ok")
