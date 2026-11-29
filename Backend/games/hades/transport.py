@@ -8,6 +8,7 @@ import sys
 import time
 
 from core.adapter import AdapterError
+from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
 from .native_mailbox import install_command_mailbox, prepare_command_mailbox
 from .operation_budgets import (
@@ -291,6 +292,7 @@ class HadesLuaTransport:
         breakpoint = self.target.BreakpointCreateByAddress(
             entry_address if entry_address is not None else self.addresses['_ZN3sgg3App6UpdateEf']
         )
+        self._diagnostic_boundary_breakpoint = breakpoint
         deadline = time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS
         self._resume(deadline, breakpoint_expected=True)
         while time.monotonic() < deadline:
@@ -403,6 +405,12 @@ class HadesLuaTransport:
         if len(payload) > LUA_SOURCE_LIMIT_BYTES:
             raise ValueError('Hades Lua request exceeds 1 MiB')
         scratch = None
+        started = time.monotonic()
+        thread = None
+        expression_elapsed = None
+        expression_error = None
+        confirmed_phase, phase_observation = None, 'not_attempted'
+        self._diagnostic_boundary_breakpoint = None
         self._boundary_initial_stop_pending = False
         try:
             thread, state = self._boundary()
@@ -441,16 +449,27 @@ class HadesLuaTransport:
             options.SetUnwindOnError(True)
             options.SetStopOthers(True)
             options.SetTryAllThreads(False)
-            result = thread.GetFrameAtIndex(0).EvaluateExpression(expression, options)
+            expression_started = time.monotonic()
+            phase_observation = 'unconfirmed'
+            try:
+                result = thread.GetFrameAtIndex(0).EvaluateExpression(expression, options)
+            finally:
+                expression_elapsed = time.monotonic() - expression_started
             if result.GetError().Fail():
                 self.tainted = True
+                expression_error = str(result.GetError())
                 # LLDB restores the native stack, not Lua's CallInfo/errorJmp
                 # bookkeeping. Running this VM again can corrupt native saves.
                 observed_phase = self.process.ReadMemory(phase, 1, error)
+                confirmed_phase = (
+                    observed_phase[0] if not error.Fail() and observed_phase in (b'\x00', b'\x01', b'\x02') else None
+                )
+                phase_observation = 'unreadable' if error.Fail() else 'memory'
                 if error.Fail() or observed_phase not in (b'\x00', b'\x02'):
                     self._unsafe_vm_pid = self.pid
                 key = 'luaInterrupted' if self.vm_interrupted else 'outcomeUnknown'
-                raise failure('outcome_unknown', key, str(result.GetError()))
+                raise failure('outcome_unknown', key, expression_error)
+            confirmed_phase, phase_observation = 2, 'expression_return'
             text = self.process.ReadCStringFromMemory(output, capacity, error)
             if error.Fail():
                 self.tainted = True
@@ -483,6 +502,13 @@ class HadesLuaTransport:
             return parsed
         finally:
             primary_error = sys.exc_info()[1]
+            emit_boundary(
+                self, thread=thread, mutating=mutating, elapsed=time.monotonic() - started,
+                expression_elapsed=expression_elapsed, timeout_microseconds=EXPRESSION_TIMEOUT_MICROSECONDS,
+                phase=confirmed_phase, phase_observation=phase_observation, error=primary_error,
+                breakpoint_reason=getattr(lldb, 'eStopReasonBreakpoint', None),
+                expression_error=expression_error,
+            )
             if not self._boundary_initial_stop_pending and (self.vm_interrupted or self.alive()):
                 try:
                     if self.vm_interrupted:
