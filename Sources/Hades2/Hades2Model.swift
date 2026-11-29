@@ -375,9 +375,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         connected && capabilities["specialChoice"] == true && canAcceptRuntimeAction && !exiting
     }
     var exactBoonOptions: [BoonOption] {
-        boons.filter {
-            $0.group == "exact" && $0.acquisitionMode != "echoLastRunExact"
-        }
+        boons.filter { $0.group == "exact" }
     }
 
     var specialRewardOptions: [BoonOption] {
