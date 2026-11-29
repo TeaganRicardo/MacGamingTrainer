@@ -1359,7 +1359,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         if prefix == "questClaim":
             rows = save_quest_rewards.rows(root, language, self._narrative_investigation(), self._game_path, include_absent=True)
         elif prefix == "history":
-            rows = save_history.rows(root, language, game_path=self._game_path)
+            rows = [save_history.entry_row(root, entry_id, language, game_path=self._game_path)]
         elif prefix == "resource":
             rows = self._resource_rows(language)
         elif prefix == "playerStat":

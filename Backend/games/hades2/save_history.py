@@ -6,7 +6,7 @@ Unknown records remain lossless and technically editable through Advanced.
 """
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
-from .save_document import AmbiguousLuaKeyError, LuaTable
+from .save_document import AmbiguousLuaKeyError, LuaTable, _lua_key_identity
 from . import save_advanced
 
 
@@ -57,9 +57,42 @@ _GATHERING = {
 _AMBIGUOUS = object()
 
 
-def _get(owner, key):
+class _HistoryLookup:
+    """Index physical keys once per projection; never retain an index after a request."""
+    def __init__(self):
+        self._tables = {}
+
+    def value(self, owner, key):
+        save_advanced.validate_key(key)
+        if not isinstance(owner, LuaTable):
+            raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "history scalar owner is not a Lua table")
+        identity = id(owner)
+        if identity not in self._tables:
+            self._tables[identity] = {
+                _lua_key_identity(candidate): _AMBIGUOUS if ambiguous else value
+                for _, candidate, value, ambiguous in owner.physical_entries()
+            }
+        value = self._tables[identity][_lua_key_identity(key)]
+        if value is _AMBIGUOUS:
+            raise AmbiguousLuaKeyError("Save Editor ambiguous Lua table key: {!r}".format(key))
+        return value
+
+    def get(self, owner, key):
+        try:
+            return self.value(owner, key)
+        except KeyError:
+            return None
+
+    def resolve(self, root, path):
+        current = root
+        for key in path:
+            current = self.value(current, key)
+        return current
+
+
+def _get(lookup, owner, key):
     try:
-        return owner.get(key) if isinstance(owner, LuaTable) else None
+        return lookup.get(owner, key) if isinstance(owner, LuaTable) else None
     except AmbiguousLuaKeyError:
         # Projection retains the field so its own unique-path check can expose
         # the duplicate without hiding other valid fields in the same run.
@@ -74,7 +107,7 @@ def _number(value):
         return False
 
 
-def _row(root, entity, title, key, label, value, path, language, *, kind="integer", terms=()):
+def _row(lookup, root, entity, title, key, label, value, path, language, *, kind="integer", terms=()):
     zh = language == "zh-CN"
     row = {
         "id": entity + ":" + key, "entityId": entity, "entityName": title,
@@ -87,11 +120,11 @@ def _row(root, entity, title, key, label, value, path, language, *, kind="intege
         "_browseReadOnly": True, "_search": tuple(terms),
     }
     try:
-        owner = save_advanced.resolve_path(root, path[:-1])
+        owner = lookup.resolve(root, path[:-1])
         if not isinstance(owner, LuaTable):
             raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "history scalar owner is not a Lua table")
         try:
-            actual = save_advanced.resolve_path(root, path)
+            actual = lookup.value(owner, path[-1])
             present = True
         except KeyError:
             if path != ["GameState", "FishingFails"]:
@@ -149,17 +182,52 @@ def _unavailable(owner, path, language, error):
             "_browseReadOnly": True, "_search": (owner,)}
 
 
-def rows(root, language="zh-CN", game_path=None):
-    """Project stored measures plus the explicit, creatable FishingFails default."""
+def _selection(entry_id):
+    """Select an existing semantic family; projection still owns every field path."""
+    if not isinstance(entry_id, str):
+        return None
+    if entry_id.startswith("history:run:"):
+        index, separator, key = entry_id[len("history:run:"):].partition(":")
+        try:
+            number = int(index)
+        except ValueError:
+            return None
+        if separator and number >= 1 and str(number) == index:
+            return "RunHistory", number, key
+    elif entry_id.startswith("history:trait:"):
+        identity, separator, key = entry_id[len("history:trait:"):].rpartition(":")
+        if separator:
+            return "LifetimeTraitStats", identity, key
+    elif entry_id.startswith("history:collection:"):
+        owner, separator, identity = entry_id[len("history:collection:"):].partition(":")
+        if separator and owner in ("FishCaught", "ExorcisedNames"):
+            return owner, identity, identity
+    elif entry_id.startswith("history:gathering:"):
+        family, separator, key = entry_id[len("history:gathering:"):].partition(":")
+        if separator and family in _GATHERING and key in _GATHERING[family][1]:
+            return key, family, key
+    elif entry_id.startswith("history:unavailable:"):
+        return entry_id[len("history:unavailable:"):], None, None
+    return None
+
+
+def _rows(root, language, game_path, entry_id=None):
+    selected = _selection(entry_id) if entry_id is not None else None
+    if entry_id is not None and selected is None:
+        return []
+    selected_owner, selected_identity, selected_key = selected or (None, None, None)
     zh = language == "zh-CN"
-    state = root.get("GameState")
+    lookup = _HistoryLookup()
+    state = lookup.get(root, "GameState")
     if not isinstance(state, LuaTable):
         return []
     result = []
 
     def owner(name, build):
+        if selected is not None and selected_owner != name:
+            return
         try:
-            value = state.get(name)
+            value = lookup.get(state, name)
             if value is None:
                 return
             if not isinstance(value, LuaTable):
@@ -179,13 +247,16 @@ def rows(root, language="zh-CN", game_path=None):
                 continue
             seen.add(index)
             index = int(index)
+            if selected is not None and selected_identity != index:
+                continue
             entity = "history:run:" + str(index)
             title = ("第 {} 次挑战" if zh else "Run {}").format(index)
             path = ["GameState", "RunHistory", index]
             def add(key, label, value, kind="integer", terms=(), field_path=None):
-                projected.append(_row(root, entity, title, key, label, value, field_path or path + [key],
-                                      language, kind=kind, terms=terms))
-            outcome = _get(run, "RunResult")
+                if selected is None or selected_key == key:
+                    projected.append(_row(lookup, root, entity, title, key, label, value, field_path or path + [key],
+                                          language, kind=kind, terms=terms))
+            outcome = _get(lookup, run, "RunResult")
             labels = _RESULTS.get(outcome) if type(outcome) in (int, float) else None
             if outcome is not None:
                 add("RunResult", ("结果", "Result"), outcome,
@@ -195,19 +266,24 @@ def rows(root, language="zh-CN", game_path=None):
                 ("GameplayTime", ("挑战时间（秒）", "Run time (seconds)")),
                 ("ShrinePointsCache", ("恐惧值", "Fear")),
             ):
-                value = _get(run, key)
+                value = _get(lookup, run, key)
                 if value is not None:
                     add(key, label, value, "number" if key == "GameplayTime" else "integer")
             for key, label in (("EndingRoomName", ("终点", "Destination")),
                                ("ActiveBounty", ("试炼", "Bounty"))):
-                identity = _get(run, key)
+                if selected is not None and selected_key != key:
+                    continue
+                identity = _get(lookup, run, key)
                 if isinstance(identity, str):
                     names = official_display_names((identity,), language, game_path=game_path)
                     add(key, label, identity, "string", (identity, names.get(identity)))
-            traits = _get(run, "TraitCache")
+            if selected is not None and not selected_key.startswith("trait:"):
+                continue
+            traits = _get(lookup, run, "TraitCache")
             if isinstance(traits, LuaTable):
                 seen_traits = set()
-                identifiers = [key for key, _ in traits.entries() if isinstance(key, str)]
+                identifiers = [key for key, _ in traits.entries() if isinstance(key, str)
+                               and (selected is None or selected_key == "trait:" + key)]
                 names = official_display_names(identifiers, language, game_path=game_path)
                 english = names if not zh else official_display_names(identifiers, "en", game_path=game_path)
                 for identifier, count in traits.entries():
@@ -215,6 +291,8 @@ def rows(root, language="zh-CN", game_path=None):
                         continue
                     seen_traits.add(identifier)
                     if not isinstance(identifier, str) or count is None:
+                        continue
+                    if selected is not None and selected_key != "trait:" + identifier:
                         continue
                     name = names.get(identifier) or identifier
                     en = english.get(identifier) or identifier
@@ -226,7 +304,8 @@ def rows(root, language="zh-CN", game_path=None):
 
     def lifetime(stats):
         projected, seen = [], set()
-        identities = [key for key, _ in stats.entries() if isinstance(key, str)]
+        identities = [key for key, _ in stats.entries() if isinstance(key, str)
+                      and (selected is None or selected_identity == key)]
         names = official_display_names(identities, language, game_path=game_path)
         for identity, record in stats.entries():
             if not isinstance(identity, str) or not isinstance(record, LuaTable):
@@ -234,12 +313,16 @@ def rows(root, language="zh-CN", game_path=None):
             if identity in seen:
                 continue
             seen.add(identity)
+            if selected is not None and selected_identity != identity:
+                continue
             title = names.get(identity) or identity
             title = ("累计 · " if zh else "Lifetime · ") + title
             for key, label in _TRAIT_MEASURES.items():
-                value = _get(record, key)
+                if selected is not None and selected_key != key:
+                    continue
+                value = _get(lookup, record, key)
                 if value is not None:
-                    projected.append(_row(root, "history:trait:" + identity, title, key, label, value,
+                    projected.append(_row(lookup, root, "history:trait:" + identity, title, key, label, value,
                         ["GameState", "LifetimeTraitStats", identity, key], language,
                         kind="number" if key.startswith("FastestTime") else "integer", terms=(identity, names.get(identity))))
                     if identity not in names:
@@ -250,29 +333,34 @@ def rows(root, language="zh-CN", game_path=None):
     owner("LifetimeTraitStats", lifetime)
     for family, (titles, measures) in _GATHERING.items():
         for key, label in measures.items():
+            if selected is not None and selected_owner != key:
+                continue
             try:
-                value = state.get(key)
+                value = lookup.get(state, key)
             except AmbiguousLuaKeyError as error:
                 result.append(_unavailable(key, ["GameState", key], language, error))
                 continue
             if value is not None or key == "FishingFails":
-                result.append(_row(root, "history:gathering:" + family, titles[0 if zh else 1],
+                result.append(_row(lookup, root, "history:gathering:" + family, titles[0 if zh else 1],
                     key, label, value, ["GameState", key], language))
     for owner_name, titles in (("FishCaught", ("鱼类记录", "Fish caught")),
                               ("ExorcisedNames", ("引魂对象记录", "Pacified shades"))):
         def counts(records):
             projected, seen = [], set()
-            identities = [key for key, _ in records.entries() if isinstance(key, str)]
+            identities = [key for key, _ in records.entries() if isinstance(key, str)
+                          and (selected is None or selected_identity == key)]
             names = official_display_names(identities, language, game_path=game_path)
             english = names if not zh else official_display_names(identities, "en", game_path=game_path)
             for key, count in records.entries():
                 if key in seen:
                     continue
                 seen.add(key)
+                if selected is not None and selected_identity != key:
+                    continue
                 if isinstance(key, str) and count is not None:
                     name = names.get(key) or key
                     en = english.get(key) or key
-                    projected.append(_row(root, "history:collection:" + owner_name, titles[0 if zh else 1],
+                    projected.append(_row(lookup, root, "history:collection:" + owner_name, titles[0 if zh else 1],
                         key, (name, en), count, ["GameState", owner_name, key], language, terms=(key,)))
                     if key not in names:
                         projected[-1]["rawTyped"] = True
@@ -281,21 +369,30 @@ def rows(root, language="zh-CN", game_path=None):
     return result
 
 
+def rows(root, language="zh-CN", game_path=None):
+    """Project stored measures plus the explicit, creatable FishingFails default."""
+    return _rows(root, language, game_path)
+
+
+def entry_row(root, entry_id, language="zh-CN", game_path=None):
+    return next((row for row in _rows(root, language, game_path, entry_id) if row["id"] == entry_id), None)
+
+
 def descriptor(root, entry_id, game_path=None):
     if not isinstance(entry_id, str) or not entry_id.startswith("history:"):
         return None
-    for row in rows(root, "en", game_path=game_path):
-        if row["id"] == entry_id:
-            if not row["editable"]:
-                raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", row.get("reasonDiagnostic") or row["reason"])
-            # The same unique-path resolver is used for projection, review and
-            # application; absence is permitted only for the named native default.
-            return {"id": entry_id, "domain": "history", "rawId": row["rawId"],
-                    "path": row["path"], "before": row["value"],
-                    "beforePresent": row["beforePresent"], "valueType": row["valueType"],
-                    "mutationKinds": tuple(row["mutationKinds"]),
-                    "constraints": row.get("constraints", {}), "choices": row["choices"]}
-    return None
+    row = entry_row(root, entry_id, "en", game_path=game_path)
+    if row is None:
+        return None
+    if not row["editable"]:
+        raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", row.get("reasonDiagnostic") or row["reason"])
+    # Both projections check typed physical identity; absence is permitted only
+    # for the named native default. Application resolves the path afresh.
+    return {"id": entry_id, "domain": "history", "rawId": row["rawId"],
+            "path": row["path"], "before": row["value"],
+            "beforePresent": row["beforePresent"], "valueType": row["valueType"],
+            "mutationKinds": tuple(row["mutationKinds"]),
+            "constraints": row.get("constraints", {}), "choices": row["choices"]}
 
 
 def validate(info, operation, value):
