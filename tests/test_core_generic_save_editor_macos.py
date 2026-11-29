@@ -568,6 +568,42 @@ func readCommands(at url: URL) -> [[String: Any]] {
         }
         check(!acceptedFirst, "superseded first save_editor_open reply was accepted")
         let finalWS = dedicatedClient.workspaceID!
+        let consentClient = TrainerStructuredSaveEditorClient(session: closeSession)
+        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
+        func offerConsent() -> TrainerStructuredSaveEditorClient.RunningApplyConsent {
+            consentClient.offerRunningApplyConsent(targetID: "main/Slot1.json")
+            guard let consent = consentClient.runningApplyConsent else { fail("current document did not offer consent") }
+            return consent
+        }
+        let singleUse = offerConsent()
+        check(!consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot2.json"),
+              "permission for one physical target authorized another")
+        check(consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot1.json")
+              && !consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot1.json"),
+              "consent was not consumed exactly once")
+        let beforeRebind = offerConsent()
+        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
+        check(consentClient.runningApplyConsent == nil
+              && !consentClient.consumeRunningApplyConsent(beforeRebind, targetID: "main/Slot1.json"),
+              "rebinding the same document IDs retained previous target consent")
+        let beforeUnknown = offerConsent()
+        consentClient.invalidateDocument()
+        check(consentClient.runningApplyConsent == nil
+              && !consentClient.consumeRunningApplyConsent(beforeUnknown, targetID: "main/Slot1.json"),
+              "an unknown document outcome retained permission")
+        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
+        let beforeRecovery = offerConsent()
+        consentClient.recordRecoveryPath("/fixture/recovery")
+        consentClient.offerRunningApplyConsent(targetID: "main/Slot1.json")
+        check(consentClient.runningApplyConsent == nil
+              && !consentClient.consumeRunningApplyConsent(beforeRecovery, targetID: "main/Slot1.json"),
+              "unresolved recovery offered or consumed a hot-write retry")
+        consentClient.clearRecoveryPath()
+        let beforeClose = offerConsent()
+        consentClient.retireAndClose()
+        check(consentClient.runningApplyConsent == nil
+              && !consentClient.consumeRunningApplyConsent(beforeClose, targetID: "main/Slot1.json"),
+              "closed workspace retained permission")
         dedicatedClient.retireAndClose()
         wait("retireAndClose sent save_editor_close for active workspace") {
             readCommands(at: commandLog).contains {
@@ -575,6 +611,15 @@ func readCommands(at url: URL) -> [[String: Any]] {
                     && (($0["params"] as? [String: Any])?["workspaceId"] as? String == finalWS)
             }
         }
+        consentClient.bind(workspaceID: "retired-worker-workspace", baselineGeneration: "old-generation")
+        let beforeRestart = offerConsent()
+        let previousLifecycle = closeSession.lifecycleID
+        closeSession.restart()
+        wait("backend restart expired the previous worker's consent") {
+            closeSession.lifecycleID != previousLifecycle && consentClient.runningApplyConsent == nil
+        }
+        check(!consentClient.consumeRunningApplyConsent(beforeRestart, targetID: "main/Slot1.json"),
+              "backend restart retained permission from the retired worker")
         window.performClose(nil); pump()
         closeSession.stop(); pump()
         print("core_generic_save_editor_macos_ok")

@@ -22,10 +22,18 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         package let outcomeUnknown: Bool
     }
 
+    package struct RunningApplyConsent: Identifiable {
+        package let id = UUID()
+        package let baselineGeneration: String
+        fileprivate let targetID: String
+        fileprivate let ticket: TrainerSaveEditorReplyCoordinator.Ticket
+    }
+
     @Published package private(set) var workspaceID: String?
     @Published package private(set) var baselineGeneration: String?
     @Published package private(set) var recoveryPath: String?
     @Published package private(set) var activeLocks: [UUID: RequestLock] = [:]
+    @Published package private(set) var runningApplyConsent: RunningApplyConsent?
 
     package let session: TrainerBackendSession
     package let requests = TrainerSaveEditorReplyCoordinator()
@@ -63,6 +71,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self, self.requests.observeBackendGeneration(generation) else { return }
             self.activeLocks.removeAll()
+            self.cancelRunningApplyConsent()
             self.onLifecycleExpired?()
         }
     }
@@ -97,13 +106,37 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func bind(workspaceID: String, baselineGeneration: String) {
+        cancelRunningApplyConsent()
         requests.bind(workspaceID: workspaceID, baselineGeneration: baselineGeneration)
         self.workspaceID = workspaceID
         self.baselineGeneration = baselineGeneration
     }
 
     package func invalidateDocument() {
+        cancelRunningApplyConsent()
         requests.invalidateDocument()
+    }
+
+    package func offerRunningApplyConsent(targetID: String) {
+        guard documentCurrent, recoveryPath == nil, !targetID.isEmpty,
+              let baselineGeneration else { return }
+        runningApplyConsent = RunningApplyConsent(
+            baselineGeneration: baselineGeneration,
+            targetID: targetID,
+            ticket: requests.capture()
+        )
+    }
+
+    package func consumeRunningApplyConsent(_ consent: RunningApplyConsent, targetID: String) -> Bool {
+        guard runningApplyConsent?.id == consent.id, consent.targetID == targetID,
+              requests.accepts(consent.ticket), documentCurrent,
+              recoveryPath == nil, !busy else { return false }
+        cancelRunningApplyConsent()
+        return true
+    }
+
+    package func cancelRunningApplyConsent() {
+        runningApplyConsent = nil
     }
 
     package func invalidate(_ lane: TrainerSaveEditorReplyCoordinator.Lane) {
@@ -116,6 +149,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
 
     package func recordRecoveryPath(_ path: String?) {
         if let path, !path.isEmpty {
+            cancelRunningApplyConsent()
             recoveryPath = path
         }
     }
@@ -139,6 +173,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func retireAndClose() {
+        cancelRunningApplyConsent()
         if let workspaceID, requests.documentBackendGeneration == session.lifecycleID {
             releaseWorkspace(workspaceID)
         }
@@ -177,6 +212,9 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
             onExpired?()
             onCompletion?(false)
             return
+        }
+        if invalidatesReview || isOpenCommand {
+            cancelRunningApplyConsent()
         }
         if invalidatesReview {
             requests.invalidate(.review)
@@ -223,7 +261,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                     return
                 }
                 if !reply.success, let path = reply.failure?.recoveryPath, !path.isEmpty {
-                    self.recoveryPath = path
+                    self.recordRecoveryPath(path)
                 }
                 onReply(reply)
             },
@@ -233,7 +271,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                     ? (isApplyCommand ? "host.save.error.applyUnconfirmed" : "host.save.error.incomplete")
                     : "host.backend.error.notSent"
                 if isApplyCommand, failure.outcomeUnknown {
-                    self.requests.invalidateDocument()
+                    self.invalidateDocument()
                 }
                 onTransportFailure?(TransportFailure(token: TrainerTextToken(key: key), outcomeUnknown: failure.outcomeUnknown))
             },

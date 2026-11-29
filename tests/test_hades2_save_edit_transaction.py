@@ -154,7 +154,6 @@ def open_hades2_session(service):
         _ELIGIBILITY,
         relative_path="Profile1.sav",
         default_target=True,
-        allow_running=True,
     )
 
 
@@ -222,7 +221,7 @@ except TypeError:
 # reloaded its in-memory state.
 service, save_path, original, state, _spec, _data_root = make_environment("running", running=True)
 session = open_hades2_session(service)
-running_result = session.apply(clone_doc(session, 200.0))
+running_result = session.apply(clone_doc(session, 200.0), allow_running=True)
 assert running_result["applied"] is True
 assert running_result["replaced"] is True
 assert running_result["hot"] is True
@@ -247,7 +246,7 @@ service, save_path, original, _state, _spec, _data_root = make_environment(
 session = open_hades2_session(service)
 provider_busy_rejected = False
 try:
-    session.apply(clone_doc(session, 201.0))
+    session.apply(clone_doc(session, 201.0), allow_running=True)
 except SaveBusyError:
     provider_busy_rejected = True
 
@@ -311,7 +310,7 @@ Hades2SaveDocument.load = classmethod(racing_load)
 post_verify_race_blocked = False
 try:
     try:
-        session.apply(clone_doc(session, 500.0))
+        session.apply(clone_doc(session, 500.0), allow_running=True)
     except SaveRestoreError:
         post_verify_race_blocked = True
 finally:
