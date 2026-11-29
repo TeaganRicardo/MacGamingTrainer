@@ -1122,19 +1122,19 @@ if __MacGamingTrainerV1 == nil then
     M.boonRarityEnabled = false
     releaseHook("SetTraitsOnLoot")
   end
-  -- Named room occurrences own StartRoom only while their native room selector
-  -- is installed. Exact-exit World Actions commit separately at LeaveRoom.
-  local function releaseRoomAdmissionIfUnused()
-    if not owns("ChooseNextRoomData") then releaseHook("StartRoom") end
-  end
   local function releaseOccurrenceRouting()
     releaseHook("ChooseNextRoomData")
     releaseHook("IsRoomForced")
     releaseHook("IsEncounterForced")
     releaseHook("ChooseEncounter")
-    releaseHook("RecordEncounter")
+    releaseHook("IsEncounterEligible")
+    releaseHook("IsRoomEligible")
+    releaseHook("ChooseRoomReward")
     releaseHook("GetRandomValue")
-    releaseRoomAdmissionIfUnused()
+    if M.occurrenceRouting then
+      for _, name in ipairs(M.occurrenceRouting.realizationHooks) do releaseHook(name) end
+    end
+    releaseHook("StartRoom")
   end
   local function releaseEconomyRuntime()
     M.infiniteMoney, M.moneyMultiplierEnabled, M.resourceMultiplierEnabled = false, false, false
@@ -1551,7 +1551,7 @@ if __MacGamingTrainerV1 == nil then
       or owns("AddResource") or owns("SpendResource") or owns("UpdateRerollUI")
       or owns("CreateRoom") or owns("GetHarvestPointSpawnChance") or owns("IsSecretDoorEligible")
       or owns("ChooseNextRoomData") or owns("IsRoomForced") or owns("StartRoom")
-      or owns("IsEncounterForced") or owns("ChooseEncounter") or owns("RecordEncounter") or owns("GetRandomValue")
+      or owns("IsEncounterForced") or owns("ChooseEncounter") or owns("GetRandomValue")
       or owns("LeaveRoom") or owns("CreateDoorRewardPreview")
       or owns("GetMaxMetaUpgradeCost") or owns("CalculateCritChance")
       or owns("GetTotalHeroTraitValue") or M.statRuntime.dodge ~= nil or M.statRuntime.chargeSpeed ~= nil
@@ -8800,9 +8800,10 @@ if __MacGamingTrainerV1 == nil then
           room = owns("ChooseNextRoomData") and owns("IsRoomForced")
             and owns("StartRoom") and owns("GetRandomValue"),
           encounter = owns("ChooseEncounter") and owns("IsEncounterForced")
-            and owns("RecordEncounter") and owns("GetRandomValue"),
+            and owns("GetRandomValue"),
         },
         nextOccurrenceToken = M.nextOccurrenceToken or jsonNull,
+        nextOccurrenceDecision = M.occurrenceRouting and M.occurrenceRouting.decision or jsonNull,
         lastConsumedNextOccurrenceToken = M.lastConsumedNextOccurrenceToken or jsonNull,
       },
     }
@@ -9378,43 +9379,50 @@ if __MacGamingTrainerV1 == nil then
     ["npc:Arachne"] = {
       kind = "character", sourceId = "Arachne",
       rooms = { F_Story01 = true },
-      encounters = { ArachneCombatF = true, ArachneCombatG = true, ArachneCombatN = true },
+      encounters = { ArachneCombatF = true, ArachneCombatG = true },
+      realization = { SetupArachneCombatEncounter = "cocoons" },
     },
     ["npc:Narcissus"] = { kind = "character", sourceId = "Narcissus", rooms = { G_Story01 = true } },
     ["npc:Hades"] = { kind = "character", sourceId = "Hades", rooms = { I_Story01 = true } },
     ["npc:Medea"] = { kind = "character", sourceId = "Medea", rooms = { N_Story01 = true } },
     ["npc:Circe"] = { kind = "character", sourceId = "Circe", rooms = { O_Story01 = true } },
     ["npc:Dionysus"] = { kind = "character", sourceId = "Dionysus", rooms = { P_Story01 = true } },
-    ["npc:Echo"] = { kind = "character", sourceId = "Echo", encounters = { Story_Echo_01 = true } },
+    ["npc:Echo"] = { kind = "character", sourceId = "Echo", encounters = { Story_Echo_01 = true },
+      bridge = "Story_Echo_01", admission = { Story_Echo_01 = true } },
     ["npc:Artemis"] = { kind = "character", sourceId = "Artemis", encounters = {
       ArtemisCombatF = true, ArtemisCombatF2 = true, ArtemisCombatIntro = true,
       ArtemisCombatG = true, ArtemisCombatG2 = true,
       ArtemisCombatN = true, ArtemisCombatN2 = true,
-    } },
+    }, realization = { HandleArtemisSpawn = "ArtemisId" } },
     ["npc:Athena"] = { kind = "character", sourceId = "Athena", encounters = {
       AthenaCombatP = true, AthenaCombatP02 = true, AthenaCombatIntro = true,
-    } },
+    }, intervention = true },
     ["npc:Icarus"] = { kind = "character", sourceId = "Icarus", encounters = {
       IcarusCombatO = true, IcarusCombatO2 = true, IcarusCombatIntro = true,
       IcarusCombatP = true, IcarusCombatP2 = true,
-    } },
+    }, realization = { HandleIcarusSpawn = "IcarusId" } },
     ["npc:Nemesis"] = { kind = "character", sourceId = "Nemesis", encounters = {
       NemesisCombatF = true, NemesisCombatG = true, NemesisCombatH = true,
       NemesisCombatI = true, NemesisCombatIntro = true,
       NemesisRandomEvent = true, BridgeNemesisRandomEvent = true,
-    } },
+    }, realization = { HandleNemesisCombatSpawn = "NemesisId", SpawnNemesisForRandomEvents = "nemesis" },
+      bridge = "BridgeNemesisRandomEvent" },
     ["npc:Heracles"] = { kind = "character", sourceId = "Heracles", encounters = {
       HeraclesCombatN = true, HeraclesCombatN2 = true, HeraclesCombatIntro = true,
       HeraclesCombatO = true, HeraclesCombatO2 = true,
       HeraclesCombatP = true, HeraclesCombatP2 = true,
-    } },
+    }, realization = { HandleHeraclesSpawn = "HeraclesId" } },
     ["shop:Charon"] = {
       kind = "shop", sourceId = "Charon",
       rooms = {
-        F_Shop01 = true, G_Shop01 = true, N_Shop01 = true,
-        O_Shop01 = true, P_Shop01 = true,
+        F_Shop01 = true, G_Shop01 = true, I_Shop01 = true,
+        N_Shop01 = true, O_Shop01 = true, P_Shop01 = true,
       },
-      encounters = { BridgeShop = true },
+      naturalRooms = {
+        F_PreBoss01 = true, G_PreBoss01 = true, H_PreBoss01 = true,
+        N_PreBoss01 = true, O_PreBoss01 = true, P_PreBoss01 = true,
+      },
+      encounters = { BridgeShop = true }, bridge = "BridgeShop", admission = { BridgeShop = true },
     },
   }
 
@@ -9433,7 +9441,9 @@ if __MacGamingTrainerV1 == nil then
   end
 
   local function consumeNextOccurrence(target, token)
-    if M.nextOccurrenceTarget ~= target or M.nextOccurrenceToken ~= token then return false end
+    if M.nextOccurrenceTarget ~= target or M.nextOccurrenceToken ~= token
+        or not M.occurrenceRouting.liveOwner() then return false end
+    M.occurrenceRouting.report("fulfilled", CurrentRun.CurrentRoom)
     M.lastConsumedNextOccurrenceToken = token
     M.occurrenceRouting.roomClaim = nil
     M.occurrenceRouting.encounterClaim = nil
@@ -9446,20 +9456,87 @@ if __MacGamingTrainerV1 == nil then
     return true
   end
 
-  -- Native ChooseNextRoomData / ChooseEncounter select randomly from a complete
-  -- forced pool before trying the eligible pool. Observe the native force
-  -- predicates unchanged, and choose the requested target only from the native
-  -- eligible pool when *no* candidate was natively forced. This preserves
-  -- linked-room, explicit-force, priority, eligibility and SetupEncounter owners.
   M.occurrenceRouting = {
     selection = nil, roomClaim = nil, encounterClaim = nil,
     ownerRun = nil, ownerHero = nil,
+    realizationHooks = {
+      "HandleArtemisSpawn", "HandleIcarusSpawn", "HandleHeraclesSpawn", "HandleNemesisCombatSpawn",
+      "SpawnNemesisForRandomEvents", "SetupArachneCombatEncounter",
+      "AthenaSpawnPresentation", "SpawnUnit", "HandleEnemySpawns",
+    },
+    cooldowns = {
+      NoRecentArachneEncounter = true, NoRecentFieldNPCEncounter = true,
+      NoRecentHeraclesEncounter = true, NoRecentNemesisEncounter = true,
+    },
   }
+
+  function M.occurrenceRouting.report(reason, room, encounter)
+    M.occurrenceRouting.decision = {
+      target = M.nextOccurrenceTarget, reason = reason,
+      room = type(room) == "table" and room.Name or nil, encounter = encounter,
+    }
+  end
+
+  function M.occurrenceRouting.matches(kind, definition, candidate)
+    if kind == "room" then return occurrenceRoomMatches(definition, candidate) end
+    return occurrenceEncounterMatches(definition, candidate)
+  end
+
+  function M.occurrenceRouting.withoutPacing(candidate)
+    local requirements = candidate.GameStateRequirements
+    if type(requirements) ~= "table" and candidate.MinRoomsBetweenType == nil then return candidate end
+    local scoped = {}
+    for key, value in pairs(candidate) do scoped[key] = value end
+    scoped.MinRoomsBetweenType = nil
+    if type(requirements) ~= "table" then return scoped end
+    local filtered = {}
+    for key, value in pairs(requirements) do
+      if type(key) ~= "number" and key ~= "NamedRequirements" and key ~= "ChanceToPlay" then
+        filtered[key] = value
+      end
+    end
+    for _, requirement in ipairs(requirements.NamedRequirements or {}) do
+      if not M.occurrenceRouting.cooldowns[requirement] then
+        filtered.NamedRequirements = filtered.NamedRequirements or {}
+        table.insert(filtered.NamedRequirements, requirement)
+      end
+    end
+    -- Named field cooldowns and the fallback variants' previous-run counters
+    -- control ordinary appearance pacing. Run limits, narrative and reward rules stay native.
+    for _, requirement in ipairs(requirements) do
+      if requirement.SumPrevRuns == nil then table.insert(filtered, requirement) end
+    end
+    scoped.GameStateRequirements = filtered
+    return scoped
+  end
+
+  function M.occurrenceRouting.eligible(kind, original, run, room, candidate, ...)
+    local selection = M.occurrenceRouting.selection
+    if M.terminalActionUnknown or selection == nil or selection.kind ~= kind
+        or selection.token ~= M.nextOccurrenceToken
+        or not M.occurrenceRouting.matches(kind, occurrenceTargets[selection.target], candidate) then
+      return original(run, room, candidate, ...)
+    end
+    local eligible = original(run, room, M.occurrenceRouting.withoutPacing(candidate), ...)
+    if not eligible then selection.incompatible = true end
+    return eligible
+  end
+
+  function M.occurrenceRouting.optionalRoomForce(run, room, candidate)
+    if candidate.AlwaysForce or candidate.AlwaysForceRequirements or candidate.AlwaysForceOncePerRoom
+        or candidate.ForceIfEncounterNotCompleted or candidate.ForceAtRunDepth or candidate.ForceAtBiomeDepth
+        or candidate.RequiresLinked or room.LinkedRoom or room.LinkedRooms then return false end
+    if candidate.ForceAtRunDepthMax and run.RunDepthCache >= candidate.ForceAtRunDepthMax then return false end
+    if candidate.ForceAtBiomeDepthMax and run.BiomeDepthCache >= candidate.ForceAtBiomeDepthMax then return false end
+    return candidate.ForceIfUnseenForRuns ~= nil or candidate.ForceAtRunDepthMin ~= nil
+      or candidate.ForceAtBiomeDepthMin ~= nil
+  end
 
   function M.occurrenceRouting.liveOwner()
     if M.nextOccurrenceTarget == nil then return false end
     if M.occurrenceRouting.ownerRun ~= CurrentRun
         or M.occurrenceRouting.ownerHero ~= (type(CurrentRun) == "table" and CurrentRun.Hero) then
+      M.occurrenceRouting.report("run_ended", CurrentRun and CurrentRun.CurrentRoom)
       M.nextOccurrenceTarget, M.nextOccurrenceToken = nil, nil
       M.occurrenceRouting.roomClaim = nil
       M.occurrenceRouting.encounterClaim = nil
@@ -9511,10 +9588,6 @@ if __MacGamingTrainerV1 == nil then
       M.occurrenceRouting.encounterClaim = nil
       return nil
     end
-    if type(claim.room.Encounter) == "table" and claim.room.Encounter.Name ~= claim.name then
-      M.occurrenceRouting.encounterClaim = nil
-      return nil
-    end
     local current = type(CurrentRun) == "table" and CurrentRun.CurrentRoom or nil
     -- Once the source room changes, only admission into the exact claimed room
     -- may retain this reversible encounter owner. Old OfferedExitDoors entries
@@ -9529,15 +9602,15 @@ if __MacGamingTrainerV1 == nil then
     for _, door in pairs(type(doors) == "table" and doors or {}) do
       if type(door) == "table" and door.Room == claim.room then return claim end
     end
-    -- ChooseEncounter may run while a native room is being built, before that
-    -- room is assigned to an exit. The source still owns that generation window.
-    return claim
+    -- An unattached speculative room must not reserve a subsequent selection.
+    M.occurrenceRouting.encounterClaim = nil
+    return nil
   end
 
   function M.occurrenceRouting.choose(kind, original, ...)
     local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
     local definition = occurrenceTargets[target]
-    if M.terminalActionUnknown or definition == nil or token == nil
+    if M.terminalActionUnknown or definition == nil or token == nil or select(1, ...) ~= CurrentRun
         or not M.occurrenceRouting.liveOwner() then return original(...) end
     -- One run-scoped request may expose several native strategies. The first
     -- reversible room or encounter selection owns this request until it is
@@ -9548,12 +9621,33 @@ if __MacGamingTrainerV1 == nil then
     end
     local previous = M.occurrenceRouting.selection
     M.occurrenceRouting.selection = {
-      kind = kind, target = target, token = token, eligible = {}, nativeForced = false,
-      room = kind == "encounter" and select(2, ...) or nil,
+      kind = kind, target = target, token = token, eligible = {}, candidates = {}, nativeForced = false,
+      room = kind == "encounter" and select(2, ...) or CurrentRun.CurrentRoom,
     }
+    local selection = M.occurrenceRouting.selection
+    if kind == "room" then
+      local args = select(2, ...)
+      local nativeRoomData = RoomData[selection.room.Name] or selection.room
+      selection.nativeForced = (ForceNextRoom ~= nil and RoomData[ForceNextRoom] ~= nil)
+        or (type(args) == "table" and args.ForceNextRoom ~= nil and RoomData[args.ForceNextRoom] ~= nil)
+        or (nativeRoomData.LinkedRoom ~= nil and not (type(args) == "table" and args.ForceNextRoomSet ~= nil))
+    else
+      selection.nativeForced = ForceNextEncounter ~= nil or CurrentRun.ForceNextEncounterData ~= nil
+    end
     local packed = table.pack(pcall(original, ...))
     M.occurrenceRouting.selection = previous
     if not packed[1] then error(packed[2]) end
+    if M.nextOccurrenceToken == token and not M.terminalActionUnknown then
+      local selected = packed[2]
+      if M.occurrenceRouting.matches(kind, definition, selected) then
+        M.occurrenceRouting.report("selected", selection.room, selected.Name)
+      else
+        if M.occurrenceRouting.encounterClaim and M.occurrenceRouting.encounterClaim.room == selection.room
+            and kind == "encounter" then M.occurrenceRouting.encounterClaim = nil end
+        M.occurrenceRouting.report(selection.nativeForced and "required_progression"
+          or selection.incompatible and "incompatible" or "waiting", selection.room)
+      end
+    end
     return table.unpack(packed, 2, packed.n)
   end
 
@@ -9562,10 +9656,13 @@ if __MacGamingTrainerV1 == nil then
     local selection = M.occurrenceRouting.selection
     if selection ~= nil and selection.kind == kind and M.nextOccurrenceTarget == selection.target
         and M.nextOccurrenceToken == selection.token then
-      if native then selection.nativeForced = true end
-      -- These calls originate only after native Is*Eligible has admitted the
-      -- candidate. The identical data table must appear in the chosen pool.
-      if type(candidate) == "table" then selection.eligible[candidate] = true end
+      if type(candidate) == "table" then
+        selection.eligible[candidate] = true
+        table.insert(selection.candidates, candidate)
+        if native and (kind ~= "room" or not M.occurrenceRouting.optionalRoomForce(currentRun, room, candidate)) then
+          selection.nativeForced = true
+        end
+      end
     end
     return native
   end
@@ -9577,16 +9674,15 @@ if __MacGamingTrainerV1 == nil then
         and type(pool) == "table" then
       local definition = occurrenceTargets[selection.target]
       local choices = {}
+      local roomNames = selection.kind == "room" and type(pool[1]) == "string"
       for _, candidate in ipairs(pool) do
-        local data = candidate
-        if selection.kind == "room" and type(candidate) == "string" then
-          data = type(RoomData) == "table" and RoomData[candidate] or nil
-        end
-        if selection.eligible[data] then
-          local matched = selection.kind == "room"
-            and occurrenceRoomMatches(definition, data)
-            or selection.kind == "encounter" and occurrenceEncounterMatches(definition, data)
-          if matched then choices[#choices + 1] = candidate end
+        local data = roomNames and RoomData[candidate] or candidate
+        if not selection.eligible[data] then return original(pool, ...) end
+      end
+      if #pool == 0 then return original(pool, ...) end
+      for _, data in ipairs(selection.candidates) do
+        if M.occurrenceRouting.matches(selection.kind, definition, data) then
+          choices[#choices + 1] = roomNames and data.Name or data
         end
       end
       if #choices > 0 then
@@ -9628,35 +9724,186 @@ if __MacGamingTrainerV1 == nil then
       local result = table.pack(original(run, room, ...))
       if run == CurrentRun and token ~= nil and M.nextOccurrenceTarget == target
           and M.nextOccurrenceToken == token
-          and occurrenceRoomMatches(occurrenceTargets[target], room) then
-        -- The request names the occurrence, not the strategy that happened to
-        -- be selected first. A naturally admitted matching story/shop room
-        -- fulfills the same one-shot and prevents a later duplicate delivery.
+          and M.occurrenceRouting.admitted(occurrenceTargets[target], room) then
         consumeNextOccurrence(target, token)
       else
         -- Taking another native exit abandons this source-room opportunity but
         -- keeps the run-scoped request available in the destination.
         if roomClaim and roomClaim.room ~= room then M.occurrenceRouting.roomClaim = nil end
-        if encounterClaim and encounterClaim.room ~= room then
-          M.occurrenceRouting.encounterClaim = nil
+        if encounterClaim and encounterClaim.room ~= room then M.occurrenceRouting.encounterClaim = nil end
+        if run == CurrentRun and token ~= nil and M.nextOccurrenceToken == token
+            and ((roomClaim and roomClaim.room ~= room) or (encounterClaim and encounterClaim.room ~= room)) then
+          M.occurrenceRouting.report("waiting", room)
         end
       end
       return table.unpack(result, 1, result.n)
     end)
   end
 
+  function M.occurrenceRouting.admitted(definition, room)
+    if type(definition) ~= "table" or type(room) ~= "table" then return false end
+    if occurrenceRoomMatches(definition, room)
+        or (definition.naturalRooms and definition.naturalRooms[room.Name]) then return true end
+    if type(definition.admission) ~= "table" then return false end
+    for _, encounter in ipairs(room.Encounters or { room.Encounter }) do
+      if definition.admission[encounter.Name] and not encounter.SpawnsSkipped then return true end
+    end
+    return false
+  end
+
+  function M.occurrenceRouting.realizationId(kind, room, encounter)
+    if kind == "cocoons" then return room.SpawnRewardOnId end
+    if kind == "nemesis" then
+      local nemesis = SessionMapState and SessionMapState.Nemesis
+      return nemesis and nemesis.ObjectId
+    end
+    return encounter[kind]
+  end
+
+  function M.occurrenceRouting.installRealization(name, kind)
+    installHook(name, function(original, encounter, ...)
+      local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
+      local room = CurrentRun and CurrentRun.CurrentRoom
+      if token == nil or type(room) ~= "table" or type(encounter) ~= "table"
+          or not (kind == "nemesis" or occurrenceEncounterMatches(occurrenceTargets[target], encounter)) then
+        return original(encounter, ...)
+      end
+      local before = M.occurrenceRouting.realizationId(kind, room, encounter)
+      local result = table.pack(original(encounter, ...))
+      local after = M.occurrenceRouting.realizationId(kind, room, encounter)
+      if CurrentRun and CurrentRun.CurrentRoom == room and not encounter.SpawnsSkipped and after and after ~= before then
+        consumeNextOccurrence(target, token)
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  M.occurrenceRouting.athenaPresentation = setmetatable({}, { __mode = "k" })
+
+  function M.occurrenceRouting.observeAthenaSpawn()
+    installHook("AthenaSpawnPresentation", function(original, encounter, ...)
+      local token, room = M.nextOccurrenceToken, CurrentRun.CurrentRoom
+      if token == nil or not M.occurrenceRouting.liveOwner() then return original(encounter, ...) end
+      local frames, threadOwner = M.occurrenceRouting.athenaPresentation, coroutine.running()
+      local previous = frames[threadOwner]
+      frames[threadOwner] = { token = token, room = room }
+      local result = table.pack(pcall(original, encounter, ...))
+      frames[threadOwner] = previous
+      if not result[1] then error(result[2]) end
+      return table.unpack(result, 2, result.n)
+    end)
+    installHook("SpawnUnit", function(original, args, ...)
+      local frames, threadOwner = M.occurrenceRouting.athenaPresentation, coroutine.running()
+      local frame = frames[threadOwner]
+      local result = table.pack(original(args, ...))
+      if frame and type(args) == "table" and args.Name == "NPC_Athena_01"
+          and finite(result[1]) and result[1] > 0 and frame.room == CurrentRun.CurrentRoom then
+        -- Native Athena presentation yields after creating the NPC. A cancel
+        -- during those animations must observe the occurrence as fulfilled.
+        frames[threadOwner] = nil
+        consumeNextOccurrence("npc:Athena", frame.token)
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  function M.occurrenceRouting.athenaKeepsakeWillRun()
+    local trait = GetHeroTrait("AthenaEncounterKeepsake")
+    local unique = type(trait) == "table" and trait.UniqueEncounterArgs
+    return type(unique) == "table" and IsTraitActive(trait)
+      and IsGameStateEligible(trait, unique.GameStateRequirements)
+  end
+
+  function M.occurrenceRouting.installAthenaIntervention()
+    M.occurrenceRouting.observeAthenaSpawn()
+    installHook("HandleEnemySpawns", function(original, encounter, ...)
+      local room, token = CurrentRun.CurrentRoom, M.nextOccurrenceToken
+      local definition = occurrenceDefinition()
+      local request = not M.terminalActionUnknown and token ~= nil and definition and definition.intervention
+        and M.occurrenceRouting.liveOwner() and room and room.Encounter == encounter
+      local compatible = request and type(encounter) == "table" and encounter.EncounterType == "Default"
+        and not room.BlockAthenaEncounterKeepsake and not encounter.BlockAthenaEncounterKeepsake
+        and not encounter.Completed and not CurrentRun.IsDreamRun
+        and IsGameStateEligible(encounter, { NamedRequirementsFalse = { "SurfaceRouteLockedByTyphonKill" } })
+      local nativeAthena = false
+      if compatible then
+        nativeAthena = occurrenceEncounterMatches(definition, encounter)
+          or M.occurrenceRouting.athenaKeepsakeWillRun()
+        for _, stage in ipairs(room.Encounters or {}) do
+          if occurrenceEncounterMatches(definition, stage) then nativeAthena = true end
+        end
+      end
+      local result = table.pack(original(encounter, ...))
+      if request and M.nextOccurrenceToken == token and not M.terminalActionUnknown
+          and M.occurrenceRouting.liveOwner() and CurrentRun.CurrentRoom == room then
+        if compatible and not nativeAthena and encounter.SpawnsComplete and not encounter.SpawnsSkipped
+            and not encounter.ForceEnd and not encounter.Completed and not CurrentRun.Hero.IsDead then
+          -- The explicit request waits for actual enemy waves without altering
+          -- their cap or consuming the keepsake. Native spawn and presentation
+          -- run before regular combat cleanup can advance the room.
+          M.occurrenceRouting.report("selected", room, encounter.Name)
+          LoadPackages({ Names = { "Athena" }, IgnoreAssert = true })
+          AthenaSpawnPresentation(encounter, {})
+        elseif not compatible or encounter.SpawnsSkipped or encounter.ForceEnd then
+          M.occurrenceRouting.report("incompatible", room, encounter and encounter.Name)
+        end
+      end
+      return table.unpack(result, 1, result.n)
+    end)
+  end
+
+  function M.occurrenceRouting.installBridgeReward()
+    installHook("ChooseRoomReward", function(original, run, room, store, previous, args, ...)
+      local definition = occurrenceDefinition()
+      -- The bridge room and offered reward stay native. Select an existing
+      -- compatible ForcedRewards entry before the normal preview is created.
+      if not M.terminalActionUnknown and definition and definition.bridge and run == CurrentRun
+          and M.occurrenceRouting.liveOwner() and type(room) == "table" and room.Name == "H_Bridge01"
+          and not (args and (args.ForcedRewards or args.IgnoreForcedReward)) then
+        local encounter = EncounterData[definition.bridge]
+        local bridge = RoomData.H_Bridge01
+        if encounter and bridge and encounter.RequireRoomReward ~= nil then
+          local candidate = {}
+          for key, value in pairs(room) do candidate[key] = value end
+          candidate.ChosenRewardType = encounter.RequireRoomReward
+          local eligibility = M.hooks.IsEncounterEligible
+          eligibility = eligibility and eligibility.original or IsEncounterEligible
+          if eligibility(run, candidate, M.occurrenceRouting.withoutPacing(encounter)) then
+            for _, reward in ipairs(bridge.ForcedRewards or {}) do
+              if reward.Name == encounter.RequireRoomReward then
+                local options = {}
+                for key, value in pairs(args or {}) do options[key] = value end
+                options.ForcedRewards = { reward }
+                for _, alternate in ipairs(bridge.ForcedRewards) do
+                  if alternate ~= reward then table.insert(options.ForcedRewards, alternate) end
+                end
+                return original(run, room, store, previous, options, ...)
+              end
+            end
+          end
+        end
+      end
+      return original(run, room, store, previous, args, ...)
+    end)
+  end
+
   M.occurrenceRouting.availableFor = function(target)
     local definition = type(target) == "string" and occurrenceTargets[target] or nil
-    if definition == nil then return false end
-    local hasRooms = type(definition.rooms) == "table" and next(definition.rooms) ~= nil
-    local hasEncounters = type(definition.encounters) == "table" and next(definition.encounters) ~= nil
-    if hasRooms and not M.nativeFunctionsAvailable({
-        "ChooseNextRoomData", "IsRoomForced", "GetRandomValue", "StartRoom",
+    if definition == nil or type(StartRoom) ~= "function" or type(GetRandomValue) ~= "function" then return false end
+    if definition.rooms and not M.nativeFunctionsAvailable({
+        "ChooseNextRoomData", "IsRoomEligible", "IsRoomForced",
       }) then return false end
-    if hasEncounters and not M.nativeFunctionsAvailable({
-        "ChooseEncounter", "IsEncounterForced", "RecordEncounter", "GetRandomValue",
+    if definition.encounters and not M.nativeFunctionsAvailable({
+        "ChooseEncounter", "IsEncounterEligible", "IsEncounterForced",
       }) then return false end
-    return hasRooms or hasEncounters
+    for name in pairs(definition.realization or {}) do
+      if type(_G[name]) ~= "function" then return false end
+    end
+    if definition.bridge and type(ChooseRoomReward) ~= "function" then return false end
+    return not definition.intervention or M.nativeFunctionsAvailable({
+      "HandleEnemySpawns", "AthenaSpawnPresentation", "SpawnUnit", "LoadPackages",
+      "GetHeroTrait", "IsTraitActive", "IsGameStateEligible",
+    })
   end
 
   M.occurrenceRouting.available = function()
@@ -9666,74 +9913,35 @@ if __MacGamingTrainerV1 == nil then
   local function installOccurrenceRouting()
     local definition = occurrenceDefinition()
     if definition == nil then error("Unsupported next occurrence target") end
-    local hasRooms = type(definition.rooms) == "table" and next(definition.rooms) ~= nil
-    local hasEncounters = type(definition.encounters) == "table" and next(definition.encounters) ~= nil
-
-    if hasRooms then
-      requireFunctions("next occurrence room routing",
-        { "ChooseNextRoomData", "IsRoomForced", "GetRandomValue", "StartRoom" })
-      installRoomAdmission()
-      if not owns("ChooseNextRoomData") then
-        installHook("ChooseNextRoomData", function(original, ...)
-          return M.occurrenceRouting.choose("room", original, ...)
-        end)
-      end
-      if not owns("IsRoomForced") then
-        installHook("IsRoomForced", function(original, ...)
-          return M.occurrenceRouting.observeForced("room", original, ...)
-        end)
-      end
-    else
-      releaseHook("ChooseNextRoomData")
-      releaseHook("IsRoomForced")
-      releaseRoomAdmissionIfUnused()
+    installRoomAdmission()
+    if definition.rooms then
+      installHook("ChooseNextRoomData", function(original, ...)
+        return M.occurrenceRouting.choose("room", original, ...)
+      end)
+      installHook("IsRoomEligible", function(original, ...)
+        return M.occurrenceRouting.eligible("room", original, ...)
+      end)
+      installHook("IsRoomForced", function(original, ...)
+        return M.occurrenceRouting.observeForced("room", original, ...)
+      end)
     end
-
-    if hasEncounters then
-      requireFunctions("next occurrence encounter routing",
-        { "ChooseEncounter", "IsEncounterForced", "RecordEncounter", "GetRandomValue" })
-      if not owns("ChooseEncounter") then
-        installHook("ChooseEncounter", function(original, ...)
-          -- Selection is reversible: room generation, reward cages and other
-          -- native callers may choose an encounter that the player never enters.
-          return M.occurrenceRouting.choose("encounter", original, ...)
-        end)
-      end
-      if not owns("RecordEncounter") then
-        installHook("RecordEncounter", function(original, run, encounter, ...)
-          local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
-          local definitionAtStart = occurrenceTargets[target]
-          -- Native occurrence bookkeeping is the commitment owner. Preserve its
-          -- error/yield semantics and acknowledge only after it succeeds.
-          local result = table.pack(original(run, encounter, ...))
-          if run == CurrentRun and token ~= nil
-              and M.nextOccurrenceTarget == target and M.nextOccurrenceToken == token
-              and occurrenceEncounterMatches(definitionAtStart, encounter) then
-            consumeNextOccurrence(target, token)
-          end
-          return table.unpack(result, 1, result.n)
-        end)
-      end
-      if not owns("IsEncounterForced") then
-        installHook("IsEncounterForced", function(original, ...)
-          return M.occurrenceRouting.observeForced("encounter", original, ...)
-        end)
-      end
-    else
-      releaseHook("ChooseEncounter")
-      releaseHook("RecordEncounter")
-      releaseHook("IsEncounterForced")
+    if definition.encounters then
+      installHook("ChooseEncounter", function(original, ...)
+        return M.occurrenceRouting.choose("encounter", original, ...)
+      end)
+      installHook("IsEncounterEligible", function(original, ...)
+        return M.occurrenceRouting.eligible("encounter", original, ...)
+      end)
+      installHook("IsEncounterForced", function(original, ...)
+        return M.occurrenceRouting.observeForced("encounter", original, ...)
+      end)
     end
-
-    if hasRooms or hasEncounters then
-      if not owns("GetRandomValue") then
-        installHook("GetRandomValue", function(original, ...)
-          return M.occurrenceRouting.random(original, ...)
-        end)
-      end
-    else
-      releaseHook("GetRandomValue")
-    end
+    for name, kind in pairs(definition.realization or {}) do M.occurrenceRouting.installRealization(name, kind) end
+    if definition.bridge then M.occurrenceRouting.installBridgeReward() end
+    if definition.intervention then M.occurrenceRouting.installAthenaIntervention() end
+    installHook("GetRandomValue", function(original, ...)
+      return M.occurrenceRouting.random(original, ...)
+    end)
   end
 
   worldActions = (function()
@@ -11751,6 +11959,7 @@ if __MacGamingTrainerV1 == nil then
       local token = params.requestId
       M.nextOccurrenceTarget = target
       M.nextOccurrenceToken = token
+      M.occurrenceRouting.report("waiting", currentSource())
       M.occurrenceRouting.ownerRun = CurrentRun
       M.occurrenceRouting.ownerHero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       M.occurrenceRouting.roomClaim = nil
@@ -11763,6 +11972,9 @@ if __MacGamingTrainerV1 == nil then
 
     local function preflightOccurrenceCancel(params)
       if M.nextOccurrenceTarget ~= nil then M.occurrenceRouting.liveOwner() end
+      if type(params.leaseToken) == "string" and params.leaseToken == M.lastConsumedNextOccurrenceToken then
+        return nil
+      end
       if type(params.leaseToken) ~= "string" or params.leaseToken == ""
           or M.nextOccurrenceTarget == nil or M.nextOccurrenceToken ~= params.leaseToken then
         error("World occurrence lease is invalid or stale")
@@ -11771,7 +11983,8 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function cancelOccurrence(params)
-      preflightOccurrenceCancel(params)
+      if preflightOccurrenceCancel(params) == nil then return end
+      M.occurrenceRouting.report("cancelled", currentSource())
       M.nextOccurrenceTarget = nil
       M.nextOccurrenceToken = nil
       M.occurrenceRouting.roomClaim = nil
@@ -11792,6 +12005,7 @@ if __MacGamingTrainerV1 == nil then
         result.occurrence = {
           target = M.nextOccurrenceTarget,
           leaseToken = M.nextOccurrenceToken,
+          reason = M.occurrenceRouting.decision and M.occurrenceRouting.decision.reason or "waiting",
         }
       end
       if type(MapState) ~= "table"

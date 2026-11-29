@@ -191,6 +191,7 @@ struct Hades2WorldExit: Identifiable, Equatable {
 struct Hades2WorldOccurrenceLease: Equatable {
     let target: String
     let leaseToken: String
+    let reason: String?
 }
 
 struct Hades2WorldActionsSnapshot: Equatable {
@@ -580,7 +581,7 @@ struct Hades2StatePatch {
         if let value = row["occurrence"] as? [String: Any],
            let target = value["target"] as? String, !target.isEmpty,
            let token = value["leaseToken"] as? String, !token.isEmpty {
-            occurrence = Hades2WorldOccurrenceLease(target: target, leaseToken: token)
+            occurrence = Hades2WorldOccurrenceLease(target: target, leaseToken: token, reason: value["reason"] as? String)
         } else {
             occurrence = nil
         }
