@@ -466,7 +466,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
             let windows=diagnosticWindows.map { name, window -> String in
                 let responder=String(describing:window.firstResponder)
                 let drafts=(window.contentView.map(fields) ?? []).filter { $0.delegate is TrainerTextField.Coordinator }.map {
-                    "\($0.accessibilityLabel() ?? "unlabelled") value=\($0.stringValue.debugDescription) editing=\(($0.delegate as? TrainerTextField.Coordinator)?.edit != nil)"
+                    "\($0.accessibilityLabel() ?? "unlabelled") value=\($0.stringValue.debugDescription) placeholder=\(String(describing:$0.placeholderString)) enabled=\($0.isEnabled) editor=\($0.currentEditor() != nil) editing=\(($0.delegate as? TrainerTextField.Coordinator)?.edit != nil)"
                 }.joined(separator:"\n")
                 let sheet=window.attachedSheet.map { sheet in
                     "sheet firstResponder=\(String(describing:sheet.firstResponder))\n"+(sheet.contentView.map(nativeHierarchy) ?? "no content")
@@ -1469,20 +1469,31 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 check(model.hostActionsEnabled && !model.canMutate,"offline shortcut fixture retained a hero")
                 // Without an observation each live card reads "—" and refuses edits,
                 // while the desired multiplier stays visible and editable.
-                model.numericControlsExpanded=true;host.layoutSubtreeIfNeeded();pump()
-                for label in [currentLife, localization.localized("host.input.maximumValue",arguments:[
+                check(model.health == nil && model.maxHealth == nil && model.money == nil
+                      && model.rerolls == nil && model.godGauge == nil && model.resources.isEmpty,
+                      "no-hero status retained a live observation (connected=\(connected))")
+                check(model.number(.dashBonus) == 3,
+                      "no-hero status lost the durable desired multiplier (connected=\(connected))")
+                model.numericControlsExpanded=true
+                let labels = [currentLife, localization.localized("host.input.maximumValue",arguments:[
                                   HadesPresentation.text("hades.health",language:.en)]),
                               HadesPresentation.text("hades.money",language:.en), HadesPresentation.text("hades.rerolls",language:.en),
-                              HadesPresentation.text("hades.godGauge",language:.en)] {
-                    let metric=fields(in:host).first { $0.accessibilityLabel()==label }
-                    check(metric?.stringValue=="" && metric?.placeholderString=="—" && metric?.isEnabled==false,
-                          "\(label) fabricated a value or stayed editable without an observation (connected=\(connected))")
+                              HadesPresentation.text("hades.godGauge",language:.en)]
+                // The status receipt precedes the SwiftUI observed-draft update
+                // and its AppKit projection. Require the entire native state to
+                // settle together under the existing semantic deadline.
+                wait("no-hero native fields clear and lock; desired multiplier remains editable (connected=\(connected))") {
+                    host.layoutSubtreeIfNeeded()
+                    let mounted = fields(in:host)
+                    let liveFieldsCleared = labels.allSatisfy { label in
+                        guard let metric = mounted.first(where: { $0.accessibilityLabel()==label }) else { return false }
+                        return metric.stringValue=="" && metric.placeholderString=="—" && !metric.isEnabled
+                    }
+                    let desiredDash=mounted.first { $0.accessibilityLabel()==HadesPresentation.text("hades.dashBonus",language:.en) }
+                    let resource=resourceAmountField()
+                    return liveFieldsCleared && desiredDash?.stringValue=="3" && desiredDash?.isEnabled==true
+                        && resource?.stringValue=="" && resource?.isEnabled==false
                 }
-                let desiredDash=fields(in:host).first { $0.accessibilityLabel()==HadesPresentation.text("hades.dashBonus",language:.en) }
-                check(desiredDash?.stringValue=="3" && desiredDash?.isEnabled==true,
-                      "the desired multiplier was hidden or gated by the missing hero (connected=\(connected))")
-                check(resourceAmountField()?.stringValue == "" && resourceAmountField()?.isEnabled == false,
-                      "an offline or unobserved TrainerResourceEditor fabricated value or stayed editable (connected=\(connected))")
                 model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
                 let beforeOneShot=commands().count
                 let issuesBeforeOneShot=model.currentIssues
