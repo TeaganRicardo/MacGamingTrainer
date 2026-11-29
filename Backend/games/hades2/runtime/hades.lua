@@ -11114,9 +11114,12 @@ if __MacGamingTrainerV1 == nil then
       return false
     end
 
-    local function releaseRouteHooksIfUnused()
+    local function releaseDoorHooksIfUnused()
       if not hasRouteLease() then
         releaseHook("CreateDoorRewardPreview")
+        for door in pairs(cageLeases) do
+          if hasAnyCageLease(door) then return end
+        end
         releaseHook("LeaveRoom")
       end
     end
@@ -11148,9 +11151,17 @@ if __MacGamingTrainerV1 == nil then
         if type(doorSlots) == "table" then
           for slotIndex, lease in pairs(doorSlots) do
             if type(lease) == "table" and lease.sourceRoom == source then
-              local restore = door ~= committedDoor and activeCageLease(door, slotIndex) == lease
+              local active = activeCageLease(door, slotIndex) == lease
               doorSlots[slotIndex] = nil
-              if restore then
+              if active and door == committedDoor then
+                -- A preview owns its physical cage only. Publish the reward
+                -- when native door use commits this exact slot, preserving
+                -- all offerings already recorded by native or sibling owners.
+                if type(MapState) == "table" and type(MapState.OfferedRewards) == "table"
+                    and type(lease.appliedRewardType) == "string" then
+                  MapState.OfferedRewards[lease.appliedRewardType] = true
+                end
+              elseif active then
                 local ok = pcall(restoreCageReward, door, slotIndex, lease)
                 if not ok then cleanupFailed = true end
               end
@@ -11168,7 +11179,7 @@ if __MacGamingTrainerV1 == nil then
           end
         end
       end
-      releaseRouteHooksIfUnused()
+      releaseDoorHooksIfUnused()
       if cleanupFailed then M.featureErrors.worldActions = "hades2.error.worldActionUnavailable" end
     end
 
@@ -11327,25 +11338,8 @@ if __MacGamingTrainerV1 == nil then
       return target, usedFallbackEncounter
     end
 
-    local function installRouteHooks()
-      requireFunctions("exact world exit route", {
-        "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
-        "GetRandomValue", "IsRoomEligible", "IsRoomForced",
-      })
-      if not owns("CreateDoorRewardPreview") then
-        installHook("CreateDoorRewardPreview", function(original, door, ...)
-          local lease = activeLease(door)
-          if type(lease) ~= "table" or lease.kind ~= "roomCategory" then
-            return original(door, ...)
-          end
-          local actual = door.Room
-          door.Room = previewRoom(door, lease.target, lease.reward)
-          local reply = table.pack(pcall(original, door, ...))
-          door.Room = actual
-          if not reply[1] then error(reply[2], 0) end
-          return table.unpack(reply, 2, reply.n)
-        end)
-      end
+    local function installDoorCommitHook()
+      requireFunctions("exact world exit commit", { "LeaveRoom" })
       if not owns("LeaveRoom") then
         installHook("LeaveRoom", function(original, run, door, ...)
           local source = currentSource()
@@ -11401,6 +11395,28 @@ if __MacGamingTrainerV1 == nil then
           return original(run, door, ...)
         end)
       end
+    end
+
+    local function installRouteHooks()
+      requireFunctions("exact world exit route", {
+        "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
+        "GetRandomValue", "IsRoomEligible", "IsRoomForced",
+      })
+      if not owns("CreateDoorRewardPreview") then
+        installHook("CreateDoorRewardPreview", function(original, door, ...)
+          local lease = activeLease(door)
+          if type(lease) ~= "table" or lease.kind ~= "roomCategory" then
+            return original(door, ...)
+          end
+          local actual = door.Room
+          door.Room = previewRoom(door, lease.target, lease.reward)
+          local reply = table.pack(pcall(original, door, ...))
+          door.Room = actual
+          if not reply[1] then error(reply[2], 0) end
+          return table.unpack(reply, 2, reply.n)
+        end)
+      end
+      installDoorCommitHook()
     end
 
     local function leaseToken(doorToken, roomID, rewardID)
@@ -11491,6 +11507,7 @@ if __MacGamingTrainerV1 == nil then
       local cageRewards = doorCageRewards(door)
       local existing = type(cageRewards) == "table" and cageRewards[slotIndex] or nil
       if type(existing) ~= "table" then error("World exit reward slot is unavailable") end
+      installDoorCommitHook()
       local snapshotEntry = {}
       for key, value in pairs(existing) do snapshotEntry[key] = value end
       local lease = {
@@ -11512,10 +11529,6 @@ if __MacGamingTrainerV1 == nil then
       updated.RewardType = candidate.rewardType
       updated.ForceLootName = candidate.forceLoot
       cageRewards[slotIndex] = updated
-      if type(MapState) == "table" and type(MapState.OfferedRewards) == "table"
-          and type(candidate.rewardType) == "string" then
-        MapState.OfferedRewards[candidate.rewardType] = true
-      end
       lease.appliedRewardType = updated.RewardType
       lease.appliedForceLoot = updated.ForceLootName
       lease.appliedSignature = cageSlotSignature(door, slotIndex)
@@ -11584,7 +11597,7 @@ if __MacGamingTrainerV1 == nil then
       if not ok then
         leases[door] = nil
         if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-        releaseRouteHooksIfUnused()
+        releaseDoorHooksIfUnused()
         error(failure, 0)
       end
       if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 0) end
@@ -11689,6 +11702,7 @@ if __MacGamingTrainerV1 == nil then
         local doorSlots = cageLeases[target.door]
         if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
         restoreCageReward(target.door, lease.slotIndex, lease)
+        releaseDoorHooksIfUnused()
         return
       end
       local door = target.door
@@ -11699,7 +11713,7 @@ if __MacGamingTrainerV1 == nil then
         if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
         refreshPreview(door)
       end
-      releaseRouteHooksIfUnused()
+      releaseDoorHooksIfUnused()
     end
 
     local function preflightOccurrenceApply(params)
