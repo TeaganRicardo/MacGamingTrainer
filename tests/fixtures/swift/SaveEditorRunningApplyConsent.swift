@@ -120,14 +120,29 @@ func exerciseSaveEditorRunningApplyConsent(
         checkConsent(permission(applyRequests().last) == false,
                      "ordinary Apply carried running permission")
     }
+    func selectLanguage(_ language: TrainerPresentationLanguage) {
+        localization.language = language
+        // SwiftUI delivers onChange after this assignment. An idle old model
+        // must not let the next batch race its pending language refresh.
+        awaitConsent("language refresh did not settle for \(language.rawValue)") {
+            let query = requests().last { $0["command"] as? String == "save_editor_query" }
+            return ready() && (query?["params"] as? [String: Any])?["language"] as? String == language.rawValue
+        }
+    }
+    for key in ["host.saveEditor.runningApply.title", "host.saveEditor.runningApply.message",
+                "host.saveEditor.runningApply.confirm", "host.cancel"] {
+        let english = localization.string(key, language: .en)
+        let chinese = localization.string(key, language: .zhCN)
+        checkConsent(!english.isEmpty && !chinese.isEmpty && english != key && chinese != key && english != chinese,
+                     "consent copy must load distinct English and Chinese Host.strings values for \(key)")
+    }
     checkConsent(!applyRequests().isEmpty && applyRequests().allSatisfy { permission($0) == false },
                  "the preceding ordinary journey did not default every Apply to stopped-game permission")
     let running = worker.deletingPathExtension().appendingPathExtension("running")
     try "running".write(to: running, atomically: true, encoding: .utf8)
     for language in [TrainerPresentationLanguage.en, .zhCN] {
         phase = "\(language.rawValue) cancellation"
-        localization.language = language
-        awaitConsent("language refresh did not settle", ready)
+        selectLanguage(language)
         stage()
         awaitConsent("pending edit did not settle") { ready() && pending() }
         let before = baseline()
@@ -191,6 +206,5 @@ func exerciseSaveEditorRunningApplyConsent(
     }
     checkConsent(permission(applyRequests().last) == false && consent() == nil,
                  "running permission leaked into a later stopped Apply")
-    localization.language = .en
-    awaitConsent("final language refresh did not settle", ready)
+    selectLanguage(.en)
 }

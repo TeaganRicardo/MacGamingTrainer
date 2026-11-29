@@ -680,6 +680,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
     harness_path = base / "main.swift"
     harness_path.write_text(HARNESS, encoding="utf-8")
     binary = base / "hades-save-editor-frontend"
+    for language in ("en", "zh-CN"):
+        localized = binary.parent / f"{language}.lproj"
+        localized.mkdir()
+        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
     compile_swift_test(
         games=("hades",),
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
