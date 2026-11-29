@@ -10501,7 +10501,7 @@ if __MacGamingTrainerV1 == nil then
         if type(ids) == "table" then
           for index = 2, #ids do
             if ids[index] ~= nil then
-              pcall(SetAlpha, { Id = ids[index], Fraction = alpha, Duration = 0.0 })
+              SetAlpha({ Id = ids[index], Fraction = alpha, Duration = 0.0 })
             end
           end
         end
@@ -11524,8 +11524,10 @@ if __MacGamingTrainerV1 == nil then
             if lease.kind == "reward" then
               ok = pcall(restoreReward, door, lease)
             elseif lease.kind == "roomCategory" then
-              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-              ok = pcall(refreshPreview, door)
+              ok = pcall(function()
+                if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
+                refreshPreview(door)
+              end)
             else
               ok = false
             end
@@ -12259,42 +12261,49 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function release()
-      for door, lease in pairs(leases) do
-        local expectedDoorToken = type(lease) == "table" and (lease.physicalDoorToken or lease.doorToken) or nil
-        if type(lease) == "table" and lease.run == CurrentRun
-            and lease.sourceRoom == currentSource() and expectedDoorToken == tokenFor(door) then
-          if lease.kind == "reward" then pcall(restoreReward, door, lease)
-          elseif lease.kind == "roomCategory" then
-            leases[door] = nil
-            if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-            pcall(refreshPreview, door)
-          end
-        end
-        leases[door] = nil
-      end
-      for door, doorSlots in pairs(cageLeases) do
-        if type(doorSlots) == "table" then
-          for slotIndex, lease in pairs(doorSlots) do
-            if type(lease) == "table" and lease.run == CurrentRun
-                and lease.sourceRoom == currentSource()
-                and lease.doorToken == tokenForCageSlot(door, slotIndex) then
-              pcall(restoreCageReward, door, slotIndex, lease)
+      -- Explicit Trainer teardown must retain uncertainty from native restore
+      -- callbacks. Paid native door transit has its separate warning owner.
+      return runtimeState.protectMutation(function(operation)
+        for door, lease in pairs(leases) do
+          local expectedDoorToken = type(lease) == "table" and (lease.physicalDoorToken or lease.doorToken) or nil
+          if type(lease) == "table" and lease.run == CurrentRun
+              and lease.sourceRoom == currentSource() and expectedDoorToken == tokenFor(door) then
+            operation.enter()
+            if lease.kind == "reward" then restoreReward(door, lease)
+            elseif lease.kind == "roomCategory" then
+              leases[door] = nil
+              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
+              refreshPreview(door)
             end
-            doorSlots[slotIndex] = nil
           end
+          leases[door] = nil
         end
-        cageLeases[door] = nil
-      end
-      for wheel, lease in pairs(wheelLeases) do
-        if type(lease) == "table" and lease.run == CurrentRun
-            and lease.sourceRoom == currentSource()
-            and lease.doorToken == tokenForWheel(wheel) then
-          pcall(restoreShipWheelReward, wheel, lease)
+        for door, doorSlots in pairs(cageLeases) do
+          if type(doorSlots) == "table" then
+            for slotIndex, lease in pairs(doorSlots) do
+              if type(lease) == "table" and lease.run == CurrentRun
+                  and lease.sourceRoom == currentSource()
+                  and lease.doorToken == tokenForCageSlot(door, slotIndex) then
+                operation.enter()
+                restoreCageReward(door, slotIndex, lease)
+              end
+              doorSlots[slotIndex] = nil
+            end
+          end
+          cageLeases[door] = nil
         end
-        wheelLeases[wheel] = nil
-      end
-      releaseHook("CreateDoorRewardPreview")
-      releaseHook("LeaveRoom")
+        for wheel, lease in pairs(wheelLeases) do
+          if type(lease) == "table" and lease.run == CurrentRun
+              and lease.sourceRoom == currentSource()
+              and lease.doorToken == tokenForWheel(wheel) then
+            operation.enter()
+            restoreShipWheelReward(wheel, lease)
+          end
+          wheelLeases[wheel] = nil
+        end
+        releaseHook("CreateDoorRewardPreview")
+        releaseHook("LeaveRoom")
+      end, { "session", "run", "hero", "room", "map" })
     end
 
     local function available()
