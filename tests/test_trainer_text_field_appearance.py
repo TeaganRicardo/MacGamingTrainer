@@ -273,7 +273,8 @@ func exerciseDisclosureClickHandoff() {
         return NSPoint(x: rect.midX, y: rect.midY)
     }
     func click(_ point: NSPoint, releaseAt: NSPoint? = nil) {
-        // Count delivery of this exact mouse-down, including cancelled presses.
+        // Count mouse-down delivery at this fixture window/point, including
+        // cancelled presses. AppKit may copy a posted NSEvent before dispatch.
         // A dropped event must not satisfy a negative focus/commit assertion.
         let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -283,7 +284,7 @@ func exerciseDisclosureClickHandoff() {
             context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
         var observedDowns = 0
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            if event === down { observedDowns += 1 }
+            if event.window === window && event.locationInWindow == point { observedDowns += 1 }
             return event
         }
         check(monitor != nil, "disclosure click monitor did not install")
