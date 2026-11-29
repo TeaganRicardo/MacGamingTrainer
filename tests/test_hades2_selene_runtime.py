@@ -384,6 +384,95 @@ local function paramsFrom(row, requestId)
   }
 end
 
+local scenario = arg[3] or "normal"
+if scenario ~= "normal" then
+  local teardownCase = scenario == "spell-teardown-owner" or scenario == "spell-teardown-map"
+  if teardownCase or scenario == "talent-level-owner" then
+    resetSpell("Polymorph", { "ChargeRegenTalent" })
+  elseif scenario == "talent-add-owner" then
+    resetSpell("Polymorph", {})
+  end
+  local originalHero = CurrentRun.Hero
+  local originalRun, originalState, originalMap = CurrentRun, GameState, MapState
+  local beforeAdd, beforeRemove, beforeLevel = calls.add, calls.remove, calls.level
+  local beforeCache, beforeUnequip = calls.talentCache, #calls.unequip
+  local function replaceHero()
+    CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+    CurrentRun.Hero.Traits, CurrentRun.Hero.TraitDictionary = {}, {}
+  end
+  local params = { requestId = scenario, includeCatalogs = false }
+  if teardownCase then
+    params.reward = "selene:spell:Meteor"
+    local nativeRemove = RemoveTrait
+    RemoveTrait = function(...)
+      nativeRemove(...)
+      if scenario == "spell-teardown-map" then
+        MapState = {
+          RoomRequiredObjects = {}, EquippedWeapons = { ReplacementWeapon = true },
+          ActiveSpellPresentation = "replacement-owner",
+        }
+      else
+        replaceHero()
+      end
+    end
+  elseif scenario == "talent-level-owner" then
+    params.reward = "selene:talent:Polymorph:ChargeRegenTalent"
+    local nativeLevel = IncreaseTraitLevel
+    IncreaseTraitLevel = function(...)
+      local result = nativeLevel(...)
+      replaceHero()
+      return result
+    end
+  else
+    check(scenario == "spell-add-owner" or scenario == "talent-add-owner", "unknown owner scenario")
+    params.reward = scenario == "spell-add-owner" and "selene:spell:Meteor"
+      or "selene:talent:Polymorph:ChargeRegenTalent"
+    local nativeAdd = AddTraitToHero
+    AddTraitToHero = function(...)
+      local result = nativeAdd(...)
+      replaceHero()
+      return result
+    end
+  end
+  local accepted, failure = pcall(M.dispatch, "spawn_reward", params)
+  if scenario == "spell-teardown-map" then
+    check(MapState ~= originalMap and CurrentRun.Hero == originalHero
+      and CurrentRun == originalRun and GameState == originalState, "map replacement changed another owner")
+    eq(#calls.unequip, beforeUnequip, "weapon teardown continued after map replacement")
+    eq(MapState.ActiveSpellPresentation, "replacement-owner", "replacement presentation marker was overwritten")
+    check(MapState.EquippedWeapons.ReplacementWeapon and not MapState.EquippedWeapons.WeaponSpellMeteor,
+      "replacement equipped-weapon map was changed")
+  else
+    check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "replacement Hero received Selene traits")
+  end
+  check(not accepted and contains(failure, "MGT_OUTCOME_UNKNOWN"), "owner change did not return unknown")
+  eq(calls.talentCache, beforeCache, "talent cache callback continued after Hero replacement")
+  eq(calls.talentAcquire, 0, "talent acquire callback continued after Hero replacement")
+  eq(calls.readyPresentation + calls.readyCheck, 0, "spell presentation continued after Hero replacement")
+  eq(#calls.unequip, beforeUnequip, "weapon teardown continued after Hero replacement")
+  eq(calls.remove, beforeRemove + (teardownCase and 1 or 0), "native teardown count")
+  eq(calls.add, beforeAdd + ((scenario == "spell-add-owner" or scenario == "talent-add-owner") and 1 or 0),
+    "native acquisition continued after Hero replacement")
+  eq(calls.level, beforeLevel + (scenario == "talent-level-owner" and 1 or 0), "native talent level count")
+  if scenario == "spell-add-owner" then
+    eq(CurrentRun.Hero.SlottedSpell, nil, "replacement Hero adopted the new Hex")
+    eq(CurrentRun.SpellCharge, 42, "replacement spell charge was overwritten")
+  end
+  check(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown", "owner change was not terminal")
+  local afterAdd, afterRemove, afterLevel = calls.add, calls.remove, calls.level
+  expectError("do not retry", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.add, afterAdd, "unknown Selene acquisition replayed")
+  eq(calls.remove, afterRemove, "unknown Selene teardown replayed")
+  eq(calls.level, afterLevel, "unknown Selene talent replayed")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "unknown Selene operation allowed another mutation")
+  print("hades2_selene_runtime_ok")
+  return
+end
+
 -- Catalog: eight normal SpellData targets are eligible; hidden MoonBeam is not.
 -- Talent targets come only from the current generated Path of Stars.
 resetSpell("Polymorph", {})
@@ -432,10 +521,24 @@ do
   eq(CurrentRun.NumTalentPoints, beforePoints, "forced exact talent consumed native talent points")
   eq(result.actionOutcome, "completed", "exact talent outcome")
   check(result.lootObjectId == nil, "exact talent leaked a trait table through lootObjectId")
-  check(findReward("selene:talent:Polymorph:PolymorphDamageTalent") == nil,
-    "fully invested talent remained visible in the refreshed exact catalog")
+  local investedTarget = assert(findReward("selene:talent:Polymorph:PolymorphDamageTalent"))
+  eq(investedTarget.acquisitionMode, "seleneTalent", "invested talent lost its native acquisition owner")
+  local catalog = status(true)
+  local targets = {}
+  for _, row in ipairs(catalog.rewards) do
+    if row.group == "exact" then targets[row.trait] = true end
+  end
+  for _, row in ipairs(catalog.currentRunTraits) do
+    check(targets[row.name], "managed Selene inventory target omitted: " .. row.name)
+  end
 
   local afterFirstAdd = calls.add
+  expectError("Selene talent is unavailable for the current Path of Stars", function()
+    M.dispatch("spawn_reward", {
+      reward = investedTarget.id, requestId = "selene-invested-refused", includeCatalogs = false,
+    })
+  end)
+  eq(calls.add, afterFirstAdd, "visible invested talent bypassed its native owner")
   local duplicate = M.dispatch("spawn_reward", {
     reward = "selene:talent:Polymorph:PolymorphDamageTalent",
     requestId = "selene-talent-exact",
@@ -636,19 +739,24 @@ TERMINAL_CASES = [
 
 with tempfile.TemporaryDirectory(prefix="mgt-selene-runtime-") as td:
     td = Path(td)
-    for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_selene_runtime_ok'):
+    cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_selene_runtime_ok')]
+    cases.extend((HARNESS, scenario) for scenario in (
+        "spell-teardown-owner", "spell-teardown-map", "spell-add-owner", "talent-add-owner", "talent-level-owner",
+    ))
+    for source, scenario in cases:
         harness = td / "selene_runtime.lua"
         harness.write_text(textwrap.dedent(source), encoding="utf-8")
         proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
+            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
             cwd=ROOT,
             text=True,
             capture_output=True,
             timeout=30,
         )
         if proc.returncode != 0:
+            print(scenario)
             print(proc.stdout)
             print(proc.stderr)
             raise SystemExit(proc.returncode)
         assert "hades2_selene_runtime_ok" in proc.stdout, proc.stdout
-        print(proc.stdout.strip())
+        print(scenario + ": " + proc.stdout.strip())

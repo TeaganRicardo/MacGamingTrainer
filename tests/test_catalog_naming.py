@@ -330,4 +330,38 @@ for trait_id, pair in catalog._CURRENT_RUN_DERIVED_NAMES.items():
     assert isinstance(pair, tuple) and len(pair) == 2 and all(isinstance(v, str) and v.strip() for v in pair), trait_id
     assert trait_id not in pair and pair[0] not in generic_zh and pair[1] not in generic_en, trait_id
 
+# Catalog parity consumes Boon Management's name owner, including observed
+# effects outside a reward pool. No parallel exception-name registry is needed.
+for trait_id in catalog._CURRENT_RUN_DERIVED_NAMES:
+    parity = localized({
+        'rewards': [{'id': 'managed:' + trait_id, 'trait': trait_id, 'kind': 'trait',
+                     'group': 'exact', 'family': 'other', 'acquisitionMode': 'managedObserved'}],
+        'currentRunTraits': [{'name': trait_id, 'family': 'other'}],
+    }, {}, {})
+    exact, mounted = parity['rewards'][0], parity['currentRunTraits'][0]
+    assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted['englishName']), trait_id
+
+for index, trait_id in enumerate((
+    'ErisCurseTrait', 'FallbackGold', 'PersistentDionysusSkipKeepsake', 'StorePendingDeliveryItem',
+)):
+    # Distinct fixture text stands in for the installed game's localization.
+    zh, en = '原生效果 ' + str(index), 'Native Effect ' + str(index)
+    parity = localized({
+        'rewards': [{'id': 'effect:' + trait_id, 'trait': trait_id, 'kind': 'trait',
+                     'group': 'exact', 'family': 'other', 'acquisitionMode': 'standaloneEffect'}],
+        'currentRunTraits': [{'name': trait_id, 'family': 'other'}],
+    }, {trait_id: zh}, {trait_id: en})
+    exact, mounted = parity['rewards'][0], parity['currentRunTraits'][0]
+    assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted['englishName']) == (zh, en)
+    assert exact['officialName'] and exact['nameSource'] == 'official_zh'
+
+parity = localized({
+    'rewards': [{'id': 'managed:OwnerEffect', 'trait': 'OwnerEffect', 'displayId': 'NativeTrayTitle',
+                 'kind': 'trait', 'group': 'exact', 'family': 'other', 'acquisitionMode': 'managedObserved'}],
+    'currentRunTraits': [{'name': 'OwnerEffect', 'displayId': 'NativeTrayTitle', 'family': 'other'}],
+}, {'NativeTrayTitle': '原生托盘名称'}, {'NativeTrayTitle': 'Native Tray Title'})
+exact, mounted = parity['rewards'][0], parity['currentRunTraits'][0]
+assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted['englishName'])
+assert (exact['name'], exact['englishName']) == ('原生托盘名称', 'Native Tray Title')
+
 print('catalog_naming_ok')

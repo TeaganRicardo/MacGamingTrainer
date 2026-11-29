@@ -297,6 +297,54 @@ local function paramsFrom(row, requestId)
   }
 end
 
+local scenario = arg[3] or "normal"
+if scenario ~= "normal" then
+  check(scenario == "post-remove-owner" or scenario == "post-add-owner", "unknown costume owner scenario")
+  AddTraitToHero({ TraitName = "AgilityCostume", FromLoot = true })
+  SetupCostume()
+  local originalHero = CurrentRun.Hero
+  local beforeAdd, beforeRemove, beforeSetup = calls.add, calls.remove, calls.setupCostume
+  local function replaceHero()
+    CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+    CurrentRun.Hero.Traits, CurrentRun.Hero.TraitDictionary = {}, {}
+    CurrentRun.Hero.ActiveCostume = "replacement-owner"
+  end
+  if scenario == "post-remove-owner" then
+    local nativeRemove = RemoveTraitData
+    RemoveTraitData = function(...)
+      nativeRemove(...)
+      replaceHero()
+    end
+  else
+    local nativeAdd = AddTraitToHero
+    AddTraitToHero = function(...)
+      local added = nativeAdd(...)
+      replaceHero()
+      return added
+    end
+  end
+  local params = { reward = "trait:ManaCostume", requestId = scenario, includeCatalogs = false }
+  expectError("MGT_OUTCOME_UNKNOWN", function() M.dispatch("spawn_reward", params) end)
+  check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "costume adopted replacement Hero")
+  eq(calls.remove, beforeRemove + 1, "native costume removal count")
+  eq(calls.add, beforeAdd + (scenario == "post-add-owner" and 1 or 0), "costume grant continued after owner replacement")
+  eq(calls.setupCostume, beforeSetup, "appearance callback continued after owner replacement")
+  eq(CurrentRun.Hero.ActiveCostume, "replacement-owner", "replacement appearance was overwritten")
+  check(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown", "owner change was not terminal")
+  local afterAdd, afterRemove = calls.add, calls.remove
+  expectError("do not retry", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.add, afterAdd, "unknown costume grant replayed")
+  eq(calls.remove, afterRemove, "unknown costume removal replayed")
+  eq(calls.setupCostume, beforeSetup, "unknown costume setup replayed")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "unknown costume operation allowed another mutation")
+  print("hades2_arachne_costume_runtime_ok")
+  return
+end
+
 -- Exact acquisition is projected from the real Arachne choice family.
 check(findReward("trait:AgilityCostume") ~= nil, "Arachne exact costume missing")
 check(findReward("trait:ManaCostume") ~= nil, "second Arachne exact costume missing")
@@ -420,19 +468,22 @@ TERMINAL_CASES = [
 
 with tempfile.TemporaryDirectory(prefix="mgt-arachne-costume-") as td:
     td = Path(td)
-    for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_arachne_costume_runtime_ok'):
+    cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_arachne_costume_runtime_ok')]
+    cases.extend((HARNESS, scenario) for scenario in ("post-remove-owner", "post-add-owner"))
+    for source, scenario in cases:
         harness = td / "arachne_costume_runtime.lua"
         harness.write_text(textwrap.dedent(source), encoding="utf-8")
         proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
+            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
             cwd=ROOT,
             text=True,
             capture_output=True,
             timeout=30,
         )
         if proc.returncode != 0:
+            print(scenario)
             print(proc.stdout)
             print(proc.stderr)
             raise SystemExit(proc.returncode)
         assert "hades2_arachne_costume_runtime_ok" in proc.stdout, proc.stdout
-        print(proc.stdout.strip())
+        print(scenario + ": " + proc.stdout.strip())
