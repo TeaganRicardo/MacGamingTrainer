@@ -171,7 +171,6 @@ DIST="${GENERATED_DIR}/dist"
 PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
-[[ ! -L "$PUBLISH_DIST" ]] || { echo "Build output dist must not be a symlink: $PUBLISH_DIST" >&2; exit 1; }
 CONTENTS="${APP}/Contents"
 BACKEND="${CONTENTS}/Resources/Backend"
 LOCALIZATION_ROOT="${ROOT}/Resources/Localization"
@@ -420,10 +419,13 @@ if [[ "$REQUIRES_DEBUGGER_ENTITLEMENT" == "1" ]]; then
     fi
 fi
 
+# Validate the complete candidate while the previous published App is still
+# untouched. Publication performs its own copied-bundle signature and identity
+# checks before swapping the candidate into place.
+"$PYTHON" "$ROOT/Tools/verify_module_build.py" "$BUILD_SELECTION" --dist-dir "$DIST" >/dev/null
 mkdir -p "$PUBLISH_DIST"
 [[ ! -L "$PUBLISH_DIST" ]] || { echo "Build output dist must not be a symlink: $PUBLISH_DIST" >&2; exit 1; }
 "$PYTHON" "$ROOT/Tools/publish_module_build.py" "$APP" "$PUBLISH_DIST" "$APP_NAME"
-"$PYTHON" "$ROOT/Tools/verify_module_build.py" "$BUILD_SELECTION" --dist-dir "$PUBLISH_DIST" >/dev/null
 record_build_timing "sign-and-publish"
 
 cat <<MSG
