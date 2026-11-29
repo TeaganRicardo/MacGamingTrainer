@@ -7,11 +7,11 @@ from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
 ROOT = Path(__file__).resolve().parents[1]
 LUA = require_lua52("native occurrence routing")
 BASE = (
-    ROOT / "tests/fixtures/hades2/gathering_room_model.lua"
-).read_text(encoding="utf-8").split("local nativeCreate = CreateRoom")[0]
-MODEL = (
-    ROOT / "tests/fixtures/hades2/occurrence_routing_model.lua"
-).read_text(encoding="utf-8")
+    (ROOT / "tests/fixtures/hades2/gathering_room_model.lua")
+    .read_text(encoding="utf-8")
+    .split("local nativeCreate = CreateRoom")[0]
+)
+MODEL = (ROOT / "tests/fixtures/hades2/occurrence_routing_model.lua").read_text(encoding="utf-8")
 PREFIX = BASE + MODEL
 
 
@@ -507,6 +507,76 @@ assert(M.nextOccurrenceTarget == nil and M.nextOccurrenceToken == nil)
 print("occurrence_routing_ok")
 """,
 }
+
+for kind in ("room", "encounter"):
+    for phase in ("before", "during"):
+        setup = r'''
+setRoomSet("F")
+CurrentRun.CurrentRoom.LegalEncounters = { "NemesisCombatF", "CombatNormal" }
+local nativeRoom = nativeChooseNextRoomData(CurrentRun, {})
+local nativeEncounter = nativeChooseEncounter(CurrentRun, CurrentRun.CurrentRoom)
+local tainted = false
+local function taintOtherAction()
+  tainted = true
+  ShowRerollUI = function() error("native presentation failed after counter mutation") end
+  UpdateRerollUI = function() end
+  local ok, message = pcall(M.dispatch, "set_rerolls", {
+    amount = 7, requestId = "failed-counter", includeCatalogs = false,
+  })
+  assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true)
+    and CurrentRun.NumRerolls == 7 and M.terminalActionUnknown,
+    "routing fixture did not cross a real action's mutation boundary")
+end
+'''
+        target = "npc:Arachne" if kind == "room" else "npc:Nemesis"
+        setup += f'setOccurrence("{target}", "armed-before-failure")\n'
+        if phase == "before":
+            setup += "taintOtherAction()\n"
+        else:
+            eligible = "IsRoomEligible" if kind == "room" else "IsEncounterEligible"
+            setup += f'''
+local nativeEligible = {eligible}
+{eligible} = function(...)
+  local result = nativeEligible(...)
+  if not tainted then taintOtherAction() end
+  return result
+end
+'''
+        if kind == "room":
+            settlement = r'''
+local selected = ChooseNextRoomData(CurrentRun, {})
+assert(selected.Name == nativeRoom.Name,
+  "unfulfilled room reservation rewrote native routing after terminal unknown")
+assert(M.occurrenceRouting.roomClaim == nil,
+  "terminal routing created a fresh room reservation claim")
+StartRoom(CurrentRun, selected)
+assert(CurrentRun.CurrentRoom == selected,
+  "terminal trainer state prevented native room admission")
+'''
+        else:
+            settlement = r'''
+local selected = ChooseEncounter(CurrentRun, CurrentRun.CurrentRoom)
+assert(selected.Name == nativeEncounter.Name,
+  "unfulfilled encounter reservation rewrote native routing after terminal unknown")
+assert(M.occurrenceRouting.encounterClaim == nil,
+  "terminal routing created a fresh encounter reservation claim")
+RecordEncounter(CurrentRun, selected)
+assert(CurrentRun.EncountersOccurredCache.CombatNormal == 1,
+  "terminal trainer state prevented native encounter bookkeeping")
+'''
+        CASES[f"terminal_{kind}_routing_{phase}_selection"] = (
+            setup
+            + settlement
+            + r'''
+assert(tainted and M.nextOccurrenceToken == "armed-before-failure"
+  and M.lastConsumedNextOccurrenceToken == nil,
+  "native progression falsely fulfilled the unselected trainer reservation")
+local observed = M.dispatch("status", { includeCatalogs = false })
+assert(observed.runtimeOutcomeUnknown and observed.lastAction.requestId == "failed-counter",
+  "native progression cleared or replaced the terminal action receipt")
+print("occurrence_routing_ok")
+'''
+        )
 
 for code in CASES.values():
     run(code)

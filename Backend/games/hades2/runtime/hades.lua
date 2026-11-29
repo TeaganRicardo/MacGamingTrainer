@@ -9517,7 +9517,8 @@ if __MacGamingTrainerV1 == nil then
   function M.occurrenceRouting.choose(kind, original, ...)
     local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
     local definition = occurrenceTargets[target]
-    if definition == nil or token == nil or not M.occurrenceRouting.liveOwner() then return original(...) end
+    if M.terminalActionUnknown or definition == nil or token == nil
+        or not M.occurrenceRouting.liveOwner() then return original(...) end
     -- One run-scoped request may expose several native strategies. The first
     -- reversible room or encounter selection owns this request until it is
     -- committed or abandoned; another strategy remains fully native meanwhile.
@@ -9551,7 +9552,7 @@ if __MacGamingTrainerV1 == nil then
 
   function M.occurrenceRouting.random(original, pool, ...)
     local selection = M.occurrenceRouting.selection
-    if selection ~= nil and not selection.nativeForced
+    if not M.terminalActionUnknown and selection ~= nil and not selection.nativeForced
         and M.nextOccurrenceTarget == selection.target and M.nextOccurrenceToken == selection.token
         and type(pool) == "table" then
       local definition = occurrenceTargets[selection.target]
