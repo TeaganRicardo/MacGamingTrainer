@@ -269,7 +269,6 @@ def _counter_rows(state, field, prefix, known, domain, language, game_path, chin
 def rows(root, domain, language="zh-CN", game_path=None, *, include_absent=False):
     state = _state(root)
     result = []
-    zh = language == "zh-CN"
     if domain == "relationships":
         result.extend(_counter_rows(state, "NPCInteractions", "interaction", _CONVERSATION_HOSTS,
             domain, language, game_path, "对话次数", "Conversations", person=True))
@@ -351,7 +350,8 @@ def validate(descriptor_value, operation, value):
 def apply_intent(root, intent, *, arcana_paths=None):
     if intent["id"].startswith("gift:"):
         return save_relationships.apply_intent(root, intent)
-    state = _state(root)
+    # Validate the top-level owner before any branch creates a nested owner.
+    _state(root)
     entry_id = intent["id"]
     after = intent["after"]
     if entry_id.startswith(("interaction:", "specialInteraction:")):

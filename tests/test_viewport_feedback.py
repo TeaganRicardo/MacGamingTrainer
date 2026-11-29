@@ -54,9 +54,10 @@ def run_with_restored_pointer(command, **kwargs):
 
     original = position()
     try:
-        return subprocess.run(command, **kwargs)
+        return launch_fixture(command, journey='native.viewport_feedback_input',
+                              budgets=JOURNEY_BUDGETS, **kwargs)
     finally:
-        # subprocess.run kills and reaps a timed-out child before unwinding.
+        # The fixture watchdog reaps a timed-out child before unwinding.
         # A Swift defer cannot restore the cursor after fatalError/SIGTRAP.
         child_failed = sys.exc_info()[0] is not None
         try:
@@ -257,6 +258,8 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
     window.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps: true)
     defer { window.contentView = nil; window.close() }
+    let input = NativeInputOwnership(window: window)
+    defer { input.stop() }
 
     func waitInput(_ description: String, _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(3)
@@ -336,7 +339,8 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
     }
     func reportHoverFailure(_ notice: TrainerFeedbackNotice, targetInWindow: NSRect,
                             targetOnScreen: NSRect, elapsed: TimeInterval,
-                            expectedResponder: NSResponder?, requestsBefore: Int) {
+                            expectedResponder: NSResponder?, requestsBefore: Int,
+                            interruption: String? = nil) {
         // The original short-circuit predicate has already failed. Read all
         // geometry, AX and visibility context only after freezing that result.
         // Never read an active text control's stringValue: it can validate edits.
@@ -372,6 +376,7 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
         }
         let context: [String: Any] = [
             "originalPredicatePassed": false,
+            "inputInterruption": interruption ?? "none",
             "expectedNotice": notice.id.uuidString, "currentNotice": currentNotice?.uuidString ?? "nil",
             "elapsed": elapsed, "ordinaryDuration": TrainerFeedbackTiming.ordinaryDuration,
             "fadeDuration": TrainerFeedbackTiming.fadeDuration,
@@ -389,8 +394,10 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
             "hostVisibleInWindow": NSStringFromRect(host.convert(host.visibleRect, to: nil)),
             "targetInWindow": NSStringFromRect(targetInWindow),
             "targetOnScreenAtInput": NSStringFromRect(targetOnScreen),
+            "targetOnScreenNow": dismiss.map { NSStringFromRect($0.frame) } ?? "nil",
             "targetInHostVisibleRect": host.visibleRect.contains(host.convert(targetInWindow, from: nil)),
             "cursorOnScreen": NSStringFromPoint(cursor), "cursorInOriginalTarget": targetOnScreen.contains(cursor),
+            "cursorInCurrentTarget": dismiss?.frame.contains(cursor) ?? false,
             "cursorOutsideEventStream": NSStringFromPoint(window.mouseLocationOutsideOfEventStream),
             "screens": NSScreen.screens.map { NSStringFromRect($0.visibleFrame) },
             "requestsBefore": requestsBefore, "requestsAfter": requestCount(),
@@ -424,7 +431,7 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
     }
 
     waitInput("active native window and initial feedback") {
-        app.keyWindow === window && control("dismiss")?.enabled == true && editor.window === window
+        app.isActive && app.keyWindow === window && control("dismiss")?.enabled == true && editor.window === window
     }
     check(window.makeFirstResponder(editor), "feedback editor refused native focus")
     let focusedEditor = window.firstResponder
@@ -436,21 +443,71 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
     let hoverNotice = next("hades2.receipt.accepted")
     check(hoverNotice.tone != .warning, "hover fixture requires the ordinary readable interval")
     let hoverRequests = requestCount()
-    let dismissScreenBounds = control("dismiss")!.frame
+    // A replacement notice can still be laying out when its model receipt and
+    // AX button are ready. Acquire its live bounds after layout has settled.
+    var dismissScreenBounds = NSRect.zero
+    var stableSince = ProcessInfo.processInfo.systemUptime
+    waitInput("settled native hover target") {
+        guard let dismiss = control("dismiss"), dismiss.enabled, !dismiss.frame.isEmpty else { return false }
+        let current = dismiss.frame
+        if current != dismissScreenBounds {
+            dismissScreenBounds = current
+            stableSince = ProcessInfo.processInfo.systemUptime
+        }
+        return ProcessInfo.processInfo.systemUptime - stableSince >= 0.2
+    }
     let dismissBounds = window.convertFromScreen(dismissScreenBounds)
     check(dismissBounds.width > 0 && dismissBounds.height > 0, "feedback hover target has no native bounds")
     let hoverStarted = ProcessInfo.processInfo.systemUptime
     movePointer(to: NSPoint(x: dismissBounds.midX, y: dismissBounds.midY))
     check(dismissScreenBounds.contains(NSEvent.mouseLocation), "native pointer missed the actual feedback control")
-    feedbackInputPump(TrainerFeedbackTiming.ordinaryDuration + TrainerFeedbackTiming.fadeDuration + 0.2)
+    let expectedPointer = NSEvent.mouseLocation
+    let episode = CommandLine.arguments.last ?? "interactions"
+    if episode == "interactions-displaced" {
+        let screen = NSScreen.screens.first!
+        let displaced = CGPoint(x: expectedPointer.x - 40, y: screen.frame.maxY - expectedPointer.y)
+        check(CGWarpMouseCursorPosition(displaced) == .success, "could not exercise displaced pointer detection")
+    } else if episode == "interactions-moved-target" {
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 40, y: window.frame.minY))
+        host.layoutSubtreeIfNeeded()
+    } else if episode == "interactions-unexpected-input" {
+        let unowned = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!
+        app.sendEvent(unowned)
+    }
+    var interruption: String?
+    let hoverDeadline = ProcessInfo.processInfo.systemUptime
+        + TrainerFeedbackTiming.ordinaryDuration + TrainerFeedbackTiming.fadeDuration + 0.2
+    while ProcessInfo.processInfo.systemUptime < hoverDeadline {
+        feedbackInputPump(0.02)
+        host.layoutSubtreeIfNeeded()
+        let cursor = NSEvent.mouseLocation
+        interruption = input.issue()
+        if interruption == nil,
+           abs(cursor.x - expectedPointer.x) > 1 || abs(cursor.y - expectedPointer.y) > 1 {
+            interruption = "hover pointer displaced"
+        }
+        if interruption == nil, let current = control("dismiss"), !current.frame.contains(cursor) {
+            interruption = "hover target moved away from the acquired pointer"
+        }
+        if let interruption {
+            reportHoverFailure(hoverNotice, targetInWindow: dismissBounds, targetOnScreen: dismissScreenBounds,
+                elapsed: ProcessInfo.processInfo.systemUptime - hoverStarted,
+                expectedResponder: focusedEditor, requestsBefore: hoverRequests, interruption: interruption)
+            nativeInputInconclusive("feedback hover", reason: interruption)
+        }
+        if model.feedbackNotice?.id != hoverNotice.id { break }
+    }
     let hoverRetained = model.feedbackNotice?.id == hoverNotice.id && control("dismiss")?.enabled == true
-    if !hoverRetained {
+    let currentTargetContainsPointer = control("dismiss")?.frame.contains(NSEvent.mouseLocation) == true
+    if !hoverRetained || !currentTargetContainsPointer {
         reportHoverFailure(hoverNotice, targetInWindow: dismissBounds, targetOnScreen: dismissScreenBounds,
             elapsed: ProcessInfo.processInfo.systemUptime - hoverStarted,
             expectedResponder: focusedEditor, requestsBefore: hoverRequests)
     }
     check(hoverRetained, "native pointer hover failed to pause the feedback lifetime")
-    check(dismissScreenBounds.contains(NSEvent.mouseLocation), "native pointer left the feedback control during hover")
+    check(currentTargetContainsPointer, "native pointer left the current feedback control during hover")
     check(window.firstResponder === focusedEditor && !model.feedbackDetailsPresented,
           "hover pause was confounded by stolen focus or open details")
     check(requestCount() == hoverRequests, "hover or feedback timing dispatched a backend request")
@@ -477,6 +534,7 @@ func exerciseFeedbackInput(model: Hades2TrainerModel, worker: URL) throws {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
             isARepeat: false, keyCode: 53)!
+        input.expect(event)
         app.sendEvent(event)
     }
     waitInput("native Escape dismisses the focused notice") { model.feedbackNotice == nil && control("dismiss") == nil }
@@ -547,7 +605,7 @@ struct Main {
         }
 
         wait { model.backendAvailable && !model.busy && model.feedbackNotice != nil }
-        if CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "interactions" {
+        if CommandLine.arguments.count == 4 && CommandLine.arguments[3].hasPrefix("interactions") {
             try exerciseFeedbackInput(model: model, worker: worker)
             session.stop(suppressTerminationError: true)
             return
@@ -911,5 +969,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-viewport-feedback-") as td:
     interaction_directory.mkdir()
     interaction_worker = interaction_directory / "worker.py"
     shutil.copy2(stub, interaction_worker)
+    for mode, reason in (("displaced", "hover pointer displaced"),
+                         ("moved-target", "hover target moved away"),
+                         ("unexpected-input", "unexpected input")):
+        directory = td / mode
+        directory.mkdir()
+        negative_worker = directory / "worker.py"
+        shutil.copy2(stub, negative_worker)
+        result = run_with_restored_pointer(
+            [str(binary), PYTHON, str(negative_worker), "interactions-" + mode],
+            cwd=ROOT, env=env, capture_output=True, text=True)
+        if result.returncode != 77 or "NATIVE_INPUT_INCONCLUSIVE" not in result.stderr or reason not in result.stderr:
+            raise AssertionError((mode, result.returncode, result.stdout, result.stderr))
+    print("feedback_input_displacement_target_movement_and_unowned_event_classified_ok")
     run_with_restored_pointer([str(binary), PYTHON, str(interaction_worker), "interactions"],
-                              check=True, cwd=ROOT, env=env, timeout=30)
+                              check=True, cwd=ROOT, env=env)

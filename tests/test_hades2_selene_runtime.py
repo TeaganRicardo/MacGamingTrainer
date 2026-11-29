@@ -432,10 +432,24 @@ do
   eq(CurrentRun.NumTalentPoints, beforePoints, "forced exact talent consumed native talent points")
   eq(result.actionOutcome, "completed", "exact talent outcome")
   check(result.lootObjectId == nil, "exact talent leaked a trait table through lootObjectId")
-  check(findReward("selene:talent:Polymorph:PolymorphDamageTalent") == nil,
-    "fully invested talent remained visible in the refreshed exact catalog")
+  local investedTarget = assert(findReward("selene:talent:Polymorph:PolymorphDamageTalent"))
+  eq(investedTarget.acquisitionMode, "seleneTalent", "invested talent lost its native acquisition owner")
+  local catalog = status(true)
+  local targets = {}
+  for _, row in ipairs(catalog.rewards) do
+    if row.group == "exact" then targets[row.trait] = true end
+  end
+  for _, row in ipairs(catalog.currentRunTraits) do
+    check(targets[row.name], "managed Selene inventory target omitted: " .. row.name)
+  end
 
   local afterFirstAdd = calls.add
+  expectError("Selene talent is unavailable for the current Path of Stars", function()
+    M.dispatch("spawn_reward", {
+      reward = investedTarget.id, requestId = "selene-invested-refused", includeCatalogs = false,
+    })
+  end)
+  eq(calls.add, afterFirstAdd, "visible invested talent bypassed its native owner")
   local duplicate = M.dispatch("spawn_reward", {
     reward = "selene:talent:Polymorph:PolymorphDamageTalent",
     requestId = "selene-talent-exact",

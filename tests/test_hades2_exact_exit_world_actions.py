@@ -909,6 +909,80 @@ IsRoomEligible = priorEligible
 print("hades2_exact_exit_world_actions_ok")
 """
 
+release_failure = r"""
+local kind, command = assert(arg[3]), assert(arg[4])
+setRoomSet(kind == "wheel" and "O" or kind:find("cage", 1, true) and "H" or "F")
+local target = { ObjectId = 1, ReadyToUse = true, ChooseRoomArgs = {},
+  Room = { Name = "F_Combat01", RoomSetName = "F", ChosenRewardType = "RoomMoneyDrop",
+    RewardStoreName = "RunProgress" } }
+if kind:find("cage", 1, true) then
+  RoomData.H_Combat01 = { Name = "H_Combat01", RoomSetName = "H", NoReward = true }
+  RoomData.H_MiniBoss01 = { Name = "H_MiniBoss01", RoomSetName = "H", MaxCageRewards = 2 }
+  RoomSets.H = { "H_Combat01", "H_MiniBoss01" }
+  CurrentRun.CurrentRoom.NumDoorCageRewards = 2
+  target.Room = { Name = "H_Combat01", RoomSetName = "H", NoReward = true,
+    RewardStoreName = "RunProgress", CageRewards = {
+      { RewardType = "RoomMoneyDrop" }, { RewardType = "MaxManaDrop" },
+    } }
+  target.RewardPreviewIconIds = { 101, 102 }
+  SetAlpha = function() end
+end
+if kind == "wheel" then
+  target.Name, target.Room = "ShipsSteeringWheelLeft", CurrentRun.CurrentRoom
+  target.ChosenRewardType, target.RewardStoreName = "RoomMoneyDrop", "RunProgress"
+  MapState.ShipWheels, MapState.OfferedExitDoors = { [1] = target }, {}
+  IsUseable, IsAlive = function() return true end, function() return true end
+else
+  MapState.OfferedExitDoors = { [1] = target }
+end
+local row = M.dispatch("status", { includeCatalogs = true }).worldActions.exits[1]
+assert(row, "fixture target is unavailable")
+local route = kind == "route" and "shop" or kind == "cage-route" and "miniboss" or nil
+M.dispatch("apply_world_exit", { doorToken = row.doorToken, room = route or "current",
+  reward = route == nil and "MaxHealthDrop" or nil, requestId = "release-failure" })
+local callbacks = 0
+if kind == "cage-route" then
+  SetAlpha = function(args)
+    callbacks = callbacks + 1
+    target.PartialAlpha = args.Fraction
+    error("fixture alpha restoration failed after presentation changed")
+  end
+else
+  CreateDoorRewardPreview = function(door)
+    callbacks = callbacks + 1
+    door.PartialPreview = true
+    error("fixture reward restoration failed after presentation changed")
+  end
+end
+if command == "native_leave" then
+  local sibling = { ObjectId = 2, ReadyToUse = true, ChooseRoomArgs = {},
+    Room = DeepCopyTable(target.Room) }
+  MapState.OfferedExitDoors[2] = sibling
+  local before = nativeLeaveCalls
+  assert(AttemptUseDoor(sibling) == sibling.Room and nativeLeaveCalls == before + 1,
+    "sibling alpha cleanup prevented already accepted native transit")
+  assert(not M.terminalActionUnknown and M.featureErrors.worldActions ~= nil,
+    "native sibling cleanup lost its warning outcome")
+else
+  local ok, message = pcall(M.dispatch, command, {})
+  assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true),
+    "explicit partial restoration was reported as success or a known refusal")
+  assert(M.terminalActionUnknown and callbacks == 1, "restoration failure lost terminal evidence")
+  if kind == "reward" then assert(target.Room.ChosenRewardType == "RoomMoneyDrop")
+  elseif kind == "cage" then assert(target.Room.CageRewards[1].RewardType == "RoomMoneyDrop")
+  elseif kind == "wheel" then assert(target.ChosenRewardType == "RoomMoneyDrop") end
+  assert(target.PartialPreview or target.PartialAlpha == 1, "native callback did not cross its effect")
+  ok, message = pcall(M.dispatch, "set_vital", { vital = "health", field = "current", value = 40 })
+  assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true),
+    "partial restoration admitted another mutation")
+  pcall(M.dispatch, command, {})
+  assert(M.dispatch("status", {}).runtimeOutcomeUnknown,
+    "terminal restoration lost uncertainty during observation")
+end
+assert(callbacks == 1, "native restoration was repeated after failure")
+print("hades2_world_release_failure_ok")
+"""
+
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
     script = Path(directory) / "exact_exit.lua"
     script.write_text(BASE + MODEL + scenario, encoding="utf-8")
@@ -925,5 +999,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "hades2_exact_exit_world_actions_ok" in result.stdout
+
+    script.write_text(BASE + MODEL + release_failure, encoding="utf-8")
+    release_cases = [(kind, command) for kind in ("reward", "route", "cage", "wheel", "cage-route")
+                     for command in ("cleanup", "disable_all")]
+    release_cases.append(("cage-route", "native_leave"))
+    for kind, command in release_cases:
+        result = subprocess.run(
+            [LUA, str(script), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+             str(RESIDENT_DISPATCH_CONTRACT), kind, command],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        assert result.returncode == 0, f"{kind}/{command}: {result.stdout}{result.stderr}"
+        assert "hades2_world_release_failure_ok" in result.stdout
 
 print("hades2_exact_exit_world_actions_ok")
