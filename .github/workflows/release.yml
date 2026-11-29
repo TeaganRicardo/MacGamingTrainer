@@ -33,6 +33,9 @@ jobs:
         with:
           python-version: ${{ steps.python-runtime.outputs.version }}
 
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
+
       - name: Build, verify and publish
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"

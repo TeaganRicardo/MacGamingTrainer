@@ -8,6 +8,7 @@ Requirements:
 
 - the macOS version declared by `minimumMacOS` in `app.json`;
 - the full Xcode toolchain for the game-owned LLDB Python paths;
+- Lua 5.2 for checking the bundled runtime scripts;
 - Rosetta for the Intel macOS edition of Hades on Apple Silicon.
 
 Build the unified App with:
@@ -16,6 +17,8 @@ Build the unified App with:
 chmod +x build.sh
 ./build.sh
 ```
+
+If Lua 5.2 is missing, run `bash Tools/ci_prerequisites/lua52.sh` and set `MGT_LUA52` to the resulting `src/lua` executable under `/tmp/ci-prerequisites`.
 
 The bundled module list is declared in `app.json`; `Info.plist` owns the product version and build identity. `./build.sh <game-id>` produces an isolated diagnostic App for module verification. Hades includes live combat/resource, trait/effect, room/world and management controls, Profiles, diagnostics, and an offline semantic Save Editor with explicit source/target selection. Automated checks cover the implementation. Each module's `module.json` declares its supported game build.
 
