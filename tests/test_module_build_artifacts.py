@@ -73,11 +73,10 @@ def test_lua_syntax_verifier_checks_the_packaged_file():
         runtime.write_text("return true\n", encoding="utf-8")
         calls = []
 
-        def run(command, **_options):
+        def run(command, **options):
             calls.append(command)
-            assert command[0] == "/fixture/lua5.2"
-            assert command[1] == "-e"
-            assert str(runtime) in command[2]
+            assert command == ["/fixture/lua5.2", "-", str(runtime)]
+            assert "loadfile(arg[1])" in options["input"]
             return subprocess.CompletedProcess(command, 0, "", "")
 
         with patch.object(verify_module_build, "_lua52_executable", return_value="/fixture/lua5.2"), \
@@ -98,8 +97,24 @@ def test_lua_syntax_verifier_checks_the_packaged_file():
                 raise AssertionError("invalid resident Lua syntax was accepted")
 
 
+def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
+    with tempfile.TemporaryDirectory(prefix="mgt-lua-unicode-") as temporary:
+        runtime = Path(temporary) / '驻留 "runtime".lua'
+        runtime.write_text('error("verification must not execute resident code")\n', encoding="utf-8")
+        verify_module_build._verify_lua_syntax(runtime)
+        runtime.write_text("local = invalid syntax\n", encoding="utf-8")
+        try:
+            verify_module_build._verify_lua_syntax(runtime)
+        except ValueError as error:
+            assert "syntax verification" in str(error)
+            assert str(runtime) in str(error)
+        else:
+            raise AssertionError("malformed Lua at a Unicode path was accepted")
+
+
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_shipped_hades_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
+    test_real_lua_parses_unicode_paths_without_executing_the_runtime()
     print("module_build_artifacts_ok")

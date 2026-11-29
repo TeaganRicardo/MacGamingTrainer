@@ -103,10 +103,12 @@ def _lua52_executable():
 
 def _verify_lua_syntax(path):
     interpreter = _lua52_executable()
-    quoted = json.dumps(str(path))
-    command = f'local f,e=loadfile({quoted}); if not f then error(e) end'
+    command = 'local f,e=loadfile(arg[1]); if not f then error(e) end'
     try:
-        subprocess.run([interpreter, '-e', command], check=True, capture_output=True, text=True)
+        subprocess.run(
+            [interpreter, '-', str(path)], input=command,
+            check=True, capture_output=True, text=True,
+        )
     except (OSError, subprocess.CalledProcessError) as error:
         detail = (getattr(error, 'stderr', None) or getattr(error, 'stdout', None) or str(error)).strip()
         raise ValueError(f'Shipped runtime Lua failed Lua 5.2 syntax verification: {path}\n{detail}') from error
