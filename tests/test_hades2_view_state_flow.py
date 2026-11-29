@@ -668,7 +668,9 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
                 ["kind": "reward", "id": "MaxManaDrop", "enabled": false, "reason": "reward_eligibility_probe_error"],
                 ["kind": "roomCategory", "id": "combat", "acceptsReward": true],
                 ["kind": "roomCategory", "id": "miniboss", "acceptsReward": true, "warning": "native_ineligible"],
+                ["kind": "roomCategory", "id": "N_MiniBoss01", "acceptsReward": true, "warning": "native_ineligible"],
                 ["kind": "roomCategory", "id": "P_MiniBoss01", "acceptsReward": true, "warning": "biome_depth_too_low"],
+                ["kind": "roomCategory", "id": "P_MiniBoss02", "acceptsReward": true],
                 ["kind": "roomCategory", "id": "story"],
                 ["kind": "roomCategory", "id": "shop", "warning": "max_creations_this_run"],
             ],
@@ -849,7 +851,8 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     }
 
     // 2. Target is a nested menu by room type. Warned items stay enabled;
-    // only the refused reward is disabled. Pick Miniboss > Zeus.
+    // only the refused reward is disabled. Pick Satyr Champion > Zeus.
+    let champion = "Satyr Champion"
     var structure: [String] = []
     withOpenNestedMenu(targetMenu()!, in: window) { menu in
         for item in visibleItems(menu) {
@@ -858,7 +861,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
             for child in visibleItems(submenu) {
                 structure.append("  " + (isHeader(child) ? "# " : "") + child.title + (child.isEnabled ? "" : " [off]"))
             }
-            if item.title == string("hades2.worldActions.route.miniboss"),
+            if item.title == champion,
                let zeus = submenu.items.firstIndex(where: { $0.title.hasPrefix(string("hades2.worldActions.god.ZeusUpgrade")) }) {
                 submenu.performActionForItem(at: zeus)
             }
@@ -880,21 +883,38 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     }
     let expected = ["> " + combat] + expectedRewards()
         + ["> " + miniboss] + expectedRewards("native_ineligible")
-        + ["> " + string("hades2.worldActions.room.P_MiniBoss01")]
+        + ["> " + champion] + expectedRewards("native_ineligible")
+        + ["> Talos"]
         + expectedRewards("biome_depth_too_low")
+        + ["> Mega-Dracon"] + expectedRewards()
         + [string("hades2.worldActions.route.story"),
            string("hades2.worldActions.route.shop") + warn + string("hades2.worldActions.unavailable.max_creations_this_run")]
     guard structure == expected else {
         fail("nested Target menu structure:\n\(structure.joined(separator: "\n"))\nexpected:\n\(expected.joined(separator: "\n"))")
     }
-    nativePickerWait("submenu pick Miniboss > Zeus selects room type and reward together") {
-        model.selectedWorldExitTarget == "miniboss>ZeusUpgrade" && applyButton()?.enabled == true
+    nativePickerWait("named Warden selection preserves its room ID and reward") {
+        model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade" && applyButton()?.enabled == true
     }
-    let warnedChoice = miniboss + " · " + zeus
+    let warnedChoice = champion + " · " + zeus
         + warn + string("hades2.worldActions.unavailable.native_ineligible")
         + warn + string("hades2.worldActions.unavailable.god_limit")
     guard targetMenu()?.valueText == warnedChoice else {
         fail("selected route summary lost routing/reward warnings: \(targetMenu()?.valueText ?? "nil")")
+    }
+    localization.language = .zhCN
+    nativePickerWait("the named Warden summary follows the UI language") {
+        targetMenu()?.valueText?.hasPrefix("萨提尔斗士 · 宙斯") == true
+            && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
+    }
+    withOpenNestedMenu(targetMenu()!, in: window) { menu in
+        let titles = visibleItems(menu).map(\.title)
+        for name in ["萨提尔斗士", "塔罗斯", "巨龙"] where !titles.contains(name) {
+            fail("missing Simplified Chinese Warden name \(name) in \(titles)")
+        }
+    }
+    localization.language = .en
+    nativePickerWait("the named Warden summary returns to English") {
+        targetMenu()?.valueText == warnedChoice
     }
 
     // 3. Apply through the real AXButton: while the blocking request is in
@@ -921,7 +941,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     }
     let applyParams = commands(at: commandLog).last?["params"] as? [String: Any]
     guard applyParams?["doorToken"] as? String == "exit:2"
-            && applyParams?["room"] as? String == "miniboss"
+            && applyParams?["room"] as? String == "N_MiniBoss01"
             && applyParams?["reward"] as? String == "ZeusUpgrade" else {
         fail("apply_world_exit must carry room type and reward: \(String(describing: applyParams))")
     }
@@ -942,7 +962,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     _ = selectNativePicker(exitPicker()!, in: window, moving: 1, opening: .pointer)
     nativePickerWait("switching back to leased exit:2 restores the game's leased choice") {
         model.selectedWorldExitToken == "exit:2"
-            && model.selectedWorldExitTarget == "miniboss>ZeusUpgrade"
+            && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
             && targetMenu()?.enabled == false
             && applyButton()?.enabled == true
             && applyButton()?.label == cancelTitle
@@ -955,7 +975,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         return cancels.count == 1
             && !model.busy
             && model.selectedWorldExitLease == nil
-            && model.selectedWorldExitTarget == "miniboss>ZeusUpgrade"
+            && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
             && targetMenu()?.enabled == true
             && applyButton()?.enabled == true
             && applyButton()?.label == applyTitle
@@ -1027,10 +1047,18 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
          "roomName": "H_Bridge01", "roomKind": "", "reward": reward,
          "targets": baselineExits[0]["targets"]!]
     }
-    try writeWorldState(exits: bridgeExits, worldActionsEnabled: true)
+    let namedExits = bridgeExits + [
+        ["doorToken": "warden", "objectId": 202, "ordinal": 3,
+         "roomName": "N_MiniBoss02", "roomKind": "miniboss", "reward": "ZeusUpgrade",
+         "targets": baselineExits[0]["targets"]!],
+        ["doorToken": "passage", "objectId": 203, "ordinal": 4,
+         "roomName": "N_PostBoss01", "roomKind": "", "reward": "Empty",
+         "targets": baselineExits[0]["targets"]!],
+    ]
+    try writeWorldState(exits: namedExits, worldActionsEnabled: true)
     model.refreshFromHost()
     nativePickerWait("bridge variants mount") {
-        !model.busy && model.worldActionExits.count == 2
+        !model.busy && model.worldActionExits.count == 4
             && model.selectedWorldExitToken == "bridge:0" && exitPicker()?.enabled == true
     }
     for language in [TrainerPresentationLanguage.en, .zhCN] {
@@ -1039,13 +1067,20 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         revealWorldExitPanel()
         let labels = selectNativePicker(exitPicker()!, in: window,
             moving: language == .en ? 1 : -1, opening: .pointer)
-        let expected = ["story", "shop"].enumerated().map { index, reward in
+        let bridgeLabels = ["story", "shop"].enumerated().map { index, reward in
             localization.string("hades2.worldActions.exitNumber", arguments: [String(index + 1)])
                 + " · " + string("hades2.worldActions.room.H_Bridge01")
                 + " · " + string("hades2.worldActions.route.\(reward)")
         }
+        let boar = language == .en ? "Erymanthian Boar" : "厄律曼托斯野猪"
+        let passage = language == .en ? "City of Ephyra · Post-Guardian Passage" : "埃费拉城 · 区域守卫战后通道"
+        let expected = bridgeLabels + [
+            localization.string("hades2.worldActions.exitNumber", arguments: ["3"])
+                + " · " + boar + " · " + string("hades2.worldActions.god.ZeusUpgrade"),
+            localization.string("hades2.worldActions.exitNumber", arguments: ["4"]) + " · " + passage,
+        ]
         guard labels == expected else {
-            fail("bridge exits lost their reported Story/Shop distinction: \(labels), expected \(expected)")
+            fail("current exits did not retain distinct room and reward labels: \(labels), expected \(expected)")
         }
     }
 
