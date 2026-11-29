@@ -1229,7 +1229,7 @@ if __MacGamingTrainerV1 == nil then
     local wasActive = M.statRuntime.grasp
     M.statRuntime.grasp = false
     releaseHook("GetMaxMetaUpgradeCost")
-    if wasActive and type(GetMaxMetaUpgradeCost) == "function" then pcall(GetMaxMetaUpgradeCost) end
+    if wasActive and type(GetMaxMetaUpgradeCost) == "function" then runtimeState.nativeMutation(GetMaxMetaUpgradeCost) end
   end
   local function releaseCritLock()
     M.statRuntime.crit = false
@@ -12601,7 +12601,12 @@ if __MacGamingTrainerV1 == nil then
     grasp = {
       install = installGraspLock, release = releaseGraspLock, min = 0, max = 999, integer = true, available = function() return true end,
       support = function() return type(GetMaxMetaUpgradeCost) == "function" end,
-      value = function(_, support) if support.grasp then local ok,v=pcall(GetMaxMetaUpgradeCost); if ok and finite(v) then return v end end end,
+      value = function(_, support)
+        if not support.grasp then return nil end
+        -- This native query refreshes GameState's cache, even during observation.
+        local ok, value = pcall(runtimeState.nativeMutation, GetMaxMetaUpgradeCost)
+        return ok and finite(value) and value or nil
+      end,
     },
     dodge = {
       install = installDodgeLock, release = releaseDodgeLock, min = 0, max = 100, available = M.runtimeOwners.heroAvailable,

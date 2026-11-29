@@ -235,6 +235,39 @@ class DirectMutationOutcomeTests(unittest.TestCase):
             'set_stat', {'stat': 'chargeSpeed', 'locked': False}))
         self.assertEqual(self.scalar(case, 'fixtureReleaseCalls'), 1)
 
+    def test_grasp_cache_refresh_failure_is_terminal_during_release_or_observation(self):
+        for phase in ('release', 'observation'):
+            with self.subTest(phase=phase):
+                case = self.connection('grasp-' + phase)
+                case.fixture.evaluate('''
+                    fixtureGraspCalls = 0
+                    GetMaxMetaUpgradeCost = function()
+                      fixtureGraspCalls = fixtureGraspCalls + 1
+                      GameState.MaxMetaUpgradeCostCache = 17
+                      if fixtureGraspFailure then error('fixture grasp cache refresh failed') end
+                      return 17
+                    end
+                ''')
+                if phase == 'release':
+                    case.adapter.execute('set_stat', {'stat': 'grasp', 'locked': True, 'value': 40})
+                    self.assertEqual(self.scalar(case, 'GameState.MaxMetaUpgradeCostCache'), 40)
+                case.fixture.evaluate('fixtureGraspCalls = 0; fixtureGraspFailure = true')
+                if phase == 'release':
+                    operation = lambda: case.adapter.execute('set_stat', {'stat': 'grasp', 'locked': False})
+                else:
+                    operation = lambda: case.adapter.execute('set_vital', {'vital': 'health', 'field': 'current', 'value': 40})
+                self.assert_unknown(case, operation)
+                self.assertEqual(self.scalar(case, 'GameState.MaxMetaUpgradeCostCache'), 17)
+                self.assertEqual(self.scalar(case, 'fixtureGraspCalls'), 1)
+                if phase == 'observation':
+                    self.assertEqual(self.scalar(case, 'CurrentRun.Hero.Health'), 40)
+                case.fixture.evaluate('''
+                    local observed = __MacGamingTrainerV1.dispatch('status', {})
+                    assert(observed.runtimeOutcomeUnknown, 'terminal status lost grasp uncertainty')
+                ''')
+                self.assertEqual(self.scalar(case, 'fixtureGraspCalls'), 1,
+                                 'terminal observation repeated the failed cache refresh')
+
     def test_callback_owner_replacement_cannot_confirm_the_original_mutation(self):
         case = self.connection('replacement-owner')
         case.fixture.evaluate('''
