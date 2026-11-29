@@ -6,5 +6,5 @@
   },
   "architectures": ["arm64"],
   "minimumMacOS": "14.0",
-  "modules": ["hades2", "hades"]
+  "modules": ["hades2", "hades", "deadcells"]
 }

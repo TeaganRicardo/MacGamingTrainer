@@ -1,0 +1,89 @@
+"""Dead Cells' offline game-save and Workshop commands."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.adapter import AdapterError, GameAdapter
+from core.errors import PresentableError
+from core.structured_save_edit import SaveEditorWorkspaceRegistry
+
+from . import workshop
+from .command_contract import COMMAND_TIMEOUTS
+from .save_workspace import inventory, open_workspace, present_save_error
+
+_SAVE_PREFIX = "save_editor_"
+_SAVE_KEYS = {
+    "inventory": frozenset(),
+    "open": frozenset({"source"}),
+    "stage": frozenset({"workspaceId", "baselineGeneration", "entryId", "operation", "value"}),
+    "cancel": frozenset({"workspaceId", "baselineGeneration"}),
+    "apply": frozenset({"workspaceId", "baselineGeneration"}),
+    "close": frozenset({"workspaceId"}),
+}
+
+
+class DeadCellsAdapter(GameAdapter):
+    def __init__(self, context):
+        super().__init__(context)
+        self.save_workspaces = SaveEditorWorkspaceRegistry(
+            lambda: self.save_service,
+            inventory=inventory,
+            open_workspace=open_workspace,
+            not_open_error=lambda _: AdapterError("workspace_closed", "deadcells.error.workspaceClosed"),
+            stale_baseline_error=lambda: AdapterError("stale_baseline", "deadcells.error.workspaceClosed"),
+        )
+
+    @property
+    def default_archive(self) -> Path:
+        return self.context.home / "Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak"
+
+    def _archive(self, path: object) -> Path:
+        if path is None:
+            return self.default_archive
+        if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).name != "res.pak":
+            raise ValueError("Choose the installed game's res.pak.")
+        return Path(path)
+
+    def _save_command(self, command: str, params: dict) -> dict:
+        name = command[len(_SAVE_PREFIX):]
+        if params.keys() != _SAVE_KEYS[name]:
+            raise ValueError("Unexpected Dead Cells Save Editor parameters.")
+        if name == "stage" and not isinstance(params["entryId"], str):
+            raise ValueError("Dead Cells field must be named.")
+        return self.dispatch_save_editor(command, params)
+
+    def dispatch(self, command, params, request_id):
+        if command not in COMMAND_TIMEOUTS:
+            raise ValueError("Unknown Dead Cells command.")
+        if command.startswith(_SAVE_PREFIX):
+            try:
+                return self._save_command(command, params)
+            except PresentableError:
+                raise
+            except ValueError as error:
+                raise present_save_error(error) from error
+        if command == "status":
+            if params:
+                raise ValueError("Status does not accept parameters.")
+            return {"archiveAvailable": self.default_archive.is_file()}
+        try:
+            archive = self._archive(params.get("sourcePath"))
+            if command == "workshop_catalog" and params.keys() <= {"sourcePath"}:
+                return workshop.catalog(archive)
+            if command == "workshop_export" and {"destination", "changes"} <= params.keys() <= {
+                "sourcePath", "destination", "changes",
+            }:
+                destination = params["destination"]
+                changes = params["changes"]
+                if not isinstance(destination, str) or not isinstance(changes, dict):
+                    raise ValueError("The Workshop export needs a folder and change values.")
+                return workshop.export(archive, Path(destination), changes)
+            raise ValueError("Unexpected Dead Cells Workshop parameters.")
+        except FileNotFoundError as error:
+            raise AdapterError("archive_missing", "deadcells.error.archiveMissing", diagnostic=str(error)) from error
+        except (OSError, ValueError, TypeError) as error:
+            raise AdapterError("workshop_failed", "deadcells.error.workshop", diagnostic=str(error)) from error
+
+    def close(self):
+        self.save_workspaces.clear()

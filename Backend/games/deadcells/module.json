@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "deadcells",
+  "displayName": "Dead Cells",
+  "protocolVersion": 1,
+  "backend": {
+    "adapter": "games.deadcells.adapter:DeadCellsAdapter"
+  },
+  "commandContract": {
+    "metadata": "games.deadcells.command_contract:command_metadata",
+    "enumName": "DeadCellsCommand",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "frontend": {
+    "sourceDirectory": "Sources/DeadCells",
+    "moduleType": "DeadCellsGameModule",
+    "architectures": [
+      "arm64"
+    ],
+    "minimumMacOS": "14.0"
+  },
+  "steamAppId": "588650",
+  "targetApplication": {
+    "processName": "deadcells",
+    "executablePathSuffix": "Dead Cells/deadcells"
+  },
+  "app": {
+    "bundleIdentifier": "com.gao.macgamingtrainer.deadcells",
+    "displayName": "Mac Gaming Trainer - Dead Cells"
+  },
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "local",
+        "path": "~/Library/Application Support/Steam/steamapps/common/Dead Cells/save",
+        "include": [
+          "user_*.dat",
+          "customGameData_*.json",
+          "dc_options.json"
+        ]
+      },
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": [
+          "*/588650/remote/user_*.dat",
+          "*/588650/remote/customGameData_*.json",
+          "*/588650/remote/dc_options.json"
+        ]
+      }
+    ],
+    "provider": "games.deadcells.save_workspace:DeadCellsSaveProvider",
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": true
+  },
+  "appResources": [
+    {
+      "source": "Sources/DeadCells/Localization/deadcells.en.json",
+      "destination": "deadcells.en.json"
+    },
+    {
+      "source": "Sources/DeadCells/Localization/deadcells.zh-CN.json",
+      "destination": "deadcells.zh-CN.json"
+    }
+  ]
+}

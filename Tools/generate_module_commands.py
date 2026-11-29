@@ -114,9 +114,10 @@ def render_commands(game_id: str) -> str:
     untrusted_cases = [f".{swift_case(row['name'])}" for row in rows if not row["requiresTrustedTarget"]]
     if untrusted_cases:
         lines.append(f"        case {', '.join(untrusted_cases)}: return false")
+    if len(untrusted_cases) < len(rows):
+        lines.append("        default: return true")
     lines.extend(
         [
-            "        default: return true",
             "        }",
             "    }",
             "",
