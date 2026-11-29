@@ -1050,7 +1050,9 @@ struct Main {
         }
 
         model.cancel(baseline: model.baselineGeneration)
-        pumpUntil(nativeEvents: true) { !model.busy && model.pendingCount == 0 }
+        pumpUntil(nativeEvents: true) {
+            !model.busy && model.pendingCount == 0 && inlineField("7")?.window === window
+        }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("cancel did not clear the authoritative pending batch")
         }
@@ -1374,6 +1376,11 @@ struct Main {
         try releaseReply("save_editor_apply")
         pumpUntil(nativeEvents: true) {
             !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
+                && inlineField("3.5")?.window === window
+                && namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) != nil
+                && fields(window.contentView!).contains(where: {
+                    $0.isEditable && $0.isEnabled && $0.accessibilityLabel() == "Ashes" && $0.stringValue == "3.5"
+                })
         }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("successful Apply did not clear the committed batch")
