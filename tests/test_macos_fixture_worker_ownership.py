@@ -226,8 +226,8 @@ def run_case(binary, worker_script, folder, environment, mode, exit_status, unre
         assert fixture["session"] == os.getsid(0), "Swift fixture changed its inherited session"
         assert worker["pid"] == fixture["worker_pid"], "launcher changed Foundation's child PID"
         assert worker["session"] == fixture["session"], "worker changed its inherited session"
-        assert worker["group"] not in (worker["pid"], fixture["group"]), \
-            "Foundation worker did not join its private ownership group"
+        assert worker["group"] == worker["pid"] != fixture["group"], \
+            "launcher changed Foundation's native child group"
         assert wait_for_worker_exit(worker["pid"], worker_script, folder / "worker.json"), \
             "watchdog left a Foundation worker alive"
         assert unrelated.poll() is None, "watchdog signalled an unrelated process"
@@ -255,7 +255,8 @@ def run_case(binary, worker_script, folder, environment, mode, exit_status, unre
                 assert "foundation-sibling-reaped\n" in stdout, details
                 sibling = read_record(folder / "sibling.json")
                 assert sibling["pid"] == fixture["sibling_pid"] != worker["pid"]
-                assert sibling["group"] == worker["group"], "siblings did not share their owner group"
+                assert sibling["group"] == sibling["pid"] != worker["group"], \
+                    "launcher changed the sibling's native child group"
                 assert sibling["session"] == worker["session"]
                 assert wait_for_worker_exit(sibling["pid"], worker_script, folder / "sibling.json"), \
                     "Foundation did not stop its explicitly terminated sibling"

@@ -321,7 +321,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-backup-recovery-") as temporary:
     latest = _save_bytes(700, 700, "latest-before-hot-write")
     (saves / "Profile3.sav").write_bytes(latest)
     state["running"] = True
-    hot_result = workspace.apply()
+    hot_result = workspace.apply(allow_running=True)
     assert hot_result["hot"] is True
     assert hot_result["runtimeReloaded"] is False
     assert resource(saves / "Profile3.sav") == 91

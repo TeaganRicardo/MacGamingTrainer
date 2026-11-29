@@ -9,7 +9,7 @@ Three contracts are deliberately kept apart:
 * **Performance observation** is reported, never asserted.
 
 A budget is resolved once per launch from the verified profile, printed before
-the launch, and enforced against the fixture's private worker group so an owned
+the launch, and enforced against the fixture's retained worker groups so an owned
 worker cannot outlive the watchdog. Expiry raises `FixtureWatchdogExpired`,
 which is a different outcome from a failed semantic assertion.
 """
@@ -65,40 +65,103 @@ class FixtureWorker:
     executable: str
 
 
-class _WorkerOwner:
-    def __init__(self, group: int, directory: Path) -> None:
+class _WorkerGroup:
+    def __init__(self, group: int, request: Path) -> None:
         self.group = group
+        self.request = request
+        self.retained = False
+        self._kill_attempted = False
+        # Foundation signals its child's original group. Keep that group and
+        # let only its worker receive SIGTERM; this retained child holds the
+        # group identity until the watchdog's final signal and reap.
+        bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
+        self.anchor = subprocess.Popen(
+            [sys.executable, "-I", "-S", str(bootstrap), "--anchor", str(group), str(request)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def kill_workers(self) -> None:
+        if not self.retained or self._kill_attempted:
+            return
+        # Darwin rejects another killpg once only zombies remain. An actual
+        # first-signal failure still propagates, without a repeated group kill.
+        self._kill_attempted = True
+        _signal_group(self.group, signal.SIGKILL)
+
+    def close(self) -> None:
+        try:
+            self.kill_workers()
+        finally:
+            try:
+                # No further group signal can follow this exact-child reap.
+                self.anchor.kill()
+            finally:
+                try:
+                    self.anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+                finally:
+                    self.anchor.stdin.close()
+
+
+class _WorkerOwner:
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
         self._lock = threading.Lock()
         self._stopping = threading.Event()
-        self._kill_attempted = False
-        (directory / "group").write_text(str(group), encoding="ascii")
+        self._groups: dict[Path, _WorkerGroup] = {}
+        (directory / "open").touch()
 
     def register_workers(self) -> None:
         while not self._stopping.is_set():
-            for request in self.directory.glob("*.joined"):
+            for request in self.directory.glob("*.request"):
                 with self._lock:
                     if self._stopping.is_set():
                         return
+                    if request in self._groups or request.with_suffix(".failed").exists():
+                        continue
                     try:
-                        request.rename(request.with_suffix(".run"))
-                    except FileNotFoundError:
-                        pass
+                        group = int(request.read_text(encoding="ascii"))
+                        if group <= 0:
+                            raise ValueError("worker group must be its positive PID")
+                        self._groups[request] = _WorkerGroup(group, request)
+                    except (OSError, ValueError) as error:
+                        request.with_suffix(".failed").write_text(str(error), encoding="utf-8")
+            with self._lock:
+                if self._stopping.is_set():
+                    return
+                for group in self._groups.values():
+                    if not group.retained and group.request.with_suffix(".anchored").exists():
+                        # The pin and anchor serialize handoff under the same
+                        # lock. The original group stayed occupied throughout.
+                        group.retained = True
+                        group.request.with_suffix(".run").touch(exist_ok=False)
             self._stopping.wait(0.01)
 
     def stop_launches(self) -> None:
         with self._lock:
             self._stopping.set()
-            (self.directory / "group").unlink(missing_ok=True)
+            (self.directory / "open").unlink(missing_ok=True)
 
     def kill_workers(self) -> None:
-        with self._lock:
-            if self._kill_attempted:
-                return
-            # Darwin rejects another killpg once only zombies remain. Keep one
-            # final signal attempt; an actual failure still propagates.
-            self._kill_attempted = True
-            _signal_group(self.group, signal.SIGKILL)
+        failure = None
+        for group in self._groups.values():
+            try:
+                group.kill_workers()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def close(self) -> None:
+        failure = None
+        for group in self._groups.values():
+            try:
+                group.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
 
     def arguments(self, argv: Sequence[str | FixtureWorker]) -> list[str]:
         command: list[str] = []
@@ -311,25 +374,18 @@ def _signal_group(group: int, number: int) -> None:
 
 
 @contextmanager
-def _fixture_process_group() -> Iterator[_WorkerOwner]:
-    """Own declared workers without changing the AppKit fixture's group/session.
+def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
+    """Retain each worker's original group without changing native semantics.
 
-    Foundation may give each Process a new group. Its supplied executable joins
-    our retained group before receiving permission to exec any worker code.
-    A closing owner denies that permission even if a late launcher has already
-    received the group number. No signal can target a recycled group: the anchor
-    is never polled or reaped until the last group signal has been sent.
+    The supplied executable pins its existing group before publishing a
+    request. That pin serializes exit with our anchor's join, preserving group
+    identity until handoff. An incomplete handoff owns only our exact anchor.
     """
-    anchor = subprocess.Popen(
-        [sys.executable, "-I", "-S", "-c", "import os; os.read(0, 1)"],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        process_group=0,
-    )
     pending_error: BaseException | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
             directory = Path(temporary)
-            owner = _WorkerOwner(anchor.pid, directory)
+            owner = _WorkerOwner(directory)
             registrar = threading.Thread(target=owner.register_workers, daemon=True)
             registrar.start()
             try:
@@ -340,35 +396,20 @@ def _fixture_process_group() -> Iterator[_WorkerOwner]:
             finally:
                 try:
                     owner.stop_launches()
-                    owner.kill_workers()
+                    owner.close()
                 finally:
                     registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
-    except BaseException as error:
+    except BaseException:
         if pending_error is not None:
             raise pending_error
-        pending_error = error
         raise
-    finally:
-        try:
-            try:
-                # All group signals are finished. Popen can now reap a dead
-                # anchor or kill this exact child if setup/cleanup failed.
-                anchor.kill()
-            finally:
-                try:
-                    anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
-                finally:
-                    anchor.stdin.close()
-        except BaseException:
-            if pending_error is None:
-                raise
 
 
 def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
-    """Stop the fixture and workers while their group anchor remains owned."""
+    """Stop the fixture and workers while their group anchors remain owned."""
     if owner is not None:
         owner.stop_launches()
-    # Keep the group anchor alive until its single final SIGKILL. The main
+    # Keep the group anchors alive until their single final SIGKILL. The main
     # fixture gets the graceful termination window before workers are stopped.
     try:
         process.terminate()
@@ -424,8 +465,8 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     """Run one fixture under an explicit budget and classify the outcome.
 
     The fixture inherits the harness's group and session. Declared worker
-    executables register before running, including those launched by Foundation
-    in a separate group. Their anchor outlives communication and cleanup.
+    executables register before running, preserving Foundation's child groups
+    and termination semantics. Their anchors outlive communication and cleanup.
     """
     if not 0 < budget.seconds <= MAXIMUM_BUDGET_SECONDS:
         raise FixturePolicyError(f"invalid watchdog budget: {budget.describe()}")
@@ -436,7 +477,7 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
         kwargs.setdefault("stderr", subprocess.PIPE)
     started = time.monotonic()
     deadline = started + budget.seconds
-    ownership = _fixture_process_group() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
+    ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
     with ownership as owner:
         command = owner.arguments(argv) if owner is not None else list(argv)
         process = subprocess.Popen(command, **kwargs)

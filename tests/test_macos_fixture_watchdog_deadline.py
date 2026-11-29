@@ -288,8 +288,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-worker-") as temporary:
                     assert unrelated.poll() is None, "watchdog signalled an unrelated process"
                     assert json.loads(identity.read_text())["session"] == os.getsid(0), \
                         "fixture changed the inherited session"
-                    assert json.loads(identity.read_text())["group"] != json.loads(identity.read_text())["pid"], \
-                        "worker stayed in the separate group created by its launcher"
+                    assert json.loads(identity.read_text())["group"] == json.loads(identity.read_text())["pid"], \
+                        "launcher changed the worker's native group"
                     assert all(process.returncode is not None for process in owned_launches), \
                         "watchdog did not reap every process it launched"
                     assert len(fixtures) == 1
@@ -348,7 +348,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-worker-") as temporary:
 
 # Darwin reports EPERM when killpg targets an unreaped, zombie-only group.
 # Model that result while keeping real children and real first signals: an
-# unused declared worker leaves only the anchor, including on fixture timeout.
+# direct declared fixture uses its native private group and leaves the retained
+# anchor alive after its own exit, including after graceful timeout termination.
 real_popen = subprocess.Popen
 real_killpg = os.killpg
 with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_temporary, \
@@ -362,28 +363,28 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
             source = "print('fixture-done', flush=True)" if mode.startswith("complete") else "import time; time.sleep(60)"
             signal_ready = Path(signal_temporary) / "ready"
             signal_ready.unlink(missing_ok=True)
-            if mode == "cancel-signal-error":
+            if mode.startswith("cancel"):
+                disposition = "SIG_IGN" if mode.endswith("signal-error") else "SIG_DFL"
                 source = ("import signal, time\nfrom pathlib import Path\n"
-                          "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                          f"signal.signal(signal.SIGTERM, signal.{disposition})\n"
                           f"Path({str(signal_ready)!r}).touch()\n"
                           "time.sleep(60)\n")
-            command = [sys.executable, "-c", source, policy.FixtureWorker(sys.executable)]
+            command = [policy.FixtureWorker(sys.executable), "-c", source]
 
             def capture_owned_launch(argv, **kwargs):
                 process = real_popen(argv, **kwargs)
                 owned_launches.append(process)
-                if argv[:3] == command[:3] and mode.startswith("cancel"):
+                if kwargs.get("process_group") == 0 and mode.startswith("cancel"):
                     communicate = process.communicate
                     interrupted = False
 
                     def cancel_once(*args, **options):
                         nonlocal interrupted
                         if not interrupted:
-                            if mode == "cancel-signal-error":
-                                until = time.monotonic() + 2.0
-                                while not signal_ready.exists() and time.monotonic() < until:
-                                    time.sleep(0.005)
-                                assert signal_ready.exists(), "fixture did not install its SIGTERM handler"
+                            until = time.monotonic() + 2.0
+                            while not signal_ready.exists() and time.monotonic() < until:
+                                time.sleep(0.005)
+                            assert signal_ready.exists(), "fixture did not finish native group registration"
                             interrupted = True
                             raise cancellation
                         return communicate(*args, **options)
@@ -391,10 +392,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
                     process.communicate = cancel_once
                 return process
 
-            def anchor_state(group):
+            def anchor_state():
                 # Exact retained child only; do not poll/reap it before the
                 # owning helper finishes its last group signal.
-                with real_popen(["ps", "-p", str(group), "-o", "stat="],
+                with real_popen(["ps", "-p", str(owned_launches[1].pid), "-o", "stat="],
                                 stdout=subprocess.PIPE, text=True) as inspection:
                     return inspection.communicate(timeout=2)[0].strip()
 
@@ -402,15 +403,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
                 assert group == owned_launches[0].pid, "cleanup signalled an unowned group"
                 if mode.endswith("signal-error"):
                     raise signal_failure
-                if signal.SIGKILL in delivered or anchor_state(group).startswith("Z"):
+                if signal.SIGKILL in delivered or anchor_state().startswith("Z"):
                     raise PermissionError(errno.EPERM, "Darwin zombie-only group")
                 real_killpg(group, number)
                 delivered.append(number)
                 if number == signal.SIGTERM:
                     until = time.monotonic() + 2.0
-                    while not anchor_state(group).startswith("Z") and time.monotonic() < until:
+                    while not anchor_state().startswith("Z") and time.monotonic() < until:
                         time.sleep(0.005)
-                    assert anchor_state(group).startswith("Z"), "anchor did not exit after SIGTERM"
+                    assert anchor_state().startswith("Z"), "anchor did not exit after SIGTERM"
 
             try:
                 outcome = None
@@ -420,7 +421,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
                     try:
                         outcome = policy.run_watchdog(command,
                             budget=policy.FixtureBudget("fixture.darwin-cleanup", "test", 0.2 if mode == "timeout" else 2.0),
-                            capture_output=True, text=True, check=True)
+                            capture_output=True, text=True, check=True, process_group=0)
                     except (policy.FixtureWatchdogExpired, PermissionError, KeyboardInterrupt) as error:
                         outcome = error
                 assert len(owned_launches) == 2
@@ -447,15 +448,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
         unrelated.terminate()
         unrelated.wait(timeout=2)
 
-# Stop accepting workers before timeout cleanup starts. A launcher that has
-# joined the group but has not yet published its request cannot start payload
-# work after that boundary. Only the request publication is synchronized here.
+# Exercise the actual pin/anchor handoff at its lifecycle boundaries. Barriers
+# delay only request publication or the native join; the real pin must retain
+# the original group until a joining anchor finishes or is stopped.
 with tempfile.TemporaryDirectory(prefix="mgt-fixture-closing-") as temporary:
     temporary = Path(temporary)
     client = temporary / "client.py"
-    ready = temporary / "ready"
-    release = temporary / "release"
-    payload = temporary / "payload"
+    anchor_driver = temporary / "anchor.py"
     bootstrap = Path(policy.__file__).with_name("macos_fixture_worker.py")
     client.write_text(
         "import importlib.util, sys, time\n"
@@ -463,36 +462,168 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-closing-") as temporary:
         "spec = importlib.util.spec_from_file_location('worker_bootstrap', sys.argv[1])\n"
         "module = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(module)\n"
-        "directory, ready, release, payload = map(Path, sys.argv[2:])\n"
+        "directory, ready, release, payload = map(Path, sys.argv[2:6])\n"
+        "phase = sys.argv[6]\n"
         "touch = Path.touch\n"
-        "def publish_late(path, *args, **kwargs):\n"
-        "    if path.suffix == '.joined':\n"
-        "        touch(ready)\n"
-        "        while not release.exists(): time.sleep(0.005)\n"
-        "    return touch(path, *args, **kwargs)\n"
-        "Path.touch = publish_late\n"
+        "replace = Path.replace\n"
+        "def pause_registration():\n"
+        "    touch(ready)\n"
+        "    while not release.exists(): time.sleep(0.005)\n"
+        "def publish_late(path, target):\n"
+        "    if phase == 'before-request' and Path(target).suffix == '.request':\n"
+        "        pause_registration()\n"
+        "    return replace(path, target)\n"
+        "Path.replace = publish_late\n"
         "sys.argv = [str(spec.origin), str(directory), sys.executable, '-c',\n"
         "            'import pathlib, sys; pathlib.Path(sys.argv[1]).touch()', str(payload)]\n"
         "module.main()\n",
         encoding="utf-8",
     )
-    with policy._fixture_process_group() as owner:
-        process = subprocess.Popen([sys.executable, str(client), str(bootstrap), str(owner.directory),
-                                    str(ready), str(release), str(payload)],
-                                   process_group=0, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            until = time.monotonic() + 2.0
-            while not ready.exists() and process.poll() is None and time.monotonic() < until:
+    anchor_driver.write_text(
+        "import importlib.util, os, sys, time\n"
+        "from contextlib import contextmanager\n"
+        "from pathlib import Path\n"
+        "spec = importlib.util.spec_from_file_location('worker_bootstrap', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "group, request, phase = int(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]\n"
+        "ready, release, joined = map(Path, sys.argv[5:])\n"
+        "before_lock = phase in ('pin-expires-before-join', 'request-removed-before-join', 'lock-removed-before-join')\n"
+        "def pause_join():\n"
+        "    ready.touch()\n"
+        "    while not release.exists(): time.sleep(0.005)\n"
+        "setpgid, registration_lock = os.setpgid, module.registration_lock\n"
+        "def observed_join(pid, group):\n"
+        "    if not before_lock: pause_join()\n"
+        "    joined.with_suffix('.attempted').touch()\n"
+        "    setpgid(pid, group)\n"
+        "    joined.touch()\n"
+        "@contextmanager\n"
+        "def delayed_lock(request):\n"
+        "    pause_join()\n"
+        "    with registration_lock(request) as gate: yield gate\n"
+        "os.setpgid = observed_join\n"
+        "if before_lock: module.registration_lock = delayed_lock\n"
+        "module.anchor_group(group, request)\n",
+        encoding="utf-8",
+    )
+    for phase in ("before-request", "close-pending-join", "worker-exits-during-join",
+                  "lock-unlinked-during-join", "pin-expires-before-join",
+                  "request-removed-before-join", "lock-removed-before-join"):
+        folder = temporary / phase
+        folder.mkdir()
+        ready, release, payload, joined = (folder / name for name in ("ready", "release", "payload", "joined"))
+        owned_launches = []
+        group_signals = []
+        pin_pid = None
+        request = None
+        output = None
+        real_popen = subprocess.Popen
+        real_signal_group = policy._signal_group
+
+        def capture_pending_launch(argv, **kwargs):
+            if "--anchor" in argv:
+                index = argv.index("--anchor")
+                argv = [sys.executable, str(anchor_driver), str(bootstrap), *argv[index + 1:],
+                        phase, str(ready), str(release), str(joined)]
+            process = real_popen(argv, **kwargs)
+            owned_launches.append(process)
+            return process
+
+        def capture_group_signal(group, number):
+            group_signals.append((group, number))
+            real_signal_group(group, number)
+
+        def pin_running():
+            if pin_pid is None:
+                return False
+            with real_popen(["ps", "-ww", "-p", str(pin_pid), "-o", "stat=,args="],
+                            stdout=subprocess.PIPE, text=True) as inspection:
+                output = inspection.communicate(timeout=2)[0].strip()
+            state, _, command = output.partition(" ")
+            return bool(state and not state.startswith("Z") and str(request) in command and "--pin" in command)
+
+        def wait_for(path):
+            until = time.monotonic() + 3.0
+            while not path.exists() and time.monotonic() < until:
                 time.sleep(0.01)
-            assert ready.exists(), "worker did not reach its registration boundary"
-            owner.stop_launches()
-            release.touch()
-            stdout, stderr = process.communicate(timeout=2)
-            assert process.returncode != 0 and "fixture owner closed" in stderr, (stdout, stderr)
+            assert path.exists(), f"registration did not reach {path.suffix}"
+
+        try:
+            with patch.object(policy.subprocess, "Popen", capture_pending_launch), \
+                 patch.object(policy, "_signal_group", capture_group_signal), \
+                 policy._fixture_worker_owner() as owner:
+                process = subprocess.Popen([sys.executable, str(client), str(bootstrap), str(owner.directory),
+                                            str(ready), str(release), str(payload), phase],
+                                           process_group=0, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                until = time.monotonic() + 2.0
+                while not ready.exists() and process.poll() is None and time.monotonic() < until:
+                    time.sleep(0.01)
+                assert ready.exists(), "worker did not reach its registration boundary"
+                pinned = next(owner.directory.glob("*.pinned"))
+                request = pinned.with_suffix(".request")
+                pin_pid = int(pinned.read_text())
+                assert pin_running(), "worker published without a live group pin"
+                if phase in ("worker-exits-during-join", "lock-unlinked-during-join", "pin-expires-before-join"):
+                    # Match Foundation's native group-directed SIGTERM while
+                    # the original worker still owns this known private group.
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=2)
+                    assert process.returncode == -signal.SIGTERM
+                    if phase in ("worker-exits-during-join", "lock-unlinked-during-join"):
+                        if phase == "lock-unlinked-during-join":
+                            request.with_suffix(".lock").unlink()
+                        time.sleep(2.1)
+                        assert pin_running(), "pin expired during an in-flight join"
+                        assert not request.with_suffix(".closed").exists()
+                        release.touch()
+                        wait_for(request.with_suffix(".run"))
+                        assert joined.exists(), "anchor did not retain the original group"
+                    else:
+                        wait_for(request.with_suffix(".closed"))
+                        request.with_suffix(".closed").unlink()
+                        release.touch()
+                        wait_for(request.with_suffix(".failed"))
+                        assert not joined.with_suffix(".attempted").exists(), "delayed anchor attempted a released group"
+                elif phase in ("request-removed-before-join", "lock-removed-before-join"):
+                    removed = request if phase == "request-removed-before-join" else request.with_suffix(".lock")
+                    removed.unlink()
+                    release.touch()
+                    wait_for(request.with_suffix(".failed"))
+                    output = process.communicate(timeout=2)
+                    assert not joined.with_suffix(".attempted").exists(), "anchor joined after registration was removed"
+                    assert not removed.exists(), "anchor recreated missing registration evidence"
+                else:
+                    owner.stop_launches()
+                    if phase == "before-request":
+                        release.touch()
+                        output = process.communicate(timeout=2)
+                    # The pending anchor remains blocked inside its join lock.
+                    # Context cleanup must stop that exact child and free the pin.
+            stdout, stderr = output if output is not None else process.communicate(timeout=2)
+            if phase in ("before-request", "close-pending-join"):
+                assert process.returncode != 0 and "fixture owner closed" in stderr, (stdout, stderr)
+            elif phase in ("request-removed-before-join", "lock-removed-before-join"):
+                assert process.returncode != 0 and "fixture worker ownership unavailable" in stderr, (stdout, stderr)
             assert not payload.exists(), "closing owner admitted a late worker payload"
+            if phase in ("worker-exits-during-join", "lock-unlinked-during-join"):
+                assert group_signals == [(process.pid, signal.SIGKILL)]
+            else:
+                assert not group_signals, "incomplete handoff authorized a group signal"
+            assert all(process.returncode is not None for process in owned_launches), \
+                "pending registration left an anchor behind"
+            until = time.monotonic() + 2.0
+            while pin_running() and time.monotonic() < until:
+                time.sleep(0.01)
+            assert not pin_running(), "registration left a live group pin"
         finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=2)
+            release.touch()
+            for process in owned_launches:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=2)
+            # All joining anchors are reaped before this exact-pin fallback.
+            if pin_running():
+                os.kill(pin_pid, signal.SIGKILL)
 
 print("macos_fixture_watchdog_absolute_deadline_and_worker_ownership_ok")
