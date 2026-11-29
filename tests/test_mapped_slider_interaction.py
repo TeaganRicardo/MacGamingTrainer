@@ -37,12 +37,13 @@ func pump(_ duration: TimeInterval = 0.08) {
     }
 }
 
-func waitForPaint(_ message: String, _ predicate: () -> Bool) {
+func waitForPaint(_ message: String, onFailure: () -> Void = {}, _ predicate: () -> Bool) {
     let deadline = Date().addingTimeInterval(3)
     while Date() < deadline {
         if predicate() { return }
         pump(0.01)
     }
+    onFailure()
     check(false, message)
 }
 
@@ -118,22 +119,42 @@ func thumbCenter(_ view: NSView) -> Double {
     return total / Double(count) * Double(view.bounds.width) / Double(bitmap.pixelsWide)
 }
 
-func mouse(_ type: NSEvent.EventType, x: Double, in window: NSWindow) {
+@MainActor
+func deliver(_ event: NSEvent, in window: NSWindow, input: NativeInputOwnership) {
+    if let interruption = input.issue() {
+        nativeInputInconclusive("mapped slider input", reason: interruption)
+    }
+    input.expect(event)
+    NSApp.sendEvent(event)
+    pump()
+    let context: [String: Any] = [
+        "eventType": event.type.rawValue, "eventPoint": NSStringFromPoint(event.locationInWindow),
+        "firstResponder": window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil",
+        "delivered": input.didReceive(event)]
+    if let interruption = input.issue() {
+        nativeInputInconclusive("mapped slider input", reason: interruption, context: context)
+    }
+    if !input.didReceive(event) {
+        nativeInputInconclusive("mapped slider input", reason: "synthetic event was not delivered", context: context)
+    }
+}
+
+@MainActor
+func mouse(_ type: NSEvent.EventType, x: Double, in window: NSWindow, input: NativeInputOwnership) {
     let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 27),
         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, eventNumber: 0,
         clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-    NSApp.sendEvent(event)
-    pump()
+    deliver(event, in: window, input: input)
 }
 
-func key(_ code: UInt16, characters: String, in window: NSWindow) {
+@MainActor
+func key(_ code: UInt16, characters: String, in window: NSWindow, input: NativeInputOwnership) {
     let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, characters: characters, charactersIgnoringModifiers: characters,
         isARepeat: false, keyCode: code)!
-    NSApp.sendEvent(event)
-    pump()
+    deliver(event, in: window, input: input)
 }
 @main struct Main {
     @MainActor static func main() {
@@ -159,6 +180,33 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
             }
             return control
         }
+        let input = NativeInputOwnership(window: window)
+        defer { input.stop() }
+        func inputState() -> [String: Any] {
+            let control = slider()
+            let selector = NSSelectorFromString("isAccessibilityFocused")
+            let supportsFocus = control.object.responds(to: selector)
+            typealias FocusGetter = @convention(c) (AnyObject, Selector) -> Bool
+            let focused = supportsFocus
+                && unsafeBitCast(control.object.method(for: selector), to: FocusGetter.self)(control.object, selector)
+            return ["active": application.isActive, "key": window.isKeyWindow,
+                "keyWindow": application.keyWindow?.windowNumber ?? 0,
+                "firstResponder": window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil",
+                "sliderFocusAvailable": supportsFocus, "sliderFocused": focused,
+                "sliderEnabled": control.enabled, "sliderFrame": NSStringFromRect(control.frame),
+                "windowFrame": NSStringFromRect(window.frame), "value": model.value,
+                "commits": model.commits, "preview": model.preview.map { String($0) } ?? "nil",
+                "eventsDelivered": input.delivered, "inputInterruption": input.issue() ?? "none"]
+        }
+        func reportInput(_ stage: String, before: [String: Any] = [:]) {
+            let context: [String: Any] = ["stage": stage, "before": before, "current": inputState()]
+            let data = try! JSONSerialization.data(withJSONObject: context, options: [.sortedKeys])
+            FileHandle.standardError.write(Data("MAPPED_SLIDER_INPUT_FAILURE ".utf8) + data + Data("\n".utf8))
+        }
+        waitForPaint("active and key mapped slider window", onFailure: {
+            reportInput("activation deadline")
+            nativeInputInconclusive("mapped slider activation", reason: "fixture did not acquire foreground and keyboard ownership")
+        }) { application.isActive && window.isKeyWindow && window.isVisible }
         check(!slider().enabled, "disabled visual control remained accessible as enabled")
         _ = increment(slider())
         pump()
@@ -166,10 +214,10 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
         model.enabled = true
         pump()
         // A click far from the thumb previews while pressed and commits once.
-        mouse(.leftMouseDown, x: 220, in: window)
+        mouse(.leftMouseDown, x: 220, in: window, input: input)
         check(model.commits == 0 && model.preview != nil,
               "pointer-down must preview without committing")
-        mouse(.leftMouseUp, x: 220, in: window)
+        mouse(.leftMouseUp, x: 220, in: window, input: input)
         pump(0.3)
         check(model.value > 5 && model.commits == 1,
               "track click did not seek and commit exactly once")
@@ -180,9 +228,9 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
               "settled thumb differs from its quantized committed value")
 
         let start = thumbCenter(host) + 6
-        mouse(.leftMouseDown, x: start, in: window)
+        mouse(.leftMouseDown, x: start, in: window, input: input)
         let grabbed = thumbCenter(host)
-        mouse(.leftMouseDragged, x: start - 37, in: window)
+        mouse(.leftMouseDragged, x: start - 37, in: window, input: input)
         let moved = thumbCenter(host)
         if model.commits != 1 || abs(moved - (grabbed - 37)) >= 1.5 {
             fputs("mapped_slider_drag_capture start=\(start) grabbed=\(grabbed) " +
@@ -191,10 +239,10 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
         }
         check(model.commits == 1 && abs(moved - (grabbed - 37)) < 1.5,
               "thumb drag lost grab offset or lagged behind pointer")
-        mouse(.leftMouseDragged, x: start - 14, in: window)
+        mouse(.leftMouseDragged, x: start - 14, in: window, input: input)
         check(model.commits == 1 && abs(thumbCenter(host) - (grabbed - 14)) < 1.5,
               "rapid reversal lagged or committed prematurely")
-        mouse(.leftMouseUp, x: start - 14, in: window)
+        mouse(.leftMouseUp, x: start - 14, in: window, input: input)
         pump(0.3)
         check(model.commits == 2 && model.preview == nil,
               "thumb release did not commit once and clear its preview")
@@ -202,15 +250,15 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
               "drag release did not settle on committed value")
 
         let same = thumbCenter(host)
-        mouse(.leftMouseDown, x: same, in: window)
-        mouse(.leftMouseUp, x: same, in: window)
+        mouse(.leftMouseDown, x: same, in: window, input: input)
+        mouse(.leftMouseUp, x: same, in: window, input: input)
         check(model.commits == 2 && model.preview == nil,
               "unchanged click leaked preview or emitted another mutation")
 
         // Background observations preserve an active draft. Revoking input
         // cancels it and restores the latest observation, without a mutation.
-        mouse(.leftMouseDown, x: thumbCenter(host), in: window)
-        mouse(.leftMouseDragged, x: 170, in: window)
+        mouse(.leftMouseDown, x: thumbCenter(host), in: window, input: input)
+        mouse(.leftMouseDragged, x: 170, in: window, input: input)
         let duringDrag = thumbCenter(host)
         model.value = 0.2
         pump()
@@ -220,7 +268,7 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
         pump()
         model.parentDisabled = false
         pump()
-        mouse(.leftMouseUp, x: 170, in: window)
+        mouse(.leftMouseUp, x: 170, in: window, input: input)
         pump(0.3)
         check(model.commits == 2 && model.value == 0.2 && model.preview == nil,
               "cancelled gesture committed after input was re-enabled")
@@ -243,17 +291,24 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
 
         // Exercise the native system setting as found. SwiftUI's accessibility
         // environment is read-only; this fixture never changes user preferences.
-        mouse(.leftMouseDown, x: thumbCenter(host), in: window)
-        mouse(.leftMouseUp, x: thumbCenter(host), in: window)
-        key(124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), in: window)
+        mouse(.leftMouseDown, x: thumbCenter(host), in: window, input: input)
+        mouse(.leftMouseUp, x: thumbCenter(host), in: window, input: input)
+        let beforeArrow = inputState()
+        key(124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), in: window, input: input)
         pump(0.3)
-        check(abs(model.value - 0.2) < 0.000001 && model.commits == 4,
+        if let interruption = input.issue() {
+            reportInput("right-arrow input interrupted", before: beforeArrow)
+            nativeInputInconclusive("mapped slider keyboard", reason: interruption)
+        }
+        let arrowCommitted = abs(model.value - 0.2) < 0.000001 && model.commits == 4
+        if !arrowCommitted { reportInput("focused right-arrow commit", before: beforeArrow) }
+        check(arrowCommitted,
               "focused right-arrow did not commit one numeric step")
         check(abs(thumbCenter(host) - expectedThumb()) < 1.5,
               "keyboard input did not settle on its committed value")
-        mouse(.leftMouseDown, x: 200, in: window)
-        key(53, characters: "\u{1b}", in: window)
-        mouse(.leftMouseUp, x: 200, in: window)
+        mouse(.leftMouseDown, x: 200, in: window, input: input)
+        key(53, characters: "\u{1b}", in: window, input: input)
+        mouse(.leftMouseUp, x: 200, in: window, input: input)
         check(model.value == 0.2 && model.commits == 4 && model.preview == nil,
               "Escape did not cancel pointer preview without committing")
 
@@ -266,20 +321,20 @@ func key(_ code: UInt16, characters: String, in window: NSWindow) {
         // control. maxX itself is outside AppKit's half-open hit-test bounds.
         let upperEndpoint = Double(narrowBounds.maxX - 10)
         let lowerEndpoint = Double(narrowBounds.minX + 10)
-        mouse(.leftMouseDown, x: upperEndpoint, in: window)
-        mouse(.leftMouseUp, x: upperEndpoint, in: window)
+        mouse(.leftMouseDown, x: upperEndpoint, in: window, input: input)
+        mouse(.leftMouseUp, x: upperEndpoint, in: window, input: input)
         check(model.value == 10 && model.commits == 5 && model.preview == nil,
               "narrow slider did not reach its upper endpoint")
-        mouse(.leftMouseDown, x: lowerEndpoint, in: window)
-        mouse(.leftMouseUp, x: lowerEndpoint, in: window)
+        mouse(.leftMouseDown, x: lowerEndpoint, in: window, input: input)
+        mouse(.leftMouseUp, x: lowerEndpoint, in: window, input: input)
         check(model.value == 0.1 && model.commits == 6,
               "narrow slider did not reach its lower endpoint")
         model.enabled = false
         pump()
         _ = increment(slider())
         pump()
-        mouse(.leftMouseDown, x: upperEndpoint, in: window)
-        mouse(.leftMouseUp, x: upperEndpoint, in: window)
+        mouse(.leftMouseDown, x: upperEndpoint, in: window, input: input)
+        mouse(.leftMouseUp, x: upperEndpoint, in: window, input: input)
         check(model.value == 0.1 && model.commits == 6 && model.preview == nil,
               "disabled pointer or AX input changed the value")
         check(slider().help == "Adjust speed",
