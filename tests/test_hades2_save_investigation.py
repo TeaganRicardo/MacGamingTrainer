@@ -386,4 +386,25 @@ with tempfile.TemporaryDirectory(prefix='mgt-investigation-') as directory:
         assert after_detail['sourceStatus'] == 'available'
         assert workspace.review()['count'] == 0
 
+    # Browse controls presence; the narrative owner controls type/ambiguity.
+    # Removing an unused local reason must retain malformed saved records.
+    cue = '/VO/FixtureLine'
+    scene = {'entityId': 'npc:fixture', 'entityName': 'Fixture', 'rawId': 'fixture-scene'}
+    line = {'cueId': 'FixtureLine', 'zhCN': ['测试台词'], 'en': ['Fixture line']}
+    with patch.object(finding, '_text_records', return_value=[line]):
+        assert finding.spoken_rows(lua(GameState=lua(SpeechRecord=lua())), [scene], 'en') == []
+        for value in (0, True):
+            saved = lua(GameState=lua(SpeechRecord=LuaTable(0, 1, [(cue, value)])))
+            row = finding.spoken_rows(saved, [scene], 'en')[0]
+            assert row['value'] == value and row['editable']
+        malformed = lua(GameState=lua(SpeechRecord=LuaTable(0, 1, [(cue, 'invalid count')])))
+        duplicate = lua(GameState=lua(SpeechRecord=LuaTable(0, 2, [(cue, 1), (cue, 2)])))
+        parent = LuaTable(0, 2, [('GameState', lua()), ('GameState', lua())])
+        for saved, reason in ((malformed, 'unsupportedOwner'), (duplicate, 'ambiguousOwner'),
+                              (parent, 'ambiguousOwner')):
+            row = finding.spoken_rows(saved, [scene], 'zh-CN')[0]
+            assert row['blockReasonCode'] == reason and not row['editable']
+            assert row['name'] == '语音记录 · 测试台词' and row['englishName'] == 'Speech history · Fixture line'
+            assert row['entityId'] == scene['entityId']
+
 print('hades2_save_investigation_ok')

@@ -6,6 +6,7 @@ from test_hades2_save_relationship_transactions import SaveTransactionFixture, t
 from games.hades2.save_document import Hades2SaveDocument
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import QUEST_IDS
+from games.hades2 import save_quest_rewards
 
 
 class QuestRewardTests(SaveTransactionFixture):
@@ -278,6 +279,29 @@ class QuestRewardTests(SaveTransactionFixture):
         path.write_text(path.read_text().replace("Amount = 3", "Amount = 9"))
         with self.assertRaisesRegex(ValueError, "source has changed"):
             self.work.apply()
+
+    def test_browse_localizes_only_the_displayed_language(self):
+        for language, title, resource, action in (
+            ("zh-CN", "多拉的请求", "花蜜", "发放奖励并标记已领取"),
+            ("en", "Dora's request", "Nectar", "Grant reward and mark claimed"),
+        ):
+            lookups = []
+
+            def names(identities, requested_language, **kwargs):
+                lookups.append((set(identities), requested_language))
+                translations = {"QuestHelpDora": title, "GiftPoints": resource}
+                return {identity: translations.get(identity, identity) for identity in identities}
+
+            with patch.object(save_quest_rewards, "official_display_names", side_effect=names):
+                rows = save_quest_rewards.rows(self.work.document.lua_state, language,
+                    self.work._investigation, game_path=self.base)
+            claim = next(row for row in rows if row["id"] == "questClaim:QuestHelpDora")
+            self.assertEqual(claim["entityName"], title)
+            self.assertEqual(claim["name"], action)
+            self.assertEqual(claim["englishName"], "Grant reward and mark claimed")
+            self.assertIn(resource, claim["reason"])
+            self.assertEqual(sum("QuestHelpDora" in identities for identities, _ in lookups), 1)
+            self.assertEqual({requested for _, requested in lookups}, {language})
 
 if __name__ == "__main__":
     unittest.main()
