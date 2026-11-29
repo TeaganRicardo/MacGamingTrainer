@@ -360,20 +360,29 @@ def run_watchdog(argv: Sequence[str], *, budget: FixtureBudget,
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
     started = time.monotonic()
+    deadline = started + budget.seconds
     process = subprocess.Popen(list(argv), **kwargs)
     # One cheap snapshot at launch: a fixture that exits before its deadline
     # reparents its workers, and their pids can no longer be recovered from it.
     launched = _descendants(process.pid)
-    try:
-        stdout, stderr = process.communicate(timeout=budget.seconds)
-    except subprocess.TimeoutExpired:
-        elapsed = time.monotonic() - started
-        _terminate(process, launched)
-        stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
-        phase = _read_phase(phase_file)
-        _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
-        _record_timing(budget, elapsed, "watchdog_expired", env)
-        raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
+    while True:
+        try:
+            stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
+            break
+        except subprocess.TimeoutExpired:
+            observed = time.monotonic()
+            if observed < deadline:
+                # Python 3.15's kqueue fallback can report an early timeout.
+                # Resume this child's buffered communication using only the
+                # original deadline's remainder; no new budget or launch.
+                continue
+            elapsed = observed - started
+            _terminate(process, launched)
+            stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+            phase = _read_phase(phase_file)
+            _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
+            _record_timing(budget, elapsed, "watchdog_expired", env)
+            raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
     elapsed = time.monotonic() - started
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s",
           flush=True)
