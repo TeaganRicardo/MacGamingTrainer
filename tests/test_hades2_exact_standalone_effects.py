@@ -357,6 +357,45 @@ CurrentRun.BlockedKeepsakes = {}
 blocked("PersistentDionysusSkipKeepsake", "does not support the requested rarity", { rarity = "Epic" })
 blocked("PersistentDionysusSkipKeepsake", "does not support the requested level", { level = 2 })
 assert(ownerCalls == 0)
+if arg[3] == "keepsake-hero" or arg[3] == "derived-keepsake-hero" then
+  local originalState, equipCalls, unequipCalls = GameState, 0, 0
+  TraitData.PreviousKeepsake = { Name = "PreviousKeepsake" }
+  mount("PreviousKeepsake")
+  GameState.LastAwardTrait = "PreviousKeepsake"
+  TraitUIAdd = function() error("tray restoration continued after owner replacement") end
+  local nativeEquip = EquipKeepsake
+  EquipKeepsake = function(...)
+    equipCalls = equipCalls + 1
+    return nativeEquip(...)
+  end
+  UnequipKeepsake = function(unit, name)
+    assert(unit == hero and name == "PreviousKeepsake")
+    unequipCalls = unequipCalls + 1
+    for index = #hero.Traits, 1, -1 do
+      if hero.Traits[index].Name == name then table.remove(hero.Traits, index) end
+    end
+    hero.TraitDictionary[name] = nil
+    local replacement = {}
+    for key, value in pairs(hero) do replacement[key] = value end
+    replacement.Traits, replacement.TraitDictionary = {}, {}
+    CurrentRun.Hero = replacement
+  end
+  local reward = arg[3] == "keepsake-hero" and "keepsake:SkipEncounterKeepsake"
+    or "effect:PersistentDionysusSkipKeepsake"
+  local params = { reward = reward, requestId = arg[3], includeCatalogs = false }
+  local accepted, failure = pcall(M.dispatch, "spawn_reward", params)
+  assert(not accepted and tostring(failure):find("MGT_OUTCOME_UNKNOWN", 1, true), tostring(failure))
+  assert(unequipCalls == 1 and equipCalls == 0 and ownerCalls == 0, "Keepsake continued after Hero replacement")
+  assert(GameState == originalState and GameState.LastAwardTrait == "SkipEncounterKeepsake")
+  assert(CurrentRun.Hero ~= hero and #CurrentRun.Hero.Traits == 0 and not GetHeroTrait("SkipEncounterKeepsake"))
+  assert(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown")
+  assert(not pcall(M.dispatch, "spawn_reward", params) and unequipCalls == 1 and equipCalls == 0)
+  local health = CurrentRun.Hero.Health
+  assert(not pcall(M.dispatch, "set_vital", { vital = "health", field = "current", value = health - 1 }))
+  assert(CurrentRun.Hero.Health == health)
+  print("hades2_exact_standalone_effects_ok")
+  return
+end
 if arg[3] == "keepsake-owner" or arg[3] == "derived-keepsake-owner" then
   local originalState = GameState
   UpdateFateStatus = function()
@@ -416,7 +455,7 @@ print("hades2_exact_standalone_effects_ok")
 with tempfile.TemporaryDirectory(prefix="mgt-exact-standalone-effects-") as temporary:
     fixture = Path(temporary) / "standalone_effects.lua"
     fixture.write_text(SCENARIO, encoding="utf-8")
-    for scenario in ("normal", "keepsake-owner", "derived-keepsake-owner"):
+    for scenario in ("normal", "keepsake-owner", "derived-keepsake-owner", "keepsake-hero", "derived-keepsake-hero"):
         result = subprocess.run(
             [LUA, str(fixture), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
             cwd=ROOT,

@@ -1614,6 +1614,7 @@ if __MacGamingTrainerV1 == nil then
   local nativeOperations = (function()
     local readers = {
       session = function() return SessionState end,
+      sessionMap = function() return SessionMapState end,
       gameState = function() return GameState end,
       resources = function() return type(GameState) == "table" and GameState.Resources or nil end,
       gardenPlots = function() return type(GameState) == "table" and GameState.GardenPlots or nil end,
@@ -1653,6 +1654,9 @@ if __MacGamingTrainerV1 == nil then
       M.terminalActionUnknown = true
       return "MGT_OUTCOME_UNKNOWN: " .. tostring(message) .. "; do not retry"
     end
+    local function validateOwner(frame)
+      if frame ~= nil and not sameOwner(frame) then error("Native operation owner changed") end
+    end
     local function run(record, completedOutcome, work, frame, crossedAtEntry)
       frame = frame or (record and record.nativeOwner) or owner()
       local crossed = not not crossedAtEntry
@@ -1688,7 +1692,7 @@ if __MacGamingTrainerV1 == nil then
       end
       return ok, message, crossed
     end
-    return { run = run, taint = taint, owner = owner, sameOwner = sameOwner }
+    return { run = run, taint = taint, owner = owner, sameOwner = sameOwner, validateOwner = validateOwner }
   end)()
   -- Retain effect evidence through the observation and JSON boundary. The
   -- weak keys live only as long as their returned result, never as a replay queue.
@@ -2680,7 +2684,8 @@ if __MacGamingTrainerV1 == nil then
       return names
     end
 
-    local function teardown()
+    local function teardown(nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local slotted = currentSpell()
       if type(slotted) ~= "table" then return nil end
       requireFunctions("Selene spell teardown", {
@@ -2689,8 +2694,11 @@ if __MacGamingTrainerV1 == nil then
       local hero = CurrentRun.Hero
       for traitName in pairs(investedTalentNames(slotted)) do
         while HeroHasTrait(traitName) do
+          nativeOperations.validateOwner(nativeOwner)
           RemoveTrait(hero, traitName, { Silent = true, SkipExpire = true })
+          nativeOperations.validateOwner(nativeOwner)
         end
+        nativeOperations.validateOwner(nativeOwner)
       end
       local mainTraitName = slotted.TraitName
       local mainTrait = nil
@@ -2706,6 +2714,7 @@ if __MacGamingTrainerV1 == nil then
       end
       if type(mainTrait) == "table" and type(SpellUnreadyPresentation) == "function" then
         pcall(SpellUnreadyPresentation, mainTrait)
+        nativeOperations.validateOwner(nativeOwner)
       elseif type(SessionMapState) == "table" then
         SessionMapState.SpellWorldReadyFx = nil
       end
@@ -2714,14 +2723,18 @@ if __MacGamingTrainerV1 == nil then
         UnequipWeapon({
           DestinationId = hero.ObjectId, Name = weaponName, UnloadPackages = false,
         })
+        nativeOperations.validateOwner(nativeOwner)
         if type(MapState) == "table" and type(MapState.EquippedWeapons) == "table" then
           MapState.EquippedWeapons[weaponName] = nil
         end
       end
       if type(mainTraitName) == "string" then
         while HeroHasTrait(mainTraitName) do
+          nativeOperations.validateOwner(nativeOwner)
           RemoveTrait(hero, mainTraitName, { Silent = true, SkipExpire = true })
+          nativeOperations.validateOwner(nativeOwner)
         end
+        nativeOperations.validateOwner(nativeOwner)
       end
       hero.SlottedSpell = nil
       CurrentRun.SpellCharge = 0
@@ -2729,10 +2742,12 @@ if __MacGamingTrainerV1 == nil then
       CurrentRun.AllUniqueSpellInvestedCache = false
       if type(SessionMapState) == "table" then SessionMapState.PendingSpellChanges = nil end
       UpdateTalentPointInvestedCache()
+      nativeOperations.validateOwner(nativeOwner)
       return mainTraitName
     end
 
-    local function applySpell(spellName)
+    local function applySpell(spellName, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       requireFunctions("Selene spell acquisition", {
         "DeepCopyTable", "CreateTalentTree", "AddTraitToHero", "UpdateTalentPointInvestedCache",
       })
@@ -2743,8 +2758,12 @@ if __MacGamingTrainerV1 == nil then
         error("Selene spell target is unavailable")
       end
       local slotted = DeepCopyTable(spellData)
+      nativeOperations.validateOwner(nativeOwner)
       slotted.Name = spellName
-      slotted.Talents = DeepCopyTable(CreateTalentTree(spellData))
+      local talents = CreateTalentTree(spellData)
+      nativeOperations.validateOwner(nativeOwner)
+      slotted.Talents = DeepCopyTable(talents)
+      nativeOperations.validateOwner(nativeOwner)
       slotted.HasDuoTalent = false
       for _, column in ipairs(slotted.Talents or {}) do
         for _, node in pairs(type(column) == "table" and column or {}) do
@@ -2758,25 +2777,21 @@ if __MacGamingTrainerV1 == nil then
         if slotted.HasDuoTalent then break end
       end
 
-      teardown()
+      teardown(nativeOwner)
       requireFunctions("Selene spell acquisition", { "HeroHasTrait" })
       local ok, added = pcall(AddTraitToHero, {
         TraitName = spellData.TraitName, SkipNewTraitHighlight = true,
       })
-      if not ok then
-        if HeroHasTrait(spellData.TraitName) then
+      nativeOperations.validateOwner(nativeOwner)
+      if not ok or type(added) ~= "table" then
+        local mounted = HeroHasTrait(spellData.TraitName)
+        nativeOperations.validateOwner(nativeOwner)
+        if mounted then
           CurrentRun.Hero.SlottedSpell = slotted
           CurrentRun.SpellCharge = 0
         end
         UpdateTalentPointInvestedCache()
-        error(added)
-      end
-      if type(added) ~= "table" then
-        if HeroHasTrait(spellData.TraitName) then
-          CurrentRun.Hero.SlottedSpell = slotted
-          CurrentRun.SpellCharge = 0
-        end
-        UpdateTalentPointInvestedCache()
+        if not ok then error(added) end
         error("Selene spell acquisition failed")
       end
       CurrentRun.Hero.SlottedSpell = slotted
@@ -2791,11 +2806,14 @@ if __MacGamingTrainerV1 == nil then
         requireFunctions("Selene spell ready presentation", { "thread", "SpellReadyPresentation" })
         thread(SpellReadyPresentation, added, 1.5)
       end
+      nativeOperations.validateOwner(nativeOwner)
       UpdateTalentPointInvestedCache()
+      nativeOperations.validateOwner(nativeOwner)
       return added
     end
 
-    local function applyTalent(traitName)
+    local function applyTalent(traitName, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local available = talentNodes(traitName, false)
       if #available == 0 then error("Selene talent is no longer available in the current Path of Stars") end
       requireFunctions("Selene talent acquisition", {
@@ -2806,11 +2824,15 @@ if __MacGamingTrainerV1 == nil then
       selected.Invested = true
       selected.QueuedInvested = nil
       local runtimeTrait
-      if HeroHasTrait(traitName) then
+      local mounted = HeroHasTrait(traitName)
+      nativeOperations.validateOwner(nativeOwner)
+      if mounted then
         runtimeTrait = GetHeroTrait(traitName)
+        nativeOperations.validateOwner(nativeOwner)
         if type(runtimeTrait) ~= "table" then error("Mounted Selene talent is unavailable") end
         local beforeLevel = tonumber(runtimeTrait.StackNum) or 1
         local ok, upgraded = pcall(IncreaseTraitLevel, runtimeTrait)
+        nativeOperations.validateOwner(nativeOwner)
         local liveLevel = tonumber(runtimeTrait.StackNum) or 1
         if not ok then
           if liveLevel == beforeLevel then
@@ -2833,13 +2855,17 @@ if __MacGamingTrainerV1 == nil then
         if type(base) == "table" and type(base.AcquireFunctionName) == "string" then
           requireFunctions("Selene talent acquire callback", { "CallFunctionName" })
           CallFunctionName(base.AcquireFunctionName, base.AcquireFunctionArgs, runtimeTrait)
+          nativeOperations.validateOwner(nativeOwner)
         end
       else
         local ok, added = pcall(AddTraitToHero, {
           TraitName = traitName, Rarity = selected.Rarity, FromLoot = true,
         })
+        nativeOperations.validateOwner(nativeOwner)
         if not ok then
-          if not HeroHasTrait(traitName) then
+          local mounted = HeroHasTrait(traitName)
+          nativeOperations.validateOwner(nativeOwner)
+          if not mounted then
             selected.Invested = false
             selected.QueuedInvested = nil
           end
@@ -2849,7 +2875,9 @@ if __MacGamingTrainerV1 == nil then
         runtimeTrait = added
       end
       if type(runtimeTrait) ~= "table" then
-        if not HeroHasTrait(traitName) then
+        local mounted = HeroHasTrait(traitName)
+        nativeOperations.validateOwner(nativeOwner)
+        if not mounted then
           selected.Invested = false
           selected.QueuedInvested = nil
         end
@@ -2861,6 +2889,7 @@ if __MacGamingTrainerV1 == nil then
         CurrentRun.Hero.SlottedSpell.ObtainedDuoTalent = true
       end
       UpdateTalentPointInvestedCache()
+      nativeOperations.validateOwner(nativeOwner)
       return runtimeTrait
     end
 
@@ -3053,7 +3082,8 @@ if __MacGamingTrainerV1 == nil then
 
     -- Native WeaponUpgrade loot is ForceCommon; a Hammer whose definition
     -- carries its own rarities is acquired at the caller's rarity instead.
-    local function applyExact(name, rarity)
+    local function applyExact(name, rarity, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local value = source()
       if value == nil or not sourceContains(name) then
         error("Selected boon is not currently eligible")
@@ -3062,16 +3092,19 @@ if __MacGamingTrainerV1 == nil then
         "GetEligibleUpgrades", "GetProcessedTraitData", "AddTraitToHero",
       })
       local _, eligible = nativeEligible()
+      nativeOperations.validateOwner(nativeOwner)
       if not eligible[name] then error("Selected boon is not currently eligible") end
       local processed = GetProcessedTraitData({
         Unit = CurrentRun.Hero, TraitName = name, Rarity = rarity or "Common",
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(processed) ~= "table" then error("Exact boon processing failed") end
       local added = AddTraitToHero({
         TraitData = processed,
         PreProcessedForDisplay = true,
         FromLoot = true,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(added) ~= "table" then error("Exact boon acquisition did not return a trait") end
       if type(CurrentRun.PickedTraits) == "table" then CurrentRun.PickedTraits[name] = true end
       if type(SessionMapState) == "table" then SessionMapState.LastUpgradeChoice = name end
@@ -3232,18 +3265,21 @@ if __MacGamingTrainerV1 == nil then
       }
     end
 
-    local function applyPreviousRunExact(name, rarity)
+    local function applyPreviousRunExact(name, rarity, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       requireFunctions("Echo previous-run exact acquisition", {
         "GetProcessedTraitData", "AddTraitToHero",
       })
       local processed = GetProcessedTraitData({
         Unit = CurrentRun.Hero, TraitName = name, Rarity = rarity,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(processed) ~= "table" then error("Echo previous-run boon acquisition failed") end
 
       local lootSource = GetLootSourceName(name, {
         CheckEnemyData = true, GetPackageName = true,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if lootSource ~= nil then
         requireFunctions("Echo previous-run package preparation", {
           "LoadPackages", "IncrementTableValue",
@@ -3252,11 +3288,14 @@ if __MacGamingTrainerV1 == nil then
           error("Echo previous-run boon acquisition failed")
         end
         LoadPackages({ Name = lootSource, IgnoreAssert = true })
+        nativeOperations.validateOwner(nativeOwner)
         IncrementTableValue(CurrentRun.LootTypeHistory, lootSource)
+        nativeOperations.validateOwner(nativeOwner)
         if type(processed.AcquireFunctionArgs) == "table"
             and processed.AcquireFunctionArgs.GlobalVoiceLines ~= nil then
           requireFunctions("Echo previous-run voice preparation", { "LoadVoiceBanks" })
           LoadVoiceBanks(lootSource, nil, true)
+          nativeOperations.validateOwner(nativeOwner)
         end
       end
 
@@ -3273,6 +3312,7 @@ if __MacGamingTrainerV1 == nil then
           KeepCollision = false,
         },
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(added) ~= "table" then error("Echo previous-run boon acquisition failed") end
       if type(SessionMapState) == "table" then SessionMapState.LastUpgradeChoice = name end
       return added
@@ -3406,7 +3446,8 @@ if __MacGamingTrainerV1 == nil then
       return false
     end
 
-    local function applyCostume(name)
+    local function applyCostume(name, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       if not isArachneCostumeChoice(name) then error("Exact costume target is unavailable") end
       requireFunctions("Arachne costume acquisition", { "AddTraitToHero", "SetupCostume" })
 
@@ -3424,6 +3465,7 @@ if __MacGamingTrainerV1 == nil then
         local ok, message = pcall(
           RemoveTraitData, CurrentRun.Hero, trait, { Silent = true, SkipExpire = true }
         )
+        nativeOperations.validateOwner(nativeOwner)
         local stillMounted = false
         for _, candidate in ipairs(CurrentRun.Hero.Traits or {}) do
           if candidate == trait then
@@ -3439,7 +3481,9 @@ if __MacGamingTrainerV1 == nil then
       end
 
       local ok, added = pcall(AddTraitToHero, { TraitName = name, FromLoot = true })
+      nativeOperations.validateOwner(nativeOwner)
       local setupOk, setupMessage = pcall(SetupCostume)
+      nativeOperations.validateOwner(nativeOwner)
       if not ok then error(added) end
       if type(added) ~= "table" then error("Arachne costume acquisition failed") end
       if not setupOk then error(setupMessage) end
@@ -12917,7 +12961,7 @@ if __MacGamingTrainerV1 == nil then
       generate_chaos_gate = { "session", "run", "hero", "room", "map" },
       generate_chamber_facility = { "session", "run", "hero", "room", "map" },
       mature_garden = { "session", "gameState", "gardenPlots", "run", "hero", "room", "map" },
-      acquire_chaos_pair = { "session", "gameState", "run", "hero" },
+      acquire_chaos_pair = { "session", "sessionMap", "gameState", "run", "hero" },
       spawn_reward = function(context)
         return type(context) == "table" and context.ownerKeys
           or { "session", "run", "hero", "room", "map" }
@@ -13201,16 +13245,21 @@ if __MacGamingTrainerV1 == nil then
       }
     end
 
-    local function runChaos(plan)
+    local function runChaos(plan, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local blessingName = plan.blessing or GetRandomValue(plan.blessings)
+      nativeOperations.validateOwner(nativeOwner)
       local curseName = plan.curse or GetRandomValue(plan.curses)
+      nativeOperations.validateOwner(nativeOwner)
       local blessing = GetProcessedTraitData({
         Unit = CurrentRun.Hero, TraitName = blessingName,
         Rarity = plan.acquisition.rarity, StackNum = plan.acquisition.level,
       })
+      nativeOperations.validateOwner(nativeOwner)
       local curse = GetProcessedTraitData({
         Unit = CurrentRun.Hero, TraitName = curseName, Rarity = plan.acquisition.rarity,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(blessing) ~= "table" or type(curse) ~= "table" then
         error("Chaos exact acquisition failed")
       end
@@ -13223,6 +13272,7 @@ if __MacGamingTrainerV1 == nil then
         PreProcessedForDisplay = true,
         FromLoot = true,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(added) ~= "table" then error("Chaos exact acquisition failed") end
       if type(CurrentRun.PickedTraits) == "table" then CurrentRun.PickedTraits[curse.Name] = true end
       if type(SessionMapState) == "table" then SessionMapState.LastUpgradeChoice = curse.Name end
@@ -13302,7 +13352,8 @@ if __MacGamingTrainerV1 == nil then
       return plan
     end
 
-    local function validatePersistentAcquisitionOwner(entry, plan)
+    local function validateAcquisitionOwner(entry, plan, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       if GameState ~= plan.gameState
           or (plan.resources ~= nil and GameState.Resources ~= plan.resources)
           or (plan.weaponSelections ~= nil and GameState.LastWeaponUpgradeName ~= plan.weaponSelections)
@@ -13452,7 +13503,7 @@ if __MacGamingTrainerV1 == nil then
           card = card, state = state, gameState = GameState, arcanaStates = states }
         local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
         local rarity = type(rarities) == "table" and rarities[GetMetaUpgradeLevel(entry.sourceId)] or nil
-        validatePersistentAcquisitionOwner(entry, plan)
+        validateAcquisitionOwner(entry, plan)
         if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
         local adj = state.Equipped and state.AdjacencyBonuses or nil
         plan.rarity = rarity
@@ -13607,49 +13658,64 @@ if __MacGamingTrainerV1 == nil then
     -- The selected trait is processed at the caller's rarity and level, never
     -- through SetTraitsOnLoot: that native offer roll is where the Boon Rarity
     -- panel and forced Legendary/Duo options act on naturally offered boons.
-    local function addOrdinaryExact(entry, exactPlan)
+    local function addOrdinaryExact(entry, exactPlan, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local source = exactPlan.source
       local replacement = exactPlan.option
       local processed = GetProcessedTraitData({
         Unit = CurrentRun.Hero, TraitName = entry.trait,
         Rarity = exactPlan.acquisition.rarity, StackNum = exactPlan.acquisition.level,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(processed) ~= "table" then error("Exact boon processing failed") end
       if replacement ~= nil then
         processed.TraitToReplace = replacement.TraitToReplace
         processed.OldRarity = replacement.OldRarity
         RemoveWeaponTrait(replacement.TraitToReplace)
+        nativeOperations.validateOwner(nativeOwner)
       end
       local added = AddTraitToHero({
         TraitData = processed,
         PreProcessedForDisplay = replacement == nil,
         FromLoot = true,
       })
+      nativeOperations.validateOwner(nativeOwner)
       if type(added) ~= "table" then error("Exact boon acquisition did not return a trait") end
       if type(CurrentRun.PickedTraits) == "table" then CurrentRun.PickedTraits[entry.trait] = true end
       if type(SessionMapState) == "table" then SessionMapState.LastUpgradeChoice = entry.trait end
       if type(CheckNewTraitManaReserveShrineUpgrade) == "function" then
         CheckNewTraitManaReserveShrineUpgrade(added, { IsGodLoot = true })
+        nativeOperations.validateOwner(nativeOwner)
       end
-      if type(CheckAndAddOlympianDuo) == "function" then CheckAndAddOlympianDuo(source) end
+      if type(CheckAndAddOlympianDuo) == "function" then
+        CheckAndAddOlympianDuo(source)
+        nativeOperations.validateOwner(nativeOwner)
+      end
       return nil
     end
 
-    local function addStoreTrait(entry)
+    local function addStoreTrait(entry, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       requireFunctions("store trait spawning", { "GetProcessedTraitData", "AddTraitToHero" })
       local traitData = GetProcessedTraitData({ Unit = CurrentRun.Hero, TraitName = entry.trait })
+      nativeOperations.validateOwner(nativeOwner)
       if type(traitData) ~= "table" then error("Store trait processing failed") end
       if type(RecalculateStoreTraitDurations) == "function" then RecalculateStoreTraitDurations(traitData) end
+      nativeOperations.validateOwner(nativeOwner)
       local extension = nil
-      if type(HeroHasTrait) == "function" and HeroHasTrait("ExtendedShopTrait") then
+      local hasExtension = type(HeroHasTrait) == "function" and HeroHasTrait("ExtendedShopTrait")
+      nativeOperations.validateOwner(nativeOwner)
+      if hasExtension then
         requireFunctions("extended store trait eligibility", { "GetHeroTrait", "IsTraitActive" })
         extension = GetHeroTrait("ExtendedShopTrait")
+        nativeOperations.validateOwner(nativeOwner)
         if type(extension) == "table"
             and type(extension.ValidPermanentItemsLookup) == "table"
             and extension.ValidPermanentItemsLookup[entry.trait]
             and IsTraitActive(extension) then
           traitData.MakePermanent = true
         end
+        nativeOperations.validateOwner(nativeOwner)
       end
       if traitData.MakePermanent and type(extension) == "table" and finite(extension.BossExtension) then
         requireFunctions("extended store trait", { "UseHeroTraitsWithValue" })
@@ -13660,21 +13726,28 @@ if __MacGamingTrainerV1 == nil then
         traitData.StatLines = { "ExtendedStoreUsesRemainingDisplay1" }
         if traitData.CustomStatLinesWithShrineUpgrade ~= nil then
           requireFunctions("extended store trait shrine display", { "GetNumShrineUpgrades" })
-          if GetNumShrineUpgrades(traitData.CustomStatLinesWithShrineUpgrade.ShrineUpgradeName) > 0 then
+          local count = GetNumShrineUpgrades(traitData.CustomStatLinesWithShrineUpgrade.ShrineUpgradeName)
+          nativeOperations.validateOwner(nativeOwner)
+          if count > 0 then
             traitData.CustomStatLinesWithShrineUpgrade.StatLines[1] = "ExtendedStoreUsesRemainingDisplay1"
           end
         end
         UseHeroTraitsWithValue("BossExtension", true)
+        nativeOperations.validateOwner(nativeOwner)
       end
-      if traitData.IncreaseUsesOnStack and type(HeroHasTrait) == "function" and HeroHasTrait(entry.trait) then
+      local stacking = traitData.IncreaseUsesOnStack and type(HeroHasTrait) == "function" and HeroHasTrait(entry.trait)
+      nativeOperations.validateOwner(nativeOwner)
+      if stacking then
         requireFunctions("store trait stacking", { "GetHeroTrait", "UpdateTraitNumber" })
         local currentTrait = GetHeroTrait(entry.trait)
+        nativeOperations.validateOwner(nativeOwner)
         if type(currentTrait) ~= "table" then error("Existing store trait is unavailable") end
         currentTrait.RemainingUses = number(currentTrait.RemainingUses) + number(traitData.RemainingUses)
         UpdateTraitNumber(currentTrait)
       else
         AddTraitToHero({ TraitData = traitData, SkipQuestStatusCheck = true, SkipAddToHUD = true })
       end
+      nativeOperations.validateOwner(nativeOwner)
       if traitData.StoreCostMultiplier
           and type(CurrentRun.CurrentRoom) == "table"
           and type(CurrentRun.CurrentRoom.Store) == "table"
@@ -13683,7 +13756,9 @@ if __MacGamingTrainerV1 == nil then
         for _, currentUpgradeData in pairs(CurrentRun.CurrentRoom.Store.StoreOptions) do
           if type(currentUpgradeData) == "table" then
             currentUpgradeData.Processed = nil
-            currentUpgradeData.DataOverrides = ShallowCopyTable(currentUpgradeData)
+            local overrides = ShallowCopyTable(currentUpgradeData)
+            nativeOperations.validateOwner(nativeOwner)
+            currentUpgradeData.DataOverrides = overrides
             currentUpgradeData.DataOverrides.ResourceCosts = nil
           end
         end
@@ -13691,7 +13766,8 @@ if __MacGamingTrainerV1 == nil then
       return nil
     end
 
-    local function applyStandaloneEffect(entry, plan)
+    local function applyStandaloneEffect(entry, plan, nativeOwner)
+      nativeOperations.validateOwner(nativeOwner)
       local operation = plan.effect.operation
       local hero = CurrentRun.Hero
       local count = #hero.Traits
@@ -13712,6 +13788,7 @@ if __MacGamingTrainerV1 == nil then
       else
         AddTrait(hero, entry.trait)
       end
+      nativeOperations.validateOwner(nativeOwner)
       if not HeroHasTrait(entry.trait) then error("Exact effect did not mount") end
       if plan.oldCounter ~= nil then
         local value = GetHeroTrait(entry.trait)[plan.effect.counter]
@@ -13724,56 +13801,56 @@ if __MacGamingTrainerV1 == nil then
       end
     end
 
-    local function addTraitReward(entry, exactPlan)
+    local function addTraitReward(entry, exactPlan, nativeOwner)
       if type(TraitData) ~= "table" or type(TraitData[entry.trait]) ~= "table" then
         error("Trait reward is unavailable")
       end
-      if exactPlan and exactPlan.mode == "chaos" then return runChaos(exactPlan) end
+      if exactPlan and exactPlan.mode == "chaos" then return runChaos(exactPlan, nativeOwner) end
       if exactPlan and exactPlan.mode == "seleneSpell" then
-        seleneModel.applySpell(exactPlan.spellName)
+        seleneModel.applySpell(exactPlan.spellName, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "seleneTalent" then
-        seleneModel.applyTalent(entry.trait)
+        seleneModel.applyTalent(entry.trait, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "hammerNative" then
-        hammerModel.applyExact(entry.trait, exactPlan.acquisition.rarity)
+        hammerModel.applyExact(entry.trait, exactPlan.acquisition.rarity, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "echoLastRunExact" then
-        echoModel.applyExact(entry.trait, exactPlan.rarity)
+        echoModel.applyExact(entry.trait, exactPlan.rarity, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "costume" then
-        traitManagement.applyCostume(entry.trait)
+        traitManagement.applyCostume(entry.trait, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "standaloneEffect" then
-        return applyStandaloneEffect(entry, exactPlan)
+        return applyStandaloneEffect(entry, exactPlan, nativeOwner)
       end
       if exactPlan and exactPlan.mode == "keepsakeEffect" then
-        addTraitReward(exactPlan.ownerEntry, exactPlan.ownerPlan)
+        addTraitReward(exactPlan.ownerEntry, exactPlan.ownerPlan, nativeOwner)
         if not HeroHasTrait(entry.trait) then error("Exact effect did not mount") end
         return nil
       end
       if exactPlan and exactPlan.mode == "keepsake" then
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local hero = CurrentRun.Hero
         local previous = exactPlan.previous
         GameState.LastAwardTrait = entry.trait
         local hasPrevious = previous and HeroHasTrait(previous)
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local reAdd = hasPrevious and UnequipKeepsake(hero, previous) or nil
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache })
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if not HeroHasTrait(entry.trait) then error("Exact keepsake did not mount") end
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if reAdd ~= nil then TraitUIAdd(reAdd) end
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if previous ~= nil and not exactPlan.freeSwap then
           CurrentRun.BlockedKeepsakes[#CurrentRun.BlockedKeepsakes + 1] = previous
         end
@@ -13785,40 +13862,40 @@ if __MacGamingTrainerV1 == nil then
           local amount = round(trait.BonusMoney * GetTotalHeroTraitValue("MoneyMultiplier", {
             IsMultiplier = true,
           }))
-          validatePersistentAcquisitionOwner(entry, exactPlan)
+          validateAcquisitionOwner(entry, exactPlan, nativeOwner)
           AddResource("Money", amount, entry.trait)
-          validatePersistentAcquisitionOwner(entry, exactPlan)
+          validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
         UpdateFateStatus()
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "storeTrait" then
-        addStoreTrait(entry)
+        addStoreTrait(entry, nativeOwner)
         if not HeroHasTrait(entry.trait) then error("Exact temporary effect did not mount") end
         return nil
       end
       if exactPlan and (exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase") then
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local hero = CurrentRun.Hero
         UnequipWeaponUpgrade()
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         UnequipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons, UnloadPackages = false })
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = nil end
         EquipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons })
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = true end
         OrderAndApplyPropertyChanges(exactPlan.weaponLookup)
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         GameState.LastWeaponUpgradeName[entry.sourceId] = exactPlan.mode == "weaponAspect" and entry.trait or nil
         EquipWeaponUpgrade(hero, { SkipTraitHighlight = true, SkipQuestStatusCheck = true })
         if not HeroHasTrait(entry.trait) then error("Exact weapon state did not mount") end
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "arcana" then
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if exactPlan.grant then
           exactPlan.state.Equipped = true
           CurrentRun.TemporaryMetaUpgrades[entry.sourceId] = true
@@ -13827,26 +13904,26 @@ if __MacGamingTrainerV1 == nil then
           TraitName = entry.trait, Rarity = exactPlan.rarity, SkipNewTraitHighlight = true,
           CustomMultiplier = exactPlan.multiplier, SourceName = entry.sourceId,
         })
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if type(trait) ~= "table" or not HeroHasTrait(entry.trait) then error("Exact Arcana did not mount") end
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local card = exactPlan.card
         if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
           thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
-          validatePersistentAcquisitionOwner(entry, exactPlan)
+          validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
         return nil
       end
       if exactPlan and exactPlan.mode == "familiar" then
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if GameState.EquippedFamiliar ~= nil then
           UnequipFamiliar(CurrentRun.Hero, { SkipPresentation = true })
-          validatePersistentAcquisitionOwner(entry, exactPlan)
+          validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
         EquipFamiliar(exactPlan.unit, { FamiliarName = entry.sourceId, EnableAI = true })
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         UpdateFamiliarKits()
-        validatePersistentAcquisitionOwner(entry, exactPlan)
+        validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if GameState.EquippedFamiliar ~= entry.sourceId or not HeroHasTrait(entry.trait) then
           error("Exact Familiar effect did not mount")
         end
@@ -13855,13 +13932,14 @@ if __MacGamingTrainerV1 == nil then
       if exactPlan and exactPlan.mode == "biomeState" then
         GameState.NextBiomeStateName = entry.sourceId
         CheckBiomeStateStart(exactPlan.room)
+        nativeOperations.validateOwner(nativeOwner)
         if CurrentRun.BiomeStateName ~= entry.sourceId or not HeroHasTrait(entry.trait) then
           error("Exact biome effect did not mount")
         end
         return nil
       end
       if exactPlan and (exactPlan.mode == "ordinaryNative" or exactPlan.mode == "ordinaryReplacement") then
-        return addOrdinaryExact(entry, exactPlan)
+        return addOrdinaryExact(entry, exactPlan, nativeOwner)
       end
       if exactPlan and exactPlan.mode == "direct" then
         requireFunctions("special blessing", { "AddTraitToHero" })
@@ -13871,10 +13949,11 @@ if __MacGamingTrainerV1 == nil then
         })
         return nil
       end
-      if entry.storeTrait then return addStoreTrait(entry) end
+      if entry.storeTrait then return addStoreTrait(entry, nativeOwner) end
 
       requireFunctions("special blessing", { "AddTraitToHero" })
       AddTraitToHero({ TraitName = entry.trait, FromLoot = true })
+      nativeOperations.validateOwner(nativeOwner)
       if entry.sourceId == "Arachne" then
         requireFunctions("Arachne costume spawning", { "SetupCostume" })
         SetupCostume()
@@ -13971,7 +14050,7 @@ if __MacGamingTrainerV1 == nil then
       return loot.ObjectId
     end
 
-    local function runReward(plan)
+    local function runReward(plan, nativeOwner)
       local entry, rewardId, exactPlan = plan.entry, plan.rewardId, plan.exactPlan
       if entry.spawnMode == "weapon_loot" then
         requireFunctions("shop hammer spawning", { "CreateWeaponLoot" })
@@ -14020,7 +14099,7 @@ if __MacGamingTrainerV1 == nil then
         end
         return loot.ObjectId
       end
-      if entry.kind == "trait" then return addTraitReward(entry, exactPlan) end
+      if entry.kind == "trait" then return addTraitReward(entry, exactPlan, nativeOwner) end
       if entry.kind == "consumable" then return spawnConsumable(rewardId) end
       return spawnGenericLoot(rewardId)
     end
@@ -14076,6 +14155,13 @@ if __MacGamingTrainerV1 == nil then
         or (exactPlan.mode == "standaloneEffect" and exactPlan.effect.operation == "AddArmor"))
       local ownerKeys = exactTrait and not roomScoped
         and { "session", "run", "hero" } or { "session", "run", "hero", "room", "map" }
+      local mode = exactPlan and exactPlan.mode
+      -- These acquisition paths publish choice/spell bookkeeping themselves.
+      if mode == "ordinaryNative" or mode == "ordinaryReplacement" or mode == "chaos"
+          or mode == "hammerNative" or mode == "echoLastRunExact" or mode == "seleneSpell" then
+        ownerKeys[#ownerKeys + 1] = "sessionMap"
+      end
+      if mode == "seleneSpell" then ownerKeys[#ownerKeys + 1] = "map" end
       -- Native AddTraitData records TraitsTaken under GameState for every
       -- mounted acquisition, including Chaos and source-derived effects.
       if entry.kind == "trait" then ownerKeys[#ownerKeys + 1] = "gameState" end
@@ -14089,9 +14175,9 @@ if __MacGamingTrainerV1 == nil then
       }
     end
 
-    local function run(command, _, plan)
-      if command == "acquire_chaos_pair" then return runChaos(plan.chaosPlan) end
-      if command == "spawn_reward" then return runReward(plan) end
+    local function run(command, record, plan)
+      if command == "acquire_chaos_pair" then return runChaos(plan.chaosPlan, record.nativeOwner) end
+      if command == "spawn_reward" then return runReward(plan, record.nativeOwner) end
       error("Unknown reward acquisition command")
     end
 

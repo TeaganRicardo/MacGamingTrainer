@@ -387,17 +387,19 @@ end
 
 local function list(values) return table.concat(values or {}, ",") end
 
--- Native callbacks can replace a save owner while retaining the live Hero.
+-- Native callbacks can replace persistent owners or the action's live frame.
 -- Each case starts a fresh resident and checks the actual native write boundary.
 local scenario = arg[3] or "normal"
 if scenario ~= "normal" then
   local originalState = GameState
+  local originalHero = CurrentRun.Hero
   local originalArcana = GameState.MetaUpgradeState.DoorHealCard
   local originalSelections = GameState.LastWeaponUpgradeName
   local originalResources = GameState.Resources
   local originalAdd = AddTraitToHero
   local params = { requestId = scenario, includeCatalogs = false }
   local afterGrant, currencyCalls, fateCalls = 0, 0, 0
+  local shrineCalls, duoCalls, extensionCalls = 0, 0, 0
   local familiarCalls = { unequip = 0, equip = 0, update = 0 }
   local function after(name, callback)
     local original = _G[name]
@@ -412,6 +414,20 @@ if scenario ~= "normal" then
     GameState.TraitsTaken = {}
     GameState.LastPickedTraitName = nil
   end
+  local function replaceNativeOwner()
+    if contains(scenario, "-hero-") then
+      CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+      CurrentRun.Hero.Traits, CurrentRun.Hero.TraitDictionary = {}, {}
+    elseif contains(scenario, "-run-") then
+      CurrentRun = ShallowCopyTable(CurrentRun)
+    elseif contains(scenario, "-room-") then
+      CurrentRun.CurrentRoom = ShallowCopyTable(CurrentRun.CurrentRoom)
+    elseif contains(scenario, "-map-") then
+      MapState = ShallowCopyTable(MapState)
+    else
+      fail("unknown native owner scenario " .. scenario)
+    end
+  end
   local function replaceArcana()
     local replacement = { Unlocked = true, Level = 2 }
     if contains(scenario, "container") then
@@ -420,10 +436,46 @@ if scenario ~= "normal" then
       GameState.MetaUpgradeState.DoorHealCard = replacement
     end
   end
-  if scenario == "ordinary-owner" then
+  if contains(scenario, "ordinary") then
     eligibleTarget = "ZeusWeaponBoon"
     params.reward, params.rarity = "exact:ZeusUpgrade:ZeusWeaponBoon", "Rare"
-    after("AddTraitToHero", replaceState)
+    CheckNewTraitManaReserveShrineUpgrade = function()
+      shrineCalls = shrineCalls + 1
+      if scenario == "ordinary-hero-after-shrine" then replaceNativeOwner() end
+    end
+    CheckAndAddOlympianDuo = function() duoCalls = duoCalls + 1 end
+    if scenario == "ordinary-owner" then after("AddTraitToHero", replaceState)
+    elseif scenario == "ordinary-hero-after-remove" then
+      resetTraits({ Name = "OldSlotBoon" })
+      replacementTarget = "ZeusWeaponBoon"
+      after("RemoveWeaponTrait", replaceNativeOwner)
+    elseif scenario == "ordinary-hero-after-add" then after("AddTraitToHero", replaceNativeOwner) end
+  elseif contains(scenario, "store-hero-") then
+    params.reward = "temporary:TemporaryImprovedCastTrait"
+    if scenario == "store-hero-after-duration" then
+      after("RecalculateStoreTraitDurations", replaceNativeOwner)
+    elseif scenario == "store-hero-after-extension" then
+      TraitData.ExtendedShopTrait = { Name = "ExtendedShopTrait" }
+      local extension = { Name = "ExtendedShopTrait", BossExtension = 2, RemainingUses = 1,
+        ValidPermanentItemsLookup = { TemporaryImprovedCastTrait = true } }
+      resetTraits(extension)
+      GetHeroTrait = function(name) return name == extension.Name and extension or nil end
+      IsTraitActive = function() return true end
+      UseHeroTraitsWithValue = function()
+        extensionCalls = extensionCalls + 1
+        extension.RemainingUses = 0
+        replaceNativeOwner()
+      end
+    elseif scenario == "store-hero-after-add" then
+      CurrentRun.CurrentRoom.Store = { StoreOptions = { { Name = "StoreItem", Processed = true } } }
+      local process = GetProcessedTraitData
+      GetProcessedTraitData = function(args)
+        local trait = process(args)
+        trait.StoreCostMultiplier = 0.5
+        return trait
+      end
+      after("AddTraitToHero", replaceNativeOwner)
+    end
   elseif contains(scenario, "familiar") then
     familiarReady = true
     MapState.FamiliarKits[101] = { Name = "FrogFamiliar", Unit = {
@@ -443,12 +495,13 @@ if scenario ~= "normal" then
       familiarCalls.update = familiarCalls.update + 1
       if scenario == "familiar-owner" then replaceState() end
     end
-    if scenario == "familiar-after-unequip" then
+    if contains(scenario, "after-unequip") then
       GameState.EquippedFamiliar = "PreviousFamiliar"
       UnequipFamiliar = function()
         familiarCalls.unequip = familiarCalls.unequip + 1
         GameState.EquippedFamiliar = nil
-        replaceState()
+        if scenario == "familiar-after-unequip" then replaceState()
+        else replaceNativeOwner() end
       end
     end
   elseif scenario == "biome-owner" then
@@ -460,7 +513,13 @@ if scenario ~= "normal" then
     MetaUpgradeCardData.DoorHealCard.OnGrantedFunctionName = "GrantArcana"
     CallFunctionName = function() afterGrant = afterGrant + 1 end
     thread = function(fn, ...) return fn(...) end
-    if contains(scenario, "preflight") then
+    if scenario == "arcana-hero-callback" then
+      after("AddTraitToHero", function()
+        -- The new Hero retains the mounted trait, so only identity prevents
+        -- the subsequent grant callback from adopting it.
+        CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+      end)
+    elseif contains(scenario, "preflight") then
       after("GetMetaUpgradeLevel", replaceArcana)
     else
       after("AddTraitToHero", scenario == "arcana-owner" and replaceState or replaceArcana)
@@ -468,7 +527,9 @@ if scenario ~= "normal" then
   elseif contains(scenario, "weapon") then
     GameState.WeaponsUnlocked.StaffAspectTrait = true
     params.reward = "weapon:StaffAspectTrait"
-    if scenario == "weapon-owner" then
+    if scenario == "weapon-hero-after-unequip" then
+      after("UnequipWeaponUpgrade", replaceNativeOwner)
+    elseif scenario == "weapon-owner" then
       after("EquipWeaponUpgrade", replaceState)
     else
       after("OrderAndApplyPropertyChanges", function() GameState.LastWeaponUpgradeName = {} end)
@@ -517,8 +578,23 @@ if scenario ~= "normal" then
       M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
     end)
     eq(CurrentRun.Hero.Health, health, "unknown acquisition allowed an unrelated mutation")
-    if scenario == "familiar-after-unequip" or scenario == "familiar-after-equip" then
-      local unequipped = scenario == "familiar-after-unequip"
+    if contains(scenario, "ordinary-hero-") then
+      eq(calls.add, scenario == "ordinary-hero-after-remove" and 0 or 1, "ordinary grant continued after owner replacement")
+      eq(shrineCalls, scenario == "ordinary-hero-after-shrine" and 1 or 0, "shrine callback continuation")
+      eq(duoCalls, 0, "duo callback continued after owner replacement")
+      check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "ordinary replacement Hero was mutated")
+      if scenario ~= "ordinary-hero-after-shrine" then
+        eq(CurrentRun.PickedTraits.ZeusWeaponBoon, nil, "ordinary bookkeeping continued after owner replacement")
+      end
+    elseif contains(scenario, "store-hero-") then
+      eq(calls.add, scenario == "store-hero-after-add" and 1 or 0, "store grant continued after owner replacement")
+      eq(extensionCalls, scenario == "store-hero-after-extension" and 1 or 0, "native extension consumption count")
+      check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "store replacement Hero was mutated")
+      if scenario == "store-hero-after-add" then
+        eq(CurrentRun.CurrentRoom.Store.StoreOptions[1].Processed, true, "store refresh continued after owner replacement")
+      end
+    elseif contains(scenario, "familiar") and (contains(scenario, "after-unequip") or scenario == "familiar-after-equip") then
+      local unequipped = contains(scenario, "after-unequip")
       eq(familiarCalls.unequip, unequipped and 1 or 0, "native unequip count")
       eq(familiarCalls.equip, unequipped and 0 or 1, "native equip continued after owner replacement")
       eq(familiarCalls.update, 0, "kit update continued after owner replacement")
@@ -526,16 +602,28 @@ if scenario ~= "normal" then
       eq(originalState.EquippedFamiliar, not unequipped and "FrogFamiliar" or nil, "original familiar owner")
       eq(GameState.EquippedFamiliar, nil, "replacement familiar selection was mutated")
       check(next(GameState.TraitsTaken) == nil, "replacement trait bookkeeping was mutated")
-    elseif scenario == "weapon-selection" then
+      if scenario ~= "familiar-after-unequip" and scenario ~= "familiar-after-equip" then
+        eq(GameState, originalState, "native owner scenario also replaced persistent owner")
+        eq(#CurrentRun.Hero.Traits, 0, "native owner replacement acquired familiar traits")
+      end
+    elseif scenario == "weapon-selection" or scenario == "weapon-hero-after-unequip" then
       eq(calls.add, 0, "weapon acquisition continued after selection owner changed")
       eq(originalSelections.WeaponStaffSwing, nil, "detached selection was mutated")
       eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, nil, "replacement selection was overwritten")
+      if scenario == "weapon-hero-after-unequip" then
+        check(CurrentRun.Hero ~= originalHero and GameState == originalState, "weapon native owner replacement")
+        eq(MapState.EquippedWeapons.WeaponStaffSwing, nil, "weapon callbacks continued after Hero replacement")
+      end
     elseif contains(scenario, "resources") then
       eq(calls.add, 1, "native keepsake did not mount exactly once")
       eq(currencyCalls, scenario == "resources-after-grant" and 1 or 0, "currency continuation count")
       eq(originalResources.Money, scenario == "resources-after-grant" and 25 or nil, "original currency owner")
       eq(GameState.Resources.Money, nil, "replacement resources were mutated")
       eq(fateCalls, 0, "native callbacks continued after resources owner changed")
+    elseif scenario == "arcana-hero-callback" then
+      check(CurrentRun.Hero ~= originalHero and GameState == originalState, "Arcana native owner replacement")
+      eq(calls.add, 1, "native Arcana acquisition count")
+      eq(afterGrant, 0, "Arcana grant callback adopted replacement Hero")
     elseif contains(scenario, "arcana") and scenario ~= "arcana-owner" then
       eq(calls.add, 1, "native Arcana did not mount exactly once")
       eq(originalArcana.Equipped, true, "original Arcana mutation was hidden")
@@ -908,6 +996,10 @@ TERMINAL_CASES = [
 OWNER_CASES = (
     "ordinary-owner", "familiar-owner", "biome-owner", "weapon-owner", "arcana-owner",
     "familiar-after-unequip", "familiar-after-equip",
+    "familiar-hero-after-unequip", "familiar-run-after-unequip", "familiar-room-after-unequip",
+    "familiar-map-after-unequip", "weapon-hero-after-unequip", "arcana-hero-callback",
+    "ordinary-hero-after-remove", "ordinary-hero-after-add", "ordinary-hero-after-shrine",
+    "store-hero-after-duration", "store-hero-after-extension", "store-hero-after-add",
     "arcana-row-preflight", "arcana-container-preflight", "arcana-row-callback", "arcana-container-callback",
     "weapon-selection", "resources-before-grant", "resources-after-grant",
 )

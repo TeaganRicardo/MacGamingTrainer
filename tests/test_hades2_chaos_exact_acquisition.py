@@ -184,6 +184,58 @@ local function expectError(needle, fn)
     "wrong error: expected '" .. needle .. "' got '" .. tostring(message) .. "'")
 end
 
+if arg[3] == "pair-run-after-add" or arg[3] == "pair-session-map-after-add" or arg[3] == "pair-hero-after-processing" then
+  local originalHero, processCalls = CurrentRun.Hero, 0
+  local postAdd = arg[3] ~= "pair-hero-after-processing"
+  if postAdd then
+    local originalAdd = AddTraitToHero
+    AddTraitToHero = function(args)
+      local value = originalAdd(args)
+      if arg[3] == "pair-session-map-after-add" then
+        SessionMapState = {}
+      else
+        local replacement = {}
+        for key, item in pairs(CurrentRun) do replacement[key] = item end
+        replacement.PickedTraits = {}
+        CurrentRun = replacement
+      end
+      return value
+    end
+  else
+    local originalProcess = GetProcessedTraitData
+    GetProcessedTraitData = function(args)
+      processCalls = processCalls + 1
+      local value = originalProcess(args)
+      local replacement = {}
+      for key, item in pairs(CurrentRun.Hero) do replacement[key] = item end
+      replacement.Traits, replacement.TraitDictionary = {}, {}
+      CurrentRun.Hero = replacement
+      return value
+    end
+  end
+  local params = { blessing = "ChaosHealthBlessing", curse = "ChaosDamageCurse", rarity = "Rare",
+    requestId = arg[3], includeCatalogs = false }
+  expectError("MGT_OUTCOME_UNKNOWN", function() M.dispatch("acquire_chaos_pair", params) end)
+  eq(calls.add, postAdd and 1 or 0, "Chaos grant continued after owner replacement")
+  eq(processCalls, arg[3] == "pair-hero-after-processing" and 1 or 0, "Chaos processing continued after owner replacement")
+  eq(CurrentRun.PickedTraits.ChaosDamageCurse, nil, "Chaos bookkeeping adopted replacement owner")
+  eq(SessionMapState.LastUpgradeChoice, nil, "Chaos choice publication continued after owner replacement")
+  if arg[3] == "pair-hero-after-processing" then
+    check(CurrentRun.Hero ~= originalHero and #CurrentRun.Hero.Traits == 0, "replacement Hero acquired Chaos trait")
+  end
+  check(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown", "Chaos trust remained open")
+  local addCount = calls.add
+  expectError("do not retry", function() M.dispatch("acquire_chaos_pair", params) end)
+  eq(calls.add, addCount, "Chaos replayed after owner replacement")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "Chaos uncertainty allowed a later mutation")
+  print("hades2_chaos_exact_acquisition_runtime_ok")
+  return
+end
+
 if arg[3] == "pair-owner" then
   local originalState, originalAdd = GameState, AddTraitToHero
   AddTraitToHero = function(args)
@@ -462,7 +514,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-chaos-exact-") as td:
     td = Path(td)
     harness = td / "chaos_exact.lua"
     harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    for scenario in ("normal", "pair-owner"):
+    for scenario in ("normal", "pair-owner", "pair-run-after-add", "pair-session-map-after-add", "pair-hero-after-processing"):
         proc = subprocess.run(
             [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
             cwd=ROOT,

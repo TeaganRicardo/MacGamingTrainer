@@ -436,6 +436,38 @@ local function clearRunTraits()
   MapState.EquippedWeapons = {}
 end
 
+if arg[3] == "post-add-owner" then
+  clearRunTraits()
+  CurrentRun.Hero.Weapons = { WeaponLob = true }
+  local originalHero, nativeAdd = CurrentRun.Hero, AddTraitToHero
+  AddTraitToHero = function(...)
+    local added = nativeAdd(...)
+    CurrentRun.Hero = ShallowCopyTable(CurrentRun.Hero)
+    CurrentRun.Hero.Traits, CurrentRun.Hero.TraitDictionary = {}, {}
+    return added
+  end
+  local params = {
+    reward = "hammer:LobAmmoTrait", rarity = "Common",
+    requestId = "hammer-owner-replaced", includeCatalogs = false,
+  }
+  expectError("MGT_OUTCOME_UNKNOWN", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.add, 1, "native Hammer acquisition count")
+  check(CurrentRun.Hero ~= originalHero and #originalHero.Traits == 1 and #CurrentRun.Hero.Traits == 0,
+    "Hammer acquisition changed the replacement Hero")
+  eq(CurrentRun.PickedTraits.LobAmmoTrait, nil, "Hammer bookkeeping continued after owner replacement")
+  eq(SessionMapState.LastUpgradeChoice, nil, "Hammer choice was recorded after owner replacement")
+  check(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown", "owner change was not terminal")
+  expectError("do not retry", function() M.dispatch("spawn_reward", params) end)
+  eq(calls.add, 1, "unknown Hammer acquisition replayed")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "unknown Hammer operation allowed another mutation")
+  print('hades2_hammer_runtime_ok')
+  return
+end
+
 -- Exact catalog is current-weapon/current-aspect dynamic, not a flat 92-item list.
 clearRunTraits()
 CurrentRun.Hero.Weapons = { WeaponLob = true }
@@ -726,19 +758,22 @@ TERMINAL_CASES = [
 
 with tempfile.TemporaryDirectory(prefix="mgt-hammer-runtime-") as td:
     td = Path(td)
-    for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_hammer_runtime_ok'):
+    cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_hammer_runtime_ok')]
+    cases.append((HARNESS, "post-add-owner"))
+    for source, scenario in cases:
         harness = td / "hammer_runtime.lua"
         harness.write_text(textwrap.dedent(source), encoding="utf-8")
         proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
+            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
             cwd=ROOT,
             text=True,
             capture_output=True,
             timeout=30,
         )
         if proc.returncode != 0:
+            print(scenario)
             print(proc.stdout)
             print(proc.stderr)
             raise SystemExit(proc.returncode)
         assert "hades2_hammer_runtime_ok" in proc.stdout, proc.stdout
-        print(proc.stdout.strip())
+        print(scenario + ": " + proc.stdout.strip())
