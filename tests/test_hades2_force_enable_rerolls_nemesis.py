@@ -623,6 +623,73 @@ NemesisTradeChoice(staleSource, PresetEventArgs.NemesisBuyItemChoices, {})
 assert(CurrentRun.NumRerolls == 5,
   'stale Nemesis TradeScreen changed the owning run while refusing')
 
+-- The native transaction survives a feature shutdown during its paid wait.
+-- Its replacement screen must still accept and settle the new offer once.
+for index, shutdown in ipairs({ 'control', 'disable_force', 'disable_all' }) do
+  resetTrade('money', 5)
+  GameState.Resources.Money = 100
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+  local source = { Name = 'NPC_Nemesis_01', ObjectId = 820 + index, Accepted = false }
+  local dialogue = {}
+  local nativeWait, nativePost = wait, PostRerollPanelPresentation
+  local suspended, completed, posts = false, false, 0
+  wait = function(duration)
+    nativeWait(duration)
+    if not suspended and duration == 0.51 then
+      suspended = true
+      coroutine.yield('paid-trade-reroll')
+    end
+  end
+  PostRerollPanelPresentation = function(...)
+    posts = posts + 1
+    return nativePost(...)
+  end
+  local action = coroutine.create(function()
+    NemesisTradeChoice(source, PresetEventArgs.NemesisBuyItemChoices, dialogue)
+    completed = true
+  end)
+  local ok, message = coroutine.resume(action)
+  assert(ok and message == 'paid-trade-reroll', tostring(message))
+  local screen = ActiveScreens.TradeScreen
+  local oldReward = screen.ChosenGetOption.Name
+  assert(panelSpendMutations == 1 and CurrentRun.NumRerolls == 4
+    and tradeOpenCount == 1 and ScreenState.InTransition,
+    'Nemesis fixture did not suspend after exactly one native charge')
+  if shutdown == 'disable_force' then
+    M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+  elseif shutdown == 'disable_all' then
+    M.dispatch('disable_all', { includeCatalogs = false })
+  else
+    M.dispatch('status', { includeCatalogs = false })
+  end
+  if shutdown ~= 'control' then
+    assert(not screen.Components.RerollButton.Visible
+      and screen.Components.RerollButton.OnPressedFunctionName == nil,
+      'Nemesis teardown left future forced rerolls enabled')
+  end
+  ok, message = coroutine.resume(action)
+  assert(ok, tostring(message))
+  assert(completed and coroutine.status(action) == 'dead' and posts == 1 and not ScreenState.InTransition
+    and tradeOpenCount == 2 and source.Accepted and not screen.KeepOpen
+    and ActiveScreens.TradeScreen == nil,
+    'paid Nemesis reroll did not complete its native screen/input lifecycle')
+  assert(panelSpendMutations == 1 and CurrentRun.NumRerolls == 4
+    and CurrentRun.CurrentRoom.SpentRerolls[source.ObjectId] == 1
+    and displayedReward ~= oldReward,
+    'paid Nemesis reroll lost or repeated settlement after ' .. shutdown)
+  CallFunctionName(dialogue.OnCloseFinishedFunctionName, dialogue, dialogue.OnCloseFinishedFunctionArgs)
+  assert(settledReward == displayedReward and GameState.Resources.Money == 100 - displayedCost,
+    'Nemesis accepted replacement did not settle its displayed native offer')
+  assert(not M.dispatch('status', { includeCatalogs = false }).runtimeOutcomeUnknown,
+    'Nemesis teardown tainted an otherwise completed native action')
+  if shutdown ~= 'control' then
+    assert(MacGamingTrainerForceRerollNemesisTrade == nil,
+      'completed Nemesis teardown retained an unused reroll callback')
+  end
+  wait, PostRerollPanelPresentation = nativeWait, nativePost
+end
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+
 if MGT_NEMESIS_TERMINAL_SCENARIO == 'postSpendStale' then
   -- If the run changes only after native AttemptPanelReroll has spent, the
   -- transaction outcome is no longer safe to rewrite or refund. Preserve the
@@ -678,22 +745,20 @@ end
 '''
 
 for terminal_scenario in ("postSpendStale", "closeFailure", "initialFailure", "redrawFailure"):
-    scenario_cases = (
-        f"MGT_NEMESIS_TERMINAL_SCENARIO = '{terminal_scenario}'\n" + NEMESIS_CASES
-    )
+    scenario_cases = f"MGT_NEMESIS_TERMINAL_SCENARIO = '{terminal_scenario}'\n" + NEMESIS_CASES
     harness_text = BASE_HARNESS.replace(
         "print('hades2_force_enable_rerolls_ok')",
         scenario_cases + "\nprint('hades2_force_enable_rerolls_ok')",
     )
-    with tempfile.TemporaryDirectory(
-        prefix=f"mgt-force-enable-rerolls-nemesis-{terminal_scenario}-"
-    ) as temporary:
+    with tempfile.TemporaryDirectory(prefix=f"mgt-force-enable-rerolls-nemesis-{terminal_scenario}-") as temporary:
         harness = Path(temporary) / "force-enable-rerolls-nemesis.lua"
         harness.write_text(harness_text)
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
-             str(RESIDENT_DISPATCH_CONTRACT)],
-            cwd=ROOT, text=True, capture_output=True, timeout=30,
+            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=30,
         )
         if result.returncode:
             print(result.stdout)

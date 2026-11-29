@@ -376,6 +376,55 @@ assert(well.Components.RerollButton.Visible and sell.Components.RerollButton.Vis
   'disable did not restore the actual native store-panel capability')
 assert(not surface.Components.RerollButton.Visible,
   'disable fabricated a native Shrine of Hermes reroll baseline')
+
+-- A status refresh sees zero remaining currency during the final paid wait.
+-- It must hide future eligibility while native RerollStore still settles once.
+nativeTraits.PanelRerollMetaUpgrade = nil
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+for _, refresh in ipairs({ false, true }) do
+  CurrentRun.NumRerolls = 1
+  CurrentRun.CurrentRoom.SpentRerolls = {}
+  CurrentRun.CurrentRoom.Store.StoreOptions = { { Name = 'StoreA' } }
+  local screen = openPanel('WellShop')
+  local button = screen.Components.RerollButton
+  local before = storeRerolls
+  local nativeWait, nativePost = wait, PostRerollPanelPresentation
+  local suspended, completed, posts = false, false, 0
+  wait = function(duration)
+    nativeWait(duration)
+    if not suspended and duration == 0.51 then
+      suspended = true
+      coroutine.yield('paid-well-reroll')
+    end
+  end
+  PostRerollPanelPresentation = function(...)
+    posts = posts + 1
+    return nativePost(...)
+  end
+  local action = coroutine.create(function()
+    CallFunctionName(button.OnPressedFunctionName, screen, button)
+    completed = true
+  end)
+  local ok, message = coroutine.resume(action)
+  assert(ok and message == 'paid-well-reroll', tostring(message))
+  assert(CurrentRun.NumRerolls == 0 and CurrentRun.CurrentRoom.SpentRerolls.WellShop == 1
+    and storeRerolls == before and ScreenState.InTransition,
+    'Well fixture did not suspend after its final native charge')
+  if refresh then
+    M.dispatch('status', { includeCatalogs = false })
+    assert(not button.Visible and button.RerollFunctionName == nil,
+      'zero-balance Well refresh did not report current reroll eligibility')
+  end
+  ok, message = coroutine.resume(action)
+  assert(ok, tostring(message))
+  assert(completed and coroutine.status(action) == 'dead' and posts == 1 and not ScreenState.InTransition,
+    'final paid Well reroll did not finish native presentation/input ownership')
+  assert(CurrentRun.NumRerolls == 0 and CurrentRun.CurrentRoom.SpentRerolls.WellShop == 1
+    and storeRerolls == before + 1 and CurrentRun.CurrentRoom.Store.StoreOptions[1].Name == 'StoreD'
+    and not button.Visible,
+    'final paid Well reroll lost or repeated settlement after refresh')
+  wait, PostRerollPanelPresentation = nativeWait, nativePost
+end
 '''
 
 HARNESS = BASE_HARNESS.replace(
@@ -387,9 +436,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-force-enable-rerolls-store-panels-"
     harness = Path(temporary) / "force-enable-rerolls-store-panels.lua"
     harness.write_text(HARNESS)
     result = subprocess.run(
-        [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
-         str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT, text=True, capture_output=True, timeout=30,
+        [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
     )
     if result.returncode:
         print(result.stdout)

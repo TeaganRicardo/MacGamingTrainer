@@ -511,6 +511,67 @@ local oldCommandOk = pcall(M.dispatch, 'reroll_choice', {
 })
 assert(not oldCommandOk, 'obsolete Trainer-issued reroll_choice command is still exposed')
 
+-- Once native acceptance has charged, teardown may remove future controls
+-- while the suspended native action still replaces its choices and finishes.
+for index, shutdown in ipairs({ 'control', 'disable_force', 'disable_all' }) do
+  CurrentRun.NumRerolls = 5
+  CurrentRun.CurrentRoom.SpentRerolls = {}
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+  local source = copy(EnemyData.NPC_Arachne_01)
+  source.ObjectId = 480 + index
+  source.BlockReroll = true
+  source.UpgradeOptions = { copy(basePool[1]), copy(basePool[2]), copy(basePool[3]) }
+  local screen = OpenUpgradeChoiceMenu(source)
+  local button = screen.Components.RerollButton
+  local nativeWait, nativePost = wait, PostRerollPanelPresentation
+  local suspended, completed, posts = false, false, 0
+  wait = function(duration)
+    nativeWait(duration)
+    if not suspended and duration == 0.51 then
+      suspended = true
+      coroutine.yield('paid-reroll')
+    end
+  end
+  PostRerollPanelPresentation = function(...)
+    posts = posts + 1
+    return nativePost(...)
+  end
+  local action = coroutine.create(function()
+    CallFunctionName(button.OnPressedFunctionName, screen, button)
+    completed = true
+  end)
+  local ok, message = coroutine.resume(action)
+  assert(ok and message == 'paid-reroll', tostring(message))
+  assert(CurrentRun.NumRerolls == 4 and CurrentRun.CurrentRoom.SpentRerolls[source.ObjectId] == 1
+    and source.UpgradeOptions[3].ItemName == 'ChoiceC' and ScreenState.InTransition,
+    'Arachne fixture did not suspend after exactly one native charge')
+  if shutdown == 'disable_force' then
+    M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+  elseif shutdown == 'disable_all' then
+    M.dispatch('disable_all', { includeCatalogs = false })
+  else
+    M.dispatch('status', { includeCatalogs = false })
+  end
+  if shutdown ~= 'control' then
+    assert(not button.Visible and button.OnPressedFunctionName == nil,
+      'Arachne teardown left future forced rerolls enabled')
+  end
+  ok, message = coroutine.resume(action)
+  assert(ok, tostring(message))
+  assert(completed and coroutine.status(action) == 'dead' and posts == 1 and not ScreenState.InTransition,
+    'paid Arachne reroll did not finish native presentation/input ownership')
+  assert(CurrentRun.NumRerolls == 4 and CurrentRun.CurrentRoom.SpentRerolls[source.ObjectId] == 1
+    and source.UpgradeOptions[3].ItemName == 'ChoiceD',
+    'paid Arachne reroll lost or repeated settlement after ' .. shutdown)
+  assert(not M.dispatch('status', { includeCatalogs = false }).runtimeOutcomeUnknown,
+    'Arachne teardown tainted an otherwise completed native action')
+  if shutdown ~= 'control' then
+    assert(MacGamingTrainerForceRerollChoice == nil,
+      'completed Arachne teardown retained an unused reroll callback')
+  end
+  wait, PostRerollPanelPresentation = nativeWait, nativePost
+end
+
 print('hades2_force_enable_rerolls_ok')
 '''
 
@@ -518,9 +579,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-force-enable-rerolls-') as temporar
     harness = Path(temporary) / 'force-enable-rerolls.lua'
     harness.write_text(HARNESS)
     result = subprocess.run(
-        [LUA, str(harness), str(ROOT / 'Backend/games/hades2/runtime/hades.lua'),
-         str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT, text=True, capture_output=True, timeout=30,
+        [LUA, str(harness), str(ROOT / 'Backend/games/hades2/runtime/hades.lua'), str(RESIDENT_DISPATCH_CONTRACT)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
     )
     if result.returncode:
         print(result.stdout)
