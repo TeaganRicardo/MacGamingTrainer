@@ -36,6 +36,8 @@ TraitData = {}
 ConsumableData = {
   MaxHealthDrop = { AddMaxHealth = 25 }, EmptyMaxHealthDrop = { AddMaxHealth = 25 },
   MaxManaDrop = { AddMaxMana = 30 }, ArmorBoost = { AddArmor = 20 },
+  LimitedManaRegenDrop = { UseFunctionName = "AddLimitedManaRegen", UseFunctionArgs = { Amount = 500 } },
+  LimitedSwapTraitDrop = { UseFunctionName = "AddLimitedSwapTrait", UseFunctionArgs = { Amount = 1 } },
 }
 local expected = {}
 local function define(name, family)
@@ -52,9 +54,13 @@ end
 for _, name in ipairs({
   "RoomRewardMaxHealthTrait", "RoomRewardEmptyMaxHealthTrait", "RoomRewardMaxManaTrait",
   "SuitInherentSpeedBoon", "UnusedWeaponBonusTrait", "UnusedWeaponBonusTrait2",
+  "DummyBloodDisplayBoon", "GodModeTrait", "InfernalContractBoon", "SurfacePenalty",
+  "ManaOverTimeRefundTrait",
 }) do define(name) end
 define("MinorArmorBoon", "costume")
 TraitData.MinorArmorBoon.InheritFrom = { "CostumeTrait" }
+define("LimitedSwapBonusTrait", "temporary")
+TraitData.LimitedSwapBonusTrait.InheritFrom = { "ShopTrait" }
 
 local function mount(name)
   local trait = { Name = name, Id = #hero.Traits + 1, InheritFrom = TraitData[name].InheritFrom }
@@ -67,18 +73,26 @@ end
 function GetHeroTrait(name)
   return hero.TraitDictionary[name] and hero.TraitDictionary[name][1]
 end
-function HeroHasTrait(name) return GetHeroTrait(name) ~= nil end
+local aresOwner = false
+function HeroHasTrait(name)
+  return GetHeroTrait(name) ~= nil or (name == "AresManaBoon" and aresOwner)
+end
 function IsGameStateEligible(_, requirements)
   return not requirements or not requirements.elementalUnlock or GameState.WorldUpgrades.WorldUpgradeElementalBoons
 end
 function AddTraitToHero(args)
   assert(not args.Rarity and not args.StackNum)
+  if args.TraitName == "GodModeTrait" then return mount(args.TraitName) end
   local data = assert(elementTraits[args.TraitName])
   for index = 2, #data do
     local element = data[index]
     hero.Elements[element] = (hero.Elements[element] or 0) + 1
   end
   return mount(args.TraitName)
+end
+function SetupBloodDropDisplay()
+  assert(aresOwner)
+  mount("DummyBloodDisplayBoon")
 end
 function AddMaxHealth(amount, _, args)
   assert(args.Silent and not args.Thread and not args.Delay)
@@ -96,6 +110,14 @@ function AddArmor(amount, args)
   local armor = GetHeroTrait("MinorArmorBoon") or mount("MinorArmorBoon")
   armor.CurrentArmor = (armor.CurrentArmor or 0) + amount
   hero.HealthBuffer = armor.CurrentArmor
+end
+function AddLimitedManaRegen(args)
+  local trait = GetHeroTrait("ManaOverTimeRefundTrait") or mount("ManaOverTimeRefundTrait")
+  trait.TotalManaRecovered = (trait.TotalManaRecovered or 0) + args.Amount
+end
+function AddLimitedSwapTrait(args)
+  local trait = GetHeroTrait("LimitedSwapBonusTrait") or mount("LimitedSwapBonusTrait")
+  trait.Uses = (trait.Uses or 0) + args.Amount
 end
 local equippedWeapon = "WeaponStaffSwing"
 function GetEquippedWeapon() return equippedWeapon end
@@ -158,6 +180,12 @@ acquire("MinorArmorBoon")
 local armor = GetHeroTrait("MinorArmorBoon")
 acquire("MinorArmorBoon")
 assert(armor == GetHeroTrait("MinorArmorBoon") and armor.CurrentArmor == 40 and hero.HealthBuffer == 40)
+acquire("ManaOverTimeRefundTrait")
+acquire("ManaOverTimeRefundTrait")
+assert(GetHeroTrait("ManaOverTimeRefundTrait").TotalManaRecovered == 1000)
+acquire("LimitedSwapBonusTrait")
+acquire("LimitedSwapBonusTrait")
+assert(GetHeroTrait("LimitedSwapBonusTrait").Uses == 2)
 
 blocked("SuitInherentSpeedBoon", "requires the Black Coat")
 equippedWeapon = "WeaponSuit"
@@ -185,13 +213,24 @@ GameState.RunHistory[1] = PrevRun
 PrevRun = nil
 acquire("UnusedWeaponBonusTrait2")
 
+blocked("InfernalContractBoon", "awarded by its native encounter")
+blocked("SurfacePenalty", "applied by the opening story event")
+blocked("DummyBloodDisplayBoon", "requires an active Ares boon")
+aresOwner = true
+acquire("DummyBloodDisplayBoon")
+blocked("GodModeTrait", "requires the native God Mode setting")
+ConfigOptionCache = { EasyMode = true }
+acquire("GodModeTrait")
+
 local live = {}
 for _, trait in ipairs(M.dispatch("status", { includeCatalogs = false }).currentRunTraits) do
   assert(listed[trait.name] and expected[trait.name] == trait.family, trait.name .. ": " .. trait.family)
   live[trait.name] = true
 end
 for name in pairs(expected) do
-  if name ~= "UnusedWeaponBonusTrait" then assert(live[name], "missing managed trait: " .. name) end
+  if name ~= "UnusedWeaponBonusTrait" and name ~= "InfernalContractBoon" and name ~= "SurfacePenalty" then
+    assert(live[name], "missing managed trait: " .. name)
+  end
 end
 print("hades2_exact_standalone_effects_ok")
 """

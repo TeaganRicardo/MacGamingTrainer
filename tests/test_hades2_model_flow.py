@@ -346,11 +346,13 @@ struct Main {
             supportsLevel: true
         )
         let special = makeBoon(id: "TalentDrop", group: "special", kind: "consumable", sourceID: "Selene")
+        let echo = makeBoon(id: "echo:lastRun:ZeusWeaponBoon", group: "exact",
+                           sourceID: "Echo", acquisitionMode: "echoLastRunExact")
         try withModel(expectedNewCommands: 1) { model in
             model.capabilities["acquireExactReward"] = true
             model.capabilities["spawnReward"] = false
-            model.boons = [exact, special]
-            check(model.exactBoonOptions.map(\.id) == [exact.id], "exact catalog projection is wrong")
+            model.boons = [exact, special, echo]
+            check(model.exactBoonOptions.map(\.id) == [exact.id, echo.id], "exact catalog omitted a native acquisition source")
             check(!model.specialRewardOptions.contains { $0.id == exact.id }, "exact trait leaked into Character Rewards")
             check(model.specialRewardOptions.contains { $0.id == special.id }, "non-boon character reward disappeared")
             check(model.specialRewardOptions.contains { $0.id == "native-choice:Artemis" }, "native character choice entry disappeared")

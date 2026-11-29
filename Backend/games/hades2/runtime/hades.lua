@@ -393,6 +393,14 @@ if __MacGamingTrainerV1 == nil then
     SuitInherentSpeedBoon = { operation = "ApplySprintSpeedIncrease", weapon = "WeaponSuit" },
     UnusedWeaponBonusTrait = { operation = "AddTrait", thirstTier = 1 },
     UnusedWeaponBonusTrait2 = { operation = "AddTrait", thirstTier = 2 },
+    DummyBloodDisplayBoon = { operation = "SetupBloodDropDisplay" },
+    GodModeTrait = { operation = "AddTraitToHero" },
+    InfernalContractBoon = { nativeEvent = "contract" },
+    SurfacePenalty = { nativeEvent = "surfacePenalty" },
+    ManaOverTimeRefundTrait = { pickup = "LimitedManaRegenDrop", operation = "AddLimitedManaRegen",
+      counter = "TotalManaRecovered", source = "WellShop" },
+    LimitedSwapBonusTrait = { pickup = "LimitedSwapTraitDrop", operation = "AddLimitedSwapTrait",
+      counter = "Uses", source = "WellShop", family = "temporary" },
   }
   catalogs.specialSourceDefinitions = {
     { id = "Artemis", name = "阿尔忒弥斯", order = 30 },
@@ -2406,7 +2414,7 @@ if __MacGamingTrainerV1 == nil then
         result[#result + 1] = item
       end
       for name, effect in pairs(catalogs.standaloneEffects) do
-        addManagedTrait("effect:" .. name, name, effect.family or "other", "standaloneEffect", effect.weapon)
+        addManagedTrait("effect:" .. name, name, effect.family or "other", "standaloneEffect", effect.source or effect.weapon)
       end
       local rack = type(ScreenData) == "table" and ScreenData.KeepsakeRack or nil
       for index, name in ipairs(orderedTraitIds(type(rack) == "table" and rack.ItemOrder or nil)) do
@@ -12817,12 +12825,27 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function prepareStandaloneEffect(entry, effect)
+      if effect.nativeEvent == "contract" then error("Infernal Contract is awarded by its native encounter") end
+      if effect.nativeEvent == "surfacePenalty" then error("Surface curse is applied by the opening story event") end
       requireFunctions("exact standalone effect", { effect.operation })
       local plan = { mode = "standaloneEffect", effect = effect }
       if effect.pickup then
         local pickup = type(ConsumableData) == "table" and ConsumableData[effect.pickup] or nil
         if type(pickup) ~= "table" then error("Selected effect has no native pickup definition") end
-        if effect.operation == "AddTraitToHero" then
+        if effect.counter then
+          local args = pickup.UseFunctionArgs
+          if pickup.UseFunctionName ~= effect.operation or type(args) ~= "table"
+              or not finite(args.Amount) or args.Amount <= 0 then
+            error("Selected effect has no native pickup definition")
+          end
+          requireFunctions("exact well effect", { "GetHeroTrait" })
+          local existing = GetHeroTrait(entry.trait)
+          if existing and not finite(existing[effect.counter]) then
+            error("Selected boon is not currently eligible")
+          end
+          plan.args = args
+          plan.oldCounter = existing and existing[effect.counter] or 0
+        elseif effect.operation == "AddTraitToHero" then
           requireFunctions("exact elemental eligibility", { "IsGameStateEligible" })
           local args = type(pickup.UseFunctionArgs) == "table" and pickup.UseFunctionArgs[1] or nil
           if type(pickup.UseFunctionNames) ~= "table" or pickup.UseFunctionNames[1] ~= effect.operation
@@ -12845,7 +12868,7 @@ if __MacGamingTrainerV1 == nil then
       elseif effect.weapon then
         requireFunctions("exact sprint effect weapon", { "GetEquippedWeapon" })
         if GetEquippedWeapon() ~= effect.weapon then error("Sprint speed effect requires the Black Coat") end
-      else
+      elseif effect.thirstTier then
         local upgrades = GameState.WorldUpgrades
         local history = GameState.RunHistory
         local previous = PrevRun or (type(history) == "table" and history[#history] or nil)
@@ -12857,6 +12880,15 @@ if __MacGamingTrainerV1 == nil then
             or type(CurrentRun.Hero.Weapons) ~= "table" or not CurrentRun.Hero.Weapons[weapon]
             or HeroHasTrait(otherBonus) then
           error("Unused weapon effect requires the marked weapon and matching incantation")
+        end
+      elseif entry.trait == "DummyBloodDisplayBoon" then
+        if not (HeroHasTrait("RendBloodDropBoon") or HeroHasTrait("AresManaBoon")
+            or HeroHasTrait("BloodDropRevengeBoon")) then
+          error("Blood Drop status requires an active Ares boon")
+        end
+      elseif entry.trait == "GodModeTrait" then
+        if type(ConfigOptionCache) ~= "table" or not ConfigOptionCache.EasyMode then
+          error("God Mode status requires the native God Mode setting")
         end
       end
       return plan
@@ -12907,7 +12939,8 @@ if __MacGamingTrainerV1 == nil then
           if not IsFateValid() and not freeSwap then error("Keepsake is blocked for this run") end
         end
         local previous = GameState.LastAwardTrait
-        if type(CurrentRun.KeepsakeCache) ~= "table"
+        local cache = CurrentHubRoom == nil
+        if (cache and type(CurrentRun.KeepsakeCache) ~= "table")
             or (not freeSwap and type(CurrentRun.BlockedKeepsakes) ~= "table") then
           error("Selected boon is not currently eligible")
         end
@@ -12920,7 +12953,7 @@ if __MacGamingTrainerV1 == nil then
         if not freeSwap and entry.trait == "BonusMoneyKeepsake" then
           requireFunctions("keepsake currency grant", { "AddResource", "GetHeroTrait", "GetTotalHeroTraitValue", "round" })
         end
-        return { mode = "keepsake", previous = previous, freeSwap = freeSwap }
+        return { mode = "keepsake", previous = previous, freeSwap = freeSwap, cache = cache }
       end
       if entry.acquisitionMode == "storeTrait" then
         requireFunctions("exact temporary effect", {
@@ -12965,7 +12998,8 @@ if __MacGamingTrainerV1 == nil then
         local state = type(states) == "table" and states[entry.sourceId] or nil
         if type(state) ~= "table" or not state.Unlocked then error("Arcana card is not unlocked") end
         if not state.Equipped then
-          if type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
+          if CurrentHubRoom ~= nil or CurrentRun.Hero.IsDead or M.runtimeOwners.currentRoom() == nil
+              or type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
               or (GameState.FatedStatus == "Fated" and type(FatedDisableMetaUpgrades) == "table"
                 and FatedDisableMetaUpgrades[entry.sourceId]) then
             error("Arcana card is blocked for this run")
@@ -12982,12 +13016,15 @@ if __MacGamingTrainerV1 == nil then
           multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0), card = card, state = state }
       end
       if entry.acquisitionMode == "familiar" then
-        requireFunctions("exact Familiar acquisition", { "EquipFamiliar", "UnequipFamiliar", "UpdateFamiliarKits" })
+        requireFunctions("exact Familiar acquisition", {
+          "EquipFamiliar", "UnequipFamiliar", "UpdateFamiliarKits", "IsUseable",
+        })
         local kits = type(MapState) == "table" and MapState.FamiliarKits or nil
         local unit
         for _, kit in pairs(type(kits) == "table" and kits or {}) do
           if type(kit) == "table" and kit.Name == entry.sourceId and type(kit.Unit) == "table"
-              and type(kit.Unit.ObjectId) == "number" and kit.Unit.OnUsedFunctionName == "UseFamiliar" then
+              and type(kit.Unit.ObjectId) == "number" and kit.Unit.OnUsedFunctionName == "UseFamiliar"
+              and IsUseable({ Id = kit.Unit.ObjectId }) then
             unit = kit.Unit
             break
           end
@@ -12999,11 +13036,16 @@ if __MacGamingTrainerV1 == nil then
       end
       if entry.acquisitionMode == "biomeState" then
         requireFunctions("exact biome state", { "CheckBiomeStateStart", "IsGameStateEligible" })
-        local room = CurrentRun.CurrentRoom
+        local room = CurrentHubRoom == nil and M.runtimeOwners.currentRoom() or nil
         if type(room) ~= "table" or not room.BiomeStartRoom then
           error("Biome state can only be changed at a region entrance")
         end
-        local data = BiomeStateData.BiomeStates[entry.sourceId]
+        local states = BiomeStateData.BiomeStates
+        local previous = CurrentRun.BiomeStateName and states[CurrentRun.BiomeStateName] or nil
+        if type(previous) == "table" and previous.PreGeneratePresentationFunctionName ~= nil then
+          error("Active weather must end before changing biome state")
+        end
+        local data = states[entry.sourceId]
         local traitRequirements = data.TraitGameStateRequirements
         if (traitRequirements ~= nil and not IsGameStateEligible(data, traitRequirements))
             or (entry.sourceId == BiomeStateData.DefaultBiomeState and BiomeStateData.DefaultBiomeStateRequirements ~= nil
@@ -13209,7 +13251,9 @@ if __MacGamingTrainerV1 == nil then
       local operation = plan.effect.operation
       local hero = CurrentRun.Hero
       local count = #hero.Traits
-      if operation == "AddTraitToHero" then
+      if plan.args then
+        _G[operation](plan.args)
+      elseif operation == "AddTraitToHero" then
         AddTraitToHero({ TraitName = entry.trait })
       elseif operation == "AddMaxHealth" then
         AddMaxHealth(plan.amount, nil, { NoHealing = plan.effect.noHealing, Silent = true })
@@ -13219,11 +13263,16 @@ if __MacGamingTrainerV1 == nil then
         AddArmor(plan.amount, { Silent = true })
       elseif operation == "ApplySprintSpeedIncrease" then
         ApplySprintSpeedIncrease()
+      elseif operation == "SetupBloodDropDisplay" then
+        SetupBloodDropDisplay()
       else
         AddTrait(hero, entry.trait)
       end
       if not HeroHasTrait(entry.trait) then error("Exact effect did not mount") end
-      if plan.oldArmor ~= nil then
+      if plan.oldCounter ~= nil then
+        local value = GetHeroTrait(entry.trait)[plan.effect.counter]
+        if not finite(value) or value <= plan.oldCounter then error("Exact effect did not mount") end
+      elseif plan.oldArmor ~= nil then
         local armor = GetHeroTrait(entry.trait).CurrentArmor
         if not finite(armor) or armor <= plan.oldArmor then error("Exact effect did not mount") end
       elseif #hero.Traits <= count then
@@ -13264,7 +13313,7 @@ if __MacGamingTrainerV1 == nil then
         local previous = exactPlan.previous
         GameState.LastAwardTrait = entry.trait
         local reAdd = previous and HeroHasTrait(previous) and UnequipKeepsake(hero, previous) or nil
-        EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = true })
+        EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache })
         if not HeroHasTrait(entry.trait) then error("Exact keepsake did not mount") end
         if TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
         if reAdd ~= nil then TraitUIAdd(reAdd) end
@@ -13546,6 +13595,7 @@ if __MacGamingTrainerV1 == nil then
       local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "storeTrait"
         or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase"
         or exactPlan.mode == "familiar" or exactPlan.mode == "biomeState"
+        or (exactPlan.mode == "arcana" and exactPlan.grant)
         or (exactPlan.mode == "standaloneEffect" and exactPlan.effect.operation == "AddArmor"))
       return {
         rewardId = rewardId,

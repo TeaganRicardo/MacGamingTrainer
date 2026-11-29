@@ -253,6 +253,7 @@ TraitData.DoorHealMetaUpgrade = { Name = "DoorHealMetaUpgrade" }
 TraitData.FrogHealthTrait = { Name = "FrogHealthTrait" }
 TraitData.FrogGatherTrait = { Name = "FrogGatherTrait" }
 TraitData.WetState = { Name = "WetState" }
+TraitData.VanillaState = { Name = "VanillaState" }
 MetaUpgradeCardData = { DoorHealCard = { TraitName = "DoorHealMetaUpgrade" } }
 GameState.MetaUpgradeState = { DoorHealCard = { Unlocked = true, Level = 2 } }
 TraitRarityData.RarityUpgradeOrder = { "Common", "Rare", "Epic" }
@@ -270,7 +271,12 @@ EquipFamiliar = function(unit, args)
 end
 UnequipFamiliar = function() error("there is no previous familiar") end
 UpdateFamiliarKits = function() end
-BiomeStateData = { BiomeStates = { Rain = { TraitName = "WetState" } } }
+local familiarReady = false
+IsUseable = function(args) return args.Id == 2 and familiarReady end
+BiomeStateData = { DefaultBiomeState = "VanillaState", BiomeStates = {
+  Rain = { TraitName = "WetState", PreGeneratePresentationFunctionName = "RainPresentation" },
+  VanillaState = { TraitName = "VanillaState" },
+} }
 CheckBiomeStateStart = function(room)
   assert(room == CurrentRun.CurrentRoom and room.BiomeStartRoom)
   CurrentRun.BiomeStateName = GameState.NextBiomeStateName
@@ -401,6 +407,16 @@ do
   eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, "StaffAspectTrait", "weapon aspect owner")
 
   eq(findReward("arcana:DoorHealCard").trait, "DoorHealMetaUpgrade", "Arcana catalog owner")
+  local oldMapLoads = SessionState.MapLoads
+  CurrentHubRoom = { Name = "Hub_PreRun" }
+  SessionState.MapLoads = 2
+  CurrentRun.Hero.IsDead = true
+  expectError("Arcana card is blocked for this run", function()
+    M.dispatch("spawn_reward", { reward = "arcana:DoorHealCard", requestId = "hub-arcana" })
+  end)
+  eq(GameState.MetaUpgradeState.DoorHealCard.Equipped, nil, "retired run did not change the Arcana loadout")
+  eq(CurrentRun.TemporaryMetaUpgrades.DoorHealCard, nil, "retired run has no temporary grant")
+  CurrentHubRoom, SessionState.MapLoads, CurrentRun.Hero.IsDead = nil, oldMapLoads, nil
   M.dispatch("spawn_reward", { reward = "arcana:DoorHealCard", requestId = "exact-arcana" })
   eq(GameState.MetaUpgradeState.DoorHealCard.Equipped, true, "Arcana owner equipped")
   eq(CurrentRun.TemporaryMetaUpgrades.DoorHealCard, true, "Arcana addition is run-scoped")
@@ -413,6 +429,10 @@ do
   MapState.FamiliarKits[101] = { Name = "FrogFamiliar", Unit = {
     Name = "FrogFamiliar", ObjectId = 2, OnUsedFunctionName = "UseFamiliar",
   } }
+  expectError("Familiar is not available in this room", function()
+    M.dispatch("spawn_reward", { reward = "familiar:FrogFamiliar:FrogGatherTrait", requestId = "blocked-familiar" })
+  end)
+  familiarReady = true
   M.dispatch("spawn_reward", { reward = "familiar:FrogFamiliar:FrogGatherTrait", requestId = "exact-familiar" })
   check(hasTrait("FrogGatherTrait") and hasTrait("FrogHealthTrait"), "native familiar bundle equipped")
 
@@ -424,6 +444,10 @@ do
   M.dispatch("spawn_reward", { reward = "biome:WetState", requestId = "exact-biome" })
   check(hasTrait("WetState") and CurrentRun.BiomeStateName == "Rain", "native biome effect applied")
   eq(GameState.NextBiomeStateName, nil, "biome request consumed the pending state")
+  expectError("Active weather must end before changing biome state", function()
+    M.dispatch("spawn_reward", { reward = "biome:VanillaState", requestId = "biome-live-weather" })
+  end)
+  check(hasTrait("WetState") and CurrentRun.BiomeStateName == "Rain", "waiting for weather left current state intact")
 
   resetTraits()
   calls.processed, calls.add, calls.remove = 0, 0, 0
