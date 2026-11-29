@@ -6880,7 +6880,7 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
 
-    local function fixedOptions(target, excluded)
+    local function fixedPools(target, excluded)
       local definition = target.definition
       local data = type(PresetEventArgs) == "table" and PresetEventArgs[definition.choices]
       if type(data) ~= "table" or type(data.UpgradeOptions) ~= "table" then
@@ -6890,7 +6890,7 @@ if __MacGamingTrainerV1 == nil then
         "IsGameStateEligible", "RemoveRandomValue", "PassRarityCheck", "ShallowCopyTable", "HeroHasTrait",
       })
       target.eligibilitySource = target.eligibilitySource or nativeSource(target.source, definition)
-      local priority, eligible, result = {}, {}, {}
+      local priority, eligible = {}, {}
       for _, option in pairs(data.UpgradeOptions) do
         if fixedCandidateEligible(target, option, excluded) then
           local candidate = ShallowCopyTable(option)
@@ -6901,6 +6901,12 @@ if __MacGamingTrainerV1 == nil then
           pool[#pool + 1] = candidate
         end
       end
+      return priority, eligible
+    end
+
+    local function fixedOptions(target, priority, eligible)
+      local definition = target.definition
+      local result = {}
       for _ = 1, 3 do
         local option
         if #priority > 0 then
@@ -7000,14 +7006,24 @@ if __MacGamingTrainerV1 == nil then
       return preview
     end
 
-    local function fixedPlan(source, definition, excluded)
+    local function prepareFixedPlan(source, definition, excluded)
       local target = {
         source = source, definition = definition, run = CurrentRun,
         hero = CurrentRun and CurrentRun.Hero or {},
       }
-      local options = fixedOptions(target, excluded)
-      if #options == 0 then error("No eligible special blessings are available") end
-      return options, familiarPreview(target, options)
+      local priority, eligible = fixedPools(target, excluded)
+      if #priority == 0 and #eligible == 0 then error("No eligible special blessings are available") end
+      -- Eligibility preparation has no random draw. The accepted action owns
+      -- synchronization, sampling and any familiar preview effects.
+      return function()
+        local options = fixedOptions(target, priority, eligible)
+        if #options == 0 then error("No eligible special blessings are available") end
+        return options, familiarPreview(target, options)
+      end
+    end
+
+    local function fixedPlan(source, definition, excluded)
+      return prepareFixedPlan(source, definition, excluded)()
     end
 
     local function changedPlan(source, kind, definition)
@@ -8450,7 +8466,8 @@ if __MacGamingTrainerV1 == nil then
 
     return {
       install = install, release = release, supported = supported,
-      active = active, fixedPlan = fixedPlan, attemptPanelReroll = attemptPanelReroll,
+      active = active, fixedPlan = fixedPlan, prepareFixedPlan = prepareFixedPlan,
+      attemptPanelReroll = attemptPanelReroll,
     }
   end)()
 
@@ -13674,9 +13691,9 @@ if __MacGamingTrainerV1 == nil then
         requireFunctions("Circe familiar choice", { "GetProcessedTraitData", "SetTraitTextData" })
       end
 
-      return actionLedger.run(command, params, function(record)
-        local source = DeepCopyTable(npcData)
-        local syntheticName = "MacGamingTrainerSpecial_" .. params.source
+      local source, drawFixedPlan
+      local function prepareChoice()
+        source = DeepCopyTable(npcData)
         source.ObjectId = -1
         source.CanDuplicate = false
         source.DestroyOnPickup = false
@@ -13688,7 +13705,14 @@ if __MacGamingTrainerV1 == nil then
         source.LightingColor = source.LightingColor or source.LootColor or { 255, 255, 255, 255 }
         source.LootColor = source.LootColor or source.LightingColor
         source.BoonGetColor = source.BoonGetColor or source.LootColor
+        if definition.mode ~= "loot" then
+          source.BlockReroll = true
+          drawFixedPlan = runtimeState.forceRerolls.prepareFixedPlan(source, definition)
+        end
+      end
 
+      return actionLedger.run(command, params, function(record)
+        local syntheticName = "MacGamingTrainerSpecial_" .. params.source
         local args = {}
         if M.specialChoiceRun ~= CurrentRun then
           M.specialChoiceRun = CurrentRun
@@ -13703,12 +13727,11 @@ if __MacGamingTrainerV1 == nil then
             error("No eligible special blessings are available")
           end
         else
-          source.BlockReroll = true
           args = ShallowCopyTable(choiceData)
           args.PortraitShift = nil
 
           local preview
-          source.UpgradeOptions, preview = runtimeState.forceRerolls.fixedPlan(source, definition)
+          source.UpgradeOptions, preview = drawFixedPlan()
           if preview ~= nil then
             SessionMapState.OldFamiliarTrait, SessionMapState.NewFamiliarTrait, SessionMapState.StatLine = preview.old, preview.new, preview.statLine
           end
@@ -13750,7 +13773,7 @@ if __MacGamingTrainerV1 == nil then
         end
         thread(runChoice)
         return nil, "accepted"
-      end)
+      end, prepareChoice)
     end
     error("Unknown command")
   end
