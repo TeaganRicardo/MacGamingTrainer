@@ -36,7 +36,7 @@ def progress(stage):
     with (folder/'worker-progress.log').open('a') as stream:
         stream.write(stage+'\\n')
 workspaces={};next_workspace=0
-profiles=[{"name":"Fixture","updatedAt":"Today"}]
+profiles=[{"id":"fixture","name":"Fixture","updatedAt":"Today"}]
 files=[{'rootId':'fixture','relativePath':f'Profile{n}.sav','profile':f'Profile{n}','variant':''} for n in (1,2)]
 values={'resources':25,'progression':False,'equipment':1,'relationships':1,'narrative':'Fixture dialogue',
     'statistics':4.123456789012345,'history':2,'shiftA':11,'shiftB':22,'shiftC':33,'narrativeNyx':True,'narrativeNyxShared':False,'narrativeAchilles':False,'advancedScalar':3,'advanced':{'luaType':'table','arraySize':0,'hashSize':1,'entries':[
@@ -173,7 +173,7 @@ for raw in sys.stdin:
     elif command=='disconnect':result={**state,'connected':False,'heroReady':False}
     elif command in ('list_profiles','save_profile','delete_profile'):
         if command=='save_profile' and params['name']!='__error__':
-            profiles=[row for row in profiles if row['name']!=params['name']]+[{'name':params['name'],'updatedAt':'Today'}]
+            profiles=[row for row in profiles if row['name']!=params['name']]+[{'id':params['name'].encode('utf-8').hex(),'name':params['name'],'updatedAt':'Today'}]
         if command=='delete_profile':profiles=[row for row in profiles if row['name']!=params['name']]
         result={'profiles':profiles}
     elif command=='diagnostics':
@@ -845,7 +845,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
         model.listProfiles()
         wait("list_profiles reply: one profile, trainer idle") { !model.busy && model.profiles.count == 1 }
         check(model.connected && model.health==50,"profile inventory erased runtime state")
-        check(model.profiles[0].name=="Fixture","Hades profile inventory did not decode")
+        check(model.profiles[0].id=="fixture" && model.profiles[0].name=="Fixture","Hades profile identity did not decode")
         model.runDiagnostics()
         wait("diagnostics reply: one check, trainer idle") { !model.busy && model.diagnostics.count == 1 }
         check(model.diagnostics[0].ok && model.connected,"diagnostics payload replaced runtime authority")

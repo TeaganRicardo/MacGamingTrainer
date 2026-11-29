@@ -567,8 +567,8 @@ struct Hades2StatePatch {
     }
 
     private static func decodeProfile(_ row: [String: Any]) -> TrainerProfile? {
-        guard let name = row["name"] as? String else { return nil }
-        return TrainerProfile(name: name, updatedAt: row["updatedAt"] as? String ?? "")
+        guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+        return TrainerProfile(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "")
     }
 
     private static func decodeCurrentRunTrait(_ row: [String: Any]) -> CurrentRunTrait? {

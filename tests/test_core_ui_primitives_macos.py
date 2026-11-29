@@ -1015,7 +1015,7 @@ private struct DisclosureSearchFixture: View {
                     title: "Profiles", explanation: "Manage profiles",
                     name: "Name", picker: "Saved", save: "SaveProfile", load: "LoadProfile", empty: "None"
                 ),
-                entries: [TrainerProfileEntry(name: "One", updatedAt: "Today")],
+                entries: [TrainerProfileEntry(id: "one", name: "One", updatedAt: "Today")],
                 busy: false, enabled: true,
                 warning: "Hotkeys bound to active profiles will be overwritten on next save and reloaded immediately.",
                 actions: TrainerProfileManagerActions(refresh: {}, save: { _, cb in cb(true) }, load: { _ in }, delete: { _ in }, dismiss: {})
