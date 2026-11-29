@@ -24,8 +24,26 @@ indirect enum HadesSaveValue: Decodable, Equatable {
             if try c.decodeIfPresent(String.self, forKey: .encoding) == "base64" {
                 self = .rawString(try c.decode(String.self, forKey: .value))
             } else { self = .string(try c.decode(String.self, forKey: .value)) }
-        case "table": self = .table(arraySize: try c.decode(Int.self, forKey: .arraySize),
-            hashSize: try c.decode(Int.self, forKey: .hashSize), entries: try c.decode([Entry].self, forKey: .entries))
+        case "table":
+            let encoding = try c.decodeIfPresent(String.self, forKey: .encoding)
+            let entries: [Entry]
+            if encoding == "pairs" {
+                let nodes = try c.decode([HadesSaveValue].self, forKey: .entries)
+                guard nodes.count.isMultiple(of: 2) else {
+                    throw DecodingError.dataCorruptedError(forKey: .entries, in: c,
+                        debugDescription: "Lua pairs require alternating keys and values")
+                }
+                entries = stride(from: 0, to: nodes.count, by: 2).map {
+                    Entry(key: nodes[$0], value: nodes[$0 + 1])
+                }
+            } else if encoding == nil {
+                entries = try c.decode([Entry].self, forKey: .entries)
+            } else {
+                throw DecodingError.dataCorruptedError(forKey: .encoding, in: c,
+                    debugDescription: "Unknown Lua table encoding")
+            }
+            self = .table(arraySize: try c.decode(Int.self, forKey: .arraySize),
+                hashSize: try c.decode(Int.self, forKey: .hashSize), entries: entries)
         default: throw DecodingError.dataCorruptedError(forKey: .luaType, in: c, debugDescription: "Unknown Lua value type")
         }
     }
@@ -44,8 +62,8 @@ indirect enum HadesSaveValue: Decodable, Equatable {
         case .rawNumber(let value):
             return ["luaType": "number", "encoding": "ieee754", "value": value]
         case .table(let arraySize, let hashSize, let entries):
-            return ["luaType": "table", "arraySize": arraySize, "hashSize": hashSize,
-                    "entries": entries.map { ["key": $0.key.object, "value": $0.value.object] }]
+            return ["luaType": "table", "encoding": "pairs", "arraySize": arraySize, "hashSize": hashSize,
+                    "entries": entries.flatMap { [$0.key.object, $0.value.object] }]
         }
     }
     var json: String { TrainerJSONNumericInput.jsonText(from: object) }
@@ -78,13 +96,22 @@ indirect enum HadesSaveValue: Decodable, Equatable {
                           CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
                     return Int(exactly: number.doubleValue)
                 }
-                guard encoding == nil, let arraySize = integer("arraySize"), let hashSize = integer("hashSize"),
+                guard encoding == nil || encoding == "pairs",
+                      let arraySize = integer("arraySize"), let hashSize = integer("hashSize"),
                       let rows = object["entries"] as? [[String: Any]] else { return nil }
                 var entries: [Entry] = []
-                for row in rows {
-                    guard row.count == 2, let keyObject = row["key"] as? [String: Any], let key = decode(keyObject),
-                          let valueObject = row["value"] as? [String: Any], let value = decode(valueObject) else { return nil }
-                    entries.append(Entry(key: key, value: value))
+                if encoding == "pairs" {
+                    guard rows.count.isMultiple(of: 2) else { return nil }
+                    for index in stride(from: 0, to: rows.count, by: 2) {
+                        guard let key = decode(rows[index]), let value = decode(rows[index + 1]) else { return nil }
+                        entries.append(Entry(key: key, value: value))
+                    }
+                } else {
+                    for row in rows {
+                        guard row.count == 2, let keyObject = row["key"] as? [String: Any], let key = decode(keyObject),
+                              let valueObject = row["value"] as? [String: Any], let value = decode(valueObject) else { return nil }
+                        entries.append(Entry(key: key, value: value))
+                    }
                 }
                 return .table(arraySize: arraySize, hashSize: hashSize, entries: entries)
             default: return nil

@@ -125,8 +125,10 @@ def save_command(command,params,state):
         if params.get('value',{}).get('value')==999:raise ValueError('Fixture rejected this edit; prior changes retained.')
         node=params.get('value',{})
         if params['operation']=='append':node=node.get('value',{})
-        if node.get('luaType')=='table' and node['arraySize']+node['hashSize']!=len(node['entries']):
-            raise ValueError('Typed Lua tables require ordered entries and matching allocation counts.')
+        if node.get('luaType')=='table':
+            entry_width=2 if node.get('encoding')=='pairs' else 1
+            if len(node['entries'])%entry_width or node['arraySize']+node['hashSize']!=len(node['entries'])//entry_width:
+                raise ValueError('Typed Lua tables require ordered entries and matching allocation counts.')
         workspace['pending'][params['entryId']]={'operation':params['operation'],'value':params.get('value')}
         result=review(workspace)
         if state.get('editorOldReviewReply'):result['baselineGeneration']='old-replayed-baseline'
