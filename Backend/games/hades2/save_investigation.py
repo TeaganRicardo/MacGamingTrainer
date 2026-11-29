@@ -7,7 +7,9 @@ not predictions of future dialogue eligibility.
 """
 
 from collections import defaultdict, OrderedDict
-from functools import lru_cache
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache, wraps
 import hashlib
 import json
 import math
@@ -28,6 +30,25 @@ _CUE = re.compile(r'\bCue\s*=\s*"/VO/((?:\\.|[^"\\])*)"')
 _STRING = re.compile(r'^"((?:\\.|[^"\\])*)"$')
 _LUA_TOKENS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[{}=,;\[\].()]|[^\s]', re.S)
 _NATIVE_CACHE = OrderedDict()
+_SOURCE_SIGNATURES = ContextVar("hades2_native_source_signatures", default=None)
+
+
+@contextmanager
+def native_source_request_scope():
+    """Share source freshness evidence only for one outer Save Editor request."""
+    token = _SOURCE_SIGNATURES.set({})
+    try:
+        yield
+    finally:
+        _SOURCE_SIGNATURES.reset(token)
+
+
+def request_scoped_native_source(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with native_source_request_scope():
+            return function(*args, **kwargs)
+    return wrapped
 
 
 class SourceHashesUnavailable(ValueError):
@@ -300,7 +321,7 @@ def _original_roots(game_path):
     return None, None
 
 
-def _source_signature(game_path):
+def _compute_source_signature(game_path):
     """Cheap freshness signature for the installed source set.
 
     This deliberately avoids reading file contents on the typeahead path. File
@@ -331,6 +352,17 @@ def _source_signature(game_path):
                     )
                 entries.append((owner, name, identity))
     return roots, tuple(entries)
+
+
+def _source_signature(game_path):
+    cache = _SOURCE_SIGNATURES.get()
+    key = str(game_path) if game_path is not None else None
+    if cache is not None and key in cache:
+        return cache[key]
+    signature = _compute_source_signature(game_path)
+    if cache is not None:
+        cache[key] = signature
+    return signature
 
 
 def _capture_native(game_path):
@@ -365,9 +397,13 @@ def _capture_native(game_path):
                 inputs.append((owner, name, digest, raw))
     manifest = {'roots': roots, 'inputs': [item[:3] for item in inputs]}
     identity = hashlib.sha256(json.dumps(manifest, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+    signature = _compute_source_signature(game_path)
+    cache = _SOURCE_SIGNATURES.get()
+    if cache is not None:
+        cache[str(game_path) if game_path is not None else None] = signature
     return {
         'identity': identity, 'roots': roots, 'inputs': inputs, 'errors': errors,
-        'signature': _source_signature(game_path),
+        'signature': signature,
     }
 
 

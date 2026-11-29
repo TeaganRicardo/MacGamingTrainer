@@ -16,7 +16,9 @@ from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveE
 
 from . import save_advanced, save_container, save_equipment, save_history, save_long_term, save_narrative, save_relationships, save_quest_rewards
 from .save_entities import entity_page
-from .save_investigation import NativeDialogueInvestigation, SourceHashesUnavailable
+from .save_investigation import (
+    NativeDialogueInvestigation, SourceHashesUnavailable, request_scoped_native_source,
+)
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
 from .localization import official_display_names
 from .save_native_ids import QUEST_IDS, RESOURCE_IDS
@@ -200,10 +202,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
 
     @classmethod
     def inventory(cls, save_service, snapshot_id=None):
-        files = save_service.source_files(snapshot_id)
-        sources = editor_files(files, source_bytes=lambda file: save_service.read_source_file(
-            file.root_id, file.relative_path, snapshot_id)[1])
-        targets = editor_files(save_service.resolved_files())
+        files, contents = save_service.source_files_with_bytes(snapshot_id, is_source=_ELIGIBILITY.is_source)
+        sources = editor_files(files, source_bytes=lambda file: contents[(file.root_id, file.relative_path)])
+        targets = editor_files(files if snapshot_id is None else save_service.resolved_files())
         default = editor_default_source(files)
         if default not in [{"rootId": row["rootId"], "relativePath": row["relativePath"]} for row in sources]:
             default = None
@@ -490,6 +491,64 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             }
             for key, zh, en, value, path in measurements
         ]
+
+    def _advanced_page(self, path, search, offset, limit, language):
+        """Filter/count Advanced entries once, then materialize only one page."""
+        if save_container.namespace(path) is not None:
+            rows = save_container.rows(self.document, path, language)
+            needle = search.casefold().strip()
+            if needle:
+                rows = [row for row in rows if any(
+                    needle in str(row.get(field) or "").casefold()
+                    for field in ("rawId", "name", "englishName")
+                )]
+            return len(rows), rows[offset:offset + limit]
+
+        path = save_advanced.decode_path(path)
+        target = save_advanced.resolve_path(self.document.lua_state, path)
+        if not isinstance(target, LuaTable):
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.invalidQuery",
+                "Save Editor Advanced path must identify a table.",
+            )
+        needle = search.casefold().strip()
+        matches = []
+        for physical_index, key, value, ambiguous in target.physical_entries():
+            try:
+                save_advanced.validate_key(key)
+            except ValueError as error:
+                raw_id = str(key)
+                if not needle or needle in raw_id.casefold():
+                    matches.append({
+                        "id": "advanced-unaddressable:" + str(physical_index),
+                        "domain": "advanced", "rawId": raw_id, "name": raw_id,
+                        "englishName": raw_id, "path": [], "value": None,
+                        "valueType": save_advanced.value_type(value), "editable": False,
+                        "mutationKinds": [], "readOnlyReason": str(error),
+                    })
+            else:
+                raw_id = save_advanced.display_key(key)
+                if not needle or needle in raw_id.casefold():
+                    matches.append((physical_index, key, value, ambiguous))
+
+        if not path:
+            for row in save_container.root_rows(self.document, language):
+                if not needle or any(
+                    needle in str(row.get(field) or "").casefold()
+                    for field in ("rawId", "name", "englishName")
+                ):
+                    matches.append(row)
+
+        total = len(matches)
+        page = []
+        for item in matches[offset:offset + limit]:
+            if isinstance(item, tuple):
+                page.append(save_advanced.row_from_entry(
+                    self.document.lua_state, path, *item, language
+                ))
+            else:
+                page.append(item)
+        return total, page
 
     def _advanced_rows(self, path, language="en"):
         if save_container.namespace(path) is not None:
@@ -1051,6 +1110,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         row["hostId"], row["hostName"] = row["rawId"], scene["content"][0]
         row["content"] = scene["content"] if row["id"].startswith("dialogue:") else []
 
+    @request_scoped_native_source
     def query(
         self,
         *,
@@ -1103,6 +1163,22 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 "total": total,
                 "items": rows[offset:offset + limit],
             }
+        if domain == "advanced":
+            if path is None:
+                path = []
+            if not isinstance(path, (list, tuple)):
+                raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor Advanced path is invalid.")
+            total, items = self._advanced_page(path, search, offset, limit, language)
+            return {
+                "profile": self.profile,
+                "relativePath": self.relative_path,
+                "domain": domain,
+                "offset": offset,
+                "limit": limit,
+                "total": total,
+                "items": items,
+                "nativeEvidenceUnavailable": self._native_evidence_unavailable,
+            }
         if domain == "investigate":
             results = self._narrative_investigation().query(
                 self.document.lua_state,
@@ -1146,12 +1222,6 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows = save_equipment.rows(
                 self.document.lua_state, language, game_path=self._game_path
             )
-        elif domain == "advanced":
-            if path is None:
-                path = []
-            if not isinstance(path, (list, tuple)):
-                raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor Advanced path is invalid.")
-            rows = self._advanced_rows(list(path), language)
         else:
             rows = []
 
