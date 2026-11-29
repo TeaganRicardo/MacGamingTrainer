@@ -635,6 +635,7 @@ func commands(at url: URL) -> [[String: Any]] {
         var consentValue = false
         try exerciseSaveEditorRunningApplyConsent(
             window: window, localization: localization, worker: worker,
+            requests: { commands(at: commandLog) },
             ready: { !editor.busy && !editor.queryLoading },
             stage: {
                 consentValue.toggle()

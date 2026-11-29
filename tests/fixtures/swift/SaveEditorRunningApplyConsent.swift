@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import Foundation
 
 /// Exercise each product editor's actual alert and model against its synthetic
@@ -8,6 +9,7 @@ func exerciseSaveEditorRunningApplyConsent(
     window: NSWindow,
     localization: TrainerLocalizationStore,
     worker: URL,
+    requests: () -> [[String: Any]],
     ready: () -> Bool,
     stage: () -> Void,
     apply: () -> Void,
@@ -17,7 +19,31 @@ func exerciseSaveEditorRunningApplyConsent(
     pending: () -> Bool,
     receiptHot: () -> Bool?
 ) throws {
+    var phase = "preceding ordinary requests"
     func failConsent(_ message: String) -> Never {
+        let sheet = window.attachedSheet
+        let controls = sheet?.contentView.map { nativeAccessibilityControls($0) } ?? []
+        let state: [String: Any] = [
+            "phase": phase, "language": localization.language.rawValue,
+            "appActive": NSApp.isActive, "activationPolicy": NSApp.activationPolicy().rawValue,
+            "window": window.windowNumber, "windowVisible": window.isVisible,
+            "windowKey": window.isKeyWindow, "sheet": sheet?.windowNumber ?? -1,
+            "sheetParent": sheet?.sheetParent?.windowNumber ?? -1,
+            "sheetVisible": sheet?.isVisible ?? false, "sheetKey": sheet?.isKeyWindow ?? false,
+            "modalWindow": NSApp.modalWindow?.windowNumber ?? -1,
+            "consent": consent()?.id.uuidString ?? "none", "baseline": baseline() ?? "none",
+            "buttons": controls.filter { $0.role == "AXButton" }.map { control -> [String: Any] in
+                ["class": NSStringFromClass(type(of: control.object)), "label": control.label ?? "",
+                 "value": control.valueText ?? "", "enabled": control.enabled,
+                 "frame": NSStringFromRect(control.frame),
+                 "pressSelector": control.object.responds(to: NSSelectorFromString("accessibilityPerformPress"))]
+            },
+            "applyRequests": Array(requests().filter { $0["command"] as? String == "save_editor_apply" }.suffix(3)),
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: .sortedKeys),
+           let text = String(data: data, encoding: .utf8) {
+            fputs("SAVE_CONSENT_DIAGNOSTIC \(text)\n", stderr)
+        }
         fputs("FAIL: running Apply consent: \(message)\n", stderr)
         exit(1)
     }
@@ -39,24 +65,25 @@ func exerciseSaveEditorRunningApplyConsent(
         while !condition() && Date() < deadline { pumpConsent() }
         checkConsent(condition(), message)
     }
-    let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
     func applyRequests() -> [[String: Any]] {
-        guard let log = try? String(contentsOf: commandLog, encoding: .utf8) else { return [] }
-        return log.split(separator: "\n").compactMap {
-            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
-        }.filter { $0["command"] as? String == "save_editor_apply" }
+        requests().filter { $0["command"] as? String == "save_editor_apply" }
     }
     func permission(_ request: [String: Any]?) -> Bool? {
-        (request?["params"] as? [String: Any])?["allowRunning"] as? Bool
+        guard let params = request?["params"] as? [String: Any] else { return nil }
+        guard let value = params["allowRunning"] else { return false }
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
     }
     func dialogControl(_ role: String, _ key: String) -> NativeAccessibilityControl? {
-        guard let content = window.attachedSheet?.contentView ?? window.contentView else { return nil }
+        guard let sheet = window.attachedSheet, sheet.sheetParent === window,
+              sheet.isVisible, let content = sheet.contentView else { return nil }
         return namedNativeControl(content, role: role, name: localization.string(key))
     }
     func awaitDialog() {
         awaitConsent("definitive refusal did not offer the native choice") {
             ready() && consent() != nil
-                && dialogControl("AXButton", "host.saveEditor.runningApply.confirm") != nil
+                && dialogControl("AXButton", "host.saveEditor.runningApply.confirm")?.enabled == true
+                && dialogControl("AXButton", "host.cancel")?.enabled == true
         }
         checkConsent(dialogControl("AXStaticText", "host.saveEditor.runningApply.title") != nil,
                      "native alert title is missing")
@@ -70,6 +97,7 @@ func exerciseSaveEditorRunningApplyConsent(
     let running = worker.deletingPathExtension().appendingPathExtension("running")
     try "running".write(to: running, atomically: true, encoding: .utf8)
     for language in [TrainerPresentationLanguage.en, .zhCN] {
+        phase = "\(language.rawValue) cancellation"
         localization.language = language
         awaitConsent("language refresh did not settle", ready)
         stage()
@@ -79,20 +107,24 @@ func exerciseSaveEditorRunningApplyConsent(
         awaitDialog()
         guard let cancelled = consent() else { failConsent("missing cancellation owner") }
         let declinedRequests = applyRequests().count
-        guard let cancel = dialogControl("AXButton", "host.cancel"), cancel.press() else {
-            failConsent("native Cancel button could not be pressed")
-        }
+        guard let cancel = dialogControl("AXButton", "host.cancel") else { failConsent("native Cancel button disappeared") }
+        checkConsent(cancel.enabled, "native Cancel button became disabled")
+        checkConsent(cancel.press(), "native Cancel AX press was refused")
         awaitConsent("Cancel did not retire the choice") { consent() == nil && window.attachedSheet == nil }
         confirm(cancelled)
         pumpConsent(0.05)
         checkConsent(baseline() == before && pending() && applyRequests().count == declinedRequests,
                      "declining or reusing a cancelled choice sent a write or lost the pending edit")
 
+        phase = "\(language.rawValue) explicit consent"
         apply()
         awaitDialog()
         guard let accepted = consent(),
-              let applyButton = dialogControl("AXButton", "host.saveEditor.runningApply.confirm"),
-              applyButton.press() else { failConsent("native opt-in could not be pressed") }
+              let applyButton = dialogControl("AXButton", "host.saveEditor.runningApply.confirm") else {
+            failConsent("native opt-in disappeared")
+        }
+        checkConsent(applyButton.enabled, "native opt-in became disabled")
+        checkConsent(applyButton.press(), "native opt-in AX press was refused")
         awaitConsent("explicit choice did not finish one hot Apply") {
             ready() && !pending() && baseline() != before && receiptHot() == true
                 && consent() == nil && window.attachedSheet == nil
@@ -107,6 +139,7 @@ func exerciseSaveEditorRunningApplyConsent(
 
     // Staging a different batch invalidates a choice even when document IDs
     // and the baseline remain unchanged.
+    phase = "revised batch"
     stage()
     awaitConsent("next batch did not settle") { ready() && pending() }
     apply()
@@ -122,6 +155,7 @@ func exerciseSaveEditorRunningApplyConsent(
     // Removing the running condition needs no opt-in, and carries false even
     // after earlier explicitly permitted writes in the same workspace.
     try FileManager.default.removeItem(at: running)
+    phase = "later stopped Apply"
     let beforeCold = baseline()
     apply()
     awaitConsent("later stopped Apply did not finish") {

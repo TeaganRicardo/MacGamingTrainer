@@ -1455,6 +1455,7 @@ struct Main {
         var consentAmount = 570
         try exerciseSaveEditorRunningApplyConsent(
             window: window, localization: localization, worker: worker,
+            requests: { commands(at: commandLog) },
             ready: { !model.busy && !model.querying },
             stage: {
                 consentAmount += 1
