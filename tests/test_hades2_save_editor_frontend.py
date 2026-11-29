@@ -9,7 +9,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_save import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
@@ -2439,7 +2439,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     env = dict(os.environ)
     env["HOME"] = str(home)
     proc = launch_fixture(
-        [str(binary), PYTHON, str(worker_path)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
         journey="hades2.save_editor", budgets=JOURNEY_BUDGETS,
         phase_file=worker_path.with_suffix(".phase"),
         diagnostics=(worker_path.with_suffix(".progress.jsonl"),),

@@ -9,7 +9,7 @@ Three contracts are deliberately kept apart:
 * **Performance observation** is reported, never asserted.
 
 A budget is resolved once per launch from the verified profile, printed before
-the launch, and enforced against the fixture's observed worker tree so an owned
+the launch, and enforced against the fixture's retained worker groups so an owned
 worker cannot outlive the watchdog. Expiry raises `FixtureWatchdogExpired`,
 which is a different outcome from a failed semantic assertion.
 """
@@ -18,13 +18,17 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "macos-26"
@@ -52,6 +56,127 @@ DIAGNOSTIC_LINE_COUNT = 12
 
 class FixturePolicyError(RuntimeError):
     """The requested journey or execution profile has no verified watchdog."""
+
+
+@dataclass(frozen=True)
+class FixtureWorker:
+    """An executable argument supplied to a fixture for its owned workers."""
+
+    executable: str
+
+
+class _WorkerGroup:
+    def __init__(self, group: int, request: Path) -> None:
+        self.group = group
+        self.request = request
+        self.retained = False
+        self._kill_attempted = False
+        # Foundation signals its child's original group. Keep that group and
+        # let only its worker receive SIGTERM; this retained child holds the
+        # group identity until the watchdog's final signal and reap.
+        bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
+        self.anchor = subprocess.Popen(
+            [sys.executable, "-I", "-S", str(bootstrap), "--anchor", str(group), str(request)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def kill_workers(self) -> None:
+        if not self.retained or self._kill_attempted:
+            return
+        # Darwin rejects another killpg once only zombies remain. An actual
+        # first-signal failure still propagates, without a repeated group kill.
+        self._kill_attempted = True
+        _signal_group(self.group, signal.SIGKILL)
+
+    def close(self) -> None:
+        try:
+            self.kill_workers()
+        finally:
+            try:
+                # No further group signal can follow this exact-child reap.
+                self.anchor.kill()
+            finally:
+                try:
+                    self.anchor.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+                finally:
+                    self.anchor.stdin.close()
+
+
+class _WorkerOwner:
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._groups: dict[Path, _WorkerGroup] = {}
+        (directory / "open").touch()
+
+    def register_workers(self) -> None:
+        while not self._stopping.is_set():
+            for request in self.directory.glob("*.request"):
+                with self._lock:
+                    if self._stopping.is_set():
+                        return
+                    if request in self._groups or request.with_suffix(".failed").exists():
+                        continue
+                    try:
+                        group = int(request.read_text(encoding="ascii"))
+                        if group <= 0:
+                            raise ValueError("worker group must be its positive PID")
+                        self._groups[request] = _WorkerGroup(group, request)
+                    except (OSError, ValueError) as error:
+                        request.with_suffix(".failed").write_text(str(error), encoding="utf-8")
+            with self._lock:
+                if self._stopping.is_set():
+                    return
+                for group in self._groups.values():
+                    if not group.retained and group.request.with_suffix(".anchored").exists():
+                        # The pin and anchor serialize handoff under the same
+                        # lock. The original group stayed occupied throughout.
+                        group.retained = True
+                        group.request.with_suffix(".run").touch(exist_ok=False)
+            self._stopping.wait(0.01)
+
+    def stop_launches(self) -> None:
+        with self._lock:
+            self._stopping.set()
+            (self.directory / "open").unlink(missing_ok=True)
+
+    def kill_workers(self) -> None:
+        failure = None
+        for group in self._groups.values():
+            try:
+                group.kill_workers()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def close(self) -> None:
+        failure = None
+        for group in self._groups.values():
+            try:
+                group.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def arguments(self, argv: Sequence[str | FixtureWorker]) -> list[str]:
+        command: list[str] = []
+        for index, argument in enumerate(argv):
+            if not isinstance(argument, FixtureWorker):
+                command.append(argument)
+                continue
+            launcher = self.directory / f"worker-{index}"
+            bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
+            arguments = [sys.executable, "-I", "-S", str(bootstrap),
+                         str(self.directory), argument.executable]
+            launcher.write_text("#!/bin/sh\nexec " + shlex.join(arguments) + ' "$@"\n', encoding="utf-8")
+            launcher.chmod(0o700)
+            command.append(str(launcher))
+        return command
 
 
 @dataclass(frozen=True)
@@ -241,75 +366,68 @@ def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
               file=sys.stderr, flush=True)
 
 
-def _descendants(pid: int) -> list[int]:
-    """Snapshot the fixture's worker tree before it is signalled.
-
-    Once the fixture exits its children are reparented and the parent link is
-    gone, so the snapshot has to happen first. Only descendants observed here
-    are ever signalled, so an unrelated process is never a target.
-    """
+def _signal_group(group: int, number: int) -> None:
     try:
-        listing = subprocess.run(
-            ["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    children: dict[int, list[int]] = {}
-    for line in listing.stdout.splitlines():
-        fields = line.split()
-        if len(fields) != 2:
-            continue
-        try:
-            child, parent = int(fields[0]), int(fields[1])
-        except ValueError:
-            continue
-        children.setdefault(parent, []).append(child)
-    found: list[int] = []
-    pending = [pid]
-    while pending:
-        for child in children.get(pending.pop(), ()):
-            if child not in found:
-                found.append(child)
-                pending.append(child)
-    return found
-
-
-def _signal(pid: int, number: int) -> None:
-    try:
-        os.kill(pid, number)
-    except (ProcessLookupError, PermissionError):
+        os.killpg(group, number)
+    except ProcessLookupError:
         pass
 
 
-def _terminate(process: subprocess.Popen, fallback: Sequence[int] = ()) -> None:
-    """Stop the fixture and the workers it owns, and nothing else.
+@contextmanager
+def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
+    """Retain each worker's original group without changing native semantics.
 
-    The fixture keeps the harness's process group and session. A new group or a
-    detached session changes AppKit activation and key-window state, which made
-    a native journey fail its own readiness wait, so ownership is tracked by the
-    observed process tree instead. `fallback` holds a snapshot taken at launch,
-    because a fixture that exits before the deadline reparents its workers and
-    they can no longer be found from its pid.
+    The supplied executable pins its existing group before publishing a
+    request. That pin serializes exit with our anchor's join, preserving group
+    identity until handoff. An incomplete handoff owns only our exact anchor.
     """
-    owned = list(dict.fromkeys([*_descendants(process.pid), *fallback]))
-    if process.poll() is None:
-        for pid in owned:
-            _signal(pid, signal.SIGTERM)
-        try:
-            process.terminate()
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        if process.poll() is None:
+    pending_error: BaseException | None = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
+            directory = Path(temporary)
+            owner = _WorkerOwner(directory)
+            registrar = threading.Thread(target=owner.register_workers, daemon=True)
+            registrar.start()
             try:
+                yield owner
+            except BaseException as error:
+                pending_error = error
+                raise
+            finally:
+                try:
+                    owner.stop_launches()
+                    owner.close()
+                finally:
+                    registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    except BaseException:
+        if pending_error is not None:
+            raise pending_error
+        raise
+
+
+def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
+    """Stop the fixture and workers while their group anchors remain owned."""
+    if owner is not None:
+        owner.stop_launches()
+    # Keep the group anchors alive until their single final SIGKILL. The main
+    # fixture gets the graceful termination window before workers are stopped.
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        if owner is not None:
+            owner.kill_workers()
+    finally:
+        try:
+            if process.poll() is None:
                 process.kill()
-            except (ProcessLookupError, PermissionError):
-                pass
-    for pid in owned:
-        _signal(pid, signal.SIGKILL)
+        finally:
+            process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
 
 
 def _drain(process: subprocess.Popen,
@@ -340,17 +458,15 @@ def _drain(process: subprocess.Popen,
         return None, None
 
 
-def run_watchdog(argv: Sequence[str], *, budget: FixtureBudget,
+def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                  environ: Mapping[str, str] | None = None,
                  phase_file: Path | None = None,
                  diagnostics: Iterable[Path] = (), check: bool = False, **kwargs) -> subprocess.CompletedProcess:
     """Run one fixture under an explicit budget and classify the outcome.
 
-    The fixture keeps the harness's process group and session. Owning a new
-    process group, or a detached session, changes AppKit activation and
-    key-window state, so a native journey that passed would fail its own
-    readiness wait; owned workers are tracked through the observed process tree
-    instead.
+    The fixture inherits the harness's group and session. Declared worker
+    executables register before running, preserving Foundation's child groups
+    and termination semantics. Their anchors outlive communication and cleanup.
     """
     if not 0 < budget.seconds <= MAXIMUM_BUDGET_SECONDS:
         raise FixturePolicyError(f"invalid watchdog budget: {budget.describe()}")
@@ -361,39 +477,49 @@ def run_watchdog(argv: Sequence[str], *, budget: FixtureBudget,
         kwargs.setdefault("stderr", subprocess.PIPE)
     started = time.monotonic()
     deadline = started + budget.seconds
-    process = subprocess.Popen(list(argv), **kwargs)
-    # One cheap snapshot at launch: a fixture that exits before its deadline
-    # reparents its workers, and their pids can no longer be recovered from it.
-    launched = _descendants(process.pid)
-    while True:
+    ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
+    with ownership as owner:
+        command = owner.arguments(argv) if owner is not None else list(argv)
+        process = subprocess.Popen(command, **kwargs)
         try:
-            stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
-            break
-        except subprocess.TimeoutExpired:
-            observed = time.monotonic()
-            if observed < deadline:
-                # Python 3.15's kqueue fallback can report an early timeout.
-                # Resume this child's buffered communication using only the
-                # original deadline's remainder; no new budget or launch.
-                continue
-            elapsed = observed - started
-            _terminate(process, launched)
-            stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
-            phase = _read_phase(phase_file)
-            _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
-            _record_timing(budget, elapsed, "watchdog_expired", env)
-            raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
+            while True:
+                try:
+                    stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
+                    break
+                except subprocess.TimeoutExpired:
+                    observed = time.monotonic()
+                    if observed < deadline:
+                        # Python 3.15's kqueue fallback can report an early timeout.
+                        # Resume this child's buffered communication using only the
+                        # original deadline's remainder; no new budget or launch.
+                        continue
+                    elapsed = observed - started
+                    _terminate(process, owner)
+                    stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+                    phase = _read_phase(phase_file)
+                    _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
+                    _record_timing(budget, elapsed, "watchdog_expired", env)
+                    raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
+        except BaseException as error:
+            try:
+                if process.poll() is None:
+                    _terminate(process, owner)
+                    _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+            finally:
+                # Cancellation or a communication failure remains the outcome,
+                # including when cleanup cannot decode the same buffered output.
+                raise error
     elapsed = time.monotonic() - started
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s",
           flush=True)
     _record_timing(budget, elapsed, "completed", env)
-    result = subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
+    result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
         result.check_returncode()
     return result
 
 
-def launch_fixture(argv: Sequence[str], *, journey: str,
+def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
                    budgets: Mapping[str, float] | None = None,
                    provisional: bool = False,
                    environ: Mapping[str, str] | None = None,

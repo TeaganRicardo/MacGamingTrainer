@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_panels import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import json
@@ -602,7 +602,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
     env = dict(os.environ)
     env["HOME"] = str(home_path)
     result = launch_fixture(
-        [str(binary_path), PYTHON, str(worker_path)],
+        [str(binary_path), FixtureWorker(PYTHON), str(worker_path)],
         cwd=ROOT, env=env, capture_output=True, text=True, journey='native.hades2_repeated_actions_frontend', budgets=JOURNEY_BUDGETS,
     )
     if result.returncode:

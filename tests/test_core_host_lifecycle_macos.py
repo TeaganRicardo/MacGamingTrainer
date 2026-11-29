@@ -3,7 +3,7 @@
 MGT_PLATFORM = "macos"
 
 from fixture_budgets.core_runtime import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 import os
 from pathlib import Path
@@ -33,7 +33,7 @@ int main(void) {
 '''
 
 WORKER_PY = r'''
-import argparse, json, sys, time
+import argparse, json, os, sys, time
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -41,7 +41,7 @@ parser.add_argument("--game", required=True)
 args = parser.parse_args()
 if Path(__file__).with_suffix(".crash").exists():
     with Path(__file__).with_suffix(".starts").open("a", encoding="utf-8") as output:
-        output.write("start\n")
+        output.write(json.dumps({"script": str(Path(__file__).resolve()), "pid": os.getpid()}) + "\n")
     sys.exit(7)
 for raw in sys.stdin:
     request = json.loads(raw)
@@ -63,6 +63,7 @@ for raw in sys.stdin:
 HARNESS = r'''
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 
@@ -234,15 +235,33 @@ enum DefaultBehaviorStubModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+func waitForTargetExecutable(_ process: Process, at url: URL) {
+    let expected = url.resolvingSymlinksInPath().standardizedFileURL.path
+    waitUntil(message: "native target executable at \(expected)") {
+        guard process.isRunning else {
+            fail("target launcher exited before native exec (status \(process.terminationStatus))")
+        }
+        var buffer = [CChar](repeating: 0, count: 1024)
+        guard proc_pidpath(process.processIdentifier, &buffer, UInt32(buffer.count)) > 0 else { return false }
+        let actual = URL(fileURLWithPath: String(cString: buffer))
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        return actual == expected
+    }
+}
+
 func spawnTargetProcess(at url: URL) throws -> Process {
     let process = Process()
-    process.executableURL = url
+    // Use the declared fixture worker launcher while preserving the target's
+    // real executable URL for the identity and copied-App assertions below.
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+    process.arguments = ["-c", "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", url.path]
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()
-    // Ensure proc_pidpath and pgrep see the running target before refreshing.
-    pump(0.05)
+    // Process.run starts the registered launcher; discovery requires the
+    // requested native image to have replaced it at this exact child PID.
+    waitForTargetExecutable(process, at: url)
     return process
 }
 
@@ -295,13 +314,14 @@ struct Runner {
         func makeContext<Module: TrainerGameModule>(
             _ module: Module.Type,
             model: Module.Model,
-            localization: TrainerLocalizationStore? = nil
+            localization: TrainerLocalizationStore? = nil,
+            backendScriptURL: URL? = nil
         ) -> TrainerGameContext<Module> {
             let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
                 executableURL: pythonURL, argumentsPrefix: ["-u"], forceKillDelay: 0.05
             )))
             let log = TrainerLogSink(url: workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
-            return TrainerGameContext<Module>(session: session, backendScriptURL: workerURL,
+            return TrainerGameContext<Module>(session: session, backendScriptURL: backendScriptURL ?? workerURL,
                 logSink: log, localization: localization) { _ in model }
         }
 
@@ -310,6 +330,44 @@ struct Runner {
             waitUntil(message: "worker stops with a restartable configuration") {
                 !session.isStarted && !session.currentStatus.busy && session.canRestart
             }
+        }
+
+        // Keep a live launcher before exec so launch readiness proves the
+        // native image, including when ownership registration has completed.
+        do {
+            let folder = workerURL.deletingLastPathComponent()
+            let ready = folder.appendingPathComponent("target-launcher-ready")
+            let release = folder.appendingPathComponent("target-launcher-release")
+            let delayed = Process()
+            delayed.executableURL = pythonURL
+            delayed.arguments = ["-c", """
+                import os, pathlib, sys, time
+                pathlib.Path(sys.argv[1]).touch()
+                while not pathlib.Path(sys.argv[2]).exists():
+                    time.sleep(0.005)
+                os.execv(sys.argv[3], [sys.argv[3]])
+                """, ready.path, release.path, targetURL.path]
+            delayed.standardInput = FileHandle.nullDevice
+            delayed.standardOutput = FileHandle.nullDevice
+            delayed.standardError = FileHandle.nullDevice
+            try delayed.run()
+            defer { terminateTarget(delayed) }
+            waitUntil(message: "target launcher is waiting before native exec") {
+                FileManager.default.fileExists(atPath: ready.path)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                do { try Data().write(to: release) }
+                catch { fail("could not release target launcher: \(error)") }
+            }
+            waitForTargetExecutable(delayed, at: targetURL)
+            check(FileManager.default.fileExists(atPath: release.path),
+                  "target readiness returned while the launcher was still held before exec")
+            let monitor = TrainerTargetProcessMonitor(
+                processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
+                executablePathSuffix: LifecycleModuleSpec.suffix
+            )
+            check(monitor.isRunning && monitor.targetObservation.processIdentifier == delayed.processIdentifier,
+                  "released native target was not discoverable immediately after launch readiness")
         }
 
         // A known conflicting bundle identity cannot fall back to an otherwise
@@ -1141,15 +1199,19 @@ struct Runner {
         // 10. A worker that exits before a verified reply exhausts the session
         // retries and one Host fallback, even with a foreground detached target.
         do {
-            let crashMarker = workerURL.deletingPathExtension().appendingPathExtension("crash")
-            let startsURL = workerURL.deletingPathExtension().appendingPathExtension("starts")
+            // Earlier rendered contexts can still observe the workspace launch.
+            // Keep this fault and its complete startup journal owned by this case.
+            let crashWorkerURL = workerURL.deletingLastPathComponent().appendingPathComponent("startup-crash-worker.py")
+            try FileManager.default.copyItem(at: workerURL, to: crashWorkerURL)
+            let crashMarker = crashWorkerURL.deletingPathExtension().appendingPathExtension("crash")
+            let startsURL = crashWorkerURL.deletingPathExtension().appendingPathExtension("starts")
             try Data().write(to: crashMarker)
             defer { try? FileManager.default.removeItem(at: crashMarker) }
             app.fakeActive = true
             defer { app.fakeActive = false }
             let model = LifecycleStubModel()
             model.connected = true
-            let context = makeContext(LifecycleStubModule.self, model: model)
+            let context = makeContext(LifecycleStubModule.self, model: model, backendScriptURL: crashWorkerURL)
             defer { context.session.stop() }
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: 41010)
             context.performConnectionAction()
@@ -1161,7 +1223,16 @@ struct Runner {
             pump(0.25)
             let starts = try String(contentsOf: startsURL, encoding: .utf8).split(separator: "\n")
             check(model.restartBackendCount == 1 && starts.count == 4,
-                  "unverified worker repeatedly rearmed Host fallback: \(model.restartBackendCount), \(starts.count)")
+                  "unverified worker repeatedly rearmed Host fallback: \(model.restartBackendCount), \(starts.count); \(starts)")
+            let expectedWorker = crashWorkerURL.resolvingSymlinksInPath().standardizedFileURL.path
+            for start in starts {
+                guard let record = try JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any],
+                      let script = record["script"] as? String, let pid = record["pid"] as? Int, pid > 0 else {
+                    fail("startup journal omitted its worker identity: \(start)")
+                }
+                check(URL(fileURLWithPath: script).resolvingSymlinksInPath().standardizedFileURL.path == expectedWorker,
+                      "startup journal included a different context's worker: \(start)")
+            }
             check(!context.backendStatus.backendAvailable && !context.backendStatus.busy,
                   "exhausted startup crash did not settle")
         }
@@ -1204,7 +1275,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
     )
 
     result = launch_fixture(
-        [str(executable), str(target_bin), PYTHON, str(worker_py)],
+        [str(executable), str(target_bin), FixtureWorker(PYTHON), str(worker_py)],
         cwd=ROOT,
         capture_output=True,
         text=True,

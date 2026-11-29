@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_save import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Native Save workbench journeys against real temporary Save transactions."""
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-player-journey-") as temporary
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                PYTHONPATH=str(ROOT / "Backend"), MGT_SAVE_JOURNEY_FIXTURE=str(base))
     result = launch_fixture(
-        [str(binary), sys.executable, str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
+        [str(binary), FixtureWorker(sys.executable), str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
         check=False, cwd=ROOT, env=env, text=True, capture_output=True, journey='native.hades2_save_editor_player_journey', budgets=JOURNEY_BUDGETS,
     )
     if result.returncode:

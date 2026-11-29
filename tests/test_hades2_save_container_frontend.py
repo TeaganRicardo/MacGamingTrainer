@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_save import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Actual container controls through the temporary production Save backend."""
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-container-save-journey-") as tempor
     )
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                PYTHONPATH=str(ROOT / "Backend"), MGT_SAVE_JOURNEY_FIXTURE=str(base), MGT_SAVE_CONTAINER_FIXTURE="1")
-    result = launch_fixture([str(binary), sys.executable, str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
+    result = launch_fixture([str(binary), FixtureWorker(sys.executable), str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
                             cwd=ROOT, env=env, text=True, capture_output=True, journey='native.hades2_save_container_frontend', budgets=JOURNEY_BUDGETS)
     if result.returncode:
         print(result.stdout)

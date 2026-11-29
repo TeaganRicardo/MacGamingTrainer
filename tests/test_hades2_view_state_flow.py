@@ -15,7 +15,7 @@ from room_picker_alignment_harness import ROOM_PICKER_ALIGNMENT_JOURNEY
 from disclosure_ui_harness import DISCLOSURE_JOURNEY
 from native_picker_harness import NATIVE_PICKER
 from search_ui_harness import SEARCH_JOURNEY
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.hades2_flow import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
@@ -1194,7 +1194,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
     env = dict(os.environ)
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
-    hierarchy = launch_fixture([str(binary), PYTHON, str(worker_path), "hierarchy"],
+    hierarchy = launch_fixture([str(binary), FixtureWorker(PYTHON), str(worker_path), "hierarchy"],
                                journey="hades2.hierarchy", budgets=JOURNEY_BUDGETS,
                                cwd=ROOT, env=env, text=True, capture_output=True)
     if hierarchy.returncode != 0:
@@ -1209,7 +1209,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
     slider_worker = td / "slider_worker.py"
     shutil.copy2(worker_path, slider_worker)
     slider_proc = launch_fixture(
-        [str(binary), PYTHON, str(slider_worker), "slider"], journey="hades2.slider", budgets=JOURNEY_BUDGETS,
+        [str(binary), FixtureWorker(PYTHON), str(slider_worker), "slider"], journey="hades2.slider", budgets=JOURNEY_BUDGETS,
         cwd=ROOT, env=env, text=True, capture_output=True,
     )
     if slider_proc.returncode != 0:
@@ -1221,7 +1221,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
     disclosure_worker = td / "disclosure_worker.py"
     shutil.copy2(worker_path, disclosure_worker)
     disclosure_proc = launch_fixture(
-        [str(binary), PYTHON, str(disclosure_worker), "disclosure"], journey="hades2.disclosure", budgets=JOURNEY_BUDGETS,
+        [str(binary), FixtureWorker(PYTHON), str(disclosure_worker), "disclosure"], journey="hades2.disclosure", budgets=JOURNEY_BUDGETS,
         cwd=ROOT, env=env, text=True, capture_output=True,
     )
     if disclosure_proc.returncode != 0:
@@ -1230,7 +1230,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
         raise SystemExit(disclosure_proc.returncode)
     assert "hades2_disclosure_module_journey_ok" in disclosure_proc.stdout, disclosure_proc.stdout
     print(disclosure_proc.stdout.strip())
-    search_proc = launch_fixture([str(binary), PYTHON, str(worker_path), "search"],
+    search_proc = launch_fixture([str(binary), FixtureWorker(PYTHON), str(worker_path), "search"],
                                  journey="hades2.search", budgets=JOURNEY_BUDGETS,
                                  cwd=ROOT, env=env, text=True, capture_output=True)
     if search_proc.returncode != 0:
@@ -1242,7 +1242,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
     world_exit_worker = td / "world_exit_worker.py"
     shutil.copy2(worker_path, world_exit_worker)
     world_exit_proc = launch_fixture(
-        [str(binary), PYTHON, str(world_exit_worker), "world_exit"],
+        [str(binary), FixtureWorker(PYTHON), str(world_exit_worker), "world_exit"],
         journey="hades2.world_exit", budgets=JOURNEY_BUDGETS,
         cwd=ROOT, env=env, text=True, capture_output=True,
     )
@@ -1253,7 +1253,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-view-state-flow-") as td:
     assert "hades2_world_exit_module_journey_ok" in world_exit_proc.stdout, world_exit_proc.stdout
     print(world_exit_proc.stdout.strip())
     proc = launch_fixture(
-        [str(binary), PYTHON, str(worker_path)],
+        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
         journey="hades2.state_flow", budgets=JOURNEY_BUDGETS,
         cwd=ROOT,
         env=env,

@@ -1,6 +1,6 @@
 MGT_PLATFORM = "macos"
 
-from macos_fixture_policy import launch_fixture
+from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.core_runtime import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Backend stderr read/flush must remain live with an open, quiet worker."""
@@ -196,7 +196,7 @@ extension BackendProcess {
     )
     try:
         result = launch_fixture(
-            [str(binary), PYTHON, str(worker_path), str(backpressure_path)],
+            [str(binary), FixtureWorker(PYTHON), str(worker_path), str(backpressure_path)],
             cwd=ROOT, env=os.environ.copy(),
             capture_output=True, text=True, journey='native.backend_stderr_liveness', budgets=JOURNEY_BUDGETS,
         )
