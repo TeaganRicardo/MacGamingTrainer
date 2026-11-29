@@ -212,6 +212,120 @@ func exerciseInput(appearance: NSAppearance.Name) {
     window.close()
 }
 
+@MainActor
+final class DisclosureInputModel: ObservableObject {
+    @Published var expanded = true
+    @Published var draft = "12"
+    @Published var outside = "7"
+    var commits: [String] = []
+    var outsideCommits: [String] = []
+}
+
+struct DisclosureInputFixture: View {
+    @ObservedObject var model: DisclosureInputModel
+    var body: some View {
+        VStack(spacing: 16) {
+            TrainerDisclosureButton(isExpanded: $model.expanded,
+                expandTitle: "Expand numbers", collapseTitle: "Collapse numbers")
+                .accessibilityIdentifier("disclosure.click")
+            TrainerDisclosure(isExpanded: model.expanded) {
+                TrainerTextField(title: "Disclosure number", text: $model.draft, onCommit: {
+                    if $0.changed { model.commits.append($0.text) }
+                    return $0.text
+                }).frame(width: 120)
+            }
+            TrainerTextField(title: "Outside number", text: $model.outside, onCommit: {
+                if $0.changed { model.outsideCommits.append($0.text) }
+                return $0.text
+            }).frame(width: 120)
+            Color.clear.frame(height: 40)
+        }
+        .padding(16)
+        .frame(width: 300, height: 250, alignment: .top)
+        .trainerDismissTextEditingOnClickAway()
+    }
+}
+
+@MainActor
+func exerciseDisclosureClickHandoff() {
+    let model = DisclosureInputModel()
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: DisclosureInputFixture(model: model).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 250),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    activateNativePickerWindow(window)
+    nativePickerWait("disclosure input mounted") {
+        fields(in: host).contains { $0.placeholderString == "Disclosure number" }
+            && nativeAccessibilityControls(host).contains { $0.identifier == "disclosure.click" }
+    }
+    let field = fields(in: host).first { $0.placeholderString == "Disclosure number" }!
+    let outside = fields(in: host).first { $0.placeholderString == "Outside number" }!
+    func buttonPoint() -> NSPoint {
+        let button = nativeAccessibilityControls(host).first { $0.identifier == "disclosure.click" }!
+        let rect = window.convertFromScreen(button.frame)
+        return NSPoint(x: rect.midX, y: rect.midY)
+    }
+    func click(_ point: NSPoint, releaseAt: NSPoint? = nil) {
+        for (kind, location) in [(NSEvent.EventType.leftMouseDown, point), (.leftMouseUp, releaseAt ?? point)] {
+            let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
+            NSApp.postEvent(event, atStart: false)
+        }
+        nativePickerPump(0.12)
+        host.layoutSubtreeIfNeeded()
+    }
+    let blank = NSPoint(x: 4, y: 4)
+
+    // The unchanged click-away path still completes an ordinary numeric edit.
+    _ = edit(field, "13", in: window)
+    click(blank)
+    check(model.commits == ["13"] && field.currentEditor() == nil,
+          "ordinary blank click stopped completing a numeric draft")
+
+    // The real mouse-down observer must let the collapse action retire the
+    // editor before any completion; AX/direct binding changes skip this path.
+    let editor = edit(field, "14", in: window)
+    editor.selectAll(nil)
+    editor.setMarkedText("14.5", selectedRange: NSRange(location: 4, length: 0),
+                         replacementRange: editor.selectedRange())
+    click(buttonPoint())
+    nativePickerWait("mouse collapsed numeric disclosure") { !model.expanded && !field.isEnabled }
+    check(model.commits == ["13"] && field.currentEditor() == nil && field.stringValue == "14.5"
+            && model.draft == "14.5",
+          "mouse disclosure collapse submitted or discarded its unfinished numeric draft")
+    click(buttonPoint())
+    nativePickerWait("mouse reopened numeric disclosure") { model.expanded && field.isEnabled }
+    check(fields(in: host).first { $0.placeholderString == "Disclosure number" } === field,
+          "disclosure mouse handoff replaced the retained native editor")
+    check(window.makeFirstResponder(field), "retained draft refused focus")
+    (field.currentEditor() as! NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    check(model.commits == ["13", "14.5"], "explicit Return lost or duplicated the retained draft")
+
+    // A press released outside is cancelled; it cannot retire or submit the
+    // editor when the disclosure action never occurs.
+    let cancelled = edit(field, "15", in: window)
+    click(buttonPoint(), releaseAt: blank)
+    check(model.expanded && field.currentEditor() === cancelled && model.commits == ["13", "14.5"],
+          "cancelled disclosure click completed or retired the edit")
+    click(blank)
+    check(model.commits == ["13", "14.5", "15"], "a cancelled collapse suppressed a later blank click")
+
+    // Collapsing another section preserves its outside editor and active draft.
+    let outsideEditor = edit(outside, "9", in: window)
+    click(buttonPoint())
+    nativePickerWait("outside-editor disclosure collapse") { !model.expanded }
+    check(outside.currentEditor() === outsideEditor && outsideEditor.string == "9" && model.outsideCommits.isEmpty,
+          "a disclosure click completed an unrelated outside draft")
+    click(blank)
+    check(model.outsideCommits == ["9"], "ordinary click lost the outside draft after collapse")
+    window.contentView = nil
+    window.close()
+    print("disclosure_mouse_focus_handoff_ok")
+}
+
 struct Fixture: View {
     @State private var rounded = "123"
     @State private var plain = "456"
@@ -274,6 +388,7 @@ struct Main {
     static func main() {
         _ = NSApplication.shared
         enableNativeAccessibility()
+        exerciseDisclosureClickHandoff()
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             exerciseInput(appearance: appearance)
             let window = NSWindow(
