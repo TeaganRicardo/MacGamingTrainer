@@ -32,16 +32,6 @@ func searchJourneyPump(_ duration: TimeInterval = 0.05) {
     }
 }
 
-@MainActor
-func searchJourneyWait(_ expectation: String, _ condition: () -> Bool) {
-    let deadline = Date().addingTimeInterval(3)
-    repeat {
-        if condition() { return }
-        searchJourneyPump(0.02)
-    } while Date() < deadline
-    fatalError("workbench search timed out: " + expectation)
-}
-
 func searchJourneyFields(_ view: NSView) -> [NSTextField] {
     (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(searchJourneyFields)
 }
@@ -173,12 +163,45 @@ func exerciseWorkbenchSearch<Content: View>(
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         searchJourneyPump(0.2)
+        let input = NativeInputOwnership(window: window)
+        defer { input.stop() }
+        func checkInputOwner(_ phase: String) {
+            if let interruption = input.issue() {
+                nativeInputInconclusive("workbench search", reason: interruption,
+                                        context: ["phase": phase])
+            }
+        }
+        func searchJourneyWait(_ expectation: String, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(3)
+            repeat {
+                if condition() {
+                    checkInputOwner(expectation)
+                    return
+                }
+                searchJourneyPump(0.02)
+            } while Date() < deadline
+            checkInputOwner(expectation)
+            fatalError("workbench search timed out: " + expectation)
+        }
         func field() -> NSTextField {
             host.layoutSubtreeIfNeeded()
             guard let field = searchJourneyFields(host).first(where: { $0.placeholderString == placeholder() }) else {
                 fatalError("workbench search journey: actual module search field is missing")
             }
             return field
+        }
+        func ownedEditor(_ phase: String) -> NSTextView {
+            checkInputOwner(phase)
+            let queryField = field()
+            guard NSApp.keyWindow === window, queryField.window === window,
+                  !queryField.isHiddenOrHasHiddenAncestor,
+                  let editor = queryField.currentEditor() as? NSTextView,
+                  editor.window === window, window.firstResponder === editor,
+                  (editor.delegate as AnyObject?) === queryField else {
+                nativeInputInconclusive("workbench search", reason: "query field lost editor ownership",
+                                        context: ["phase": phase])
+            }
+            return editor
         }
         func resultControls(_ window: NSWindow) -> [NativeAccessibilityControl] {
             guard let root = window.contentView else { return [] }
@@ -194,27 +217,44 @@ func exerciseWorkbenchSearch<Content: View>(
             }
         }
         func enter(_ value: String) {
-            window.makeKeyAndOrderFront(nil)
+            checkInputOwner("before typing")
             searchJourneyCheck(window.makeFirstResponder(field()), "native search field refused focus")
-            guard let editor = field().currentEditor() as? NSTextView else {
-                fatalError("workbench search journey: native search editor is missing")
-            }
+            let editor = ownedEditor("typing")
             editor.selectAll(nil)
             editor.insertText(value, replacementRange: editor.selectedRange())
             searchJourneyPump()
+            checkInputOwner("after typing")
             searchJourneyCheck(query() == value, "native typing did not update the module query immediately")
         }
-        func key(_ code: UInt16, _ characters: String) {
-            let target = NSApp.keyWindow ?? window
+        func key(_ code: UInt16, _ characters: String, audit: SearchJourneyInputAudit? = nil) {
+            _ = ownedEditor("before key \(code)")
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: false, keyCode: code)!
+            audit?.expectedEvent = event
+            input.expect(event)
             NSApp.sendEvent(event)
             searchJourneyPump()
+            if let interruption = input.interruption {
+                nativeInputInconclusive("workbench search", reason: interruption,
+                                        context: ["keyCode": code])
+            }
+            if !input.didReceive(event) {
+                nativeInputInconclusive("workbench search", reason: "synthetic key event was not delivered",
+                                        context: ["keyCode": code])
+            }
+            // Escape's existing three-second wait below owns asynchronous
+            // dismissal and focus restoration; it never reactivates the window.
+            if code != 53 { checkInputOwner("after key \(code)") }
         }
         func anchor() -> NSRect {
             nativeAccessibilityControls(host).first { $0.identifier == "fixture.search.workbench" }!.frame
+        }
+        // AppKit activation can complete after the first layout and field editor.
+        // Acquire the real owner before the first input, then only observe it.
+        searchJourneyWait("active key query owner before input") {
+            NSApp.isActive && window.isKeyWindow && NSApp.keyWindow === window
         }
         let originalAnchor = anchor()
         // Both games present the official English term as Life.
@@ -261,7 +301,7 @@ func exerciseWorkbenchSearch<Content: View>(
         // its query after navigation and accepts the same query again.
         if query().isEmpty { enter(keyboardQuery) }
         else {
-            window.makeKeyAndOrderFront(nil)
+            checkInputOwner("before retained query focus")
             searchJourneyCheck(window.makeFirstResponder(field()), "retained query refused focus")
             key(125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
         }
@@ -270,6 +310,7 @@ func exerciseWorkbenchSearch<Content: View>(
         searchJourneyWait("Escape closes and returns editing focus") {
             popover() == nil && field().currentEditor() != nil && NSApp.keyWindow === window
         }
+        _ = ownedEditor("after Escape")
         searchJourneyCheck(!query().isEmpty && destinations.count == 1, "Escape cleared the query or navigated")
         enter(keyboardQuery)
         // If this is the identical retained input, Arrow explicitly reopens.
@@ -283,12 +324,15 @@ func exerciseWorkbenchSearch<Content: View>(
         }
         searchJourneyCheck(samePanel.frame.size == originalFrame.size && anchor() == originalAnchor,
                            "query updates resized the results viewport or moved the workbench")
+        checkInputOwner("before stale result Press")
         _ = staleRow.press()
         searchJourneyPump()
+        checkInputOwner("after stale result Press")
         searchJourneyCheck(destinations.count == 1 && popover() === samePanel,
                            "a stale row navigated or dismissed the current query")
         let clear = nativeAccessibilityControls(host).first { $0.identifier == "trainer.search.clear" }!
         searchJourneyCheck(clear.label == clearLabel, "native search clear action did not resolve the current language")
+        checkInputOwner("before clear Press")
         searchJourneyCheck(clear.press(), "native clear action refused Press")
         searchJourneyWait("clear keeps editing focus and dismisses") {
             query().isEmpty && popover() == nil && field().currentEditor() != nil
@@ -303,11 +347,14 @@ func exerciseWorkbenchSearch<Content: View>(
         }
         let beforeComposition = destinations
         func markQuery(in editor: NSTextView) {
+            searchJourneyCheck(ownedEditor("before marked input") === editor,
+                               "marked input addressed a stale query editor")
             editor.selectAll(nil)
             editor.setMarkedText(keyboardQuery,
                 selectedRange: NSRange(location: keyboardQuery.utf16.count, length: 0),
                 replacementRange: editor.selectedRange())
             searchJourneyPump()
+            checkInputOwner("after marked input")
             searchJourneyCheck(editor.hasMarkedText() && field().currentEditor() === editor,
                                "native marked input was ended or moved to the results")
         }
@@ -315,6 +362,8 @@ func exerciseWorkbenchSearch<Content: View>(
         key(125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
         searchJourneyCheck(destinations == beforeComposition && field().currentEditor() === compositionEditor,
                            "composition Arrow navigated or resigned the native query editor")
+        searchJourneyCheck(ownedEditor("before finishing composition Arrow") === compositionEditor,
+                           "composition Arrow addressed a stale query editor")
         compositionEditor.unmarkText()
         searchJourneyPump()
         searchJourneyCheck(!compositionEditor.hasMarkedText(), "native composition did not finish")
@@ -335,6 +384,8 @@ func exerciseWorkbenchSearch<Content: View>(
         key(36, "\r")
         searchJourneyCheck(destinations == beforeReturn && field().currentEditor() === returnEditor,
                            "composition Return navigated or resigned the native query editor")
+        searchJourneyCheck(ownedEditor("before finishing composition Return") === returnEditor,
+                           "composition Return addressed a stale query editor")
         returnEditor.unmarkText()
         searchJourneyPump()
         searchJourneyCheck(!returnEditor.hasMarkedText(), "native Return composition did not finish")
@@ -353,16 +404,19 @@ func exerciseWorkbenchSearch<Content: View>(
         let oldPageRow = resultControls(popover()!).first!
         visibility.setVisible(false)
         searchJourneyWait("page switch dismisses results") { popover() == nil }
+        checkInputOwner("before hidden page result Press")
         _ = oldPageRow.press()
         searchJourneyPump()
+        checkInputOwner("after hidden page result Press")
         searchJourneyCheck(destinations.count == 3 && query() == "生命", "hidden page routed a stale result or erased its query")
         visibility.setVisible(true)
         searchJourneyPump()
         searchJourneyCheck(popover() == nil, "returning to a page reopened stale results")
-        window.makeKeyAndOrderFront(nil)
+        checkInputOwner("before returning page focus")
         searchJourneyCheck(window.makeFirstResponder(field()), "returning page refused search focus")
         key(125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
         searchJourneyWait("explicit keyboard reopen after page switch") { popover() != nil }
+        checkInputOwner("before result Press")
         searchJourneyCheck(resultControls(popover()!).first!.press(), "native result click refused Press")
         searchJourneyWait("mouse selection navigates current module") {
             destinations == [expected[1].destination, expected[0].destination, expected[1].destination,
@@ -373,8 +427,7 @@ func exerciseWorkbenchSearch<Content: View>(
             // Keep the original two-language keyboard/AX journey above intact.
             // This pair proves Confirm works ordinarily, then remains a new
             // action after composing input without another key or mouse event.
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            checkInputOwner("before AX composition continuation")
             searchJourneyWait("active key query owner before AX composition continuation") {
                 NSApp.isActive && window.isKeyWindow
             }
@@ -390,8 +443,10 @@ func exerciseWorkbenchSearch<Content: View>(
                 let confirmation = searchJourneyQueryConfirmation(host, window: window, field: queryField,
                     placeholder: placeholder(), query: query())
                 confirmationRoute = confirmation.route
+                _ = ownedEditor("before ordinary AX Confirm")
                 confirmation.perform()
                 searchJourneyPump()
+                checkInputOwner("after ordinary AX Confirm")
                 audit.check("ordinary AX Confirm")
             }
             searchJourneyCheck(destinations == ordinaryBefore + [expected[0].destination],
@@ -416,16 +471,11 @@ func exerciseWorkbenchSearch<Content: View>(
                     let audit = SearchJourneyInputAudit()
                     defer { audit.stop() }
                     markQuery(in: editor)
-                    let target = NSApp.keyWindow ?? window
-                    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
-                        context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                        isARepeat: false, keyCode: code)!
-                    audit.expectedEvent = event
-                    NSApp.sendEvent(event)
-                    searchJourneyPump()
+                    key(code, characters, audit: audit)
                     searchJourneyCheck(destinations == prior && queryField.currentEditor() === editor,
                                        "composing \(kind) navigated or resigned the native query editor")
+                    searchJourneyCheck(ownedEditor("before finishing composing \(kind)") === editor,
+                                       "composing \(kind) addressed a stale query editor")
                     editor.unmarkText()
                     searchJourneyPump()
                     searchJourneyCheck(!editor.hasMarkedText() && queryField.currentEditor() === editor
@@ -434,8 +484,10 @@ func exerciseWorkbenchSearch<Content: View>(
                     let confirmation = searchJourneyQueryConfirmation(host, window: window, field: queryField,
                         placeholder: placeholder(), query: query())
                     searchJourneyCheck(confirmation.route == confirmationRoute, "query changed its public AX Confirm route")
+                    _ = ownedEditor("before composing \(kind) AX Confirm")
                     confirmation.perform()
                     searchJourneyPump()
+                    checkInputOwner("after composing \(kind) AX Confirm")
                     audit.check("composing \(kind) followed by AX Confirm")
                 }
                 searchJourneyCheck(destinations == prior + [expected[0].destination],
@@ -444,6 +496,7 @@ func exerciseWorkbenchSearch<Content: View>(
             searchJourneyCheck(commands().count == before, "AX composition continuation dispatched a trainer command")
             print("workbench_search_ax_confirm_composition_ok")
         }
+        checkInputOwner("completed search journey")
         window.contentView = nil
         window.close()
         searchJourneyPump()
