@@ -607,10 +607,12 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     assert len(runtime.events) == calls
     params = {'resource': 'Gems', 'value': 123, 'target': {'heroId': 'generation:run:hero'}}
     adapter.dispatch('set_resource', params, 'edit')
-    assert runtime.events[-1] == ('set_resource', params)
+    assert runtime.events[-1] == ('set_resource', {**params, 'requestId': 'edit'})
     long_token = 'trait:AmmoBoltTrait:' + ','.join(map(str, range(1, 101)))
     adapter.dispatch('remove_trait', {'instanceId': long_token, 'target': params['target']}, 'level-100-remove')
-    assert runtime.events[-1] == ('remove_trait', {'instanceId': long_token, 'target': params['target']})
+    assert runtime.events[-1] == ('remove_trait', {
+        'instanceId': long_token, 'target': params['target'], 'requestId': 'level-100-remove',
+    })
     try:
         adapter.dispatch('open_sell_traits', {}, 'stale-sell-traits')
     except AdapterError as error:
@@ -619,7 +621,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
         raise AssertionError('open_sell_traits without a captured hero was accepted')
     runtime.state['canOpenSellTraits'] = True
     sell_state = adapter.dispatch('open_sell_traits', {'target': params['target']}, 'open-sell-traits')
-    assert runtime.events[-1] == ('open_sell_traits', {'target': params['target']})
+    assert runtime.events[-1] == ('open_sell_traits', {'target': params['target'], 'requestId': 'open-sell-traits'})
     assert sell_state['canOpenSellTraits'] is True
     runtime.state['canOpenSellTraits'] = False
     adapter.dispatch('disable_all', {}, 'disable')

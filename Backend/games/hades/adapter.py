@@ -390,6 +390,7 @@ class HadesAdapter(GameAdapter):
                 mutation_input['requestId'] = request_id
             values = self._mutation_params(command, mutation_input)
             values['target'] = target
+            values['requestId'] = request_id
             previous = {**self.features, 'resourceLocks': dict(self.features.get('resourceLocks') or {})}
             state = self.runtime.command(command, values)
             if command == 'set_resource':
