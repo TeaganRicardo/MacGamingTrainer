@@ -2,9 +2,9 @@ import SwiftUI
 import TrainerCore
 
 struct HadesSettingsProfile: Decodable, Identifiable {
+    let id: String
     let name: String
     let updatedAt: String
-    var id: String { name }
 }
 
 struct HadesManagementUtilities: View {
@@ -29,7 +29,7 @@ struct HadesProfileManagerView: View {
             labels: .init(title: text("hades.manage.profiles"), explanation: text("hades.profile.explanation"),
                 name: text("hades.profile.name"), picker: text("hades.manage.profiles"),
                 save: text("hades.profile.save"), load: text("hades.profile.load"), empty: text("hades.profile.empty")),
-            entries: model.profiles.map { .init(name: $0.name, updatedAt: $0.updatedAt) },
+            entries: model.profiles.map { .init(id: $0.id, name: $0.name, updatedAt: $0.updatedAt) },
             busy: model.busy, enabled: model.canUseBackend && model.canAcceptRuntimeAction,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: hadesManagementError(model, localization: localization),

@@ -32,7 +32,7 @@ worker = r'''
 import argparse, json, pathlib, sys, time
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
 log_path=pathlib.Path(__file__).with_suffix('.commands.jsonl')
-profiles=[{'name':'Fixture','updatedAt':'Today'}]
+profiles=[{'id':'fixture','name':'Fixture','updatedAt':'Today'}]
 for raw in sys.stdin:
     req=json.loads(raw)
     with log_path.open('a', encoding='utf-8') as handle:
@@ -82,7 +82,7 @@ for raw in sys.stdin:
         result.update(status='ready',scene='run',capabilities=world_state['capabilities'],worldActions={'exits':exits})
     if command in ('list_profiles','save_profile','delete_profile'):
         if command=='save_profile' and params['name']!='__error__':
-            profiles=[row for row in profiles if row['name']!=params['name']]+[{'name':params['name'],'updatedAt':'Today'}]
+            profiles=[row for row in profiles if row['name']!=params['name']]+[{'id':params['name'].encode('utf-8').hex(),'name':params['name'],'updatedAt':'Today'}]
         if command=='delete_profile':profiles=[row for row in profiles if row['name']!=params['name']]
         result={'profiles':profiles}
     if command=='load_profile':result={'shortcuts':{'_layoutVersion':999}}
@@ -467,7 +467,7 @@ struct Main {
             managementModel.backendAvailable && !managementModel.busy && !menuContext.saveManager.busy
         }
         managementModel.listProfiles()
-        managementWait(host, "management inventory") { !managementModel.busy && managementModel.profiles.count == 1 }
+        managementWait(host, "management inventory") { !managementModel.busy && managementModel.profiles.count == 1 && managementModel.profiles.first?.id == "fixture" }
         managementLocalization.language = .en
         var profilesPresented = true
         func text(_ key: String) -> String { managementLocalization.string(key) }

@@ -90,7 +90,7 @@ assert on_disk['schemaVersion'] == PROFILE_SCHEMA_VERSION
 assert on_disk['desiredSchemaVersion'] == DESIRED_STATE_SCHEMA_VERSION
 assert on_disk['shortcuts'] == valid
 assert service.load('chords')['shortcuts'] == valid
-assert service.list() == [{'name':'chords','updatedAt':on_disk['updatedAt'],'shortcuts':valid}]
+assert service.list() == [{'id':service.path('chords').stem,'name':'chords','updatedAt':on_disk['updatedAt'],'shortcuts':valid}]
 
 # Current Profiles may omit shortcuts entirely; loading such a profile is an
 # empty shortcut patch and must not reset the user's local layout.
