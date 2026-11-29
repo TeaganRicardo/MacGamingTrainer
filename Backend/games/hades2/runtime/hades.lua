@@ -4892,11 +4892,12 @@ if __MacGamingTrainerV1 == nil then
       if chaosLifecycleState(target) == "curse" then
         local linkedName = chaosLinkedTraitName(target)
         if linkedName == "" then error("Chaos trait editing is unavailable") end
+        local queuedLevel = targetLevel or traitLevel(target.OnExpire.TraitData)
         local queued = GetProcessedTraitData({
-          Unit = CurrentRun.Hero, TraitName = linkedName, StackNum = level, Rarity = rarity,
+          Unit = CurrentRun.Hero, TraitName = linkedName, StackNum = queuedLevel, Rarity = rarity,
         })
         if type(queued) ~= "table" then error("Chaos trait edit failed") end
-        queued.StackNum = level
+        queued.StackNum = queuedLevel
         queued.Rarity = rarity
         rebuilt.OnExpire = type(target.OnExpire) == "table" and DeepCopyTable(target.OnExpire) or {}
         rebuilt.OnExpire.TraitData = queued
