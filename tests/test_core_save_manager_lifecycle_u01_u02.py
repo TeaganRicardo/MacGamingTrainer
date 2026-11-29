@@ -805,17 +805,21 @@ struct Runner {
         try manager.createDirectory(at: similarRoot, withIntermediateDirectories: true)
         let specialFile = insideDirectory.appendingPathComponent("save #1.dat")
         try Data("fixture".utf8).write(to: specialFile)
+        // Preserve candidate spellings while comparing resolved validator results.
+        let canonicalDirectoryPath = insideDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalFilePath = insideFile.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalSpecialFilePath = specialFile.resolvingSymlinksInPath().standardizedFileURL.path
 
         expect(
-            TrainerSavePathValidator.validatedLocalURL(for: insideDirectory.path, under: root)?.path == insideDirectory.path,
+            TrainerSavePathValidator.validatedLocalURL(for: insideDirectory.path, under: root)?.path == canonicalDirectoryPath,
             "root-contained local directory should be accepted"
         )
         expect(
-            TrainerSavePathValidator.validatedLocalURL(for: insideFile.path, under: root)?.path == insideFile.path,
+            TrainerSavePathValidator.validatedLocalURL(for: insideFile.path, under: root)?.path == canonicalFilePath,
             "root-contained local file should be accepted"
         )
         expect(
-            TrainerSavePathValidator.validatedLocalURL(for: specialFile.path, under: root)?.path == specialFile.path,
+            TrainerSavePathValidator.validatedLocalURL(for: specialFile.path, under: root)?.path == canonicalSpecialFilePath,
             "scheme-less paths containing spaces and # should be accepted"
         )
         expect(
