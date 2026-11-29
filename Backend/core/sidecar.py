@@ -283,8 +283,6 @@ class JsonLineSidecarClient:
             deadline = time.monotonic() + self.reply_timeout_seconds
             self._write_request(process.stdin, encoded, deadline, transmission)
             raw = self._readline(process.stdout, deadline)
-            if profile_metrics is not None:
-                profile_metrics["reply_bytes"] = len(raw.encode("utf-8")) if isinstance(raw, str) else len(raw)
         except (KeyboardInterrupt, SystemExit):
             self._terminal_error = SidecarTerminalError(
                 'sidecar request interrupted',
@@ -297,18 +295,20 @@ class JsonLineSidecarClient:
         except (BrokenPipeError, OSError) as error:
             self._fail_terminal(str(error), outcome_unknown=outcome_unknown_on_loss and transmission['bytes'] > 0)
 
-        if isinstance(raw, str):
-            raw_bytes = raw.encode("utf-8")
-            raw_text = raw
-        else:
-            raw_bytes = raw
-            try:
+        try:
+            if isinstance(raw, str):
+                raw_bytes = raw.encode("utf-8")
+                raw_text = raw
+            else:
+                raw_bytes = raw
                 raw_text = raw.decode("utf-8")
-            except UnicodeDecodeError as error:
-                self._fail_terminal(
-                    f"sidecar returned invalid UTF-8: {error}",
-                    outcome_unknown=outcome_unknown_on_loss,
-                )
+        except UnicodeError as error:
+            self._fail_terminal(
+                f"sidecar returned invalid UTF-8: {error}",
+                outcome_unknown=outcome_unknown_on_loss,
+            )
+        if profile_metrics is not None:
+            profile_metrics["reply_bytes"] = len(raw_bytes)
         if not raw_bytes:
             self._fail_terminal(
                 f"sidecar exited with status {process.poll()!r}.",
@@ -324,7 +324,7 @@ class JsonLineSidecarClient:
                 raw_text,
                 parse_constant=lambda value: (_ for _ in ()).throw(ValueError("non-finite JSON value: " + value)),
             )
-        except (json.JSONDecodeError, ValueError) as error:
+        except (ValueError, RecursionError) as error:
             self._fail_terminal(
                 f"sidecar returned invalid JSON: {error}",
                 outcome_unknown=outcome_unknown_on_loss,

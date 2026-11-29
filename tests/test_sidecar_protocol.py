@@ -393,4 +393,72 @@ else:
     raise AssertionError("oversized sidecar reply was emitted")
 assert oversized_output.getvalue() == ""
 
+nested_process = FakeProcess(b'{"id":"1","result":{"nested":[{"value":1}]}}\n')
+nested_client = JsonLineSidecarClient(['fake'], reply_timeout_seconds=1, process_factory=factory_for(nested_process))
+assert nested_client.request('observe')['result'] == {'nested': [{'value': 1}]}
+nested_client.close()
+
+# A decoder can fail after a complete reply arrives. Exercise that exception at
+# its owning seam with a normal child reply, including cleanup-owned children.
+for mutating in (False, True):
+    for owns_cleanup in (False, True):
+        with tempfile.TemporaryDirectory(prefix='sidecar-decode-loss-') as directory:
+            folder = Path(directory)
+            children = []
+
+            def start_child(*args, **kwargs):
+                child = subprocess.Popen(*args, **kwargs)
+                children.append(child)
+                return child
+
+            child_source = '''import json,sys
+from pathlib import Path
+folder=Path(sys.argv[1])
+request=json.loads(sys.stdin.readline())
+(folder/'request').write_text(request['method'])
+print(json.dumps({'id':request['id'],'result':{'nested':[{'value':1}]}}),flush=True)
+sys.stdin.read()
+(folder/'cleaned').write_text('done')
+'''
+            decode_client = JsonLineSidecarClient(
+                [sys.executable, '-u', '-c', child_source, directory],
+                reply_timeout_seconds=2, child_owns_cleanup=owns_cleanup,
+                process_factory=start_child,
+            )
+            with patch('core.sidecar.json.loads', side_effect=RecursionError('decoder limit')):
+                try:
+                    decode_client.request('mutate' if mutating else 'observe', outcome_unknown_on_loss=mutating)
+                except SidecarTerminalError as error:
+                    terminal_error = error
+                    assert error.outcome_unknown is mutating
+                    assert 'invalid JSON' in error.detail
+                else:
+                    raise AssertionError('decoder failure did not retire the sidecar')
+            assert decode_client.terminal and not decode_client.started
+            assert children[0].wait(timeout=3) is not None
+            assert (folder / 'request').read_text() == ('mutate' if mutating else 'observe')
+            if owns_cleanup:
+                assert children[0].returncode == 0 and (folder / 'cleaned').read_text() == 'done'
+            try:
+                decode_client.request('observe')
+            except SidecarTerminalError as error:
+                assert error is terminal_error and error.outcome_unknown is mutating
+            else:
+                raise AssertionError('decoder failure allowed another request')
+            assert len(children) == 1
+
+# Byte and text stream adapters share the same terminal decoding boundary.
+for response in (b'\xff\n', io.StringIO('\ud800\n')):
+    process = FakeProcess(response if isinstance(response, bytes) else b'')
+    if not isinstance(response, bytes):
+        process.stdout = response
+    client = JsonLineSidecarClient(['fake'], reply_timeout_seconds=1, process_factory=factory_for(process))
+    try:
+        client.request('mutate', outcome_unknown_on_loss=True)
+    except SidecarTerminalError as error:
+        assert error.outcome_unknown and client.terminal and not client.started
+        assert 'UTF-8' in error.detail
+    else:
+        raise AssertionError('invalid text representation escaped terminal decoding')
+
 print("sidecar_protocol_ok")
