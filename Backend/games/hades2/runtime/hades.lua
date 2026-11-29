@@ -10467,18 +10467,26 @@ if __MacGamingTrainerV1 == nil then
       if not snapshot.existed and next(collection) == nil then source[field] = nil end
     end
 
-    local function refreshUsePrompt(target)
+    local function callPresentation(operation, callback, ...)
+      if operation then operation.enter() end
+      callback(...)
+      -- A native presentation can replace an owner without throwing. Stop
+      -- before any remaining restoration work reaches that replacement.
+      if operation then operation.enter() end
+    end
+
+    local function refreshUsePrompt(target, operation)
       if type(RefreshUseButton) ~= "function" or type(target) ~= "table" or target.ObjectId == nil then
         return
       end
       if type(thread) == "function" then
-        thread(RefreshUseButton, target.ObjectId, target)
+        callPresentation(operation, thread, RefreshUseButton, target.ObjectId, target)
       else
-        RefreshUseButton(target.ObjectId, target)
+        callPresentation(operation, RefreshUseButton, target.ObjectId, target)
       end
     end
 
-    local function refreshCageSlotPreview(door, slotIndex)
+    local function refreshCageSlotPreview(door, slotIndex, operation)
       local cageRewards = doorCageRewards(door)
       local entry = cageRewards and cageRewards[slotIndex] or nil
       if type(CreateDoorRewardPreview) == "function" and type(entry) == "table" then
@@ -10489,50 +10497,50 @@ if __MacGamingTrainerV1 == nil then
           SkipRoomSubIcons = slotIndex < #cageRewards,
           ReUseIds = reuse and true or nil,
         }
-        CreateDoorRewardPreview(door, entry.RewardType, entry.ForceLootName, slotIndex, args)
+        callPresentation(operation, CreateDoorRewardPreview, door, entry.RewardType, entry.ForceLootName, slotIndex, args)
       end
-      refreshUsePrompt(door)
+      refreshUsePrompt(door, operation)
     end
 
-    local function setExtraCagePreviewAlpha(door, alpha)
+    local function setExtraCagePreviewAlpha(door, alpha, operation)
       if type(SetAlpha) ~= "function" then return end
       for _, field in ipairs({ "RewardPreviewIconIds", "RewardPreviewBackingIds" }) do
         local ids = type(door) == "table" and door[field] or nil
         if type(ids) == "table" then
           for index = 2, #ids do
             if ids[index] ~= nil then
-              SetAlpha({ Id = ids[index], Fraction = alpha, Duration = 0.0 })
+              callPresentation(operation, SetAlpha, { Id = ids[index], Fraction = alpha, Duration = 0.0 })
             end
           end
         end
       end
     end
 
-    local function refreshPreview(door)
+    local function refreshPreview(door, operation)
       local cageRewards = doorCageRewards(door)
       local doorLease = activeLease(door)
       if cageRewards ~= nil and not (type(doorLease) == "table" and doorLease.kind == "roomCategory") then
         for slotIndex = 1, #cageRewards do
-          refreshCageSlotPreview(door, slotIndex)
+          refreshCageSlotPreview(door, slotIndex, operation)
         end
         return
       end
       if type(CreateDoorRewardPreview) ~= "function" then return end
       local reuse = type(door.RewardPreviewIconIds) == "table" and next(door.RewardPreviewIconIds) ~= nil
-      if reuse then CreateDoorRewardPreview(door, nil, nil, nil, { ReUseIds = true })
-      else CreateDoorRewardPreview(door) end
+      if reuse then callPresentation(operation, CreateDoorRewardPreview, door, nil, nil, nil, { ReUseIds = true })
+      else callPresentation(operation, CreateDoorRewardPreview, door) end
     end
 
-    local function refreshWheelPreview(wheel)
+    local function refreshWheelPreview(wheel, operation)
       if type(CreateDoorRewardPreview) == "function" then
         local reuse = type(wheel.RewardPreviewIconIds) == "table" and next(wheel.RewardPreviewIconIds) ~= nil
         if reuse then
-          CreateDoorRewardPreview(wheel, wheel.ChosenRewardType, wheel.ForceLootName, nil, { ReUseIds = true })
+          callPresentation(operation, CreateDoorRewardPreview, wheel, wheel.ChosenRewardType, wheel.ForceLootName, nil, { ReUseIds = true })
         else
-          CreateDoorRewardPreview(wheel, wheel.ChosenRewardType, wheel.ForceLootName)
+          callPresentation(operation, CreateDoorRewardPreview, wheel, wheel.ChosenRewardType, wheel.ForceLootName)
         end
       end
-      refreshUsePrompt(wheel)
+      refreshUsePrompt(wheel, operation)
     end
 
     local function routeKind(name)
@@ -11828,21 +11836,21 @@ if __MacGamingTrainerV1 == nil then
       return snapshot
     end
 
-    restoreReward = function(door, lease)
+    restoreReward = function(door, lease, operation)
       local room, source = door.Room, lease.sourceRoom
       for _, key in ipairs(rewardFields) do restoreField(room, key, lease.snapshot.fields[key]) end
       restoreField(door, "AllowReroll", lease.snapshot.door.AllowReroll)
       restoreField(door, "CanBeRerolled", lease.snapshot.door.CanBeRerolled)
       restoreDoorMap(source, "OfferedRewards", door.ObjectId, lease.snapshot.offered)
       restoreDoorMap(source, "ExitDoorRooms", door.ObjectId, lease.snapshot.exitRoom)
-      refreshUsePrompt(door)
+      refreshUsePrompt(door, operation)
       -- Explicit Trainer Cancel/unused-sibling cleanup restores the native
       -- snapshot; it is not an external reroll of this physical exit.
       local observed = doorObservations[door]
       if observed and observed.physical == physicalTokenFor(door) then
         observed.signature = routeSignature(door)
       end
-      refreshPreview(door)
+      refreshPreview(door, operation)
     end
 
     local function applyReward(door, candidate, doorToken, roomID)
@@ -11868,7 +11876,7 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
-    restoreCageReward = function(door, slotIndex, lease)
+    restoreCageReward = function(door, slotIndex, lease, operation)
       local cageRewards = doorCageRewards(door)
       if type(cageRewards) == "table" and type(lease.snapshot) == "table" then
         cageRewards[slotIndex] = lease.snapshot.entry
@@ -11881,7 +11889,7 @@ if __MacGamingTrainerV1 == nil then
       if observed and physicalDoor and observed.physical == physicalDoor .. ":cage:" .. tostring(slotIndex) then
         observed.signature = cageSlotSignature(door, slotIndex)
       end
-      refreshCageSlotPreview(door, slotIndex)
+      refreshCageSlotPreview(door, slotIndex, operation)
     end
 
     local function applyCageReward(door, slotIndex, candidate, slotToken, roomID)
@@ -11923,7 +11931,7 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
-    restoreShipWheelReward = function(wheel, lease)
+    restoreShipWheelReward = function(wheel, lease, operation)
       if type(wheel) ~= "table" or type(lease.snapshot) ~= "table" then return end
       restoreField(wheel, "ChosenRewardType", lease.snapshot.ChosenRewardType)
       restoreField(wheel, "ForceLootName", lease.snapshot.ForceLootName)
@@ -11934,7 +11942,7 @@ if __MacGamingTrainerV1 == nil then
         observed.signature = wheelSignature(wheel)
       end
       if editableShipWheel(wheel) then
-        refreshWheelPreview(wheel)
+        refreshWheelPreview(wheel, operation)
       end
     end
 
@@ -12073,28 +12081,31 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function cancel(params)
-      local target, lease = preflightCancel(params)
-      if lease.kind == "shipWheel" then
-        wheelLeases[target.wheel] = nil
-        restoreShipWheelReward(target.wheel, lease)
-        return
-      end
-      if lease.kind == "cageReward" then
-        local doorSlots = cageLeases[target.door]
-        if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
-        restoreCageReward(target.door, lease.slotIndex, lease)
+      return runtimeState.protectMutation(function(operation)
+        local target, lease = preflightCancel(params)
+        operation.enter()
+        if lease.kind == "shipWheel" then
+          wheelLeases[target.wheel] = nil
+          restoreShipWheelReward(target.wheel, lease, operation)
+          return
+        end
+        if lease.kind == "cageReward" then
+          local doorSlots = cageLeases[target.door]
+          if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
+          restoreCageReward(target.door, lease.slotIndex, lease, operation)
+          releaseDoorHooksIfUnused()
+          return
+        end
+        local door = target.door
+        leases[door] = nil
+        if lease.kind == "reward" then
+          restoreReward(door, lease, operation)
+        else
+          if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
+          refreshPreview(door, operation)
+        end
         releaseDoorHooksIfUnused()
-        return
-      end
-      local door = target.door
-      leases[door] = nil
-      if lease.kind == "reward" then
-        restoreReward(door, lease)
-      else
-        if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-        refreshPreview(door)
-      end
-      releaseDoorHooksIfUnused()
+      end, { "session", "run", "hero", "room", "map" })
     end
 
     local function preflightOccurrenceApply(params)
@@ -12269,11 +12280,11 @@ if __MacGamingTrainerV1 == nil then
           if type(lease) == "table" and lease.run == CurrentRun
               and lease.sourceRoom == currentSource() and expectedDoorToken == tokenFor(door) then
             operation.enter()
-            if lease.kind == "reward" then restoreReward(door, lease)
+            if lease.kind == "reward" then restoreReward(door, lease, operation)
             elseif lease.kind == "roomCategory" then
               leases[door] = nil
-              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-              refreshPreview(door)
+              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
+              refreshPreview(door, operation)
             end
           end
           leases[door] = nil
@@ -12285,7 +12296,7 @@ if __MacGamingTrainerV1 == nil then
                   and lease.sourceRoom == currentSource()
                   and lease.doorToken == tokenForCageSlot(door, slotIndex) then
                 operation.enter()
-                restoreCageReward(door, slotIndex, lease)
+                restoreCageReward(door, slotIndex, lease, operation)
               end
               doorSlots[slotIndex] = nil
             end
@@ -12297,7 +12308,7 @@ if __MacGamingTrainerV1 == nil then
               and lease.sourceRoom == currentSource()
               and lease.doorToken == tokenForWheel(wheel) then
             operation.enter()
-            restoreShipWheelReward(wheel, lease)
+            restoreShipWheelReward(wheel, lease, operation)
           end
           wheelLeases[wheel] = nil
         end
