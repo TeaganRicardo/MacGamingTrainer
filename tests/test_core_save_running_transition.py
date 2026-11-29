@@ -199,7 +199,7 @@ for launch_step in ('delete', 'rollback'):
                     raise AssertionError('rollback failed to report its competing save')
                 (held,) = json.loads((recovery / 'hot-files.json').read_text())['files']
                 assert Path(held['holdingPath']).read_bytes() == b'new save during rollback'
-                assert service.recovery_paths() == (str(recovery),)
+                assert service.recovery_paths() == (str(recovery.resolve()),)
 
         assert running and live_exchanges == 2
         assert live.read_bytes() == b'current'

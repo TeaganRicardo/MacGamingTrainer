@@ -541,10 +541,7 @@ class SaveRestoreTransaction:
                 change.install(key, progress)
             except OSError as error:
                 if error.errno == errno.ENOTSUP and not progress:
-                    message = 'The filesystem cannot retain displaced save files atomically.'
-                    if target_running:
-                        raise SaveBusyError(message) from error
-                    raise SaveRestoreError(message) from error
+                    raise SaveRestoreError('The filesystem cannot retain displaced save files atomically.') from error
                 raise
 
     @staticmethod

@@ -284,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-rollback-displaced-") as t
             raise AssertionError("hot rollback did not report its retained competing save")
     assert game_writes == [b"pre-install-save", b"pre-rollback-save"]
     assert current.read_bytes() == b"pre-install-save"
-    assert service.recovery_paths() == (str(recovery),)
+    assert service.recovery_paths() == (str(recovery.resolve()),)
     evidence = json.loads((recovery / "hot-files.json").read_text())
     assert "concurrently with rollback" in evidence["reason"]
     (held,) = evidence["files"]
@@ -319,7 +319,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-hot-original-recovery-") as te
             raise AssertionError("failed hot Restore discarded its only pre-write recovery copy")
     assert published == [True]
     assert current.read_bytes() == b"new-game-save"
-    assert service.recovery_paths() == (str(recovery),)
+    assert service.recovery_paths() == (str(recovery.resolve()),)
     assert (recovery / "files/main/Profile1.sav").read_bytes() == b"before-restore"
     evidence = json.loads((recovery / "hot-files.json").read_text())
     assert "original save was preserved" in evidence["reason"]
@@ -428,24 +428,26 @@ for second_save in (False, True):
             assert added.read_bytes() == b"created-slot-save"
             assert service.recovery_paths() == ()
 
-# Filesystems without exchange support are handled by the existing
-# close-game or staged-Restore behavior before any live mutation.
+# A filesystem without retaining rename cannot make a safe save write. Restore
+# and Apply report the limitation before changing the live file in either mode.
 with tempfile.TemporaryDirectory(prefix="mgt-core-hot-no-exchange-") as temporary:
     folder = Path(temporary)
-    service, current = make_service(folder, lambda: True)
+    running = True
+    service, current = make_service(folder, lambda: running)
     row = replacement(folder)
     snapshot_id = service.backup()["id"]
     current.write_bytes(b"new-live-save")
     with patch.object(save_restore, "_rename_retaining", side_effect=OSError(errno.ENOTSUP, "exchange unsupported")):
-        try:
-            service.replace_files((row,), allow_running=True)
-        except SaveBusyError as error:
-            assert "filesystem" in str(error)
-        else:
-            raise AssertionError("hot Apply could not safely exchange on this filesystem")
-        assert service.restore(snapshot_id)["staged"]
+        for running in (True, False):
+            for mutate in (lambda: service.replace_files((row,), allow_running=True), lambda: service.restore(snapshot_id)):
+                try:
+                    mutate()
+                except SaveRestoreError as error:
+                    assert "filesystem" in str(error)
+                else:
+                    raise AssertionError("save mutation used an unsupported filesystem")
     assert current.read_bytes() == b"new-live-save"
-    assert service.pending_restore()["snapshotId"] == snapshot_id
+    assert service.pending_restore() is None
     assert service.recovery_paths() == ()
     assert not list(current.parent.glob(HOT_SAVE_HOLDING_PREFIX + "*"))
 
