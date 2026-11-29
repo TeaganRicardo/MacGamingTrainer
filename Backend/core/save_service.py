@@ -133,7 +133,8 @@ class CoreSaveService:
             verified = self.store.load_verified_snapshot_with_contents(snapshot_id)
             files = tuple(
                 ResolvedSaveFile(
-                    item['rootId'], item['relativePath'],
+                    item['rootId'],
+                    item['relativePath'],
                     verified['root'] / 'files' / item['rootId'] / item['relativePath'],
                 )
                 for item in verified['manifest']['files']
