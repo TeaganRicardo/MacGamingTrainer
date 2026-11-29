@@ -74,6 +74,8 @@ class JsonlRequestRouter:
         }
 
     def error_reply(self, request_id, code, presentation, state=None, diagnostic=None, arguments=None):
+        if not self._json_safe(request_id):
+            request_id = None
         reply = self._envelope(request_id, False)
         error = {'code': code, 'presentation': presentation}
         if isinstance(diagnostic, str) and diagnostic:
@@ -112,9 +114,9 @@ class JsonlRequestRouter:
     @staticmethod
     def _json_safe(value):
         try:
-            json.dumps(value, ensure_ascii=False, allow_nan=False)
+            json.dumps(value, ensure_ascii=False, allow_nan=False).encode('utf-8')
             return True
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return False
 
     @staticmethod
@@ -197,7 +199,11 @@ class JsonlRequestRouter:
     @staticmethod
     def encode_reply(reply):
         with phase("backend.reply_serialize"):
-            return json.dumps(reply, ensure_ascii=False, allow_nan=False)
+            encoded = json.dumps(reply, ensure_ascii=False, allow_nan=False)
+            # Cache only a reply that both inline stdout and file framing can
+            # deliver. JSON serialization alone accepts unpaired surrogates.
+            encoded.encode('utf-8')
+            return encoded
 
     def handle_encoded(self, request):
         """Return the canonical JSONL reply shared by delivery and deduplication."""
@@ -208,18 +214,24 @@ class JsonlRequestRouter:
 
     def _handle_encoded(self, request):
         request_id = request.get('id') if isinstance(request, dict) else None
-        if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+        if (
+            not isinstance(request_id, str)
+            or not request_id
+            or len(request_id) > 128
+            or not self._json_safe(request_id)
+        ):
             return self.encode_reply(
                 self.core_error_reply(
                     None,
                     'invalid_request',
-                    'request id must be a non-empty string of at most 128 characters',
+                    'request id must be a UTF-8 string of 1 to 128 characters',
                 )
             )
         try:
             with phase("backend.request_fingerprint"):
                 fingerprint = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False)
-        except (TypeError, ValueError):
+                fingerprint.encode('utf-8')
+        except (TypeError, ValueError, RecursionError):
             return self.encode_reply(
                 self.core_error_reply(
                     request_id,
@@ -239,6 +251,7 @@ class JsonlRequestRouter:
                     'request id was reused with different content',
                 )
             )
+        dispatch_started = False
         dispatch_returned = False
         try:
             command = request.get('command')
@@ -268,9 +281,11 @@ class JsonlRequestRouter:
                     'game': self.adapter.metadata(),
                 }
             elif command.startswith(_CORE_SAVE_PREFIX):
+                dispatch_started = True
                 result = self._dispatch_core_save(command, params)
                 dispatch_returned = True
             else:
+                dispatch_started = True
                 with phase("backend.adapter_dispatch"):
                     result = self.adapter.dispatch(command, params, request_id)
                 dispatch_returned = True
@@ -280,7 +295,7 @@ class JsonlRequestRouter:
             reply['result'] = result
             try:
                 reply_json = self.encode_reply(reply)
-            except (TypeError, ValueError) as error:
+            except (TypeError, ValueError, RecursionError) as error:
                 raise TypeError('Backend returned a non-JSON-safe result.') from error
             logging.info('request %s %s success game=%s', request_id, command, self.adapter.game_id)
         except Exception as error:
@@ -314,7 +329,17 @@ class JsonlRequestRouter:
                     reply = self.error_reply(request_id, code, 'host.save.error.failed', state, diagnostic=str(error))
                 else:
                     reply = self.core_error_reply(request_id, code, str(error), state)
-            reply_json = self.encode_reply(reply)
+            try:
+                reply_json = self.encode_reply(reply)
+            except (TypeError, ValueError, RecursionError):
+                # A module exception may itself carry undeliverable text.
+                # Preserve a terminal receipt once dispatch has started; a
+                # transport-level invalid_request would permit unsafe replay.
+                code = 'outcome_unknown' if dispatch_started else 'protocol_error'
+                reply = self.core_error_reply(request_id, code, 'backend error could not be serialized as strict JSON')
+                if dispatch_started:
+                    reply['error'].update(outcomeUnknown=True, terminal=True)
+                reply_json = self.encode_reply(reply)
         self.cache[request_id] = (fingerprint, reply_json)
         while len(self.cache) > 256:
             self.cache.popitem(last=False)
