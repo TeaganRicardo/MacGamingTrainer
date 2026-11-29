@@ -1665,7 +1665,9 @@ if __MacGamingTrainerV1 == nil then
           if not sameOwner(frame) then error("Native operation owner changed; rollback unavailable") end
           if work() ~= true or not sameOwner(frame) then error("Native operation rollback unavailable") end
           crossed = false
-          revision = runtimeState.mutationRevision()
+          -- A verified rollback restores this scope's effect evidence as well,
+          -- so enclosing dispatch/batch scopes retain the same known outcome.
+          runtimeState.mutationRevisions[coroutine.running()] = revision
         end,
       }
       local ok, message = pcall(work, operation)
@@ -9170,114 +9172,132 @@ if __MacGamingTrainerV1 == nil then
         record.slots[#record.slots + 1] = slot
         record.names[name] = slot
       end
-      owner = record
-      local function tracked(args)
-        return current(record) and type(args) == "table"
-          and args.Id == record.objectId and type(args.Name) == "string"
-          and not (tonumber(args.Delay) and tonumber(args.Delay) > 0)
-          and not (tonumber(args.MaxInterval) and tonumber(args.MaxInterval) > 0)
-          and record.names[args.Name]
-      end
-      -- The supported content uses synchronous scalar Id/Name calls. Other
-      -- native shapes remain untouched; native scheduled actions cannot be
-      -- represented by inventing a Lua timer or a reference count.
-      installHook("AddEffectBlock", function(original, args, ...)
-        local slot = tracked(args)
-        if not slot then return original(args, ...) end
-        -- Preserve normal game calls even if Trainer's own mutation trust is
-        -- closed. Native calls precede the nonallocating last-intent update.
-        local ok, result = pcall(original, args, ...)
-        if not ok then
-          if record.phase ~= "sampling" then result = nativeOperations.taint(result) end
-          error(result)
-        end
-        slot.present, slot.seen = true, true
-        return result
-      end)
-      installHook("RemoveEffectBlock", function(original, args, ...)
-        -- All clears a separate native byte; it never clears named blocks.
-        if type(args) == "table" and (args.All == true
-            or type(args.All) == "string" and string.lower(args.All) == "true") then
-          return original(args, ...)
-        end
-        local slot = tracked(args)
-        if not slot then return original(args, ...) end
-        local result = args
-        if not slot.held then result = original(args, ...) end
-        slot.present, slot.seen = false, true
-        return result
-      end)
-      installHook("SetupHeroObject", function(original, ...)
-        if M.terminalActionUnknown then
-          -- Keep uncertain ownership evidence, but never apply that old lease
-          -- to the Unit rebuilt by ordinary game setup, even with a reused ID.
-          record.intercepting = false
-          return original(...)
-        end
-        -- SetupHeroObject rebinds the same Lua Hero and resets its flag tables.
-        -- Retire the old generation before any new unit setup is observed.
-        releaseInvincibility()
-        return original(...)
-      end)
-      local snapshot, message = record.native.snapshotEffectBlocks(record.objectId)
-      if type(snapshot) ~= "table" then error(message or "Native effect-block snapshot unavailable") end
-      if owner ~= record or not sameFrame(record) or identity(record) ~= record.unitToken
-          or snapshot.unitToken ~= record.unitToken or snapshot.objectId ~= record.objectId
-          or type(snapshot.blocked) ~= "table" or not owns("AddEffectBlock") or not owns("RemoveEffectBlock") then
-        error("Hero changed while sampling native effect blocks")
-      end
-      for _, slot in ipairs(record.slots) do
-        if not slot.seen then slot.present = not not snapshot.blocked[slot.name] end
-      end
-      -- Query table construction may run game finalizers. Capture the flag
-      -- owners only after sampling, immediately before Trainer's first write.
-      mutation(function(operation)
-        -- nativeOperations allocates its frame/closures before invoking work;
-        -- a finalizer there is still sampling and must enter the baseline.
-        record.invulnerableFlags, record.forceFlags = hero.InvulnerableFlags, hero.ImmuneToForceFlags
-        if type(record.invulnerableFlags) ~= "table" or type(record.forceFlags) ~= "table" then
-          error("Hero protection flags changed while sampling")
-        end
-        record.hitBaseline = hero.Hits
-        record.forceBaseline = record.forceFlags[trainerInvincibilityFlag]
-        for _, slot in ipairs(record.slots) do
-          enter(record, operation)
-          record.phase = "protected"
-          slot.held = true
-          record.add(slot.args)
-          enter(record, operation)
-          ClearEffect(slot.args)
-        end
-        if not record.forceFlags[trainerInvincibilityFlag] then
-          record.forceAcquired = true
-          enter(record, operation)
-          AddPlayerImmuneToForce(trainerInvincibilityFlag)
-        end
-        if not record.invulnerableFlags[trainerInvincibilityFlag] then
-          record.invulnerabilityAcquired = true
-          enter(record, operation)
-          SetUnitInvulnerable(hero, trainerInvincibilityFlag, record.silent)
-        end
-        installHook("GetPlayerGameplayElapsedTimeMultiplier", function(original, ...)
-          if not current(record)
-              or type(SessionState.PlayerGameplaySlows) ~= "table" then return original(...) end
-          local result = 1
-          for name, data in pairs(SessionState.PlayerGameplaySlows) do
-            if name ~= "ChronosTimeSlow" then result = math.min(result, data.Amount) end
+      local ok, message = nativeOperations.run(nil, "completed", function(operation)
+        local installed, failure = pcall(function()
+          owner = record
+          local function tracked(args)
+            return current(record) and type(args) == "table"
+              and args.Id == record.objectId and type(args.Name) == "string"
+              and not (tonumber(args.Delay) and tonumber(args.Delay) > 0)
+              and not (tonumber(args.MaxInterval) and tonumber(args.MaxInterval) > 0)
+              and record.names[args.Name]
           end
-          return result
+          -- The supported content uses synchronous scalar Id/Name calls. Other
+          -- native shapes remain untouched; native scheduled actions cannot be
+          -- represented by inventing a Lua timer or a reference count.
+          installHook("AddEffectBlock", function(original, args, ...)
+            local slot = tracked(args)
+            if not slot then return original(args, ...) end
+            -- Preserve normal game calls even if Trainer's own mutation trust is
+            -- closed. Native calls precede the nonallocating last-intent update.
+            local ok, result = pcall(original, args, ...)
+            if not ok then
+              if record.phase ~= "sampling" then result = nativeOperations.taint(result) end
+              error(result)
+            end
+            slot.present, slot.seen = true, true
+            return result
+          end)
+          installHook("RemoveEffectBlock", function(original, args, ...)
+            -- All clears a separate native byte; it never clears named blocks.
+            if type(args) == "table" and (args.All == true
+                or type(args.All) == "string" and string.lower(args.All) == "true") then
+              return original(args, ...)
+            end
+            local slot = tracked(args)
+            if not slot then return original(args, ...) end
+            local result = args
+            if not slot.held then result = original(args, ...) end
+            slot.present, slot.seen = false, true
+            return result
+          end)
+          installHook("SetupHeroObject", function(original, ...)
+            if M.terminalActionUnknown then
+              -- Keep uncertain ownership evidence, but never apply that old lease
+              -- to the Unit rebuilt by ordinary game setup, even with a reused ID.
+              record.intercepting = false
+              return original(...)
+            end
+            -- SetupHeroObject rebinds the same Lua Hero and resets its flag tables.
+            -- Retire the old generation before any new unit setup is observed.
+            releaseInvincibility()
+            return original(...)
+          end)
+          local snapshot, message = record.native.snapshotEffectBlocks(record.objectId)
+          if type(snapshot) ~= "table" then error(message or "Native effect-block snapshot unavailable") end
+          if owner ~= record or not sameFrame(record) or identity(record) ~= record.unitToken
+              or snapshot.unitToken ~= record.unitToken or snapshot.objectId ~= record.objectId
+              or type(snapshot.blocked) ~= "table" or not owns("AddEffectBlock") or not owns("RemoveEffectBlock") then
+            error("Hero changed while sampling native effect blocks")
+          end
+          for _, slot in ipairs(record.slots) do
+            if not slot.seen then slot.present = not not snapshot.blocked[slot.name] end
+          end
+          -- Query table construction may run game finalizers. Capture the flag
+          -- owners only after sampling, immediately before Trainer's first write.
+          mutation(function(operation)
+            -- nativeOperations allocates its frame/closures before invoking work;
+            -- a finalizer there is still sampling and must enter the baseline.
+            record.invulnerableFlags, record.forceFlags = hero.InvulnerableFlags, hero.ImmuneToForceFlags
+            if type(record.invulnerableFlags) ~= "table" or type(record.forceFlags) ~= "table" then
+              error("Hero protection flags changed while sampling")
+            end
+            record.hitBaseline = hero.Hits
+            record.forceBaseline = record.forceFlags[trainerInvincibilityFlag]
+            for _, slot in ipairs(record.slots) do
+              enter(record, operation)
+              record.phase = "protected"
+              slot.held = true
+              record.add(slot.args)
+              enter(record, operation)
+              ClearEffect(slot.args)
+            end
+            if not record.forceFlags[trainerInvincibilityFlag] then
+              record.forceAcquired = true
+              enter(record, operation)
+              AddPlayerImmuneToForce(trainerInvincibilityFlag)
+            end
+            if not record.invulnerableFlags[trainerInvincibilityFlag] then
+              record.invulnerabilityAcquired = true
+              enter(record, operation)
+              SetUnitInvulnerable(hero, trainerInvincibilityFlag, record.silent)
+            end
+            installHook("GetPlayerGameplayElapsedTimeMultiplier", function(original, ...)
+              if not current(record)
+                  or type(SessionState.PlayerGameplaySlows) ~= "table" then return original(...) end
+              local result = 1
+              for name, data in pairs(SessionState.PlayerGameplaySlows) do
+                if name ~= "ChronosTimeSlow" then result = math.min(result, data.Amount) end
+              end
+              return result
+            end)
+            refreshPlayerTime(record, operation)
+          end)
+          record.published = true
         end)
-        refreshPlayerTime(record, operation)
-      end)
-      record.published = true
+        if not installed then
+          if record.phase == "sampling" and not M.terminalActionUnknown then
+            -- Sampling hooks only observe native membership. Before the first
+            -- Trainer write, their removal proves this acquisition had no effect.
+            operation.rollback(function()
+              if owner ~= record then return false end
+              releaseHooks()
+              owner = nil
+              return true
+            end)
+          end
+          error(failure)
+        end
+      end, {})
+      if not ok then error(message) end
     end
     return { install = install, release = release, supported = supported, active = active,
       protects = protects, restoreHits = restoreHits }
   end)()
   local function installInvincibility()
-    ensureHeroDamageRouter()
     local hero = CurrentRun.Hero
     invincibilityProtection.install(hero)
+    ensureHeroDamageRouter()
     M.invincibility = true
   end
   local function installHealth()
