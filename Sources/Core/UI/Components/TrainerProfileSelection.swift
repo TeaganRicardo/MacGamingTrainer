@@ -1,14 +1,15 @@
 import Foundation
 
 package struct TrainerProfileEntry: Identifiable, Equatable {
+    package let id: String
     let name: String
     let updatedAt: String
 
-    package init(name: String, updatedAt: String) {
+    package init(id: String, name: String, updatedAt: String) {
+        self.id = id
         self.name = name
         self.updatedAt = updatedAt
     }
-    package var id: String { name }
     var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
 }
 
@@ -21,7 +22,7 @@ struct TrainerProfileSelection {
     }
 
     var draftName = ""
-    var selectedName = ""
+    var selectedID = ""
     private(set) var pendingSave: SaveRequest?
     private(set) var savedNameToSelect: String?
 
@@ -47,11 +48,18 @@ struct TrainerProfileSelection {
         savedNameToSelect = nil
     }
 
-    mutating func reconcile(_ names: [String]) {
-        if let savedNameToSelect, names.contains(savedNameToSelect) {
-            selectedName = savedNameToSelect
+    func selectedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
+        entries.first { $0.id == selectedID }
+    }
+
+    mutating func reconcile(_ entries: [TrainerProfileEntry]) {
+        // Swift String equality merges canonically equivalent names. The
+        // backend stores their UTF-8 spellings as distinct existing profiles.
+        if let savedNameToSelect,
+           let saved = entries.first(where: { $0.name.utf8.elementsEqual(savedNameToSelect.utf8) }) {
+            selectedID = saved.id
             self.savedNameToSelect = nil
         }
-        if !names.contains(selectedName) { selectedName = names.first ?? "" }
+        if selectedEntry(in: entries) == nil { selectedID = entries.first?.id ?? "" }
     }
 }

@@ -4892,11 +4892,12 @@ if __MacGamingTrainerV1 == nil then
       if chaosLifecycleState(target) == "curse" then
         local linkedName = chaosLinkedTraitName(target)
         if linkedName == "" then error("Chaos trait editing is unavailable") end
+        local queuedLevel = targetLevel or traitLevel(target.OnExpire.TraitData)
         local queued = GetProcessedTraitData({
-          Unit = CurrentRun.Hero, TraitName = linkedName, StackNum = level, Rarity = rarity,
+          Unit = CurrentRun.Hero, TraitName = linkedName, StackNum = queuedLevel, Rarity = rarity,
         })
         if type(queued) ~= "table" then error("Chaos trait edit failed") end
-        queued.StackNum = level
+        queued.StackNum = queuedLevel
         queued.Rarity = rarity
         rebuilt.OnExpire = type(target.OnExpire) == "table" and DeepCopyTable(target.OnExpire) or {}
         rebuilt.OnExpire.TraitData = queued
@@ -6416,7 +6417,6 @@ if __MacGamingTrainerV1 == nil then
     local nemesisTradeArgs = setmetatable({}, { __mode = "k" })
     local nemesisTradeScreens = setmetatable({}, { __mode = "k" })
     local forcedSources = setmetatable({}, { __mode = "k" })
-    local forcedDoorBaselines = setmetatable({}, { __mode = "k" })
     local nativeDoorCapability
     local forcedDoorCapability = {
       Name = "MacGamingTrainerForceDoorRerollCapability",
@@ -6542,6 +6542,11 @@ if __MacGamingTrainerV1 == nil then
       return ok and requirement == nil
     end
 
+    local function doorHasReward(room)
+      if type(room.CageRewards) == "table" then return #room.CageRewards > 0 end
+      return not room.NoReward and room.ChosenRewardType ~= nil
+    end
+
     local function forceDoorEligible(target)
       local kind = doorOwnerKind(target)
       if kind == nil then return false end
@@ -6554,8 +6559,7 @@ if __MacGamingTrainerV1 == nil then
       local room = target.Room
       return type(room) == "table"
         and not room.NoReroll
-        and not room.NoReward
-        and room.ChosenRewardType ~= nil
+        and doorHasReward(room)
         and room.ChosenRewardType ~= "Shop"
         and target.EncounterCost == nil
         and doorRequirementClear(target)
@@ -6579,10 +6583,9 @@ if __MacGamingTrainerV1 == nil then
 
       local room = target.Room
       return type(room) == "table"
-        and target.AllowReroll
+        and (target.AllowReroll or target.EncounterCostStarted)
         and not room.NoReroll
-        and not room.NoReward
-        and room.ChosenRewardType ~= nil
+        and doorHasReward(room)
         and room.ChosenRewardType ~= "Shop"
         and target.EncounterCost == nil
         and doorRequirementClear(target)
@@ -6603,13 +6606,9 @@ if __MacGamingTrainerV1 == nil then
       refreshDoorOwner(target)
     end
 
-    local function configureDoorOwner(target, nativeBaseline)
+    local function configureDoorOwner(target)
       if not M.desiredFeatures.forceEnableRerolls or not forceDoorEligible(target) then
         return false
-      end
-      if forcedDoorBaselines[target] == nil then
-        if nativeBaseline == nil then nativeBaseline = not not target.CanBeRerolled end
-        forcedDoorBaselines[target] = { canBeRerolled = not not nativeBaseline }
       end
       setDoorRerollCapability(target, true)
       return true
@@ -6632,26 +6631,15 @@ if __MacGamingTrainerV1 == nil then
 
     local function configureCurrentDoorOwners()
       for _, target in ipairs(currentDoorOwners()) do
-        configureDoorOwner(target, target.CanBeRerolled)
+        configureDoorOwner(target)
       end
     end
 
     local function restoreCurrentDoorOwners()
       for _, target in ipairs(currentDoorOwners()) do
-        local baseline = forcedDoorBaselines[target]
-        local enabled
-        if not forceDoorEligible(target) then
-          enabled = false
-        elseif baseline ~= nil then
-          enabled = baseline.canBeRerolled
-        else
-          enabled = nativeDoorEligible(target)
-        end
-        setDoorRerollCapability(target, enabled)
-        forcedDoorBaselines[target] = nil
-      end
-      for target in pairs(forcedDoorBaselines) do
-        forcedDoorBaselines[target] = nil
+        -- Native owners may first publish a door while the synthetic trait
+        -- query is mounted. Its current Boolean cannot identify authorization.
+        setDoorRerollCapability(target, not not nativeDoorEligible(target))
       end
     end
 
@@ -6880,7 +6868,7 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
 
-    local function fixedOptions(target, excluded)
+    local function fixedPools(target, excluded)
       local definition = target.definition
       local data = type(PresetEventArgs) == "table" and PresetEventArgs[definition.choices]
       if type(data) ~= "table" or type(data.UpgradeOptions) ~= "table" then
@@ -6890,7 +6878,7 @@ if __MacGamingTrainerV1 == nil then
         "IsGameStateEligible", "RemoveRandomValue", "PassRarityCheck", "ShallowCopyTable", "HeroHasTrait",
       })
       target.eligibilitySource = target.eligibilitySource or nativeSource(target.source, definition)
-      local priority, eligible, result = {}, {}, {}
+      local priority, eligible = {}, {}
       for _, option in pairs(data.UpgradeOptions) do
         if fixedCandidateEligible(target, option, excluded) then
           local candidate = ShallowCopyTable(option)
@@ -6901,6 +6889,12 @@ if __MacGamingTrainerV1 == nil then
           pool[#pool + 1] = candidate
         end
       end
+      return priority, eligible
+    end
+
+    local function fixedOptions(target, priority, eligible)
+      local definition = target.definition
+      local result = {}
       for _ = 1, 3 do
         local option
         if #priority > 0 then
@@ -7000,14 +6994,24 @@ if __MacGamingTrainerV1 == nil then
       return preview
     end
 
-    local function fixedPlan(source, definition, excluded)
+    local function prepareFixedPlan(source, definition, excluded)
       local target = {
         source = source, definition = definition, run = CurrentRun,
         hero = CurrentRun and CurrentRun.Hero or {},
       }
-      local options = fixedOptions(target, excluded)
-      if #options == 0 then error("No eligible special blessings are available") end
-      return options, familiarPreview(target, options)
+      local priority, eligible = fixedPools(target, excluded)
+      if #priority == 0 and #eligible == 0 then error("No eligible special blessings are available") end
+      -- Eligibility preparation has no random draw. The accepted action owns
+      -- synchronization, sampling and any familiar preview effects.
+      return function()
+        local options = fixedOptions(target, priority, eligible)
+        if #options == 0 then error("No eligible special blessings are available") end
+        return options, familiarPreview(target, options)
+      end
+    end
+
+    local function fixedPlan(source, definition, excluded)
+      return prepareFixedPlan(source, definition, excluded)()
     end
 
     local function changedPlan(source, kind, definition)
@@ -7955,6 +7959,18 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local pendingRerollOwners = setmetatable({}, { __mode = "k" })
+    local callbacksInstalled = false
+    local function releaseUnusedCallbacks()
+      if callbacksInstalled or next(pendingRerollOwners) ~= nil then return end
+      if _G[callbackName] == callback then _G[callbackName] = nil end
+      if _G[seleneCallbackName] == seleneCallback then _G[seleneCallbackName] = nil end
+      if _G[surfaceShopCallbackName] == surfaceShopCallback then
+        _G[surfaceShopCallbackName] = nil
+      end
+      if _G[nemesisTradeCallbackName] == nemesisTradeCallback then
+        _G[nemesisTradeCallbackName] = nil
+      end
+    end
     local function reportRerollFailure(screen, message)
       if M.terminalActionUnknown then
         M.featureErrors.forceEnableRerolls = "hades2.error.outcomeUnknownRuntime"
@@ -7964,10 +7980,10 @@ if __MacGamingTrainerV1 == nil then
         DebugPrint({ Text = "MacGamingTrainer native reroll: " .. tostring(message) })
       end
     end
-    local function runReroll(screen, work)
-      local pending = pendingRerollOwners[screen]
+    local function runReroll(screen, button, work)
+      local pending = pendingRerollOwners[button]
       local frame = pending and pending.owner or nil
-      pendingRerollOwners[screen] = nil
+      pendingRerollOwners[button] = nil
       local ok, message = nativeOperations.run(nil, "completed", function(operation)
         -- Hades invokes this callback only after reroll currency/history have
         -- been mutated. A captured pre-spend frame therefore enters here with
@@ -7982,7 +7998,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     callback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         local source = type(button) == "table" and button.LootData
           or type(screen) == "table" and screen.Source
         local kind, definition = owner(source)
@@ -8052,7 +8068,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     seleneCallback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or type(button) ~= "table"
             or button.RerollFunctionName ~= seleneCallbackName then
           error("Force reroll source changed")
@@ -8076,7 +8092,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     surfaceShopCallback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or screen.Name ~= "SurfaceShop"
             or type(button) ~= "table"
             or button.RerollFunctionName ~= surfaceShopCallbackName
@@ -8088,8 +8104,10 @@ if __MacGamingTrainerV1 == nil then
     end
 
     nemesisTradeCallback = function(screen, button)
-      local owner = type(screen) == "table" and nemesisTradeScreens[screen] or nil
-      runReroll(screen, function(operation)
+      local pending = pendingRerollOwners[button]
+      local owner = pending and pending.nemesisTradeOwner
+        or type(screen) == "table" and nemesisTradeScreens[screen] or nil
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or screen.Name ~= "TradeScreen"
             or type(button) ~= "table"
             or button.RerollFunctionName ~= nemesisTradeCallbackName
@@ -8137,10 +8155,15 @@ if __MacGamingTrainerV1 == nil then
         or rerollFunctionName == seleneCallbackName
         or rerollFunctionName == surfaceShopCallbackName
         or rerollFunctionName == nemesisTradeCallbackName
+      -- Native acceptance reads the cost now, then dispatches the callback
+      -- after a wait. Live eligibility and teardown may change the UI button
+      -- in between; keep this action's data and source references intact.
+      if type(button) == "table" then button = shallowCopy(button) end
       if trainerOwnedCallback then
-        pendingRerollOwners[screen] = {
+        pendingRerollOwners[button] = {
           owner = nativeOperations.owner(),
           spend = M.rerollCurrency.pendingSpend(),
+          nemesisTradeOwner = nemesisTradeScreens[screen],
         }
       end
 
@@ -8148,7 +8171,10 @@ if __MacGamingTrainerV1 == nil then
       -- yield through wait(). Keep that game coroutine outside protected
       -- Trainer calls; classify only our callback after the native spend.
       local result = original(screen, button, ...)
-      if trainerOwnedCallback then pendingRerollOwners[screen] = nil end
+      if trainerOwnedCallback then
+        pendingRerollOwners[button] = nil
+        releaseUnusedCallbacks()
+      end
       return result
     end
 
@@ -8171,6 +8197,7 @@ if __MacGamingTrainerV1 == nil then
           and _G[nemesisTradeCallbackName] ~= nemesisTradeCallback then
         error("Force Enable Rerolls Nemesis trade callback name is already owned")
       end
+      callbacksInstalled = true
       _G[callbackName] = callback
       if seleneSupported() then
         _G[seleneCallbackName] = seleneCallback
@@ -8187,7 +8214,7 @@ if __MacGamingTrainerV1 == nil then
       end
 
       if doorSupported() then
-        nativeDoorCapability = HasHeroTraitValue
+        if not owns("HasHeroTraitValue") then nativeDoorCapability = HasHeroTraitValue end
         installHook("HasHeroTraitValue", function(original, propertyName, ...)
           if propertyName == "AllowDoorReroll"
               and M.desiredFeatures.forceEnableRerolls then
@@ -8199,9 +8226,8 @@ if __MacGamingTrainerV1 == nil then
         installHook("AssignRoomToExitDoor", function(original, door, room, ...)
           local result = original(door, room, ...)
           if M.desiredFeatures.forceEnableRerolls then
-            local nativeBaseline = nativeDoorEligible(door)
-            if not configureDoorOwner(door, nativeBaseline) then
-              setDoorRerollCapability(door, nativeBaseline)
+            if not configureDoorOwner(door) then
+              setDoorRerollCapability(door, nativeDoorEligible(door))
             end
           end
           return result
@@ -8394,14 +8420,8 @@ if __MacGamingTrainerV1 == nil then
       if hadStorePanelRuntime then updateCurrentStorePanels() end
       if hadDoorRuntime then restoreCurrentDoorOwners() end
       nativeDoorCapability = nil
-      if _G[callbackName] == callback then _G[callbackName] = nil end
-      if _G[seleneCallbackName] == seleneCallback then _G[seleneCallbackName] = nil end
-      if _G[surfaceShopCallbackName] == surfaceShopCallback then
-        _G[surfaceShopCallbackName] = nil
-      end
-      if _G[nemesisTradeCallbackName] == nemesisTradeCallback then
-        _G[nemesisTradeCallbackName] = nil
-      end
+      callbacksInstalled = false
+      releaseUnusedCallbacks()
       for args in pairs(nemesisTradeArgs) do nemesisTradeArgs[args] = nil end
       for screen in pairs(nemesisTradeScreens) do nemesisTradeScreens[screen] = nil end
       restoreCurrentSelene()
@@ -8450,7 +8470,8 @@ if __MacGamingTrainerV1 == nil then
 
     return {
       install = install, release = release, supported = supported,
-      active = active, fixedPlan = fixedPlan, attemptPanelReroll = attemptPanelReroll,
+      active = active, fixedPlan = fixedPlan, prepareFixedPlan = prepareFixedPlan,
+      attemptPanelReroll = attemptPanelReroll,
     }
   end)()
 
@@ -9516,7 +9537,8 @@ if __MacGamingTrainerV1 == nil then
   function M.occurrenceRouting.choose(kind, original, ...)
     local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
     local definition = occurrenceTargets[target]
-    if definition == nil or token == nil or not M.occurrenceRouting.liveOwner() then return original(...) end
+    if M.terminalActionUnknown or definition == nil or token == nil
+        or not M.occurrenceRouting.liveOwner() then return original(...) end
     -- One run-scoped request may expose several native strategies. The first
     -- reversible room or encounter selection owns this request until it is
     -- committed or abandoned; another strategy remains fully native meanwhile.
@@ -9550,7 +9572,7 @@ if __MacGamingTrainerV1 == nil then
 
   function M.occurrenceRouting.random(original, pool, ...)
     local selection = M.occurrenceRouting.selection
-    if selection ~= nil and not selection.nativeForced
+    if not M.terminalActionUnknown and selection ~= nil and not selection.nativeForced
         and M.nextOccurrenceTarget == selection.target and M.nextOccurrenceToken == selection.token
         and type(pool) == "table" then
       local definition = occurrenceTargets[selection.target]
@@ -11112,9 +11134,12 @@ if __MacGamingTrainerV1 == nil then
       return false
     end
 
-    local function releaseRouteHooksIfUnused()
+    local function releaseDoorHooksIfUnused()
       if not hasRouteLease() then
         releaseHook("CreateDoorRewardPreview")
+        for door in pairs(cageLeases) do
+          if hasAnyCageLease(door) then return end
+        end
         releaseHook("LeaveRoom")
       end
     end
@@ -11146,9 +11171,17 @@ if __MacGamingTrainerV1 == nil then
         if type(doorSlots) == "table" then
           for slotIndex, lease in pairs(doorSlots) do
             if type(lease) == "table" and lease.sourceRoom == source then
-              local restore = door ~= committedDoor and activeCageLease(door, slotIndex) == lease
+              local active = activeCageLease(door, slotIndex) == lease
               doorSlots[slotIndex] = nil
-              if restore then
+              if active and door == committedDoor then
+                -- A preview owns its physical cage only. Publish the reward
+                -- when native door use commits this exact slot, preserving
+                -- all offerings already recorded by native or sibling owners.
+                if type(MapState) == "table" and type(MapState.OfferedRewards) == "table"
+                    and type(lease.appliedRewardType) == "string" then
+                  MapState.OfferedRewards[lease.appliedRewardType] = true
+                end
+              elseif active then
                 local ok = pcall(restoreCageReward, door, slotIndex, lease)
                 if not ok then cleanupFailed = true end
               end
@@ -11166,7 +11199,7 @@ if __MacGamingTrainerV1 == nil then
           end
         end
       end
-      releaseRouteHooksIfUnused()
+      releaseDoorHooksIfUnused()
       if cleanupFailed then M.featureErrors.worldActions = "hades2.error.worldActionUnavailable" end
     end
 
@@ -11325,25 +11358,8 @@ if __MacGamingTrainerV1 == nil then
       return target, usedFallbackEncounter
     end
 
-    local function installRouteHooks()
-      requireFunctions("exact world exit route", {
-        "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
-        "GetRandomValue", "IsRoomEligible", "IsRoomForced",
-      })
-      if not owns("CreateDoorRewardPreview") then
-        installHook("CreateDoorRewardPreview", function(original, door, ...)
-          local lease = activeLease(door)
-          if type(lease) ~= "table" or lease.kind ~= "roomCategory" then
-            return original(door, ...)
-          end
-          local actual = door.Room
-          door.Room = previewRoom(door, lease.target, lease.reward)
-          local reply = table.pack(pcall(original, door, ...))
-          door.Room = actual
-          if not reply[1] then error(reply[2], 0) end
-          return table.unpack(reply, 2, reply.n)
-        end)
-      end
+    local function installDoorCommitHook()
+      requireFunctions("exact world exit commit", { "LeaveRoom" })
       if not owns("LeaveRoom") then
         installHook("LeaveRoom", function(original, run, door, ...)
           local source = currentSource()
@@ -11399,6 +11415,28 @@ if __MacGamingTrainerV1 == nil then
           return original(run, door, ...)
         end)
       end
+    end
+
+    local function installRouteHooks()
+      requireFunctions("exact world exit route", {
+        "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
+        "GetRandomValue", "IsRoomEligible", "IsRoomForced",
+      })
+      if not owns("CreateDoorRewardPreview") then
+        installHook("CreateDoorRewardPreview", function(original, door, ...)
+          local lease = activeLease(door)
+          if type(lease) ~= "table" or lease.kind ~= "roomCategory" then
+            return original(door, ...)
+          end
+          local actual = door.Room
+          door.Room = previewRoom(door, lease.target, lease.reward)
+          local reply = table.pack(pcall(original, door, ...))
+          door.Room = actual
+          if not reply[1] then error(reply[2], 0) end
+          return table.unpack(reply, 2, reply.n)
+        end)
+      end
+      installDoorCommitHook()
     end
 
     local function leaseToken(doorToken, roomID, rewardID)
@@ -11489,6 +11527,7 @@ if __MacGamingTrainerV1 == nil then
       local cageRewards = doorCageRewards(door)
       local existing = type(cageRewards) == "table" and cageRewards[slotIndex] or nil
       if type(existing) ~= "table" then error("World exit reward slot is unavailable") end
+      installDoorCommitHook()
       local snapshotEntry = {}
       for key, value in pairs(existing) do snapshotEntry[key] = value end
       local lease = {
@@ -11510,10 +11549,6 @@ if __MacGamingTrainerV1 == nil then
       updated.RewardType = candidate.rewardType
       updated.ForceLootName = candidate.forceLoot
       cageRewards[slotIndex] = updated
-      if type(MapState) == "table" and type(MapState.OfferedRewards) == "table"
-          and type(candidate.rewardType) == "string" then
-        MapState.OfferedRewards[candidate.rewardType] = true
-      end
       lease.appliedRewardType = updated.RewardType
       lease.appliedForceLoot = updated.ForceLootName
       lease.appliedSignature = cageSlotSignature(door, slotIndex)
@@ -11582,7 +11617,7 @@ if __MacGamingTrainerV1 == nil then
       if not ok then
         leases[door] = nil
         if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-        releaseRouteHooksIfUnused()
+        releaseDoorHooksIfUnused()
         error(failure, 0)
       end
       if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 0) end
@@ -11687,6 +11722,7 @@ if __MacGamingTrainerV1 == nil then
         local doorSlots = cageLeases[target.door]
         if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
         restoreCageReward(target.door, lease.slotIndex, lease)
+        releaseDoorHooksIfUnused()
         return
       end
       local door = target.door
@@ -11697,7 +11733,7 @@ if __MacGamingTrainerV1 == nil then
         if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
         refreshPreview(door)
       end
-      releaseRouteHooksIfUnused()
+      releaseDoorHooksIfUnused()
     end
 
     local function preflightOccurrenceApply(params)
@@ -13674,9 +13710,9 @@ if __MacGamingTrainerV1 == nil then
         requireFunctions("Circe familiar choice", { "GetProcessedTraitData", "SetTraitTextData" })
       end
 
-      return actionLedger.run(command, params, function(record)
-        local source = DeepCopyTable(npcData)
-        local syntheticName = "MacGamingTrainerSpecial_" .. params.source
+      local source, drawFixedPlan
+      local function prepareChoice()
+        source = DeepCopyTable(npcData)
         source.ObjectId = -1
         source.CanDuplicate = false
         source.DestroyOnPickup = false
@@ -13688,7 +13724,14 @@ if __MacGamingTrainerV1 == nil then
         source.LightingColor = source.LightingColor or source.LootColor or { 255, 255, 255, 255 }
         source.LootColor = source.LootColor or source.LightingColor
         source.BoonGetColor = source.BoonGetColor or source.LootColor
+        if definition.mode ~= "loot" then
+          source.BlockReroll = true
+          drawFixedPlan = runtimeState.forceRerolls.prepareFixedPlan(source, definition)
+        end
+      end
 
+      return actionLedger.run(command, params, function(record)
+        local syntheticName = "MacGamingTrainerSpecial_" .. params.source
         local args = {}
         if M.specialChoiceRun ~= CurrentRun then
           M.specialChoiceRun = CurrentRun
@@ -13703,12 +13746,11 @@ if __MacGamingTrainerV1 == nil then
             error("No eligible special blessings are available")
           end
         else
-          source.BlockReroll = true
           args = ShallowCopyTable(choiceData)
           args.PortraitShift = nil
 
           local preview
-          source.UpgradeOptions, preview = runtimeState.forceRerolls.fixedPlan(source, definition)
+          source.UpgradeOptions, preview = drawFixedPlan()
           if preview ~= nil then
             SessionMapState.OldFamiliarTrait, SessionMapState.NewFamiliarTrait, SessionMapState.StatLine = preview.old, preview.new, preview.statLine
           end
@@ -13750,7 +13792,7 @@ if __MacGamingTrainerV1 == nil then
         end
         thread(runChoice)
         return nil, "accepted"
-      end)
+      end, prepareChoice)
     end
     error("Unknown command")
   end

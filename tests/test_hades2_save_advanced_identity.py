@@ -1,6 +1,7 @@
 """Advanced save tree identity must preserve Lua key types and path boundaries."""
 
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,7 +36,8 @@ session = SimpleNamespace(
     ),
     relative_path="Profile1.sav",
 )
-workspace = Hades2SaveWorkspace(session, profile="Profile1")
+game_fixture = tempfile.TemporaryDirectory(prefix="mgt-advanced-identity-")
+workspace = Hades2SaveWorkspace(session, profile="Profile1", game_path=Path(game_fixture.name) / "AbsentGame.app")
 
 siblings = workspace.query(domain="advanced", path=["GameState", "MixedKeys"])
 assert siblings["total"] == 4

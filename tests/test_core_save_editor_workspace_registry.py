@@ -558,12 +558,12 @@ def main():
             h2_spec,
             root / "h2-real-ws/data",
             lambda: False,
-            provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2")),
+            provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=root / "AbsentGame.app")),
         )
         h2_reg = sse.SaveEditorWorkspaceRegistry(
             lambda: h2_service,
             inventory=Hades2SaveWorkspace.inventory,
-            open_workspace=lambda svc, **kw: Hades2SaveWorkspace.open(svc, **kw),
+            open_workspace=lambda svc, **kw: Hades2SaveWorkspace.open(svc, game_path=svc.store.data_root / "AbsentGame.app", **kw),
             max_open=1,
         )
         h2_summary = h2_reg.open({"source": {"rootId": "main", "relativePath": "Profile1.sav"}})

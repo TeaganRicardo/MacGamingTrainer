@@ -47,7 +47,7 @@ class AdvancedSaveMutationTests(unittest.TestCase):
         spec = SaveManagementSpec((SaveRootSpec("main", str(self.saves), ("Profile*.sav",)),),
                                   None, True, "stoppedOnly", True)
         self.service = CoreSaveService("hades2", spec, self.root / "data", lambda: False)
-        self.workspace = Hades2SaveWorkspace.open(self.service, source={"rootId": "main", "relativePath": "Profile1.sav"},
+        self.workspace = Hades2SaveWorkspace.open(self.service, game_path=self.service.store.data_root / "AbsentGame.app", source={"rootId": "main", "relativePath": "Profile1.sav"},
                                                   target={"rootId": "main", "relativePath": "Profile1.sav"})
 
     def rows(self, path=("GameState", "Raw")):

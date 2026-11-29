@@ -64,6 +64,7 @@ AssignRoomToExitDoor = function(door, room)
   end
   RefreshUseButton(door.ObjectId, door)
 end
+local nativeAssignRoomToExitDoor = AssignRoomToExitDoor
 
 local doorRerolls = 0
 local fieldsRerolls = 0
@@ -200,7 +201,7 @@ assert(not emptyDoor.CanBeRerolled,
 -- Fields keeps its native cage/door generator and native one-reroll spend.
 local fieldsRoom = {
   Name = 'FieldsReward',
-  ChosenRewardType = 'ZeusUpgrade',
+  NoReward = true,
   CageRewards = { { RewardType = 'ZeusUpgrade' } },
 }
 local fieldsDoor = {
@@ -265,6 +266,76 @@ assert(nativeDoor.CanBeRerolled,
   'disable suppressed a reward door that remains natively rerollable')
 assert(HasHeroTraitValue('AllowDoorReroll') == nativeDoorTrait,
   'disable did not release the synthetic AllowDoorReroll capability hook')
+
+-- Fields' real reward is on cages; the parent has no scalar reward and uses
+-- NoReward=true. Cycling the feature preserves an existing native allowance.
+local nativeFields = {
+  ObjectId = 903, AllowReroll = true, ReadyToUse = true,
+  RerollFunctionName = 'AttemptRerollDoor',
+}
+AssignRoomToExitDoor(nativeFields, {
+  Name = 'NativeFields', NoReward = true,
+  CageRewards = { { RewardType = 'ZeusUpgrade' }, { RewardType = 'RoomMoneyDrop' } },
+})
+assert(nativeFields.CanBeRerolled, 'native Fields setup did not permit rerolls')
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+M.dispatch('status', { includeCatalogs = false })
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+assert(nativeFields.CanBeRerolled,
+  'force cycle cleared the native cage-only Fields allowance')
+
+-- Native AttemptUseDoor also authorizes a cleared encounter-cost exit without
+-- consulting its authored AllowReroll flag.
+local clearedCostDoor = {
+  ObjectId = 908, AllowReroll = false, EncounterCostStarted = true,
+  ReadyToUse = true, RerollFunctionName = 'AttemptRerollDoor',
+  Room = { Name = 'ClearedCost', ChosenRewardType = 'ZeusUpgrade' },
+}
+if clearedCostDoor.Room.ChosenRewardType ~= 'Shop' and HasHeroTraitValue('AllowDoorReroll') then
+  clearedCostDoor.CanBeRerolled = true
+end
+MapState.OfferedExitDoors[clearedCostDoor.ObjectId] = clearedCostDoor
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+assert(clearedCostDoor.CanBeRerolled, 'shutdown cleared the native paid-encounter allowance')
+
+-- A native owner already running before hook installation can publish a door
+-- during the force window. Its queried allowance is temporary, not a baseline.
+for _, cageOnly in ipairs({ false, true }) do
+  nativeDoorReroll = false
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+  local late = {
+    ObjectId = cageOnly and 905 or 904, AllowReroll = true, ReadyToUse = true,
+    RerollFunctionName = 'AttemptRerollDoor',
+  }
+  local room = cageOnly
+    and { Name = 'LateFields', NoReward = true, CageRewards = { { RewardType = 'ZeusUpgrade' } } }
+    or { Name = 'LateReward', ChosenRewardType = 'ZeusUpgrade' }
+  nativeAssignRoomToExitDoor(late, room)
+  assert(late.CanBeRerolled, 'late native owner did not see temporary capability')
+  M.dispatch('status', { includeCatalogs = false })
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+  local before = CurrentRun.NumRerolls
+  AttemptReroll(CurrentRun, late)
+  assert(not late.CanBeRerolled and CurrentRun.NumRerolls == before,
+    'late observation preserved trainer-only reroll authorization after shutdown')
+end
+
+-- Shutdown uses current native capability, including gains/losses during the
+-- force window, instead of restoring a saved CanBeRerolled Boolean.
+for _, initiallyAllowed in ipairs({ false, true }) do
+  nativeDoorReroll = initiallyAllowed
+  local changing = {
+    ObjectId = initiallyAllowed and 907 or 906, AllowReroll = true, ReadyToUse = true,
+    RerollFunctionName = 'AttemptRerollDoor',
+  }
+  AssignRoomToExitDoor(changing, { Name = 'ChangingReward', ChosenRewardType = 'ZeusUpgrade' })
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true, includeCatalogs = false })
+  nativeDoorReroll = not initiallyAllowed
+  M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
+  assert(changing.CanBeRerolled == nativeDoorReroll,
+    'shutdown restored stale native eligibility after a capability change')
+end
 '''
 
 HARNESS = BASE_HARNESS.replace(
@@ -276,9 +347,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-force-enable-rerolls-doors-") as te
     harness = Path(temporary) / "force-enable-rerolls-doors.lua"
     harness.write_text(HARNESS)
     result = subprocess.run(
-        [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
-         str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT, text=True, capture_output=True, timeout=30,
+        [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
     )
     if result.returncode:
         print(result.stdout)

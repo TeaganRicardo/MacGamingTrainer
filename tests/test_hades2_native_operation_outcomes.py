@@ -15,17 +15,16 @@ def fixture_literal(name, variable):
     tree = ast.parse((ROOT / "tests" / name).read_text())
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == variable
-            for target in node.targets
+            isinstance(target, ast.Name) and target.id == variable for target in node.targets
         ):
             return ast.literal_eval(node.value)
     raise AssertionError(variable)
 
 
 BASE = fixture_literal("test_hades2_force_enable_rerolls.py", "HARNESS")
-BASE = BASE[:BASE.index("assert(CurrentRun.NumRerolls == 10)")]
+BASE = BASE[: BASE.index("assert(CurrentRun.NumRerolls == 10)")]
 SELENE = fixture_literal("test_hades2_force_enable_rerolls_selene.py", "SELENE_CASES")
-SELENE = SELENE[:SELENE.index("M.dispatch('set_feature'")]
+SELENE = SELENE[: SELENE.index("M.dispatch('set_feature'")]
 STORE = fixture_literal("test_hades2_force_enable_rerolls_store_panels.py", "STORE_STUBS")
 
 ASSERT_UNKNOWN = r'''
@@ -37,7 +36,9 @@ assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true),
 '''
 
 cases = {}
-cases['rollback_owner_changed'] = BASE + r'''
+cases['rollback_owner_changed'] = (
+    BASE
+    + r'''
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
 local source = copy(EnemyData.NPC_Artemis_Field_01)
 source.Name, source.ObjectId = 'MacGamingTrainerSpecial_Artemis', -1
@@ -53,7 +54,9 @@ end
 AttemptPanelReroll(screen, screen.Components.RerollButton)
 assert(originalRun.NumRerolls == 9, 'native spend did not reach original owner')
 assert(replacementRun.NumRerolls == 77, 'rollback refunded a replacement run')
-''' + ASSERT_UNKNOWN
+'''
+    + ASSERT_UNKNOWN
+)
 # AttemptPanelReroll itself is a game-owned yielding coroutine in 1.143476.
 # Protect only the Trainer callback entered after native spend; the focused
 # callback-stage cases below still require terminal unknown on unproven faults.
@@ -62,47 +65,64 @@ for stage, fault in {
     "clear": "local original = DestroyBoonLootButtons; DestroyBoonLootButtons = function(...) original(...); error('clear fault') end",
     "rebuild": "CreateBoonLootButtons = function() error('rebuild fault') end",
 }.items():
-    cases["upgrade_" + stage] = BASE + r'''
+    cases["upgrade_" + stage] = (
+        BASE
+        + r'''
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
 local source = { Name = 'MacGamingTrainerSpecial_Arachne', ObjectId = -1,
   UpgradeOptions = { copy(basePool[1]), copy(basePool[2]), copy(basePool[3]) } }
 local screen = OpenUpgradeChoiceMenu(source)
-''' + fault + r'''
+'''
+        + fault
+        + r'''
 AttemptPanelReroll(screen, screen.Components.RerollButton)
 local observed = M.dispatch('status', { includeCatalogs = false })
 assert(not observed.activeFeatures.forceEnableRerolls, 'uncertain reroll still reported active')
 assert(observed.featureErrors.forceEnableRerolls, 'uncertain reroll has no visible error')
 assert(CurrentRun.NumRerolls == 9, 'unexpected fault guessed a refund')
-''' + ASSERT_UNKNOWN
+'''
+        + ASSERT_UNKNOWN
+    )
 
 for stage, fault in {
     "candidates": "RemoveRandomValue = function() error('spell generation fault') end",
     "clear": "Destroy = function() error('spell clear fault') end",
     "rebuild": "CreateSpellButtons = function() error('spell rebuild fault') end",
 }.items():
-    cases["selene_" + stage] = BASE + SELENE + r'''
+    cases["selene_" + stage] = (
+        BASE
+        + SELENE
+        + r'''
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
 SessionMapState.SelectedSpells = { 'SpellA', 'SpellB', 'SpellC' }
 local screen = OpenSpellScreen({ Name = 'SpellDrop', ObjectId = 501 })
-''' + fault + r'''
+'''
+        + fault
+        + r'''
 AttemptPanelReroll(screen, screen.Components.RerollButton)
-''' + ASSERT_UNKNOWN
+'''
+        + ASSERT_UNKNOWN
+    )
 
 for stage, fault in {
     "candidates": "FillInShopOptions = function() error('shop candidate fault') end",
     "owner": "UpdateStoreOptionsDictionary = function() error('shop owner fault') end",
     "rebuild": "CreateSurfaceShopButtons = function() error('shop rebuild fault') end",
 }.items():
-    cases["surface_" + stage] = BASE.replace(
-        "dofile(assert(arg[1]));", STORE + "\ndofile(assert(arg[1]));"
-    ) + r'''
+    cases["surface_" + stage] = (
+        BASE.replace("dofile(assert(arg[1]));", STORE + "\ndofile(assert(arg[1]));")
+        + r'''
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
 local screen = { Name = 'SurfaceShop', Components = { ActionBar = { Id = 999 } }, KeepOpen = true }
 ActiveScreens.SurfaceShop = screen
 CreateSurfaceShopButtons(screen)
-''' + fault + r'''
+'''
+        + fault
+        + r'''
 AttemptPanelReroll(screen, screen.Components.RerollButton)
-''' + ASSERT_UNKNOWN
+'''
+        + ASSERT_UNKNOWN
+    )
 
 ASYNC = r'''
 local pending
@@ -120,7 +140,10 @@ for command, params, native in (
     ("open_sell_traits", "{}", "OpenSellTraitMenu"),
     ("open_special_choice", "{ source = 'Arachne' }", "OpenUpgradeChoiceMenu"),
 ):
-    cases[command] = BASE + ASYNC + f'''
+    cases[command] = (
+        BASE
+        + ASYNC
+        + f'''
 {native} = function()
   committed = true
   CurrentRun.Hero.Health = 25
@@ -134,8 +157,13 @@ pending()
 local observed = M.dispatch('status', {{ includeCatalogs = false }})
 assert(committed and CurrentRun.Hero.Health == 25)
 assert(observed.lastAction.outcome == 'outcome_unknown', 'committed modal classified as known failure')
-''' + ASSERT_UNKNOWN
-    cases[command + '_stale_owner'] = BASE + ASYNC + f'''
+'''
+        + ASSERT_UNKNOWN
+    )
+    cases[command + '_stale_owner'] = (
+        BASE
+        + ASYNC
+        + f'''
 {native} = function() committed = true end
 local params = {params}; params.requestId = 'stale-modal'
 assert(M.dispatch('{command}', params).actionOutcome == 'accepted')
@@ -146,8 +174,12 @@ assert(not committed, 'stale accepted action entered a replacement run')
 assert(observed.lastAction.outcome == 'failed', 'pre-native owner refusal was not known')
 assert(not observed.runtimeOutcomeUnknown)
 '''
+    )
 
-cases["sell_pre_native_refusal"] = BASE + ASYNC + r'''
+cases["sell_pre_native_refusal"] = (
+    BASE
+    + ASYNC
+    + r'''
 OpenSellTraitMenu = function() error('must not enter native') end
 M.dispatch('open_sell_traits', { requestId = 'pre-native' })
 ScreenData.SellTraits.ComponentData.ActionBar.Children.CloseButton = nil
@@ -157,6 +189,7 @@ assert(observed.lastAction.outcome == 'failed', 'pre-native refusal was classifi
 assert(not observed.runtimeOutcomeUnknown)
 M.dispatch('set_rerolls', { amount = 77, requestId = 'safe' })
 '''
+)
 
 for first_command, first_params in (
     ("open_sell_traits", "{}"),
@@ -166,7 +199,10 @@ for first_command, first_params in (
         ("open_sell_traits", "{}"),
         ("open_special_choice", "{ source = 'Arachne' }"),
     ):
-        cases[first_command + '_then_' + second_command] = BASE + ASYNC + f'''
+        cases[first_command + '_then_' + second_command] = (
+            BASE
+            + ASYNC
+            + f'''
 local queued = {{}}
 thread = function(fn) queued[#queued + 1] = fn end
 local nativeCalls = 0
@@ -188,11 +224,16 @@ local observed = M.dispatch('status', {{ includeCatalogs = false }})
 assert(nativeCalls == 1, 'queued action entered native after terminal outcome unknown')
 assert(observed.lastAction.requestId == 'second-modal' and observed.lastAction.outcome == 'failed',
   'queued action that never entered native was not a known refusal')
-''' + ASSERT_UNKNOWN
+'''
+            + ASSERT_UNKNOWN
+        )
 
 # The native sell screen yields, so it must open on a game thread, never inside
 # the debugger dispatch, and it must leave the shared screen definition intact.
-cases["sell_screen_lifecycle"] = BASE + ASYNC + r'''
+cases["sell_screen_lifecycle"] = (
+    BASE
+    + ASYNC
+    + r'''
 local original = ScreenData.SellTraits
 local entered, seenScreen, closeName
 OpenSellTraitMenu = function()
@@ -239,10 +280,14 @@ CloseStoreScreen = function(closing) storeClosed = closing end
 MacGamingTrainerCloseSellTraitScreen(screen, {})
 assert(storeClosed == screen, 'sell screen inside a store did not use the native store close')
 '''
+)
 
 # Echo's choice reads the run's last reward. The Trainer lends a synthetic one
 # only while the native menu runs and never overwrites a real one.
-cases["echo_last_reward"] = BASE + ASYNC + r'''
+cases["echo_last_reward"] = (
+    BASE
+    + ASYNC
+    + r'''
 local seen
 OpenUpgradeChoiceMenu = function() seen = CurrentRun.LastReward end
 CurrentRun.LastReward = nil
@@ -264,10 +309,14 @@ pending()
 assert(seen and seen.Name == 'MaxHealthDrop')
 assert(CurrentRun.LastReward == nil, 'Echo choice kept its synthetic last reward after a native fault')
 '''
+)
 
 # A special-blessing choice leaves no trace of the Trainer's synthetic loot in
 # the run: its history entries and loot pickup are rolled back.
-cases["special_choice_history"] = BASE + ASYNC + r'''
+cases["special_choice_history"] = (
+    BASE
+    + ASYNC
+    + r'''
 OpenUpgradeChoiceMenu = function(source)
   CurrentRun.LootChoiceHistory = CurrentRun.LootChoiceHistory or {}
   table.insert(CurrentRun.LootChoiceHistory, { Name = source.Name })
@@ -285,15 +334,103 @@ assert(CurrentRun.LootChoiceHistory == history and #history == 1 and history[1].
   'special choice changed the run history')
 assert(GameState.LootPickups.MacGamingTrainerSpecial_Arachne == nil, 'special choice left a synthetic loot pickup')
 '''
+)
+
+for empty_mode in ("empty", "ineligible"):
+    empty_pool = (
+        "PresetEventArgs.ArachneCostumeChoices.UpgradeOptions = {}"
+        if empty_mode == "empty"
+        else "for _, option in ipairs(basePool) do CurrentRun.PickedTraits[option.ItemName] = true end"
+    )
+    cases["arachne_" + empty_mode + "_preparation"] = (
+        BASE
+        + ASYNC
+        + r'''
+local menus, rewards, costumes, draws = 0, 0, 0, 0
+local seeds = {}
+local nativeRemoveRandom = RemoveRandomValue
+RandomSynchronize = function(seed) seeds[#seeds + 1] = seed end
+RemoveRandomValue = function(pool)
+  assert(#seeds == 1 and seeds[1] == 13, 'choice draw lost native synchronization order')
+  draws = draws + 1
+  return nativeRemoveRandom(pool)
+end
+OpenUpgradeChoiceMenu = function(source)
+  menus = menus + 1
+  assert(#source.UpgradeOptions == 3)
+  rewards = rewards + 1
+end
+SetupCostume = function() costumes = costumes + 1 end
+M.specialChoiceRun = CurrentRun
+M.specialChoiceOpens = { Arachne = 4 }
+local choices = PresetEventArgs.ArachneCostumeChoices.UpgradeOptions
+'''
+        + empty_pool
+        + r'''
+local ok, message = pcall(M.dispatch, 'open_special_choice', {
+  source = 'Arachne', requestId = 'no-candidates', includeCatalogs = false,
+})
+assert(not ok and tostring(message):find('No eligible special blessings are available', 1, true)
+  and not tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true),
+  'empty Arachne choice crossed action acceptance and tainted mutation trust')
+assert(pending == nil and menus == 0 and rewards == 0 and costumes == 0,
+  'empty Arachne choice queued a native menu or reward')
+assert(M.specialChoiceOpens.Arachne == 4 and #seeds == 0 and draws == 0,
+  'empty Arachne choice changed its open count or native RNG state')
+assert(not M.dispatch('status', { includeCatalogs = false }).runtimeOutcomeUnknown,
+  'empty Arachne choice closed unrelated mutations')
+M.dispatch('set_rerolls', { amount = 77, requestId = 'after-empty-counter', includeCatalogs = false })
+assert(CurrentRun.NumRerolls == 77, 'known empty choice prevented a later counter action')
+
+PresetEventArgs.ArachneCostumeChoices.UpgradeOptions = choices
+CurrentRun.PickedTraits = {}
+local accepted = M.dispatch('open_special_choice', {
+  source = 'Arachne', requestId = 'present-candidates', includeCatalogs = false,
+})
+assert(accepted.actionOutcome == 'accepted' and M.specialChoiceOpens.Arachne == 5
+  and #seeds == 1 and seeds[1] == 13 and draws == 3,
+  'present Arachne choice lost ordinary count/RNG preparation')
+pending()
+assert(menus == 1 and rewards == 1 and costumes == 1,
+  'present Arachne choice did not finish the native menu/reward/costume flow once')
+assert(M.dispatch('status', { includeCatalogs = false }).lastAction.outcome == 'opened')
+'''
+    )
+
+for stage in ("synchronize", "draw"):
+    fault = (
+        "RandomSynchronize = function() changed = changed + 1; error('RNG synchronization fault') end"
+        if stage == "synchronize"
+        else "RemoveRandomValue = function() changed = changed + 1; error('candidate draw fault') end"
+    )
+    cases["arachne_preparation_" + stage + "_fault"] = (
+        BASE
+        + ASYNC
+        + r'''
+local changed = 0
+'''
+        + fault
+        + r'''
+local ok, message = pcall(M.dispatch, 'open_special_choice', {
+  source = 'Arachne', requestId = 'changed-planning-state', includeCatalogs = false,
+})
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true),
+  'failure after native planning mutation became a retryable empty choice')
+assert(changed == 1 and M.specialChoiceOpens.Arachne == 1 and pending == nil,
+  'planning-fault fixture did not preserve its real mutation evidence')
+'''
+        + ASSERT_UNKNOWN
+    )
 
 with tempfile.TemporaryDirectory(prefix="mgt-native-outcomes-") as temporary:
     for name, source in cases.items():
         harness = Path(temporary) / (name + ".lua")
         harness.write_text(source)
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
-             str(RESIDENT_DISPATCH_CONTRACT)],
-            capture_output=True, text=True, timeout=30,
+            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         assert result.returncode == 0, name + "\n" + result.stdout + result.stderr
 

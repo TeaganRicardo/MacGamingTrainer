@@ -11,6 +11,7 @@ from core.adapter import AdapterError
 from core.sidecar import serve_jsonl_requests
 from core.resident_source import resident_source
 from .cheats import HADES_CHEAT_CATALOG, to_runtime_feature, to_runtime_features
+from .lldb_diagnostics import expression_context, request_context
 from .mailbox import KNOWN_LUA_REFUSAL_KEYS
 from .operation_budgets import PROCESS_CONTROL_TIMEOUT_SECONDS
 from .schema import (DEFAULT_FEATURES, DEFERRED_TRAIT_COMMANDS, DEFERRED_WORLD_COMMANDS, LOCK_FIELDS,
@@ -223,7 +224,7 @@ class HadesLLDBWorker:
                 result_cmd=result_cmd, cancel_cmd=cancel_cmd,
                 method=method, allow_bootstrap=True,
             )
-        raw = self.transport.execute(source, mutating=True)
+        raw = self._execute(source, command_id, method, 'call', mutating=True)
         try:
             payload = self._unwrap_direct_receipt(
                 raw, command_id=command_id, method=method, allow_bootstrap=True,
@@ -308,7 +309,7 @@ class HadesLLDBWorker:
                     method=method, allow_bootstrap=False,
                 )
             else:
-                raw = self.transport.execute(source, mutating=True)
+                raw = self._execute(source, command_id, method, 'bootstrap', mutating=True)
                 try:
                     result = self._unwrap_direct_receipt(
                         raw, command_id=command_id, method=method, allow_bootstrap=False,
@@ -355,6 +356,10 @@ class HadesLLDBWorker:
                 raise AdapterError('runtime_not_ready', presentation, diagnostic=error.diagnostic) from error
             raise
 
+    def _execute(self, source, command_id, method, stage, *, mutating):
+        with expression_context(command_id, method, stage):
+            return self.transport.execute(source, mutating=mutating)
+
     def _trait_command(self, source, command_id):
         return self._deferred_command(
             source, command_id,
@@ -363,7 +368,7 @@ class HadesLLDBWorker:
 
     def _deferred_command(self, source, command_id, *, result_cmd, cancel_cmd, method=None, allow_bootstrap=False):
         deadline = time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS
-        receipt = self.transport.execute(source, mutating=True)
+        receipt = self._execute(source, command_id, method, 'submit', mutating=True)
         if allow_bootstrap and method is not None and isinstance(receipt, dict) and receipt == {
             '__mgtReceipt': {'id': command_id, 'method': method},
             'needsBootstrap': True,
@@ -405,7 +410,8 @@ class HadesLLDBWorker:
         def read(read_method, *, mutating=False):
             snippet = 'return ' + owner + '.json(' + owner + '.' + read_method + '(' + identifier + '))'
             try:
-                return self.transport.execute(snippet, mutating=mutating)
+                stage = 'cancel' if read_method == cancel_cmd else 'poll'
+                return self._execute(snippet, command_id, method, stage, mutating=mutating)
             except AdapterError as error:
                 self._taint_transport()
                 if error.code == 'outcome_unknown':
@@ -502,6 +508,10 @@ class HadesLLDBWorker:
     def dispatch(self, method, params):
         if not isinstance(params, dict):
             raise ValueError('Hades worker params must be an object')
+        with request_context(method, params):
+            return self._dispatch(method, params)
+
+    def _dispatch(self, method, params):
         if method == 'acknowledge_result':
             if self._has_pending_acknowledgement():
                 mailbox = getattr(self.transport, '_mailbox', None)

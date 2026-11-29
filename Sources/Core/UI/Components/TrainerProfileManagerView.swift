@@ -70,8 +70,8 @@ package struct TrainerProfileManagerView: View {
     }
 
     private var canAct: Bool { lifetime.isActive && enabled && !busy && !selection.saving }
-    private var names: [String] { entries.map(\.name) }
-    private var canUseSelection: Bool { canAct && names.contains(selection.selectedName) }
+    private var selectedEntry: TrainerProfileEntry? { selection.selectedEntry(in: entries) }
+    private var canUseSelection: Bool { canAct && selectedEntry != nil }
 
     package var body: some View {
         let presentationID = lifetime.id
@@ -109,20 +109,20 @@ package struct TrainerProfileManagerView: View {
                 if entries.isEmpty {
                     TrainerEmptyState(text: labels.empty).transition(.opacity)
                 } else {
-                    Picker(labels.picker, selection: $selection.selectedName) {
-                        ForEach(entries) { entry in Text(entry.title).tag(entry.name) }
+                    Picker(labels.picker, selection: $selection.selectedID) {
+                        ForEach(entries) { entry in Text(entry.title).tag(entry.id) }
                     }
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
                     HStack {
                         TrainerPrimaryActionButton(title: labels.load,
                             enabled: canUseSelection,
                             widthRole: .sheet) {
-                            guard lifetime.accepts(presentationID), canUseSelection else { return }
-                            actions.load(selection.selectedName)
+                            guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
+                            actions.load(selectedEntry.name)
                         }
                         Button(role: .destructive) {
-                            guard lifetime.accepts(presentationID), canUseSelection else { return }
-                            actions.delete(selection.selectedName)
+                            guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
+                            actions.delete(selectedEntry.name)
                         } label: {
                             Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
                         }.disabled(!canUseSelection)
@@ -159,7 +159,7 @@ package struct TrainerProfileManagerView: View {
     }
 
     private func reconcileSelection() {
-        selection.reconcile(names)
+        selection.reconcile(entries)
     }
 
     private func dismiss() {

@@ -444,6 +444,54 @@ runtime.cancel_world_exit({
 assert(firstDoor.Room == firstRoom and world().doors[1].activeLease == nil)
 assert(firstDoor.CanBeRerolled == true,
   "reward Cancel did not restore native rerollability")
+do
+  local originalTarget = firstDoor.Room
+  local originalOffer = originalRoom.OfferedRewards[100]
+  for _, kind in ipairs({ "reward", "route" }) do
+    for _, retirement in ipairs({ "removed", "same-id", "missing-room" }) do
+      for _, cleanup in ipairs({ "disable-all", "leave-room" }) do
+        firstDoor.Room = clone(originalTarget)
+        OfferedExitDoors[100] = firstDoor
+        local observed = world().doors[1]
+        runtime.apply_world_exit({ roomId = originalRoomId, doorToken = observed.doorToken,
+          room = kind == "reward" and "current" or "combat",
+          reward = kind == "reward" and "AthenaUpgrade" or nil,
+          requestId = "retired-" .. kind .. retirement .. cleanup })
+        local lease = world().doors[1].activeLease
+        local replacement
+        if retirement == "removed" then
+          OfferedExitDoors[100] = nil
+        elseif retirement == "same-id" then
+          replacement = { Name = "ExitDoor", ObjectId = 100, ReadyToUse = true,
+            Room = clone(originalTarget) }
+          OfferedExitDoors[100] = replacement
+        else
+          firstDoor.Room = nil
+        end
+        local beforeAssigned, beforePreviews, beforeLeave = assigned, previews, leaveCalls
+        fails("staleDoor", function()
+          runtime.cancel_world_exit({ roomId = originalRoomId, doorToken = observed.doorToken,
+            leaseToken = lease.leaseToken, requestId = "retired-cancel" })
+        end)
+        if cleanup == "disable-all" then
+          runtime.disable_all()
+        else
+          assert(AttemptUseDoor(secondDoor) == secondDoor.Room)
+          assert(leaveCalls == beforeLeave + 1, "retired edit interrupted native room exit")
+          CurrentRun.CurrentRoom = originalRoom
+        end
+        local expected = retirement == "missing-room" and firstDoor or replacement
+        assert(OfferedExitDoors[100] == expected, "retired edit replaced the current native door owner")
+        assert(assigned == beforeAssigned and previews == beforePreviews,
+          "retired edit touched an obsolete door during cleanup")
+      end
+    end
+  end
+  firstDoor.Room = originalTarget
+  OfferedExitDoors[100] = firstDoor
+  originalRoom.OfferedRewards[100] = originalOffer
+  assert(world().doors[1].activeLease == nil)
+end
 local nativeGatedDoor = world().doors[1]
 local stackTarget = findTarget(nativeGatedDoor, "reward", "StackUpgrade")
 assert(stackTarget and stackTarget.warning == "reward_not_eligible",
@@ -557,10 +605,11 @@ runtime.apply_world_exit({
 })
 local combatCreationsBefore = CurrentRun.RoomCreations.A_Combat02 or 0
 local commitGenerationBefore = roomGenerationCalls
+local commitLeaveBefore = leaveCalls
 local entered = AttemptUseDoor(firstDoor)
 assert(type(entered) == "table" and entered.Name == "A_Combat02",
   "native door use did not late-commit the reserved route")
-assert(leaveCalls == 1
+assert(leaveCalls == commitLeaveBefore + 1
     and (CurrentRun.RoomCreations.A_Combat02 or 0) == combatCreationsBefore + 1
     and roomGenerationCalls == commitGenerationBefore + 1,
   "native door use did not materialize exactly one destination")

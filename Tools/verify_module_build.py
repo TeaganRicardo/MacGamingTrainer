@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +62,85 @@ def verify_python_runtime(resources, manifest):
             raise ValueError(f'Python runtime interpreter escapes package: {executable}') from error
         if executable.stat().st_mode & 0o111 == 0:
             raise ValueError(f'Python runtime interpreter is not executable: {executable}')
+
+
+
+SHIPPED_LUA_RUNTIMES = {
+    'hades': Path('runtime.lua'),
+    'hades2': Path('runtime/hades.lua'),
+}
+
+
+def _lua52_executable():
+    override = os.environ.get('MGT_LUA52')
+    candidates = [Path(override).expanduser()] if override else []
+    if not override:
+        found = shutil.which('lua5.2')
+        if found:
+            candidates.append(Path(found))
+        candidates.extend((
+            Path('/opt/homebrew/opt/lua@5.2/bin/lua5.2'),
+            Path('/usr/local/opt/lua@5.2/bin/lua5.2'),
+            Path('/usr/local/bin/lua5.2'),
+            Path('/usr/bin/lua5.2'),
+        ))
+    for candidate in candidates:
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            continue
+        try:
+            version = subprocess.run(
+                [str(candidate), '-e', 'io.write(_VERSION)'],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        if version == 'Lua 5.2':
+            return str(candidate)
+    if override:
+        raise ValueError(f'MGT_LUA52 must point to an executable Lua 5.2 interpreter: {override}')
+    raise ValueError('Lua 5.2 is required to verify shipped resident runtime syntax; install it or set MGT_LUA52.')
+
+
+def _verify_lua_syntax(path):
+    interpreter = _lua52_executable()
+    command = 'local f,e=loadfile(arg[1]); if not f then error(e) end'
+    try:
+        subprocess.run(
+            [interpreter, '-', str(path)], input=command,
+            check=True, capture_output=True, text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = (getattr(error, 'stderr', None) or getattr(error, 'stdout', None) or str(error)).strip()
+        raise ValueError(f'Shipped runtime Lua failed Lua 5.2 syntax verification: {path}\n{detail}') from error
+
+
+def _verify_native_library_architectures(path, architectures):
+    expected = tuple(architectures)
+    if not expected:
+        raise ValueError(f'Native library has no declared target architectures: {path}')
+    for architecture in expected:
+        try:
+            subprocess.run(
+                ['xcrun', 'lipo', str(path), '-verify_arch', architecture],
+                check=True, capture_output=True, text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = (getattr(error, 'stderr', None) or getattr(error, 'stdout', None) or str(error)).strip()
+            raise ValueError(
+                f'Native library failed target-slice verification for {architecture}: {path}\n{detail}'
+            ) from error
+
+
+def _verify_shipped_runtime(module, games_dir):
+    relative = SHIPPED_LUA_RUNTIMES.get(module.id)
+    if relative is None:
+        return
+    source = ROOT / 'Backend/games' / module.id / relative
+    packaged = games_dir / module.id / relative
+    if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
+            or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
+        raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')
+    _verify_lua_syntax(packaged)
 
 
 def verify_module_build(game_id, dist_dir):
@@ -139,10 +220,14 @@ def verify_module_build(game_id, dist_dir):
              for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
         raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
     for module in manifest.modules:
+        _verify_shipped_runtime(module, games_dir)
+        supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
             native = games_dir / module.id / 'native' / library.filename
             if not native.is_file() or native.is_symlink():
                 raise ValueError(f'Declared module native library is missing or unsafe: {native}')
+            architectures = library.architectures or ((supported_architecture,) if supported_architecture else ())
+            _verify_native_library_architectures(native, architectures)
         for resource in module.app_resources:
             packaged = resources / 'Modules' / module.id / resource.destination
             expected_source = ROOT / resource.source

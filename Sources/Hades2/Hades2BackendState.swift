@@ -15,6 +15,15 @@ struct Hades2StatSnapshot {
     let locked: Bool
 }
 
+struct Hades2DesiredLocksSnapshot {
+    var stats: [String: Double] = [:]
+    var vitals: [String: [String: Double]] = [:]
+    var resources: [String: Double] = [:]
+    var elements: [String: Double] = [:]
+    var rerolls: Double?
+    var biomeTime = false
+}
+
 struct Hades2BoonRaritySnapshot {
     let target: String?
     let forceLegendary: Bool?
@@ -205,6 +214,7 @@ struct Hades2StatePatch {
     let featureErrors: Hades2FieldPatch<[String: String]>
     let featureErrorPresentations: Hades2FieldPatch<[String: Hades2PresentationReference]>
     let desiredFeatures: [Hades2FeatureKey: Bool]?
+    let desiredLocks: Hades2DesiredLocksSnapshot?
 
     let gameSpeed: Double?
     let damageMultiplier: Double?
@@ -270,6 +280,16 @@ struct Hades2StatePatch {
         featureErrors = Self.stringMapField(payload, "featureErrors")
         featureErrorPresentations = Self.textTokenMapField(payload, "featureErrorPresentations")
         desiredFeatures = Self.featureMap(payload["desiredFeatures"])
+        if let locks = payload["desiredLocks"] as? [String: Any] {
+            desiredLocks = Hades2DesiredLocksSnapshot(
+                stats: Self.numberMap(locks["stats"]),
+                vitals: (locks["vitals"] as? [String: Any] ?? [:]).mapValues(Self.numberMap),
+                resources: Self.numberMap(locks["resources"]),
+                elements: Self.numberMap(locks["elements"]),
+                rerolls: Self.number(locks["rerolls"]),
+                biomeTime: locks["biomeTime"] as? Bool ?? false
+            )
+        } else { desiredLocks = nil }
         gardenScopeToken = Self.field(payload, "gardenScopeToken", String.self)
         gameSpeed = Self.number(payload["gameSpeed"])
         damageMultiplier = Self.number(payload["damageMultiplier"])
@@ -471,6 +491,10 @@ struct Hades2StatePatch {
         return nil
     }
 
+    private static func numberMap(_ value: Any?) -> [String: Double] {
+        (value as? [String: Any] ?? [:]).compactMapValues { number($0) }
+    }
+
     private static func field<Value>(_ payload: [String: Any], _ key: String, _ type: Value.Type) -> Hades2FieldPatch<Value> {
         guard payload.keys.contains(key) else { return .absent }
         return .present(payload[key] as? Value)
@@ -567,8 +591,8 @@ struct Hades2StatePatch {
     }
 
     private static func decodeProfile(_ row: [String: Any]) -> TrainerProfile? {
-        guard let name = row["name"] as? String else { return nil }
-        return TrainerProfile(name: name, updatedAt: row["updatedAt"] as? String ?? "")
+        guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+        return TrainerProfile(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "")
     }
 
     private static func decodeCurrentRunTrait(_ row: [String: Any]) -> CurrentRunTrait? {

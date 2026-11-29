@@ -126,6 +126,33 @@ class CoreSaveService:
             for item in verified['manifest']['files']
         )
 
+    def source_files_with_bytes(self, snapshot_id=None, *, is_source):
+        """Resolve once, reading selected live sources or authenticating a full snapshot."""
+        self._require_supported()
+        if snapshot_id is not None:
+            verified = self.store.load_verified_snapshot_with_contents(snapshot_id)
+            files = tuple(
+                ResolvedSaveFile(
+                    item['rootId'],
+                    item['relativePath'],
+                    verified['root'] / 'files' / item['rootId'] / item['relativePath'],
+                )
+                for item in verified['manifest']['files']
+            )
+            return files, verified['contents']
+
+        files = self.resolved_files()
+        roots = {root.id: Path(root.path).expanduser() for root in self.spec.roots}
+        contents = {}
+        for row in files:
+            if not is_source(row.relative_path):
+                continue
+            root = roots.get(row.root_id)
+            if root is None:
+                raise SaveResolutionError('Save source root is missing or ambiguous.')
+            contents[(row.root_id, row.relative_path)] = read_resolved_save_file(root, row)
+        return files, contents
+
     def read_source_file(self, root_id, relative_path, snapshot_id=None):
         """Read by contained identity; never accept a caller-supplied file path."""
         self._require_supported()
