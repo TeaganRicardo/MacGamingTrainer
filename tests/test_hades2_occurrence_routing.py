@@ -37,6 +37,183 @@ def run(code):
 
 
 CASES = {
+    "artemis_ephyra_defers_for_reward_but_not_ambient_cooldown": r"""
+setRoomSet("N")
+local room = CurrentRun.CurrentRoom
+room.LegalEncounters = { "CombatNormal", "ArtemisCombatN" }
+local requirements = { NamedRequirements = { "NoRecentFieldNPCEncounter" } }
+EncounterData.ArtemisCombatN.GameStateRequirements = requirements
+EncounterData.ArtemisCombatN.RequireNotRoomReward = { "Boon" }
+fieldNPCCooldown = true
+room.ChosenRewardType = "Boon"
+setOccurrence("npc:Artemis", "ephyra-artemis")
+assert(ChooseEncounter(CurrentRun, room).Name == "CombatNormal")
+room.ChosenRewardType = "RoomMoneyDrop"
+local selected = ChooseEncounter(CurrentRun, room)
+assert(selected.Name == "ArtemisCombatN", "ambient cooldown prevented explicitly requested Artemis")
+assert(requirements.NamedRequirements[1] == "NoRecentFieldNPCEncounter", "trainer mutated shared encounter data")
+room.Encounter = selected
+RecordEncounter(CurrentRun, selected)
+assert(M.nextOccurrenceToken == "ephyra-artemis", "recording a room did not spawn Artemis")
+HandleArtemisSpawn(selected)
+assert(M.lastConsumedNextOccurrenceToken == "ephyra-artemis")
+print("occurrence_routing_ok")
+""",
+    "athena_native_and_requested_appearances_share_fulfillment": r"""
+setRoomSet("N")
+local room = CurrentRun.CurrentRoom
+room.Encounter = { Name = "CombatNormal", EncounterType = "Default" }
+setOccurrence("npc:Athena", "athena-cross-biome")
+room.Encounter.BlockAthenaEncounterKeepsake = true
+HandleEnemySpawns(room.Encounter)
+assert(athenaAppearances == 0 and M.nextOccurrenceToken == "athena-cross-biome")
+room.Encounter.BlockAthenaEncounterKeepsake = nil
+room.Encounter.SpawnsSkipped = true
+HandleEnemySpawns(room.Encounter)
+assert(athenaAppearances == 0 and M.nextOccurrenceToken == "athena-cross-biome")
+room.Encounter.SpawnsSkipped = false
+afterAthenaSpawn = function() coroutine.yield("native Athena object created") end
+local presentation = coroutine.create(function() HandleEnemySpawns(room.Encounter) end)
+local ok, progress = coroutine.resume(presentation)
+assert(ok and progress == "native Athena object created")
+assert(M.lastConsumedNextOccurrenceToken == "athena-cross-biome",
+  "native Athena object existed before the occurrence was fulfilled")
+M.dispatch("cancel_world_occurrence", {
+  leaseToken = "athena-cross-biome", requestId = "cancel-during-presentation", includeCatalogs = false,
+})
+assert(coroutine.resume(presentation))
+afterAthenaSpawn = nil
+assert(athenaAppearances == 1 and consumedAthenaKeepsake == 0)
+assert(M.lastConsumedNextOccurrenceToken == "athena-cross-biome")
+setRoomSet("N")
+room = CurrentRun.CurrentRoom
+room.Encounter = { Name = "CombatNormal", EncounterType = "Default" }
+athenaKeepsake = { Active = true, UniqueEncounterArgs = { GameStateRequirements = {} } }
+setOccurrence("npc:Athena", "athena-keepsake")
+StartEncounterEffects(room.Encounter)
+HandleEnemySpawns(room.Encounter)
+assert(athenaAppearances == 2 and consumedAthenaKeepsake == 1)
+assert(M.lastConsumedNextOccurrenceToken == "athena-keepsake")
+print("occurrence_routing_ok")
+""",
+    "athena_olympus_uses_native_encounter_and_cancel_stops_pending_intervention": r"""
+setRoomSet("P")
+local room = CurrentRun.CurrentRoom
+room.LegalEncounters = { "AthenaCombatP", "CombatNormal" }
+setOccurrence("npc:Athena", "athena-olympus")
+local selected = ChooseEncounter(CurrentRun, room)
+assert(selected.Name == "AthenaCombatP")
+room.Encounter = selected
+selected.EncounterType = "Default"
+HandleEnemySpawns(selected)
+assert(athenaAppearances == 0 and M.nextOccurrenceToken == "athena-olympus")
+HandleAthenaSpawn(selected, { Force = true })
+assert(athenaAppearances == 1 and M.lastConsumedNextOccurrenceToken == "athena-olympus")
+
+setRoomSet("H")
+room = CurrentRun.CurrentRoom
+room.Encounter = { Name = "CombatNormal", EncounterType = "Default" }
+setOccurrence("npc:Athena", "athena-cancelled")
+beforeEnemySpawnsComplete = function()
+  M.dispatch("cancel_world_occurrence", {
+    leaseToken = "athena-cancelled", requestId = "cancel-during-native-delay", includeCatalogs = false,
+  })
+end
+HandleEnemySpawns(room.Encounter)
+assert(athenaAppearances == 1, "cancelled explicit intervention presented Athena")
+assert(M.nextOccurrenceToken == nil and M.lastConsumedNextOccurrenceToken == "athena-olympus")
+print("occurrence_routing_ok")
+""",
+    "bridge_preserves_native_reward_gates_and_prefers_requested_native_variant": r"""
+setRoomSet("H")
+local room = DeepCopyTable(RoomData.H_Bridge01)
+room.LegalEncounters = { "Story_Echo_01", "BridgeShop", "BridgeNemesisRandomEvent" }
+setOccurrence("shop:Charon", "bridge-shop")
+room.ChosenRewardType = ChooseRoomReward(CurrentRun, room, "RunProgress", {})
+assert(room.ChosenRewardType == "Shop" and room.Reward.Name == "Shop")
+assert(M.nextOccurrenceToken == "bridge-shop", "bridge preview consumed request")
+room.Encounter = ChooseEncounter(CurrentRun, room)
+assert(room.Encounter.Name == "BridgeShop")
+StartRoom(CurrentRun, room)
+assert(M.lastConsumedNextOccurrenceToken == "bridge-shop")
+
+setRoomSet("H")
+local story = RoomData.H_Bridge01.ForcedRewards[1]
+story.GameStateRequirements = { HardBlock = true }
+room = DeepCopyTable(RoomData.H_Bridge01)
+room.LegalEncounters = { "Story_Echo_01", "BridgeShop", "BridgeNemesisRandomEvent" }
+setOccurrence("npc:Echo", "bridge-echo")
+room.ChosenRewardType = ChooseRoomReward(CurrentRun, room, "RunProgress", {})
+assert(room.ChosenRewardType == "Shop", "request skipped native bridge story requirements")
+assert(M.nextOccurrenceToken == "bridge-echo")
+story.GameStateRequirements = nil
+room.ChosenRewardType = ChooseRoomReward(CurrentRun, room, "RunProgress", {})
+assert(room.ChosenRewardType == "Story")
+room.Encounter = ChooseEncounter(CurrentRun, room)
+assert(room.Encounter.Name == "Story_Echo_01")
+StartRoom(CurrentRun, room)
+assert(M.lastConsumedNextOccurrenceToken == "bridge-echo")
+
+setOccurrence("npc:Nemesis", "bridge-nemesis")
+room.Encounter = ChooseEncounter(CurrentRun, room)
+assert(room.Encounter.Name == "BridgeNemesisRandomEvent")
+StartRoom(CurrentRun, room)
+assert(M.nextOccurrenceToken == "bridge-nemesis")
+SpawnNemesisForRandomEvents(room.Encounter)
+assert(M.lastConsumedNextOccurrenceToken == "bridge-nemesis")
+print("occurrence_routing_ok")
+""",
+    "native_field_and_story_variants_fulfill_when_realized": r"""
+local cases = {
+  { "F", "npc:Arachne", "F_Story01" }, { "G", "npc:Narcissus", "G_Story01" },
+  { "I", "npc:Hades", "I_Story01" }, { "N", "npc:Medea", "N_Story01" },
+  { "O", "npc:Circe", "O_Story01" }, { "P", "npc:Dionysus", "P_Story01" },
+  { "I", "shop:Charon", "I_Shop01" }, { "H", "shop:Charon", "H_PreBoss01" },
+}
+for index, row in ipairs(cases) do
+  setRoomSet(row[1])
+  local token = "native-room-" .. index
+  setOccurrence(row[2], token)
+  StartRoom(CurrentRun, { Name = row[3] })
+  assert(M.lastConsumedNextOccurrenceToken == token, "native admission not recognized: " .. row[3])
+end
+local fields = {
+  { "O", "npc:Icarus", "IcarusCombatO" },
+  { "N", "npc:Heracles", "HeraclesCombatN" },
+}
+for index, row in ipairs(fields) do
+  setRoomSet(row[1])
+  local room = CurrentRun.CurrentRoom
+  room.LegalEncounters = { row[3], "CombatNormal" }
+  local token = "native-field-" .. index
+  setOccurrence(row[2], token)
+  room.Encounter = ChooseEncounter(CurrentRun, room)
+  assert(room.Encounter.Name == row[3])
+  RecordEncounter(CurrentRun, room.Encounter)
+  assert(M.nextOccurrenceToken == token)
+  -- Resolve the global after the trainer has installed its observer.
+  if row[2] == "npc:Icarus" then HandleIcarusSpawn(room.Encounter)
+  else HandleHeraclesSpawn(room.Encounter) end
+  assert(M.lastConsumedNextOccurrenceToken == token)
+end
+print("occurrence_routing_ok")
+""",
+    "explicit_room_priority_yields_to_required_progression": r"""
+setRoomSet("F")
+local competitor = RoomData.F_Forced01
+competitor.ForceIfUnseenForRuns = 3
+nativeRoomForced[competitor.Name] = true
+setOccurrence("npc:Arachne", "ordinary-competition")
+assert(ChooseNextRoomData(CurrentRun, {}).Name == "F_Story01")
+M.dispatch("cancel_world_occurrence", {
+  leaseToken = "ordinary-competition", requestId = "ordinary-cancel", includeCatalogs = false,
+})
+competitor.AlwaysForce = true
+setOccurrence("npc:Arachne", "required-competition")
+assert(ChooseNextRoomData(CurrentRun, {}).Name == competitor.Name)
+assert(M.dispatch("status", { includeCatalogs = false }).worldActions.occurrence.reason == "required_progression")
+print("occurrence_routing_ok")
+""",
     "catalog_exposes_stable_identity_without_native_route_ids": r"""
 local status = M.dispatch("status", { includeCatalogs = true })
 assert(type(status.occurrenceTargets) == "table" and #status.occurrenceTargets == 13)
@@ -163,7 +340,6 @@ print("occurrence_routing_ok")
 local variants = {
   { biome = "F", name = "ArachneCombatF" },
   { biome = "G", name = "ArachneCombatG" },
-  { biome = "N", name = "ArachneCombatN" },
 }
 for index, variant in ipairs(variants) do
   setRoomSet(variant.biome)
@@ -174,11 +350,12 @@ for index, variant in ipairs(variants) do
     "Arachne combat variant was omitted from its native occurrence strategy: " .. variant.name)
   assert(M.nextOccurrenceTarget == "npc:Arachne"
       and M.lastConsumedNextOccurrenceToken ~= "arachne-combat-" .. tostring(index),
-    "Arachne combat selection consumed before native RecordEncounter")
+    "Arachne combat selection consumed before native cocoons appeared")
   RecordEncounter(CurrentRun, selected)
+  SetupArachneCombatEncounter(selected)
   assert(M.nextOccurrenceTarget == nil
       and M.lastConsumedNextOccurrenceToken == "arachne-combat-" .. tostring(index),
-    "Arachne combat variant did not consume at native RecordEncounter: " .. variant.name)
+    "Arachne combat variant did not consume when its reward cocoon spawned: " .. variant.name)
 end
 print("occurrence_routing_ok")
 """,
@@ -219,6 +396,7 @@ DoUnlockRoomExits(CurrentRun, CurrentRun.CurrentRoom)
 assert(MapState.OfferedExitDoors[1].Room.Name == "F_Shop01",
   "a claimed Arachne combat path altered the native room choice")
 RecordEncounter(CurrentRun, combat)
+SetupArachneCombatEncounter(combat)
 assert(M.nextOccurrenceTarget == nil
     and M.lastConsumedNextOccurrenceToken == "arachne-combat-first",
   "claimed Arachne combat path did not consume exactly once")
@@ -242,7 +420,7 @@ assert(M.lastConsumedNextOccurrenceToken == "arachne-natural-story",
   "later recording of the abandoned strategy duplicated the consumed request")
 print("occurrence_routing_ok")
 """,
-    "field_encounter_waits_for_eligibility_and_commits_on_record": r"""
+    "field_encounter_waits_for_eligibility_and_commits_on_spawn": r"""
 setRoomSet("F")
 CurrentRun.CurrentRoom.LegalEncounters = { "CombatNormal", "NemesisCombatF" }
 encounterEligible.NemesisCombatF = false
@@ -257,6 +435,7 @@ assert(M.nextOccurrenceTarget == "npc:Nemesis" and M.nextOccurrenceToken == "enc
     and M.lastConsumedNextOccurrenceToken == nil,
   "encounter selection consumed before native occurrence bookkeeping")
 RecordEncounter(CurrentRun, second)
+HandleNemesisCombatSpawn(second)
 assert(M.nextOccurrenceTarget == nil and M.nextOccurrenceToken == nil)
 assert(M.lastConsumedNextOccurrenceToken == "encounter-token")
 print("occurrence_routing_ok")
@@ -281,6 +460,7 @@ assert(M.occurrenceRouting.encounterClaim
     and M.occurrenceRouting.encounterClaim.room == CurrentRun.CurrentRoom,
   "new native opportunity did not replace the abandoned encounter claim")
 RecordEncounter(CurrentRun, nextSelected)
+HandleNemesisCombatSpawn(nextSelected)
 assert(M.lastConsumedNextOccurrenceToken == "source-departure",
   "replacement native encounter did not consume the original run-scoped request")
 print("occurrence_routing_ok")
@@ -298,6 +478,7 @@ local second = ChooseEncounter(CurrentRun, CurrentRun.CurrentRoom)
 assert(second.Name == "NemesisCombatF")
 assert(M.nextOccurrenceTarget == "npc:Nemesis" and M.lastConsumedNextOccurrenceToken == nil)
 RecordEncounter(CurrentRun, second)
+HandleNemesisCombatSpawn(second)
 assert(M.lastConsumedNextOccurrenceToken == "encounter-forced")
 print("occurrence_routing_ok")
 """,
@@ -313,13 +494,18 @@ local echo = ChooseEncounter(CurrentRun, CurrentRun.CurrentRoom)
 assert(echo.Name == "Story_Echo_01")
 assert(M.nextOccurrenceTarget == "npc:Echo" and M.lastConsumedNextOccurrenceToken == nil)
 RecordEncounter(CurrentRun, echo)
+CurrentRun.CurrentRoom.Encounter = echo
+StartRoom(CurrentRun, CurrentRun.CurrentRoom)
 assert(M.lastConsumedNextOccurrenceToken == "echo-token")
 
 setOccurrence("shop:Charon", "shop-token")
+CurrentRun.CurrentRoom.ChosenRewardType = "Shop"
 local shop = ChooseEncounter(CurrentRun, CurrentRun.CurrentRoom)
 assert(shop.Name == "BridgeShop", "Charon bridge target selected a different Story encounter")
 assert(M.nextOccurrenceTarget == "shop:Charon" and M.lastConsumedNextOccurrenceToken == "echo-token")
 RecordEncounter(CurrentRun, shop)
+CurrentRun.CurrentRoom.Encounter = shop
+StartRoom(CurrentRun, CurrentRun.CurrentRoom)
 assert(M.lastConsumedNextOccurrenceToken == "shop-token")
 print("occurrence_routing_ok")
 """,
@@ -476,8 +662,8 @@ M.dispatch("cancel_world_occurrence", {
 assert(StartRoom == nativeStartRoom and ChooseNextRoomData == nativeChooseNextRoomData)
 
 setOccurrence("npc:Nemesis", "encounter-next")
-assert(StartRoom == nativeStartRoom and ChooseNextRoomData == nativeChooseNextRoomData
-    and ChooseEncounter ~= nativeChooseEncounter and RecordEncounter ~= nativeRecordEncounter,
+assert(StartRoom ~= nativeStartRoom and ChooseNextRoomData == nativeChooseNextRoomData
+    and ChooseEncounter ~= nativeChooseEncounter and RecordEncounter == nativeRecordEncounter,
   "cancel then Apply did not move ownership to the encounter seam")
 
 M.dispatch("cancel_world_occurrence", {
