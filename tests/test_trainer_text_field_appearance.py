@@ -280,10 +280,19 @@ func exerciseDisclosureClickHandoff() {
     let blank = NSPoint(x: 4, y: 4)
 
     // The unchanged click-away path still completes an ordinary numeric edit.
-    _ = edit(field, "13", in: window)
+    let ordinaryEditor = edit(field, "13", in: window)
+    let before = "key=\(window.isKeyWindow) active=\(NSApp.isActive) responder=\(window.firstResponder === ordinaryEditor) fieldEditor=\(field.currentEditor() === ordinaryEditor)"
+    var clickObservations: [String] = []
+    let observer = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+        if event.window === window {
+            clickObservations.append("point=\(event.locationInWindow) key=\(window.isKeyWindow) responder=\(window.firstResponder === ordinaryEditor) fieldEditor=\(field.currentEditor() === ordinaryEditor)")
+        }
+        return event
+    }
     click(blank)
+    if let observer { NSEvent.removeMonitor(observer) }
     check(model.commits == ["13"] && field.currentEditor() == nil,
-          "ordinary blank click stopped completing a numeric draft")
+          "ordinary blank click stopped completing a numeric draft; before=\(before); mouseDown=\(clickObservations); after: key=\(window.isKeyWindow) active=\(NSApp.isActive) responder=\(window.firstResponder === ordinaryEditor) editor=\(field.currentEditor() != nil) draft=\(model.draft) commits=\(model.commits); hostBounds=\(host.bounds) fieldBounds=\(field.convert(field.bounds, to: nil))")
 
     // The real mouse-down observer must let the collapse action retire the
     // editor before any completion; AX/direct binding changes skip this path.
