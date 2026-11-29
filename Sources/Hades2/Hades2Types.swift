@@ -171,7 +171,7 @@ struct ElementCount: Identifiable, Equatable {
 }
 
 struct TrainerProfile: Identifiable {
-    var id: String { name }
+    let id: String
     let name: String
     let updatedAt: String
 }

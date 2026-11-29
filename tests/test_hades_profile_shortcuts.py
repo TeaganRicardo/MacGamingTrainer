@@ -38,12 +38,12 @@ for raw in sys.stdin:
         }
         state_path.write_text(json.dumps(state), encoding="utf-8")
         result = {
-            "profiles": [{"name": name, "updatedAt": "2026-11-23T00:00:00+00:00"} for name in sorted(state["profiles"])],
+            "profiles": [{"id": name.encode("utf-8").hex(), "name": name, "updatedAt": "2026-11-23T00:00:00+00:00"} for name in sorted(state["profiles"])],
         }
     elif cmd == "load_profile":
         entry = state.get("profiles", {}).get(params["name"], {})
         result = dict(state["baseState"])
-        result["profiles"] = [{"name": name, "updatedAt": "2026-11-23T00:00:00+00:00"} for name in sorted(state.get("profiles", {}))]
+        result["profiles"] = [{"id": name.encode("utf-8").hex(), "name": name, "updatedAt": "2026-11-23T00:00:00+00:00"} for name in sorted(state.get("profiles", {}))]
         if "shortcuts" in entry and entry["shortcuts"] is not None:
             result["shortcuts"] = entry["shortcuts"]
     else:

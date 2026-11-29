@@ -553,7 +553,10 @@ class ProfileStore:
             try:
                 raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
                 envelope = self._validate_envelope(path, raw, quarantine=self._quarantine_corrupt)
+                # Filenames identify exact UTF-8 names without normalizing
+                # display names or rewriting existing records.
                 row: dict[str, Any] = {
+                    "id": path.stem,
                     "name": envelope["name"],
                     "updatedAt": envelope["updatedAt"],
                 }

@@ -522,7 +522,7 @@ private struct ReferenceFixtureProfileManagerView: View {
                 load: text("referenceFixture.profile.load"),
                 empty: text("referenceFixture.profile.empty")
             ),
-            entries: model.profiles.map { .init(name: $0.name, updatedAt: $0.updatedAt) },
+            entries: model.profiles.map { .init(id: $0.id, name: $0.name, updatedAt: $0.updatedAt) },
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
