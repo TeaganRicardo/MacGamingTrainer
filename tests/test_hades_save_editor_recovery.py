@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / 'tests/fixtures'))
 
 from hades_save import build_save, environment
 from core.save_restore import SaveRestoreTransaction, SaveRestoreError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from games.hades.save_document import HadesSaveDocument
 from games.hades.save_workspace import HadesSaveWorkspace
 
@@ -46,23 +47,26 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-recovery-') as tempora
     original = target.read_bytes()
     original_load = HadesSaveDocument.load
     unrelated = saves / 'Profile1.sjson'
+    concurrent = build_save(777, 'concurrent-target-writer')
 
     def racing_load(cls, path):
         decoded = original_load(path)
-        Path(path).write_bytes(build_save(777, 'concurrent-target-writer'))
+        Path(path).write_bytes(concurrent)
         unrelated.write_bytes(b'concurrent-unrelated-settings')
         return decoded
 
     with patch.object(HadesSaveDocument, 'load', classmethod(racing_load)):
         rejects(SaveRestoreError, lambda: apply(workspace))
-    assert target.read_bytes() == original
+    assert target.read_bytes() == concurrent
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert unrelated.read_bytes() == b'concurrent-unrelated-settings'
     assert workspace.review()['count'] == 1
     assert workspace.baseline_generation == captured_generation
     assert workspace.session.recovery_path is None
     assert service.list_state()['recoveryPaths'] == []
-    assert len(service.list_state()['snapshots']) == 1
+    (snapshot,) = service.list_state()['snapshots']
+    previous = service.store.load_verified_snapshot(snapshot['id'])
+    assert (previous['root'] / 'files/main/Profile2.sav').read_bytes() == original
 
     # Target writes during baseline capture are races, even in pinned mode.
     saves, service, workspace = opened(base / 'capture-race')
@@ -86,19 +90,18 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-recovery-') as tempora
     captured_generation = workspace.baseline_generation
     target = saves / 'Profile2.sav'
     original = target.read_bytes()
-    real_replace = SaveRestoreTransaction._replace_file
     calls = []
 
-    def lost_ack_and_rollback(self, source, destination, digest, **options):
+    def lost_ack_and_rollback(destination, perform):
         if Path(destination) == target.resolve():
-            calls.append(str(source))
+            calls.append(destination)
             if len(calls) == 1:
-                real_replace(self, source, destination, digest, **options)
+                perform()
                 raise OSError('synthetic lost write acknowledgement')
             raise OSError('synthetic failed rollback')
-        return real_replace(self, source, destination, digest, **options)
+        return perform()
 
-    with patch.object(SaveRestoreTransaction, '_replace_file', lost_ack_and_rollback):
+    with intercept_save_mutations(lost_ack_and_rollback):
         failure = rejects(SaveRollbackError, lambda: apply(workspace))
         assert workspace.session.recovery_path == failure.recovery_path
         assert workspace.summary()["recoveryPath"] == failure.recovery_path

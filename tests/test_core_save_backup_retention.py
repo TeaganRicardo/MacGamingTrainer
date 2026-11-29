@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_resolution import ResolvedSaveFile
 from core.save_restore import SaveRestoreError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
 
 
@@ -146,21 +147,17 @@ class BackupRetentionTests(unittest.TestCase):
             self.edit(b'interrupted', interrupted)
         interrupted_id = next(iter(self.rows()))
         prior_id = self.edit(b'previous')['previousSnapshotId']
-        transaction = self.service._transaction()
-        install = transaction._install_entries
         attempts = []
 
-        def replace_then_fail_rollback(entries, destinations, progress=None, **options):
-            # The real replacement lands, then the transaction fails and its
-            # rollback cannot reinstall the baseline: a genuine rollback failure.
-            attempts.append(len(entries))
+        def replace_then_fail_rollback(destination, perform):
+            # The replacement lands, then both completion and rollback fail.
+            attempts.append(destination)
             if len(attempts) == 1:
-                install(entries, destinations, progress=progress, **options)
+                perform()
                 raise OSError('synthetic disk failure after replacement')
             raise OSError('synthetic rollback failure')
 
-        with mock.patch.object(self.service, '_transaction', return_value=transaction), \
-             mock.patch.object(transaction, '_install_entries', side_effect=replace_then_fail_rollback):
+        with intercept_save_mutations(replace_then_fail_rollback):
             with self.assertRaises(SaveRollbackError):
                 self.edit(b'failed')
         recovery = self.service._recovery_paths()

@@ -8,10 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-import core.save_restore as save_restore_module
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_resolution import DefaultSaveProvider, SaveProviderContext
 from core.save_restore import SaveBusyError, SaveRestoreError, SaveRollbackError
+from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
 from core.structured_save_edit import StructuredSaveEditSession
 from games.hades2.save_document import Hades2SaveDocument, HadesSaveFormatError
@@ -267,25 +267,21 @@ assert service.list_state()["snapshots"] == []
 # bytes while the persistent pre-mutation snapshot remains available.
 service, save_path, original, _state, _spec, _data_root = make_environment("write-failure")
 session = open_hades2_session(service)
-real_replace = save_restore_module.SaveRestoreTransaction._replace_file
 failed_target_write = False
 
 
-def fail_after_target_replace(self, source, destination, digest, **options):
+def fail_after_target_replace(destination, perform):
     global failed_target_write
     destination = Path(destination)
     if destination == save_path.resolve() and not failed_target_write:
         failed_target_write = True
-        real_replace(self, source, destination, digest, **options)
+        perform()
         raise OSError("simulated lost write acknowledgement")
-    return real_replace(self, source, destination, digest, **options)
+    return perform()
 
 
-save_restore_module.SaveRestoreTransaction._replace_file = fail_after_target_replace
-try:
+with intercept_save_mutations(fail_after_target_replace):
     expect_error(SaveRestoreError, lambda: session.apply(clone_doc(session, 400.0)), "write failure")
-finally:
-    save_restore_module.SaveRestoreTransaction._replace_file = real_replace
 assert failed_target_write is True
 assert save_path.read_bytes() == original
 state_after_write_failure = service.list_state()
@@ -331,31 +327,27 @@ assert service.recovery_paths() == ()
 # of being hidden or deleted.
 service, save_path, original, _state, _spec, _data_root = make_environment("rollback-failure")
 session = open_hades2_session(service)
-real_replace = save_restore_module.SaveRestoreTransaction._replace_file
 target_replace_calls = 0
 
 
-def fail_target_and_rollback(self, source, destination, digest, **options):
+def fail_target_and_rollback(destination, perform):
     global target_replace_calls
     destination = Path(destination)
     if destination == save_path.resolve():
         target_replace_calls += 1
         if target_replace_calls == 1:
-            real_replace(self, source, destination, digest, **options)
+            perform()
             raise OSError("simulated target write failure")
         raise OSError("simulated rollback write failure")
-    return real_replace(self, source, destination, digest, **options)
+    return perform()
 
 
-save_restore_module.SaveRestoreTransaction._replace_file = fail_target_and_rollback
-try:
+with intercept_save_mutations(fail_target_and_rollback):
     rollback_error = expect_error(
         SaveRollbackError,
         lambda: session.apply(clone_doc(session, 600.0)),
         "rollback failure",
     )
-finally:
-    save_restore_module.SaveRestoreTransaction._replace_file = real_replace
 recovery_path = Path(rollback_error.recovery_path)
 assert recovery_path.is_dir()
 assert (recovery_path / "files/main/Profile1.sav").read_bytes() == original
@@ -377,27 +369,23 @@ meta_points_index = next(
 )
 meta_points_id = save_advanced.entry_id(["GameState", "MetaPoints"], meta_points_index)
 workspace.stage(meta_points_id, "set", 700.0)
-real_replace = save_restore_module.SaveRestoreTransaction._replace_file
 target_replace_calls = 0
 
 
-def interrupt_rollback(self, source, destination, digest, **options):
+def interrupt_rollback(destination, perform):
     global target_replace_calls
     destination = Path(destination)
     if destination == save_path.resolve():
         target_replace_calls += 1
         if target_replace_calls == 1:
-            real_replace(self, source, destination, digest, **options)
+            perform()
             raise OSError("simulated target failure before rollback")
         raise KeyboardInterrupt()
-    return real_replace(self, source, destination, digest, **options)
+    return perform()
 
 
-save_restore_module.SaveRestoreTransaction._replace_file = interrupt_rollback
-try:
+with intercept_save_mutations(interrupt_rollback):
     expect_error(KeyboardInterrupt, workspace.apply, "interrupted rollback")
-finally:
-    save_restore_module.SaveRestoreTransaction._replace_file = real_replace
 assert target_replace_calls == 2
 assert workspace.summary()["recoveryPath"] is not None
 assert workspace.summary()["recoveryUnresolved"] is True

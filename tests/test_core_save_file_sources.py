@@ -173,18 +173,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-directory-write-race-") as temporar
     prepared.write_bytes(b"fixed edited source")
     replacement = ResolvedSaveFile("files", "selected/slot.dat", prepared)
     captured = target.resolve()
-    real_replace = restore_module.os.replace
+    real_replace = restore_module._rename_retaining
     redirected = False
 
-    def redirect_at_mutation(source, destination, **options):
+    def redirect_at_mutation(source, destination, directory_fd, **options):
         global redirected
         if Path(destination).name == "slot.dat" and not redirected:
             redirected = True
             selected.rename(saves / "departed")
             selected.symlink_to(other, target_is_directory=True)
-        return real_replace(source, destination, **options)
+        return real_replace(source, destination, directory_fd, **options)
 
-    restore_module.os.replace = redirect_at_mutation
+    restore_module._rename_retaining = redirect_at_mutation
     try:
         try:
             service.replace_files((replacement,), expected_paths={('files', 'selected/slot.dat'): captured})
@@ -193,10 +193,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-directory-write-race-") as temporar
         else:
             raise AssertionError("late directory redirection reported a successful write/rollback")
     finally:
-        restore_module.os.replace = real_replace
+        restore_module._rename_retaining = real_replace
     assert redirected, "directory race did not reach the actual mutation boundary"
     assert unselected.read_bytes() == b"unselected directory must never be touched"
     assert (saves / "departed/slot.dat").read_bytes() == baseline
+    (held,) = json.loads((recovery / "hot-files.json").read_text())["files"]
+    assert Path(held["relocatedLiveCopyPath"]).read_bytes() == baseline
     assert (recovery / "files/files/selected/slot.dat").read_bytes() == baseline
     assert str(recovery.resolve()) in service.list_state()["recoveryPaths"]
     assert prepared.read_bytes() == b"fixed edited source"
