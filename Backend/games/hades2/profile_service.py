@@ -107,6 +107,9 @@ class Hades2ProfileService:
             include_shortcuts_in_list=True,
             invalid_name_error=_invalid_name_error,
             corrupt_error=lambda _reason, exc=None: Hades2ValueError('hades2.error.profileCorrupt', 'Profile 文件已损坏。'),
+            read_error=lambda error: PersistenceError(
+                str(error), presentation='hades2.error.profileReadFailed',
+            ),
             not_found_error=lambda _name: Hades2ValueError('hades2.error.profileNotFound', '未找到该 Profile。'),
             newer_schema_error=lambda found, supported: UnsupportedSchemaVersionError('Profile', found, supported),
             older_schema_error=lambda found, supported: UnsupportedSchemaVersionError('Profile', found, supported),

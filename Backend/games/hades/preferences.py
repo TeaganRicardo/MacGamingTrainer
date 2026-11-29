@@ -24,6 +24,8 @@ def _read_failed(_reason, error=None):
 
 
 def _write_failed(error):
+    if isinstance(error, AdapterError):
+        return error
     return AdapterError('preferences_failed', 'hades.error.preferencesFailed', diagnostic=str(error))
 
 

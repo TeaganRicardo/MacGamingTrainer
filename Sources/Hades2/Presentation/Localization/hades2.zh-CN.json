@@ -185,6 +185,7 @@
     "hades2.error.processQueryFailed": "查询 {0} 进程失败（{1}）：{2}",
     "hades2.error.processTimeout": "游戏进程状态切换超时。",
     "hades2.error.profileCorrupt": "Profile 文件已损坏。",
+    "hades2.error.profileReadFailed": "无法读取 Profile 文件，原文件已保留。",
     "hades2.error.profileDesiredInvalid": "Profile desired 字段无效。",
     "hades2.error.profileDesiredSchemaInvalid": "Profile desiredSchemaVersion 无效。",
     "hades2.error.profileNameIdentifierMismatch": "Profile 名称与文件标识不一致。",

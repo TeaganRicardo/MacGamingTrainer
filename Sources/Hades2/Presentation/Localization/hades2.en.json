@@ -185,6 +185,7 @@
     "hades2.error.processQueryFailed": "Could not query the {0} process ({1}): {2}",
     "hades2.error.processTimeout": "The game process state change timed out.",
     "hades2.error.profileCorrupt": "The Profile file is corrupt.",
+    "hades2.error.profileReadFailed": "The Profile file could not be read. The original file has been preserved.",
     "hades2.error.profileDesiredInvalid": "The Profile desired field is invalid.",
     "hades2.error.profileDesiredSchemaInvalid": "The Profile desiredSchemaVersion is invalid.",
     "hades2.error.profileNameIdentifierMismatch": "The Profile name does not match the file identifier.",
