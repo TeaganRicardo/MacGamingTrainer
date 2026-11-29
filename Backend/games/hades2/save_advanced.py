@@ -8,6 +8,7 @@ import base64
 import json
 import math
 import struct
+from string import hexdigits
 
 from core.errors import PresentableError
 
@@ -15,6 +16,8 @@ from .save_document import (
     AmbiguousLuaKeyError, LuaTable,
     _MAX_LUABINS_DEPTH, _encode_luabins, _same_lua_key,
 )
+
+_NONFINITE_NUMBERS = {"nan": float("nan"), "inf": float("inf"), "-inf": -float("inf")}
 
 
 class AdvancedMutationError(PresentableError, ValueError):
@@ -80,9 +83,12 @@ def typed_value(value):
     if kind == "number" and value == 0 and math.copysign(1.0, value) < 0:
         return {"luaType": kind, "encoding": "ieee754", "value": "0000000000000080"}
     if kind == "number" and not math.isfinite(value):
-        # Explicit encoding keeps JSON finite and gives NaN stable intent
-        # equality. NaN remains forbidden as a table key.
-        return {"luaType": kind, "encoding": "nonfinite", "value": repr(value)}
+        text = repr(value)
+        bits = struct.pack("<d", value)
+        # The legacy spelling represents just one NaN bit pattern.
+        if bits == struct.pack("<d", _NONFINITE_NUMBERS[text]):
+            return {"luaType": kind, "encoding": "nonfinite", "value": text}
+        return {"luaType": kind, "encoding": "ieee754", "value": bits.hex()}
     if kind == "unsupported":
         raise AdvancedMutationError("Save Editor Lua value cannot be encoded.")
     return {"luaType": kind, "value": value}
@@ -115,14 +121,13 @@ def value_from_typed(node, depth=0, *, max_depth=_MAX_LUABINS_DEPTH):
         except (ValueError, TypeError, UnicodeError) as error:
             raise AdvancedMutationError("Save Editor Lua byte string is invalid base64.") from error
     elif kind == "number" and node.get("encoding") == "nonfinite":
-        choices = {"nan": float("nan"), "inf": float("inf"), "-inf": -float("inf")}
-        if not isinstance(value, str) or value not in choices:
+        if not isinstance(value, str) or value not in _NONFINITE_NUMBERS:
             raise AdvancedMutationError("Save Editor nonfinite number must be nan, inf or -inf.")
-        return choices[value]
+        return _NONFINITE_NUMBERS[value]
     elif kind == "number" and node.get("encoding") == "ieee754":
-        if value != "0000000000000080":
-            raise AdvancedMutationError("Save Editor IEEE-754 encoding requires negative-zero bytes.")
-        return -0.0
+        if not isinstance(value, str) or len(value) != 16 or any(digit not in hexdigits for digit in value):
+            raise AdvancedMutationError("Save Editor IEEE-754 encoding requires exactly eight hexadecimal bytes.")
+        return struct.unpack("<d", bytes.fromhex(value))[0]
     elif node.get("encoding") is not None:
         raise AdvancedMutationError("Save Editor typed scalar encoding is unsupported.")
     return validate_scalar(value, kind)

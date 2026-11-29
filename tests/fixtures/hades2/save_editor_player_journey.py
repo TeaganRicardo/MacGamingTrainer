@@ -50,6 +50,11 @@ def document(amount, marker):
             "Precision": table({
                 "Large": float(2**100), "Huge": float(2**1023), "Zero": -0.0,
                 "Sibling": "original", float(2**100): "large numeric key",
+                "FloatBits": table({
+                    "QuietNaN": struct.unpack("<d", bytes.fromhex("010000000000f8ff"))[0],
+                    "SignalingNaN": struct.unpack("<d", bytes.fromhex("020000000000f07f"))[0],
+                    "PositiveInfinity": float("inf"), "NegativeInfinity": -float("inf"),
+                }),
             }),
         }),
     })
