@@ -33,8 +33,9 @@ for locale in ("hades2.en.json", "hades2.zh-CN.json"):
 worker = r'''
 import argparse, json, pathlib, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--game', required=True); args = p.parse_args()
-log_path = pathlib.Path(__file__).with_suffix('.commands.jsonl')
-reply_gate = pathlib.Path(__file__).with_suffix('.hold-reply')
+worker_path = pathlib.Path(__file__)
+log_path = worker_path.with_suffix('.commands.jsonl')
+remount_ashes = worker_path.with_suffix('.remount-ashes')
 resource_value = 123
 pending_value = None
 pending_entry_id = None
@@ -97,16 +98,12 @@ for raw in sys.stdin:
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\\n')
     command = req['command']
-    try:
-        held_command = reply_gate.read_text(encoding='utf-8')
-    except FileNotFoundError:
-        held_command = None
-    if held_command == command:
-        deadline = time.monotonic() + 5
-        while reply_gate.exists():
-            if time.monotonic() >= deadline:
-                raise SystemExit('Save fixture did not release the held ' + command + ' reply')
-            time.sleep(0.005)
+    reply_gate = worker_path.with_suffix('.hold-' + command)
+    deadline = time.monotonic() + 5
+    while reply_gate.exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit('Save fixture did not release the held ' + command + ' reply')
+        time.sleep(0.005)
     if command == 'save_editor_inventory':
         backup = req['params'].get('snapshotId') is not None
         sources = [
@@ -196,6 +193,9 @@ for raw in sys.stdin:
                     'state': 'observed', 'reasonCode': 'editable',
                 }]
                 if not term:
+                    if remount_ashes.exists():
+                        items[0]['entityId'] = 'fixture:remounted-ashes'
+                        remount_ashes.unlink()
                     items.append({
                         'id': 'resource:GiftPoints', 'domain': 'resources',
                         'rawId': 'GiftPoints',
@@ -717,12 +717,17 @@ struct Main {
         }
         let python = URL(fileURLWithPath: args[1])
         let worker = URL(fileURLWithPath: args[2])
-        let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
-        let replyGate = worker.deletingPathExtension().appendingPathExtension("hold-reply")
-        func holdReply(_ command: String) throws {
-            try command.write(to: replyGate, atomically: true, encoding: .utf8)
+        let workerStem = worker.deletingPathExtension()
+        let commandLog = workerStem.appendingPathExtension("commands.jsonl")
+        func replyGate(for command: String) -> URL {
+            workerStem.appendingPathExtension("hold-" + command)
         }
-        func releaseReply() throws { try FileManager.default.removeItem(at: replyGate) }
+        func holdReply(_ command: String) throws {
+            try Data().write(to: replyGate(for: command), options: .atomic)
+        }
+        func releaseReply(_ command: String) throws {
+            try FileManager.default.removeItem(at: replyGate(for: command))
+        }
 
         let process = BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)
         let session = TrainerBackendSession(client: BackendClient(process: process))
@@ -1173,7 +1178,7 @@ struct Main {
             || commands(at: commandLog).count != beforeReviewCollapse + 1 {
             fail("a busy edit completion bypassed command admission")
         }
-        try releaseReply()
+        try releaseReply("save_editor_unstage")
         pumpUntil { model.pendingCount == 0 && !model.busy }
         if removeTarget.presses != 1
             || !model.pendingActions.isEmpty
@@ -1221,30 +1226,67 @@ struct Main {
               let stageRetainedEditor = retainedDraft.currentEditor() else {
             fail("could not refocus the retained correction before staging another entry")
         }
-        let stageAffectedFields = fields(window.contentView!).filter {
-            $0.isEditable && $0.accessibilityLabel() == "Ashes"
+        func liveStageFields() -> [NSTextField] {
+            fields(window.contentView!).filter {
+                $0.window === window && $0.isEditable && $0.accessibilityLabel() == entry.displayName
+            }
         }
-        guard !stageAffectedFields.isEmpty else { fail("stage-lock fixture lost the affected input") }
-        let beforeHeldStage = commands(at: commandLog).count
-        try holdReply("save_editor_stage")
-        model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 500, baseline: model.baselineGeneration!)
+        guard let resultsScroll = retainedDraft.enclosingScrollView else {
+            fail("stage-lock fixture lost the result viewport")
+        }
         pumpUntil {
-            model.busy && stageAffectedFields.allSatisfy { !$0.isEnabled }
-                && commands(at: commandLog).count == beforeHeldStage + 1
+            let current = liveStageFields()
+            return current.count == 1 && current[0].enclosingScrollView === resultsScroll && current[0].isEnabled
         }
-        if !model.busy || toolWindows.canCloseAll || stageAffectedFields.contains(where: { $0.isEnabled })
+        let originalStageField = liveStageFields()[0]
+
+        // The queued refresh changes only Ashes' visual group. Its entry ID,
+        // baseline, and the focused Nectar row survive the result update.
+        try Data().write(to: workerStem.appendingPathExtension("remount-ashes"), options: .atomic)
+        try holdReply("save_editor_query")
+        try holdReply("save_editor_stage")
+        let beforeRefresh = commands(at: commandLog).count
+        model.query(offset: model.offset)
+        pumpUntil {
+            let sent = commands(at: commandLog)
+            return model.querying && sent.count == beforeRefresh + 1
+                && sent.last?["command"] as? String == "save_editor_query"
+        }
+        let beforeHeldStage = beforeRefresh + 1
+        func stageWasSentOnce() -> Bool {
+            let sent = commands(at: commandLog)
+            return sent.count == beforeHeldStage + 1 && sent.last?["command"] as? String == "save_editor_stage"
+        }
+        model.stage(entryID: entry.id, operation: "set", value: 500, baseline: previousBaseline)
+        pumpUntil {
+            model.busy && originalStageField.window === window && !originalStageField.isEnabled
+        }
+        try releaseReply("save_editor_query")
+        pumpUntil {
+            let current = liveStageFields()
+            return model.busy && !model.querying && originalStageField.window == nil
+                && current.count == 1 && current[0].enclosingScrollView === resultsScroll && !current[0].isEnabled
+                && stageWasSentOnce()
+        }
+        if model.pendingCount != 0 || toolWindows.canCloseAll
             || window.firstResponder !== stageRetainedEditor || retainedDraft.currentEditor()?.string != "3.5" {
             fail("pending stage retired an unrelated draft or unlocked mutation controls")
         }
-        try releaseReply()
-        pumpUntil { !model.busy && model.pendingCount == 1 && stageAffectedFields.allSatisfy { $0.isEnabled } }
-        if model.busy || !toolWindows.canCloseAll || stageAffectedFields.contains(where: { !$0.isEnabled }) {
-            fail("stage acknowledgment did not release its input and close locks")
+        try releaseReply("save_editor_stage")
+        pumpUntil {
+            let current = liveStageFields()
+            return !model.busy && model.pendingCount == 1 && current.count == 2
+                && current.filter { $0.enclosingScrollView === resultsScroll }.count == 1
+                && current.allSatisfy { $0.isEnabled }
+        }
+        if !toolWindows.canCloseAll || !stageWasSentOnce() {
+            fail("stage acknowledgment did not release the close lock or sent another command")
         }
         window.makeFirstResponder(nil)
-        guard let sameActionDraft = fields(window.contentView!).first(where: {
-            $0.isEditable && $0.accessibilityLabel() == "Ashes"
-        }), window.makeFirstResponder(sameActionDraft),
+        guard let sameActionDraft = liveStageFields().first(where: {
+            $0.enclosingScrollView === resultsScroll
+        }),
+              window.makeFirstResponder(sameActionDraft),
               let sameActionEditor = sameActionDraft.currentEditor() as? NSTextView else {
             fail("Could not retain a later invalid draft on an acknowledged action's field")
         }
@@ -1273,7 +1315,7 @@ struct Main {
               Set(appliedDraftIDs) == capturedDraftIDs else {
             fail("Apply unlocked native input/closure or changed its captured draft set while busy")
         }
-        try releaseReply()
+        try releaseReply("save_editor_apply")
         pump(0.35)
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("successful Apply did not clear the committed batch")
