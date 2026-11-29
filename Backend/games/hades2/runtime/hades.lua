@@ -6416,7 +6416,6 @@ if __MacGamingTrainerV1 == nil then
     local nemesisTradeArgs = setmetatable({}, { __mode = "k" })
     local nemesisTradeScreens = setmetatable({}, { __mode = "k" })
     local forcedSources = setmetatable({}, { __mode = "k" })
-    local forcedDoorBaselines = setmetatable({}, { __mode = "k" })
     local nativeDoorCapability
     local forcedDoorCapability = {
       Name = "MacGamingTrainerForceDoorRerollCapability",
@@ -6542,6 +6541,11 @@ if __MacGamingTrainerV1 == nil then
       return ok and requirement == nil
     end
 
+    local function doorHasReward(room)
+      if type(room.CageRewards) == "table" then return #room.CageRewards > 0 end
+      return not room.NoReward and room.ChosenRewardType ~= nil
+    end
+
     local function forceDoorEligible(target)
       local kind = doorOwnerKind(target)
       if kind == nil then return false end
@@ -6554,8 +6558,7 @@ if __MacGamingTrainerV1 == nil then
       local room = target.Room
       return type(room) == "table"
         and not room.NoReroll
-        and not room.NoReward
-        and room.ChosenRewardType ~= nil
+        and doorHasReward(room)
         and room.ChosenRewardType ~= "Shop"
         and target.EncounterCost == nil
         and doorRequirementClear(target)
@@ -6579,10 +6582,9 @@ if __MacGamingTrainerV1 == nil then
 
       local room = target.Room
       return type(room) == "table"
-        and target.AllowReroll
+        and (target.AllowReroll or target.EncounterCostStarted)
         and not room.NoReroll
-        and not room.NoReward
-        and room.ChosenRewardType ~= nil
+        and doorHasReward(room)
         and room.ChosenRewardType ~= "Shop"
         and target.EncounterCost == nil
         and doorRequirementClear(target)
@@ -6603,13 +6605,9 @@ if __MacGamingTrainerV1 == nil then
       refreshDoorOwner(target)
     end
 
-    local function configureDoorOwner(target, nativeBaseline)
+    local function configureDoorOwner(target)
       if not M.desiredFeatures.forceEnableRerolls or not forceDoorEligible(target) then
         return false
-      end
-      if forcedDoorBaselines[target] == nil then
-        if nativeBaseline == nil then nativeBaseline = not not target.CanBeRerolled end
-        forcedDoorBaselines[target] = { canBeRerolled = not not nativeBaseline }
       end
       setDoorRerollCapability(target, true)
       return true
@@ -6632,26 +6630,15 @@ if __MacGamingTrainerV1 == nil then
 
     local function configureCurrentDoorOwners()
       for _, target in ipairs(currentDoorOwners()) do
-        configureDoorOwner(target, target.CanBeRerolled)
+        configureDoorOwner(target)
       end
     end
 
     local function restoreCurrentDoorOwners()
       for _, target in ipairs(currentDoorOwners()) do
-        local baseline = forcedDoorBaselines[target]
-        local enabled
-        if not forceDoorEligible(target) then
-          enabled = false
-        elseif baseline ~= nil then
-          enabled = baseline.canBeRerolled
-        else
-          enabled = nativeDoorEligible(target)
-        end
-        setDoorRerollCapability(target, enabled)
-        forcedDoorBaselines[target] = nil
-      end
-      for target in pairs(forcedDoorBaselines) do
-        forcedDoorBaselines[target] = nil
+        -- Native owners may first publish a door while the synthetic trait
+        -- query is mounted. Its current Boolean cannot identify authorization.
+        setDoorRerollCapability(target, not not nativeDoorEligible(target))
       end
     end
 
@@ -8187,7 +8174,7 @@ if __MacGamingTrainerV1 == nil then
       end
 
       if doorSupported() then
-        nativeDoorCapability = HasHeroTraitValue
+        if not owns("HasHeroTraitValue") then nativeDoorCapability = HasHeroTraitValue end
         installHook("HasHeroTraitValue", function(original, propertyName, ...)
           if propertyName == "AllowDoorReroll"
               and M.desiredFeatures.forceEnableRerolls then
@@ -8199,9 +8186,8 @@ if __MacGamingTrainerV1 == nil then
         installHook("AssignRoomToExitDoor", function(original, door, room, ...)
           local result = original(door, room, ...)
           if M.desiredFeatures.forceEnableRerolls then
-            local nativeBaseline = nativeDoorEligible(door)
-            if not configureDoorOwner(door, nativeBaseline) then
-              setDoorRerollCapability(door, nativeBaseline)
+            if not configureDoorOwner(door) then
+              setDoorRerollCapability(door, nativeDoorEligible(door))
             end
           end
           return result
