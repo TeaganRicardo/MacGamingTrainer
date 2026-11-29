@@ -527,4 +527,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-field-appearance-") as temporary:
         swiftc=SWIFTC,
         cwd=ROOT,
     )
-    launch_fixture([str(binary)], cwd=ROOT, check=True, journey='native.trainer_text_field_appearance', budgets=JOURNEY_BUDGETS)
+    # Diagnostic draft only: compile once and repeat the unchanged journey
+    # in fresh processes. Stop on the first failing assertion with its details.
+    for attempt in range(1, 9):
+        print(f"blank_click_diagnostic_attempt={attempt}/8", flush=True)
+        launch_fixture([str(binary)], cwd=ROOT, check=True, journey='native.trainer_text_field_appearance', budgets=JOURNEY_BUDGETS)
