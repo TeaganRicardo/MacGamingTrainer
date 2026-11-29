@@ -451,7 +451,7 @@ class SaveSnapshotStore:
             key = (root_id, relative_path)
             if key in expected:
                 raise SaveSnapshotError('Snapshot file manifest contains duplicates.')
-            expected[key] = (digest, size)
+            expected[key] = (digest, size, relative)
 
         files_root = root / 'files'
         if files_root.is_symlink() or not files_root.is_dir():
@@ -473,7 +473,7 @@ class SaveSnapshotStore:
         if set(actual) != set(expected):
             raise SaveSnapshotError('Snapshot file set does not match its manifest.')
         contents = {}
-        for key, (digest, size) in expected.items():
+        for key, (digest, size, relative) in expected.items():
             path = actual[key]
             if capture_contents:
                 source = ResolvedSaveFile(key[0], key[1], path)
@@ -481,7 +481,9 @@ class SaveSnapshotStore:
                 observed = hashlib.sha256(raw).hexdigest()
                 if len(raw) != size or observed != digest:
                     raise SaveSnapshotError('Snapshot file failed integrity verification.')
-                contents[key] = raw
+                # Canonical paths locate the file; its manifest spelling remains
+                # the source identity presented by source_files().
+                contents[(key[0], relative)] = raw
             elif path.stat().st_size != size or _sha256(path) != digest:
                 raise SaveSnapshotError('Snapshot file failed integrity verification.')
         return (manifest, contents) if capture_contents else manifest

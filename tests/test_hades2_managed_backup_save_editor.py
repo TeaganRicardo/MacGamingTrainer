@@ -2,6 +2,7 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -216,10 +217,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-backup-selection-") as temporary:
         resolution_count[0] += 1
         return original_resolve()
     service._resolve = count_resolution
-    live_inventory = Hades2SaveWorkspace.inventory(service)
+    import core.save_service as service_module
+    original_live_reader = service_module.read_resolved_save_file
+    live_reads = []
+    def read_live_source(root, row):
+        live_reads.append(row.relative_path)
+        if row.relative_path == "Profile2.v.sav":
+            raise PermissionError("validation marker is not readable")
+        return original_live_reader(root, row)
+    with patch.object(service_module, "read_resolved_save_file", side_effect=read_live_source):
+        live_inventory = Hades2SaveWorkspace.inventory(service)
     service._resolve = original_resolve
     assert live_inventory["defaultSource"] == identity("Profile2_Temp.sav")
     assert resolution_count[0] == 1
+    assert set(live_reads) == {"Profile1.sav", "Profile2.sav", "Profile3.sav",
+                              "Profile2_Temp.sav", "Profile2_Archive.sav", "Profile7_Invalid.sav"}
+    assert len(live_reads) == len(set(live_reads))
 
     # Temp and extra codec-supported variants use the same workspace/commands.
     for source, expected in (("Profile2_Temp.sav", 21), ("Profile2_Archive.sav", 22)):

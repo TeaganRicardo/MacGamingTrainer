@@ -126,8 +126,8 @@ class CoreSaveService:
             for item in verified['manifest']['files']
         )
 
-    def source_files_with_bytes(self, snapshot_id=None):
-        """Resolve source identities once and return their authenticated bytes."""
+    def source_files_with_bytes(self, snapshot_id=None, *, is_source):
+        """Resolve once, reading selected live sources or authenticating a full snapshot."""
         self._require_supported()
         if snapshot_id is not None:
             verified = self.store.load_verified_snapshot_with_contents(snapshot_id)
@@ -145,6 +145,8 @@ class CoreSaveService:
         roots = {root.id: Path(root.path).expanduser() for root in self.spec.roots}
         contents = {}
         for row in files:
+            if not is_source(row.relative_path):
+                continue
             root = roots.get(row.root_id)
             if root is None:
                 raise SaveResolutionError('Save source root is missing or ambiguous.')
