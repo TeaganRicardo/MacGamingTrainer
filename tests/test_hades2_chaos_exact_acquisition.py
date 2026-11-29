@@ -141,6 +141,7 @@ AddTraitToHero = function(args)
   nextId = nextId + 1
   value.Id = value.Id or nextId
   value.FromLootObserved = args.FromLoot == true
+  GameState.TraitsTaken[value.Name] = true
   CurrentRun.Hero.Traits[#CurrentRun.Hero.Traits + 1] = value
   if failAddAfterMutation then
     failAddAfterMutation = false
@@ -181,6 +182,38 @@ local function expectError(needle, fn)
   check(not ok, "expected error containing " .. needle)
   check(string.find(tostring(message), needle, 1, true),
     "wrong error: expected '" .. needle .. "' got '" .. tostring(message) .. "'")
+end
+
+if arg[3] == "pair-owner" then
+  local originalState, originalAdd = GameState, AddTraitToHero
+  AddTraitToHero = function(args)
+    local value = originalAdd(args)
+    local replacement = {}
+    for key, item in pairs(GameState) do replacement[key] = item end
+    replacement.TraitsTaken = {}
+    GameState = replacement
+    return value
+  end
+  local params = {
+    blessing = "ChaosHealthBlessing", curse = "ChaosDamageCurse", rarity = "Rare",
+    requestId = "chaos-pair-owner-replaced", includeCatalogs = false,
+  }
+  expectError("owner changed", function() M.dispatch("acquire_chaos_pair", params) end)
+  eq(calls.add, 1, "native Chaos pair did not mount exactly once")
+  check(originalState.TraitsTaken.ChaosDamageCurse and not GameState.TraitsTaken.ChaosDamageCurse,
+    "Chaos bookkeeping did not stay on the original persistent owner")
+  eq(CurrentRun.Hero.Traits[1].OnExpire.TraitData.Name, "ChaosHealthBlessing", "Chaos blessing was lost")
+  check(M.terminalActionUnknown, "Chaos owner replacement left mutation trust open")
+  eq(M.lastActionReceipt.outcome, "outcome_unknown", "Chaos owner replacement reported success")
+  expectError("do not retry", function() M.dispatch("acquire_chaos_pair", params) end)
+  eq(calls.add, 1, "Chaos pair replayed after owner replacement")
+  local health = CurrentRun.Hero.Health
+  expectError("do not retry", function()
+    M.dispatch("set_vital", { vital = "health", field = "current", value = health - 1 })
+  end)
+  eq(CurrentRun.Hero.Health, health, "Chaos owner replacement allowed an unrelated mutation")
+  print("hades2_chaos_exact_acquisition_runtime_ok")
+  return
 end
 
 -- The target-build TrialUpgrade pools are projected as recognizable exact
@@ -429,18 +462,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-chaos-exact-") as td:
     td = Path(td)
     harness = td / "chaos_exact.lua"
     harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    proc = subprocess.run(
-        [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    if "hades2_chaos_exact_acquisition_runtime_ok" not in proc.stdout:
-        raise SystemExit(proc.stdout)
+    for scenario in ("normal", "pair-owner"):
+        proc = subprocess.run(
+            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            print(scenario)
+            print(proc.stdout)
+            print(proc.stderr)
+            raise SystemExit(proc.returncode)
+        if "hades2_chaos_exact_acquisition_runtime_ok" not in proc.stdout:
+            raise SystemExit(proc.stdout)
 
 print("hades2_chaos_exact_acquisition_ok")

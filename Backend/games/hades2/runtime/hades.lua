@@ -88,6 +88,14 @@ if __MacGamingTrainerV1 == nil then
   __MacGamingTrainerV1 = M
   local runtimeState = {}
   runtimeState.preferenceReplayDepth = 0
+  -- Nested calls share effect evidence; unrelated yielding native threads do not.
+  runtimeState.mutationRevisions = setmetatable({}, { __mode = "k" })
+  function runtimeState.mutationRevision()
+    return runtimeState.mutationRevisions[coroutine.running()] or 0
+  end
+  function runtimeState.markMutation()
+    runtimeState.mutationRevisions[coroutine.running()] = runtimeState.mutationRevision() + 1
+  end
   local catalogs = {}
   local runtimeConfig = {}
 
@@ -233,19 +241,22 @@ if __MacGamingTrainerV1 == nil then
       if not catalogsReady then params.includeCatalogs = true end
       begin(command == "status" or params.includeCatalogs == true, acknowledgedRevision)
       local ok, result = pcall(M.dispatch, command, params)
-      local observed = ok and result.__trainerActionObservationError == nil
-      local retainedDomains = finish(observed)
-      if not ok then error(result) end
-      if not observed then return result end
-      return project(result, retainedDomains)
+      if not ok then finish(false); error(result) end
+      return runtimeState.protectMutation(function()
+        local observed = result.__trainerActionObservationError == nil
+        local retainedDomains = finish(observed)
+        if not observed then return result end
+        return project(result, retainedDomains)
+      end, nil, runtimeState.mutationResults[result])
     end
     local function runBatch(calls, includeCatalogs, nonce, acknowledgedRevision)
       identify(nonce)
       begin(true, acknowledgedRevision)
       local ok, result = pcall(M.dispatchBatch, calls, includeCatalogs or not catalogsReady)
-      local retainedDomains = finish(ok)
-      if not ok then error(result) end
-      return project(result, retainedDomains)
+      if not ok then finish(false); error(result) end
+      return runtimeState.protectMutation(function()
+        return project(result, finish(true))
+      end, nil, runtimeState.mutationResults[result])
     end
     return { append = append, retain = retainDomain, run = run, runBatch = runBatch }
   end)()
@@ -640,10 +651,14 @@ if __MacGamingTrainerV1 == nil then
     end
   end
   local function restoreFlag(record)
-    if record and record.owner[record.key] == true then record.owner[record.key] = record.previous end
+    if record and record.owner[record.key] == true then
+      runtimeState.markMutation()
+      record.owner[record.key] = record.previous
+    end
   end
   local function acquireFlag(key)
     local record = { owner = SessionState, key = key, previous = SessionState[key] }
+    runtimeState.markMutation()
     SessionState[key] = true
     return record
   end
@@ -653,7 +668,7 @@ if __MacGamingTrainerV1 == nil then
   end
   local function releaseHook(name)
     local hook = M.hooks[name]
-    if hook and _G[name] == hook.wrapper then _G[name] = hook.original end
+    if hook and _G[name] == hook.wrapper then runtimeState.markMutation(); _G[name] = hook.original end
     M.hooks[name] = nil
   end
   local function installHook(name, body, scope)
@@ -672,7 +687,7 @@ if __MacGamingTrainerV1 == nil then
     local sessionScoped = scope == "session" or type(ownerHero) ~= "table"
     hook.scope = sessionScoped and "session" or "run"
     hook.wrapper = function(...)
-      local active = M.hooks[name] == hook and SessionState == ownerSession
+      local active = not M.terminalActionUnknown and M.hooks[name] == hook and SessionState == ownerSession
       if active and not sessionScoped then
         active = CurrentRun == ownerRun and type(CurrentRun) == "table"
           and CurrentRun.Hero == ownerHero and M.runtimeOwners.hero() == ownerHero
@@ -680,19 +695,20 @@ if __MacGamingTrainerV1 == nil then
       if active then return body(original, ...) end
       return original(...)
     end
+    runtimeState.markMutation()
     M.hooks[name] = hook
     _G[name] = hook.wrapper
   end
   local function refreshHealth()
-    if type(UpdateHealthUI) == "function" then pcall(UpdateHealthUI)
-    elseif type(FrameState) == "table" then FrameState.RequestUpdateHealthUI = true end
+    if type(UpdateHealthUI) == "function" then runtimeState.nativeMutation(UpdateHealthUI)
+    elseif type(FrameState) == "table" then runtimeState.markMutation(); FrameState.RequestUpdateHealthUI = true end
   end
   local function refreshMana()
-    UpdateWeaponMana(0, { ForceCheck = true })
-    UpdateManaMeterUI()
+    runtimeState.nativeMutation(UpdateWeaponMana, 0, { ForceCheck = true })
+    runtimeState.nativeMutation(UpdateManaMeterUI)
   end
   local function refreshMoney()
-    if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(true) end
+    if type(UpdateMoneyUI) == "function" then runtimeState.nativeMutation(UpdateMoneyUI, true) end
   end
   local function releaseHeroDamageRouterIfUnused()
     if not M.invincibility and not M.infiniteHealth and M.statTargets.enemyDamage == nil then releaseHook("Damage") end
@@ -862,21 +878,22 @@ if __MacGamingTrainerV1 == nil then
       -- DataValue entirely.  Round 7 forced DataValue=false, which only touched
       -- the transient instance layer; the live build then continued reporting
       -- native Cooldown/IgnoreForceCooldown through GetWeaponDataValue.
-      return pcall(setter, {
+      runtimeState.nativeMutation(setter, {
         WeaponName = weaponName, DestinationId = hero.ObjectId, Property = property,
         Value = value, ValueChangeType = "Absolute",
       })
+      return true
     end
     local function writeCastEffectActive(effectName, active, setter, hero)
       setter = setter or SetEffectProperty
       hero = hero or (type(CurrentRun) == "table" and CurrentRun.Hero or nil)
       if type(hero) ~= "table" or hero.ObjectId == nil or type(setter) ~= "function" then return false end
-      local ok = pcall(setter, {
+      runtimeState.nativeMutation(setter, {
         WeaponName = "WeaponCast", EffectName = effectName,
         DestinationId = hero.ObjectId, Property = "Active",
         Value = not not active, ValueChangeType = "Absolute",
       })
-      return ok
+      return true
     end
     function castModel.ensureWeaponRuntime(runtime, weaponName, hero)
       local weapon = runtime.weapons[weaponName]
@@ -982,7 +999,7 @@ if __MacGamingTrainerV1 == nil then
           for weaponName, weapon in pairs(runtime.weapons or {}) do
             for _, property in ipairs(castModel.propertyOrder) do
               if weapon.nativePropertyKnown[property] then
-                pcall(writeCastWeaponProperty, property, weapon.nativeProperties[property], weaponSetter, runtime.hero, weaponName)
+                writeCastWeaponProperty(property, weapon.nativeProperties[property], weaponSetter, runtime.hero, weaponName)
               end
             end
           end
@@ -992,7 +1009,7 @@ if __MacGamingTrainerV1 == nil then
             local natural = runtime.nativeEffects[effectName]
             if nativeKeepsCastOpen and castEffectOverrides[effectName] == false then natural = false end
             if type(natural) ~= "boolean" then natural = castEffectNaturallyActive(effectName) end
-            pcall(writeCastEffectActive, effectName, natural, effectSetter, runtime.hero)
+            writeCastEffectActive(effectName, natural, effectSetter, runtime.hero)
           end
         end
       end
@@ -1189,10 +1206,11 @@ if __MacGamingTrainerV1 == nil then
   local function setDodgeRaw(hero, value)
     if type(hero) ~= "table" or hero.ObjectId == nil or not finite(value) or type(SetLifeProperty) ~= "function" then return false end
     M.dodgeInternalWrite = true
-    local ok = pcall(SetLifeProperty, {
+    local ok, message = pcall(runtimeState.nativeMutation, SetLifeProperty, {
       DestinationId = hero.ObjectId, Property = "DodgeChance", Value = value, DataValue = false,
     })
     M.dodgeInternalWrite = false
+    if not ok then error(message) end
     return ok
   end
   local function ensureStatTraitValueRouter()
@@ -1215,7 +1233,7 @@ if __MacGamingTrainerV1 == nil then
     local wasActive = M.statRuntime.grasp
     M.statRuntime.grasp = false
     releaseHook("GetMaxMetaUpgradeCost")
-    if wasActive and type(GetMaxMetaUpgradeCost) == "function" then pcall(GetMaxMetaUpgradeCost) end
+    if wasActive and type(GetMaxMetaUpgradeCost) == "function" then runtimeState.nativeMutation(GetMaxMetaUpgradeCost) end
   end
   local function releaseCritLock()
     M.statRuntime.crit = false
@@ -1268,6 +1286,7 @@ if __MacGamingTrainerV1 == nil then
     local ratio = math.max(0, math.min(1, health / oldMax))
     local baseMax = oldMax / oldFactor
     local newMax = math.max(1, baseMax * newFactor)
+    runtimeState.markMutation()
     unit.MaxHealth = newMax
     unit.Health = math.max(0, math.min(newMax, newMax * ratio))
     if math.abs(newFactor - 1) < 0.000001 then runtime.records[id] = nil
@@ -1312,7 +1331,7 @@ if __MacGamingTrainerV1 == nil then
     local applied = M.statRuntime.chargeSpeed
     M.statRuntime.chargeSpeed = nil
     if finite(applied) and type(RemovePlayerAttackSpecialChargeSpeed) == "function" then
-      pcall(RemovePlayerAttackSpecialChargeSpeed, runtimeConfig.trainerChargeSpeedName, applied)
+      runtimeState.nativeMutation(RemovePlayerAttackSpecialChargeSpeed, runtimeConfig.trainerChargeSpeedName, applied)
     end
   end
   local function installChargeSpeedLock()
@@ -1322,7 +1341,7 @@ if __MacGamingTrainerV1 == nil then
     local multiplier = target / 100
     if M.statRuntime.chargeSpeed == multiplier then return end
     releaseChargeSpeedLock()
-    SetPlayerAttackSpecialChargeSpeed(runtimeConfig.trainerChargeSpeedName, multiplier)
+    runtimeState.nativeMutation(SetPlayerAttackSpecialChargeSpeed, runtimeConfig.trainerChargeSpeedName, multiplier)
     M.statRuntime.chargeSpeed = multiplier
   end
 
@@ -1372,7 +1391,7 @@ if __MacGamingTrainerV1 == nil then
     M.statRuntime.moveSpeed = nil
     if type(runtime) == "table" and runtime.hero == (CurrentRun and CurrentRun.Hero)
         and finite(runtime.factor) and runtime.factor > 0 and type(SetUnitProperty) == "function" then
-      pcall(SetUnitProperty, { DestinationId = runtime.hero.ObjectId, Property = "Speed", Value = 1 / runtime.factor, ValueChangeType = "Multiply" })
+      runtimeState.nativeMutation(SetUnitProperty, { DestinationId = runtime.hero.ObjectId, Property = "Speed", Value = 1 / runtime.factor, ValueChangeType = "Multiply" })
     end
   end
   local function installMoveSpeedLock()
@@ -1384,7 +1403,7 @@ if __MacGamingTrainerV1 == nil then
     local runtime = M.statRuntime.moveSpeed
     if type(runtime) == "table" and runtime.hero == hero and math.abs((runtime.factor or 0) - factor) < 0.000001 then return end
     releaseMoveSpeedLock()
-    SetUnitProperty({ DestinationId = hero.ObjectId, Property = "Speed", Value = factor, ValueChangeType = "Multiply" })
+    runtimeState.nativeMutation(SetUnitProperty, { DestinationId = hero.ObjectId, Property = "Speed", Value = factor, ValueChangeType = "Multiply" })
     M.statRuntime.moveSpeed = { hero = hero, factor = factor }
   end
   local function releaseWeaponVelocityLock(stat, weaponName)
@@ -1393,7 +1412,7 @@ if __MacGamingTrainerV1 == nil then
     if type(runtime) == "table" and runtime.hero == (CurrentRun and CurrentRun.Hero)
         and finite(runtime.factor) and runtime.factor > 0 and type(SetWeaponProperty) == "function" then
       for _, property in ipairs({ "SelfVelocity", "SelfVelocityCap" }) do
-        pcall(SetWeaponProperty, { WeaponName = weaponName, DestinationId = runtime.hero.ObjectId,
+        runtimeState.nativeMutation(SetWeaponProperty, { WeaponName = weaponName, DestinationId = runtime.hero.ObjectId,
           Property = property, Value = 1 / runtime.factor, ValueChangeType = "Multiply" })
       end
     end
@@ -1408,7 +1427,7 @@ if __MacGamingTrainerV1 == nil then
     if type(runtime) == "table" and runtime.hero == hero and math.abs((runtime.factor or 0) - factor) < 0.000001 then return end
     releaseWeaponVelocityLock(stat, weaponName)
     for _, property in ipairs({ "SelfVelocity", "SelfVelocityCap" }) do
-      SetWeaponProperty({ WeaponName = weaponName, DestinationId = hero.ObjectId,
+      runtimeState.nativeMutation(SetWeaponProperty, { WeaponName = weaponName, DestinationId = hero.ObjectId,
         Property = property, Value = factor, ValueChangeType = "Multiply" })
     end
     M.statRuntime[stat] = { hero = hero, factor = factor }
@@ -1453,7 +1472,7 @@ if __MacGamingTrainerV1 == nil then
     M.statRuntime.attackSpeed = nil
     if type(runtime) == "table" and runtime.hero == (CurrentRun and CurrentRun.Hero)
         and type(runtime.changes) == "table" and type(ApplyUnitPropertyChanges) == "function" then
-      pcall(ApplyUnitPropertyChanges, runtime.hero, runtime.changes, true, true)
+      runtimeState.nativeMutation(ApplyUnitPropertyChanges, runtime.hero, runtime.changes, true, true)
     end
   end
   local function installAttackSpeedLock()
@@ -1470,7 +1489,7 @@ if __MacGamingTrainerV1 == nil then
     releaseAttackSpeedLock()
     local changes = buildAttackSpeedChanges(timeFactor)
     if #changes == 0 then error("Unsupported attack speed lock: no speed property changes") end
-    ApplyUnitPropertyChanges(hero, changes, true, false)
+    runtimeState.nativeMutation(ApplyUnitPropertyChanges, hero, changes, true, false)
     M.statRuntime.attackSpeed = { hero = hero, timeFactor = timeFactor, changes = changes }
   end
   runtimeConfig.trainerManaRegenSource = "MacGamingTrainerManaRegen"
@@ -1483,6 +1502,7 @@ if __MacGamingTrainerV1 == nil then
     local runtime = M.statRuntime.manaRegen
     M.statRuntime.manaRegen = nil
     if type(runtime) == "table" and type(runtime.hero) == "table" and type(runtime.hero.ManaRegenSources) == "table" then
+      runtimeState.markMutation()
       if runtime.previous ~= nil then runtime.hero.ManaRegenSources[runtimeConfig.trainerManaRegenSource] = runtime.previous
       else runtime.hero.ManaRegenSources[runtimeConfig.trainerManaRegenSource] = nil end
     end
@@ -1496,9 +1516,10 @@ if __MacGamingTrainerV1 == nil then
     if type(runtime) == "table" and runtime.hero == hero and runtime.value == target then return end
     releaseManaRegenLock()
     local previous = hero.ManaRegenSources[runtimeConfig.trainerManaRegenSource]
+    runtimeState.markMutation()
     hero.ManaRegenSources[runtimeConfig.trainerManaRegenSource] = { Value = target, ShowManaRegen = true }
     M.statRuntime.manaRegen = { hero = hero, previous = previous, value = target }
-    if type(ManaRegen) == "function" and type(thread) == "function" then pcall(thread, ManaRegen) end
+    if type(ManaRegen) == "function" and type(thread) == "function" then runtimeState.nativeMutation(thread, ManaRegen) end
   end
 
   local function releaseStatsRuntime()
@@ -1516,7 +1537,10 @@ if __MacGamingTrainerV1 == nil then
     releaseStatTraitValueRouterIfUnused(true)
   end
   local function releaseGuard()
-    if M.guardWrapper and UpdateTimers == M.guardWrapper then UpdateTimers = M.originalUpdateTimers end
+    if M.guardWrapper and UpdateTimers == M.guardWrapper then
+      runtimeState.markMutation()
+      UpdateTimers = M.originalUpdateTimers
+    end
     M.guardWrapper, M.originalUpdateTimers = nil, nil
   end
   local worldActions
@@ -1604,7 +1628,8 @@ if __MacGamingTrainerV1 == nil then
       -- actually depend on. Existing native callback transactions that omit a
       -- tuple retain the pre-decomposition frame: their rollback/commit safety
       -- depends on Run/Hero/Room identity as well as the process session.
-      for _, key in ipairs(keys or { "session", "run", "hero", "room" }) do
+      frame.keys = keys or { "session", "run", "hero", "room" }
+      for _, key in ipairs(frame.keys) do
         local read = readers[key]
         if read == nil then error("Unknown native owner key: " .. tostring(key)) end
         frame[key] = read()
@@ -1612,9 +1637,15 @@ if __MacGamingTrainerV1 == nil then
       return frame
     end
     local function sameOwner(frame)
-      for key, value in pairs(frame or {}) do
+      for _, key in ipairs(frame and frame.keys or {}) do
         local read = readers[key]
-        if read == nil or read() ~= value then return false end
+        if read == nil or read() ~= frame[key] then return false end
+      end
+      if frame and frame.keys == nil then
+        for key, value in pairs(frame) do
+          local read = readers[key]
+          if read == nil or read() ~= value then return false end
+        end
       end
       return true
     end
@@ -1625,20 +1656,26 @@ if __MacGamingTrainerV1 == nil then
     local function run(record, completedOutcome, work, frame, crossedAtEntry)
       frame = frame or (record and record.nativeOwner) or owner()
       local crossed = not not crossedAtEntry
+      local revision = runtimeState.mutationRevision()
       local operation = {
         owner = frame,
         enter = function()
           if M.terminalActionUnknown then error("Native operation trust closed before commit; do not retry") end
           if not sameOwner(frame) then error("Native operation owner changed before commit") end
           crossed = true
+          runtimeState.markMutation()
         end,
         rollback = function(work)
           if not sameOwner(frame) then error("Native operation owner changed; rollback unavailable") end
           if work() ~= true or not sameOwner(frame) then error("Native operation rollback unavailable") end
           crossed = false
+          -- A verified rollback restores this scope's effect evidence as well,
+          -- so enclosing dispatch/batch scopes retain the same known outcome.
+          runtimeState.mutationRevisions[coroutine.running()] = revision
         end,
       }
       local ok, message = pcall(work, operation)
+      crossed = crossed or runtimeState.mutationRevision() ~= revision
       if ok and crossed and not sameOwner(frame) then
         ok, message = false, "Native operation owner changed after commit"
       end
@@ -1649,10 +1686,29 @@ if __MacGamingTrainerV1 == nil then
         record.error = not ok and tostring(message) or nil
         actionLedger.publish(record)
       end
-      return ok, message
+      return ok, message, crossed
     end
-    return { run = run, taint = taint, owner = owner }
+    return { run = run, taint = taint, owner = owner, sameOwner = sameOwner }
   end)()
+  -- Retain effect evidence through the observation and JSON boundary. The
+  -- weak keys live only as long as their returned result, never as a replay queue.
+  runtimeState.mutationResults = setmetatable({}, { __mode = "k" })
+  function runtimeState.protectMutation(work, ownerKeys, crossedAtEntry)
+    local frame = ownerKeys and nativeOperations.owner(ownerKeys) or {}
+    local ok, result, crossed = nativeOperations.run(nil, "completed", work, frame, crossedAtEntry)
+    if not ok then error(result) end
+    if crossed and type(result) == "table" then runtimeState.mutationResults[result] = true end
+    return result
+  end
+  function runtimeState.nativeMutation(work, ...)
+    local args = table.pack(...)
+    local ok, result = nativeOperations.run(nil, "completed", function(operation)
+      operation.enter()
+      return work(table.unpack(args, 1, args.n))
+    end)
+    if not ok then error(result) end
+    return result
+  end
   -- The Vow of Time has a single carried balance. Suppress only its native
   -- UpdateTimers deduction; ordinary IGT, curses and keepsake timers still tick.
   -- The separate expiry penalty loop is independent. The lock is effective
@@ -1660,7 +1716,7 @@ if __MacGamingTrainerV1 == nil then
   -- appear safe.
   function M.updateWithBiomeTimerLock(original, elapsed)
     local run = CurrentRun
-    if not M.biomeTimerFrozen or type(run) ~= "table" or not run.ActiveBiomeTimer
+    if M.terminalActionUnknown or not M.biomeTimerFrozen or type(run) ~= "table" or not run.ActiveBiomeTimer
         or not finite(run.BiomeTime) or run.BiomeTime <= 0 then
       return original(elapsed)
     end
@@ -1671,63 +1727,70 @@ if __MacGamingTrainerV1 == nil then
     return result
   end
   local function synchronize()
-    -- Keep already owned hooks on their captured owner. An uncertain native
-    -- coroutine must never adopt a new owner or reinstall a replaced hook.
-    if M.terminalActionUnknown then return end
-    local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
-    if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
-      deactivateRuntime()
-      M.session, M.run, M.hero = SessionState, CurrentRun, hero
-      M.featureErrors = {}
-    end
-    if M.invincibility and (not owns("Damage") or not invincibilityProtection.active(hero)) then releaseInvincibility() end
-    if M.infiniteHealth and (not owns("Damage") or not owns("SacrificeHealth")) then releaseHealth() end
-    if M.infiniteMana and not owns("ManaDelta") then releaseMana() end
-    if M.hooks.CalculateDamageMultipliers ~= nil and not owns("CalculateDamageMultipliers") then releaseDamage() end
-    if M.instantCastCooldown and (not owns("SetEffectProperty") or not owns("SetWeaponProperty")) then M.castControl.release() end
-    if M.hexAlwaysReady and not owns("SpellFire") then releaseHex() end
-    if M.infiniteAmmo and not owns("UpdateWeaponAmmo") then releaseAmmo() end
-    if M.autoMiniGames and type(WaitForFishingInput) == "function" and not owns("WaitForFishingInput")
-        and type(ExorcismSequence) == "function" and not owns("ExorcismSequence") then releaseMiniGames() end
-    if M.boonRarityEnabled and not owns("SetTraitsOnLoot") then releaseBoonRarity() end
-    if (M.infiniteMoney or M.moneyMultiplierEnabled or M.resourceMultiplierEnabled or next(M.resourceLocks))
-        and (not owns("AddResource") or not owns("SpendResource")) then releaseEconomyRuntime() end
-    if (M.infiniteRerolls or M.rerollsLock ~= nil) and not owns("UpdateRerollUI") then releaseRerollsRuntime() end
-    if M.statTargets.grasp ~= nil and M.statRuntime.grasp and not owns("GetMaxMetaUpgradeCost") then releaseGraspLock() end
-    if M.statTargets.crit ~= nil and M.statRuntime.crit
-        and (not owns("CalculateCritChance") or not owns("GetTotalHeroTraitValue")) then releaseCritLock() end
-    if M.statTargets.dodge ~= nil and type(M.statRuntime.dodge) == "table" then
-      local runtime = M.statRuntime.dodge
-      if runtime.hero ~= hero or not owns("SetLifeProperty") or not owns("GetTotalHeroTraitValue") then releaseDodgeLock() end
-    end
-    if M.guardWrapper and UpdateTimers ~= M.guardWrapper then
-      M.guardWrapper, M.originalUpdateTimers = nil, nil
-    end
-    if reconcileDesired then reconcileDesired(false) end
-    if anyDesired() and not M.guardWrapper then
-      local ok, message = pcall(function()
-        requireFunctions("scene observer", { "UpdateTimers" })
-        local original = UpdateTimers
-        local wrapper
-        wrapper = function(elapsed)
-          if M.guardWrapper == wrapper then synchronize() end
-          local result
-          if M.guardWrapper == wrapper then result = M.updateWithBiomeTimerLock(original, elapsed)
-          else result = original(elapsed) end
-          if M.guardWrapper == wrapper and M.enforceLocksInternal then M.enforceLocksInternal() end
-          return result
+    return runtimeState.protectMutation(function()
+      -- Keep already owned hooks on their captured owner. An uncertain native
+      -- coroutine must never adopt a new owner or reinstall a replaced hook.
+      if M.terminalActionUnknown then return end
+      local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
+      if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
+        deactivateRuntime()
+        M.session, M.run, M.hero = SessionState, CurrentRun, hero
+        M.featureErrors = {}
+      end
+      if M.invincibility and (not owns("Damage") or not invincibilityProtection.active(hero)) then releaseInvincibility() end
+      if M.infiniteHealth and (not owns("Damage") or not owns("SacrificeHealth")) then releaseHealth() end
+      if M.infiniteMana and not owns("ManaDelta") then releaseMana() end
+      if M.hooks.CalculateDamageMultipliers ~= nil and not owns("CalculateDamageMultipliers") then releaseDamage() end
+      if M.instantCastCooldown and (not owns("SetEffectProperty") or not owns("SetWeaponProperty")) then M.castControl.release() end
+      if M.hexAlwaysReady and not owns("SpellFire") then releaseHex() end
+      if M.infiniteAmmo and not owns("UpdateWeaponAmmo") then releaseAmmo() end
+      if M.autoMiniGames and type(WaitForFishingInput) == "function" and not owns("WaitForFishingInput")
+          and type(ExorcismSequence) == "function" and not owns("ExorcismSequence") then releaseMiniGames() end
+      if M.boonRarityEnabled and not owns("SetTraitsOnLoot") then releaseBoonRarity() end
+      if (M.infiniteMoney or M.moneyMultiplierEnabled or M.resourceMultiplierEnabled or next(M.resourceLocks))
+          and (not owns("AddResource") or not owns("SpendResource")) then releaseEconomyRuntime() end
+      if (M.infiniteRerolls or M.rerollsLock ~= nil) and not owns("UpdateRerollUI") then releaseRerollsRuntime() end
+      if M.statTargets.grasp ~= nil and M.statRuntime.grasp and not owns("GetMaxMetaUpgradeCost") then releaseGraspLock() end
+      if M.statTargets.crit ~= nil and M.statRuntime.crit
+          and (not owns("CalculateCritChance") or not owns("GetTotalHeroTraitValue")) then releaseCritLock() end
+      if M.statTargets.dodge ~= nil and type(M.statRuntime.dodge) == "table" then
+        local runtime = M.statRuntime.dodge
+        if runtime.hero ~= hero or not owns("SetLifeProperty") or not owns("GetTotalHeroTraitValue") then releaseDodgeLock() end
+      end
+      if M.guardWrapper and UpdateTimers ~= M.guardWrapper then
+        M.guardWrapper, M.originalUpdateTimers = nil, nil
+      end
+      if reconcileDesired then reconcileDesired(false) end
+      if anyDesired() and not M.guardWrapper then
+        local ok, message = pcall(function()
+          requireFunctions("scene observer", { "UpdateTimers" })
+          local original = UpdateTimers
+          local wrapper
+          wrapper = function(elapsed)
+            if M.guardWrapper == wrapper then synchronize() end
+            local result
+            if M.guardWrapper == wrapper then result = M.updateWithBiomeTimerLock(original, elapsed)
+            else result = original(elapsed) end
+            if M.guardWrapper == wrapper and M.enforceLocksInternal then M.enforceLocksInternal() end
+            return result
+          end
+          runtimeState.markMutation()
+          M.originalUpdateTimers, M.guardWrapper = original, wrapper
+          UpdateTimers = wrapper
+        end)
+        if not ok then
+          M.reconcileError = tostring(message)
+          if M.terminalActionUnknown then error(message) end
         end
-        M.originalUpdateTimers, M.guardWrapper = original, wrapper
-        UpdateTimers = wrapper
-      end)
-      if not ok then M.reconcileError = tostring(message) end
-    elseif not anyDesired() and not anyRuntimeActive() then
-      releaseGuard()
-    end
+      elseif not anyDesired() and not anyRuntimeActive() then
+        releaseGuard()
+      end
+    end)
   end
   local function enforceResource(id)
     local target = M.resourceLocks[id]
     if target ~= nil and GameState.Resources[id] ~= target then
+      runtimeState.markMutation()
       GameState.Resources[id] = target
       if id == "Money" then refreshMoney() end
     end
@@ -1735,6 +1798,7 @@ if __MacGamingTrainerV1 == nil then
   local function enforceVital(vital)
     local lock = M.vitalLocks[vital]
     if type(lock) ~= "table" then return end
+    runtimeState.markMutation()
     local hero = CurrentRun.Hero
     if vital == "health" then
       if finite(lock.max) and hero.MaxHealth ~= lock.max then hero.MaxHealth = lock.max end
@@ -1783,52 +1847,54 @@ if __MacGamingTrainerV1 == nil then
     if type(CurrentRun.Hero.Elements) ~= "table" then return end
     for element, target in pairs(M.elementLocks) do
       if finite(target) and CurrentRun.Hero.Elements[element] ~= target then
+        runtimeState.markMutation()
         CurrentRun.Hero.Elements[element] = target
         changed = true
       end
     end
     if changed then
       refreshHighestElementCount()
-      if type(CheckActivatedTraits) == "function" then pcall(CheckActivatedTraits, CurrentRun.Hero, { SkipPresentation = true }) end
+      if type(CheckActivatedTraits) == "function" then runtimeState.nativeMutation(CheckActivatedTraits, CurrentRun.Hero, { SkipPresentation = true }) end
     end
   end
   local function enforceLocks()
-    if M.terminalActionUnknown and (M.session ~= SessionState or M.run ~= CurrentRun
-        or M.hero ~= (type(CurrentRun) == "table" and CurrentRun.Hero or nil)) then return end
-    -- Durable inventory locks remain staged while their save-backed owner is
-    -- absent. Enforce them only when the same resource owner used by direct
-    -- editing is resolvable; scene labels are not part of this decision.
-    if M.runtimeOwners.resourceInventory() ~= nil then
-      for id in pairs(M.resourceLocks) do
-        if id == "Money" or type(ResourceData[id]) == "table" then enforceResource(id) end
+    if M.terminalActionUnknown then return end
+    return runtimeState.protectMutation(function()
+      -- Durable inventory locks remain staged while their save-backed owner is
+      -- absent. Enforce them only when the same resource owner used by direct
+      -- editing is resolvable; scene labels are not part of this decision.
+      if M.runtimeOwners.resourceInventory() ~= nil then
+        for id in pairs(M.resourceLocks) do
+          if id == "Money" or type(ResourceData[id]) == "table" then enforceResource(id) end
+        end
       end
-    end
-    local hero = M.runtimeOwners.hero()
-    if hero == nil then return end
-    invincibilityProtection.restoreHits(hero)
-    for vital in pairs(M.vitalLocks) do
-      if M.runtimeOwners.vitalAvailable(vital) then enforceVital(vital) end
-    end
-    if M.runtimeOwners.elementsAvailable() then enforceElements() end
-    if M.instantCastCooldown then
-      if not forceCastAvailable() then
-        M.featureErrors.instantCastCooldown = "Unable to keep the cast delivery weapon available"
+      local hero = M.runtimeOwners.hero()
+      if hero == nil then return end
+      invincibilityProtection.restoreHits(hero)
+      for vital in pairs(M.vitalLocks) do
+        if M.runtimeOwners.vitalAvailable(vital) then enforceVital(vital) end
       end
-    end
-    if M.hexAlwaysReady then
-      if refillHex() then M.featureErrors.hexAlwaysReady = nil end
-    end
-    if M.rerollsLock ~= nil and M.runtimeOwners.rerollsAvailable()
-        and (not M.terminalActionUnknown or owns("UpdateRerollUI"))
-        and CurrentRun.NumRerolls ~= M.rerollsLock and type(UpdateRerollUI) == "function" then
-      CurrentRun.NumRerolls = M.rerollsLock
-      UpdateRerollUI(M.rerollsLock)
-    end
-    if M.statTargets.dodge ~= nil and type(M.statRuntime.dodge) == "table" then
-      -- There is no reliable public getter for the live LifeProperty in this
-      -- build, so reapply the exact target after the game's timer update.
-      setDodgeRaw(CurrentRun.Hero, M.statTargets.dodge / 100)
-    end
+      if M.runtimeOwners.elementsAvailable() then enforceElements() end
+      if M.instantCastCooldown then
+        if not forceCastAvailable() then
+          M.featureErrors.instantCastCooldown = "Unable to keep the cast delivery weapon available"
+        end
+      end
+      if M.hexAlwaysReady then
+        if refillHex() then M.featureErrors.hexAlwaysReady = nil end
+      end
+      if M.rerollsLock ~= nil and M.runtimeOwners.rerollsAvailable()
+          and CurrentRun.NumRerolls ~= M.rerollsLock and type(UpdateRerollUI) == "function" then
+        runtimeState.markMutation()
+        CurrentRun.NumRerolls = M.rerollsLock
+        runtimeState.nativeMutation(UpdateRerollUI, M.rerollsLock)
+      end
+      if M.statTargets.dodge ~= nil and type(M.statRuntime.dodge) == "table" then
+        -- There is no reliable public getter for the live LifeProperty in this
+        -- build, so reapply the exact target after the game's timer update.
+        setDodgeRaw(CurrentRun.Hero, M.statTargets.dodge / 100)
+      end
+    end, { "session", "gameState", "resources", "run", "hero" })
   end
   M.enforceLocksInternal = enforceLocks
   local function installGuard()
@@ -1844,6 +1910,7 @@ if __MacGamingTrainerV1 == nil then
       if M.guardWrapper == wrapper then enforceLocks() end
       return result
     end
+    runtimeState.markMutation()
     M.originalUpdateTimers, M.guardWrapper = original, wrapper
     UpdateTimers = wrapper
   end
@@ -5556,11 +5623,13 @@ if __MacGamingTrainerV1 == nil then
         if strategies[family] == nil or not finite(value) or value < 0 or value > 100 then error("Invalid gathering probability") end
         normalized[family] = value
       end
+      runtimeState.markMutation()
       M.gatheringProbabilities = normalized
       install()
     end
     local function setChaosProbability(value)
       if value ~= nil and (not finite(value) or value < 0 or value > 100) then error("Invalid Chaos Gate probability") end
+      runtimeState.markMutation()
       M.chaosGateProbability = value
       install()
     end
@@ -9170,114 +9239,132 @@ if __MacGamingTrainerV1 == nil then
         record.slots[#record.slots + 1] = slot
         record.names[name] = slot
       end
-      owner = record
-      local function tracked(args)
-        return current(record) and type(args) == "table"
-          and args.Id == record.objectId and type(args.Name) == "string"
-          and not (tonumber(args.Delay) and tonumber(args.Delay) > 0)
-          and not (tonumber(args.MaxInterval) and tonumber(args.MaxInterval) > 0)
-          and record.names[args.Name]
-      end
-      -- The supported content uses synchronous scalar Id/Name calls. Other
-      -- native shapes remain untouched; native scheduled actions cannot be
-      -- represented by inventing a Lua timer or a reference count.
-      installHook("AddEffectBlock", function(original, args, ...)
-        local slot = tracked(args)
-        if not slot then return original(args, ...) end
-        -- Preserve normal game calls even if Trainer's own mutation trust is
-        -- closed. Native calls precede the nonallocating last-intent update.
-        local ok, result = pcall(original, args, ...)
-        if not ok then
-          if record.phase ~= "sampling" then result = nativeOperations.taint(result) end
-          error(result)
-        end
-        slot.present, slot.seen = true, true
-        return result
-      end)
-      installHook("RemoveEffectBlock", function(original, args, ...)
-        -- All clears a separate native byte; it never clears named blocks.
-        if type(args) == "table" and (args.All == true
-            or type(args.All) == "string" and string.lower(args.All) == "true") then
-          return original(args, ...)
-        end
-        local slot = tracked(args)
-        if not slot then return original(args, ...) end
-        local result = args
-        if not slot.held then result = original(args, ...) end
-        slot.present, slot.seen = false, true
-        return result
-      end)
-      installHook("SetupHeroObject", function(original, ...)
-        if M.terminalActionUnknown then
-          -- Keep uncertain ownership evidence, but never apply that old lease
-          -- to the Unit rebuilt by ordinary game setup, even with a reused ID.
-          record.intercepting = false
-          return original(...)
-        end
-        -- SetupHeroObject rebinds the same Lua Hero and resets its flag tables.
-        -- Retire the old generation before any new unit setup is observed.
-        releaseInvincibility()
-        return original(...)
-      end)
-      local snapshot, message = record.native.snapshotEffectBlocks(record.objectId)
-      if type(snapshot) ~= "table" then error(message or "Native effect-block snapshot unavailable") end
-      if owner ~= record or not sameFrame(record) or identity(record) ~= record.unitToken
-          or snapshot.unitToken ~= record.unitToken or snapshot.objectId ~= record.objectId
-          or type(snapshot.blocked) ~= "table" or not owns("AddEffectBlock") or not owns("RemoveEffectBlock") then
-        error("Hero changed while sampling native effect blocks")
-      end
-      for _, slot in ipairs(record.slots) do
-        if not slot.seen then slot.present = not not snapshot.blocked[slot.name] end
-      end
-      -- Query table construction may run game finalizers. Capture the flag
-      -- owners only after sampling, immediately before Trainer's first write.
-      mutation(function(operation)
-        -- nativeOperations allocates its frame/closures before invoking work;
-        -- a finalizer there is still sampling and must enter the baseline.
-        record.invulnerableFlags, record.forceFlags = hero.InvulnerableFlags, hero.ImmuneToForceFlags
-        if type(record.invulnerableFlags) ~= "table" or type(record.forceFlags) ~= "table" then
-          error("Hero protection flags changed while sampling")
-        end
-        record.hitBaseline = hero.Hits
-        record.forceBaseline = record.forceFlags[trainerInvincibilityFlag]
-        for _, slot in ipairs(record.slots) do
-          enter(record, operation)
-          record.phase = "protected"
-          slot.held = true
-          record.add(slot.args)
-          enter(record, operation)
-          ClearEffect(slot.args)
-        end
-        if not record.forceFlags[trainerInvincibilityFlag] then
-          record.forceAcquired = true
-          enter(record, operation)
-          AddPlayerImmuneToForce(trainerInvincibilityFlag)
-        end
-        if not record.invulnerableFlags[trainerInvincibilityFlag] then
-          record.invulnerabilityAcquired = true
-          enter(record, operation)
-          SetUnitInvulnerable(hero, trainerInvincibilityFlag, record.silent)
-        end
-        installHook("GetPlayerGameplayElapsedTimeMultiplier", function(original, ...)
-          if not current(record)
-              or type(SessionState.PlayerGameplaySlows) ~= "table" then return original(...) end
-          local result = 1
-          for name, data in pairs(SessionState.PlayerGameplaySlows) do
-            if name ~= "ChronosTimeSlow" then result = math.min(result, data.Amount) end
+      local ok, message = nativeOperations.run(nil, "completed", function(operation)
+        local installed, failure = pcall(function()
+          owner = record
+          local function tracked(args)
+            return current(record) and type(args) == "table"
+              and args.Id == record.objectId and type(args.Name) == "string"
+              and not (tonumber(args.Delay) and tonumber(args.Delay) > 0)
+              and not (tonumber(args.MaxInterval) and tonumber(args.MaxInterval) > 0)
+              and record.names[args.Name]
           end
-          return result
+          -- The supported content uses synchronous scalar Id/Name calls. Other
+          -- native shapes remain untouched; native scheduled actions cannot be
+          -- represented by inventing a Lua timer or a reference count.
+          installHook("AddEffectBlock", function(original, args, ...)
+            local slot = tracked(args)
+            if not slot then return original(args, ...) end
+            -- Preserve normal game calls even if Trainer's own mutation trust is
+            -- closed. Native calls precede the nonallocating last-intent update.
+            local ok, result = pcall(original, args, ...)
+            if not ok then
+              if record.phase ~= "sampling" then result = nativeOperations.taint(result) end
+              error(result)
+            end
+            slot.present, slot.seen = true, true
+            return result
+          end)
+          installHook("RemoveEffectBlock", function(original, args, ...)
+            -- All clears a separate native byte; it never clears named blocks.
+            if type(args) == "table" and (args.All == true
+                or type(args.All) == "string" and string.lower(args.All) == "true") then
+              return original(args, ...)
+            end
+            local slot = tracked(args)
+            if not slot then return original(args, ...) end
+            local result = args
+            if not slot.held then result = original(args, ...) end
+            slot.present, slot.seen = false, true
+            return result
+          end)
+          installHook("SetupHeroObject", function(original, ...)
+            if M.terminalActionUnknown then
+              -- Keep uncertain ownership evidence, but never apply that old lease
+              -- to the Unit rebuilt by ordinary game setup, even with a reused ID.
+              record.intercepting = false
+              return original(...)
+            end
+            -- SetupHeroObject rebinds the same Lua Hero and resets its flag tables.
+            -- Retire the old generation before any new unit setup is observed.
+            releaseInvincibility()
+            return original(...)
+          end)
+          local snapshot, message = record.native.snapshotEffectBlocks(record.objectId)
+          if type(snapshot) ~= "table" then error(message or "Native effect-block snapshot unavailable") end
+          if owner ~= record or not sameFrame(record) or identity(record) ~= record.unitToken
+              or snapshot.unitToken ~= record.unitToken or snapshot.objectId ~= record.objectId
+              or type(snapshot.blocked) ~= "table" or not owns("AddEffectBlock") or not owns("RemoveEffectBlock") then
+            error("Hero changed while sampling native effect blocks")
+          end
+          for _, slot in ipairs(record.slots) do
+            if not slot.seen then slot.present = not not snapshot.blocked[slot.name] end
+          end
+          -- Query table construction may run game finalizers. Capture the flag
+          -- owners only after sampling, immediately before Trainer's first write.
+          mutation(function(operation)
+            -- nativeOperations allocates its frame/closures before invoking work;
+            -- a finalizer there is still sampling and must enter the baseline.
+            record.invulnerableFlags, record.forceFlags = hero.InvulnerableFlags, hero.ImmuneToForceFlags
+            if type(record.invulnerableFlags) ~= "table" or type(record.forceFlags) ~= "table" then
+              error("Hero protection flags changed while sampling")
+            end
+            record.hitBaseline = hero.Hits
+            record.forceBaseline = record.forceFlags[trainerInvincibilityFlag]
+            for _, slot in ipairs(record.slots) do
+              enter(record, operation)
+              record.phase = "protected"
+              slot.held = true
+              record.add(slot.args)
+              enter(record, operation)
+              ClearEffect(slot.args)
+            end
+            if not record.forceFlags[trainerInvincibilityFlag] then
+              record.forceAcquired = true
+              enter(record, operation)
+              AddPlayerImmuneToForce(trainerInvincibilityFlag)
+            end
+            if not record.invulnerableFlags[trainerInvincibilityFlag] then
+              record.invulnerabilityAcquired = true
+              enter(record, operation)
+              SetUnitInvulnerable(hero, trainerInvincibilityFlag, record.silent)
+            end
+            installHook("GetPlayerGameplayElapsedTimeMultiplier", function(original, ...)
+              if not current(record)
+                  or type(SessionState.PlayerGameplaySlows) ~= "table" then return original(...) end
+              local result = 1
+              for name, data in pairs(SessionState.PlayerGameplaySlows) do
+                if name ~= "ChronosTimeSlow" then result = math.min(result, data.Amount) end
+              end
+              return result
+            end)
+            refreshPlayerTime(record, operation)
+          end)
+          record.published = true
         end)
-        refreshPlayerTime(record, operation)
-      end)
-      record.published = true
+        if not installed then
+          if record.phase == "sampling" and not M.terminalActionUnknown then
+            -- Sampling hooks only observe native membership. Before the first
+            -- Trainer write, their removal proves this acquisition had no effect.
+            operation.rollback(function()
+              if owner ~= record then return false end
+              releaseHooks()
+              owner = nil
+              return true
+            end)
+          end
+          error(failure)
+        end
+      end, {})
+      if not ok then error(message) end
     end
     return { install = install, release = release, supported = supported, active = active,
       protects = protects, restoreHits = restoreHits }
   end)()
   local function installInvincibility()
-    ensureHeroDamageRouter()
     local hero = CurrentRun.Hero
     invincibilityProtection.install(hero)
+    ensureHeroDamageRouter()
     M.invincibility = true
   end
   local function installHealth()
@@ -9329,21 +9416,22 @@ if __MacGamingTrainerV1 == nil then
     local trait, weaponName, _, cost = currentSpellRuntime()
     if trait == nil then M.hexRuntime = { ready = false, reason = "noSpell" }; return false end
     if finite(trait.RemainingUses) and trait.RemainingUses <= 0 then
+      runtimeState.markMutation()
       trait.RemainingUses = 1
-      if type(UpdateTraitNumber) == "function" then pcall(UpdateTraitNumber, trait) end
+      if type(UpdateTraitNumber) == "function" then runtimeState.nativeMutation(UpdateTraitNumber, trait) end
     end
     local charge = finite(CurrentRun.SpellCharge) and CurrentRun.SpellCharge or 0
     if charge < cost and type(ChargeSpell) == "function" then
       -- Prefer the game's own charging path so the Hex HUD/cooldown overlay is
       -- refreshed naturally. Force bypasses encounter proximity restrictions.
-      pcall(ChargeSpell, -(cost - charge), { Force = true })
+      runtimeState.nativeMutation(ChargeSpell, -(cost - charge), { Force = true })
       charge = finite(CurrentRun.SpellCharge) and CurrentRun.SpellCharge or charge
     end
-    if charge < cost then CurrentRun.SpellCharge = cost end
-    local ok = pcall(SetWeaponProperty, {
+    if charge < cost then runtimeState.markMutation(); CurrentRun.SpellCharge = cost end
+    runtimeState.nativeMutation(SetWeaponProperty, {
       WeaponName = weaponName, DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = true,
     })
-    M.hexRuntime = { ready = ok and number(CurrentRun.SpellCharge) >= cost, weapon = weaponName, cost = cost, charge = number(CurrentRun.SpellCharge) }
+    M.hexRuntime = { ready = number(CurrentRun.SpellCharge) >= cost, weapon = weaponName, cost = cost, charge = number(CurrentRun.SpellCharge) }
     return M.hexRuntime.ready
   end
   local function installHex()
@@ -9368,7 +9456,7 @@ if __MacGamingTrainerV1 == nil then
       if type(weaponName) == "string" and finite(current) then
         local ok, maximum = pcall(GetMaxAmmo, weaponName)
         if ok and finite(maximum) and maximum > current then
-          UpdateWeaponAmmo(weaponName, maximum - current)
+          runtimeState.nativeMutation(UpdateWeaponAmmo, weaponName, maximum - current)
         end
       end
     end
@@ -10466,18 +10554,26 @@ if __MacGamingTrainerV1 == nil then
       if not snapshot.existed and next(collection) == nil then source[field] = nil end
     end
 
-    local function refreshUsePrompt(target)
+    local function callPresentation(operation, callback, ...)
+      if operation then operation.enter() end
+      callback(...)
+      -- A native presentation can replace an owner without throwing. Stop
+      -- before any remaining restoration work reaches that replacement.
+      if operation then operation.enter() end
+    end
+
+    local function refreshUsePrompt(target, operation)
       if type(RefreshUseButton) ~= "function" or type(target) ~= "table" or target.ObjectId == nil then
         return
       end
       if type(thread) == "function" then
-        thread(RefreshUseButton, target.ObjectId, target)
+        callPresentation(operation, thread, RefreshUseButton, target.ObjectId, target)
       else
-        RefreshUseButton(target.ObjectId, target)
+        callPresentation(operation, RefreshUseButton, target.ObjectId, target)
       end
     end
 
-    local function refreshCageSlotPreview(door, slotIndex)
+    local function refreshCageSlotPreview(door, slotIndex, operation)
       local cageRewards = doorCageRewards(door)
       local entry = cageRewards and cageRewards[slotIndex] or nil
       if type(CreateDoorRewardPreview) == "function" and type(entry) == "table" then
@@ -10488,50 +10584,50 @@ if __MacGamingTrainerV1 == nil then
           SkipRoomSubIcons = slotIndex < #cageRewards,
           ReUseIds = reuse and true or nil,
         }
-        CreateDoorRewardPreview(door, entry.RewardType, entry.ForceLootName, slotIndex, args)
+        callPresentation(operation, CreateDoorRewardPreview, door, entry.RewardType, entry.ForceLootName, slotIndex, args)
       end
-      refreshUsePrompt(door)
+      refreshUsePrompt(door, operation)
     end
 
-    local function setExtraCagePreviewAlpha(door, alpha)
+    local function setExtraCagePreviewAlpha(door, alpha, operation)
       if type(SetAlpha) ~= "function" then return end
       for _, field in ipairs({ "RewardPreviewIconIds", "RewardPreviewBackingIds" }) do
         local ids = type(door) == "table" and door[field] or nil
         if type(ids) == "table" then
           for index = 2, #ids do
             if ids[index] ~= nil then
-              pcall(SetAlpha, { Id = ids[index], Fraction = alpha, Duration = 0.0 })
+              callPresentation(operation, SetAlpha, { Id = ids[index], Fraction = alpha, Duration = 0.0 })
             end
           end
         end
       end
     end
 
-    local function refreshPreview(door)
+    local function refreshPreview(door, operation)
       local cageRewards = doorCageRewards(door)
       local doorLease = activeLease(door)
       if cageRewards ~= nil and not (type(doorLease) == "table" and doorLease.kind == "roomCategory") then
         for slotIndex = 1, #cageRewards do
-          refreshCageSlotPreview(door, slotIndex)
+          refreshCageSlotPreview(door, slotIndex, operation)
         end
         return
       end
       if type(CreateDoorRewardPreview) ~= "function" then return end
       local reuse = type(door.RewardPreviewIconIds) == "table" and next(door.RewardPreviewIconIds) ~= nil
-      if reuse then CreateDoorRewardPreview(door, nil, nil, nil, { ReUseIds = true })
-      else CreateDoorRewardPreview(door) end
+      if reuse then callPresentation(operation, CreateDoorRewardPreview, door, nil, nil, nil, { ReUseIds = true })
+      else callPresentation(operation, CreateDoorRewardPreview, door) end
     end
 
-    local function refreshWheelPreview(wheel)
+    local function refreshWheelPreview(wheel, operation)
       if type(CreateDoorRewardPreview) == "function" then
         local reuse = type(wheel.RewardPreviewIconIds) == "table" and next(wheel.RewardPreviewIconIds) ~= nil
         if reuse then
-          CreateDoorRewardPreview(wheel, wheel.ChosenRewardType, wheel.ForceLootName, nil, { ReUseIds = true })
+          callPresentation(operation, CreateDoorRewardPreview, wheel, wheel.ChosenRewardType, wheel.ForceLootName, nil, { ReUseIds = true })
         else
-          CreateDoorRewardPreview(wheel, wheel.ChosenRewardType, wheel.ForceLootName)
+          callPresentation(operation, CreateDoorRewardPreview, wheel, wheel.ChosenRewardType, wheel.ForceLootName)
         end
       end
-      refreshUsePrompt(wheel)
+      refreshUsePrompt(wheel, operation)
     end
 
     local function routeKind(name)
@@ -11523,8 +11619,10 @@ if __MacGamingTrainerV1 == nil then
             if lease.kind == "reward" then
               ok = pcall(restoreReward, door, lease)
             elseif lease.kind == "roomCategory" then
-              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-              ok = pcall(refreshPreview, door)
+              ok = pcall(function()
+                if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
+                refreshPreview(door)
+              end)
             else
               ok = false
             end
@@ -11825,21 +11923,21 @@ if __MacGamingTrainerV1 == nil then
       return snapshot
     end
 
-    restoreReward = function(door, lease)
+    restoreReward = function(door, lease, operation)
       local room, source = door.Room, lease.sourceRoom
       for _, key in ipairs(rewardFields) do restoreField(room, key, lease.snapshot.fields[key]) end
       restoreField(door, "AllowReroll", lease.snapshot.door.AllowReroll)
       restoreField(door, "CanBeRerolled", lease.snapshot.door.CanBeRerolled)
       restoreDoorMap(source, "OfferedRewards", door.ObjectId, lease.snapshot.offered)
       restoreDoorMap(source, "ExitDoorRooms", door.ObjectId, lease.snapshot.exitRoom)
-      refreshUsePrompt(door)
+      refreshUsePrompt(door, operation)
       -- Explicit Trainer Cancel/unused-sibling cleanup restores the native
       -- snapshot; it is not an external reroll of this physical exit.
       local observed = doorObservations[door]
       if observed and observed.physical == physicalTokenFor(door) then
         observed.signature = routeSignature(door)
       end
-      refreshPreview(door)
+      refreshPreview(door, operation)
     end
 
     local function applyReward(door, candidate, doorToken, roomID)
@@ -11865,7 +11963,7 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
-    restoreCageReward = function(door, slotIndex, lease)
+    restoreCageReward = function(door, slotIndex, lease, operation)
       local cageRewards = doorCageRewards(door)
       if type(cageRewards) == "table" and type(lease.snapshot) == "table" then
         cageRewards[slotIndex] = lease.snapshot.entry
@@ -11878,7 +11976,7 @@ if __MacGamingTrainerV1 == nil then
       if observed and physicalDoor and observed.physical == physicalDoor .. ":cage:" .. tostring(slotIndex) then
         observed.signature = cageSlotSignature(door, slotIndex)
       end
-      refreshCageSlotPreview(door, slotIndex)
+      refreshCageSlotPreview(door, slotIndex, operation)
     end
 
     local function applyCageReward(door, slotIndex, candidate, slotToken, roomID)
@@ -11920,7 +12018,7 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
-    restoreShipWheelReward = function(wheel, lease)
+    restoreShipWheelReward = function(wheel, lease, operation)
       if type(wheel) ~= "table" or type(lease.snapshot) ~= "table" then return end
       restoreField(wheel, "ChosenRewardType", lease.snapshot.ChosenRewardType)
       restoreField(wheel, "ForceLootName", lease.snapshot.ForceLootName)
@@ -11931,7 +12029,7 @@ if __MacGamingTrainerV1 == nil then
         observed.signature = wheelSignature(wheel)
       end
       if editableShipWheel(wheel) then
-        refreshWheelPreview(wheel)
+        refreshWheelPreview(wheel, operation)
       end
     end
 
@@ -12070,28 +12168,31 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function cancel(params)
-      local target, lease = preflightCancel(params)
-      if lease.kind == "shipWheel" then
-        wheelLeases[target.wheel] = nil
-        restoreShipWheelReward(target.wheel, lease)
-        return
-      end
-      if lease.kind == "cageReward" then
-        local doorSlots = cageLeases[target.door]
-        if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
-        restoreCageReward(target.door, lease.slotIndex, lease)
+      return runtimeState.protectMutation(function(operation)
+        local target, lease = preflightCancel(params)
+        operation.enter()
+        if lease.kind == "shipWheel" then
+          wheelLeases[target.wheel] = nil
+          restoreShipWheelReward(target.wheel, lease, operation)
+          return
+        end
+        if lease.kind == "cageReward" then
+          local doorSlots = cageLeases[target.door]
+          if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
+          restoreCageReward(target.door, lease.slotIndex, lease, operation)
+          releaseDoorHooksIfUnused()
+          return
+        end
+        local door = target.door
+        leases[door] = nil
+        if lease.kind == "reward" then
+          restoreReward(door, lease, operation)
+        else
+          if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
+          refreshPreview(door, operation)
+        end
         releaseDoorHooksIfUnused()
-        return
-      end
-      local door = target.door
-      leases[door] = nil
-      if lease.kind == "reward" then
-        restoreReward(door, lease)
-      else
-        if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-        refreshPreview(door)
-      end
-      releaseDoorHooksIfUnused()
+      end, { "session", "run", "hero", "room", "map" })
     end
 
     local function preflightOccurrenceApply(params)
@@ -12258,42 +12359,49 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function release()
-      for door, lease in pairs(leases) do
-        local expectedDoorToken = type(lease) == "table" and (lease.physicalDoorToken or lease.doorToken) or nil
-        if type(lease) == "table" and lease.run == CurrentRun
-            and lease.sourceRoom == currentSource() and expectedDoorToken == tokenFor(door) then
-          if lease.kind == "reward" then pcall(restoreReward, door, lease)
-          elseif lease.kind == "roomCategory" then
-            leases[door] = nil
-            if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1) end
-            pcall(refreshPreview, door)
-          end
-        end
-        leases[door] = nil
-      end
-      for door, doorSlots in pairs(cageLeases) do
-        if type(doorSlots) == "table" then
-          for slotIndex, lease in pairs(doorSlots) do
-            if type(lease) == "table" and lease.run == CurrentRun
-                and lease.sourceRoom == currentSource()
-                and lease.doorToken == tokenForCageSlot(door, slotIndex) then
-              pcall(restoreCageReward, door, slotIndex, lease)
+      -- Explicit Trainer teardown must retain uncertainty from native restore
+      -- callbacks. Paid native door transit has its separate warning owner.
+      return runtimeState.protectMutation(function(operation)
+        for door, lease in pairs(leases) do
+          local expectedDoorToken = type(lease) == "table" and (lease.physicalDoorToken or lease.doorToken) or nil
+          if type(lease) == "table" and lease.run == CurrentRun
+              and lease.sourceRoom == currentSource() and expectedDoorToken == tokenFor(door) then
+            operation.enter()
+            if lease.kind == "reward" then restoreReward(door, lease, operation)
+            elseif lease.kind == "roomCategory" then
+              leases[door] = nil
+              if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
+              refreshPreview(door, operation)
             end
-            doorSlots[slotIndex] = nil
           end
+          leases[door] = nil
         end
-        cageLeases[door] = nil
-      end
-      for wheel, lease in pairs(wheelLeases) do
-        if type(lease) == "table" and lease.run == CurrentRun
-            and lease.sourceRoom == currentSource()
-            and lease.doorToken == tokenForWheel(wheel) then
-          pcall(restoreShipWheelReward, wheel, lease)
+        for door, doorSlots in pairs(cageLeases) do
+          if type(doorSlots) == "table" then
+            for slotIndex, lease in pairs(doorSlots) do
+              if type(lease) == "table" and lease.run == CurrentRun
+                  and lease.sourceRoom == currentSource()
+                  and lease.doorToken == tokenForCageSlot(door, slotIndex) then
+                operation.enter()
+                restoreCageReward(door, slotIndex, lease, operation)
+              end
+              doorSlots[slotIndex] = nil
+            end
+          end
+          cageLeases[door] = nil
         end
-        wheelLeases[wheel] = nil
-      end
-      releaseHook("CreateDoorRewardPreview")
-      releaseHook("LeaveRoom")
+        for wheel, lease in pairs(wheelLeases) do
+          if type(lease) == "table" and lease.run == CurrentRun
+              and lease.sourceRoom == currentSource()
+              and lease.doorToken == tokenForWheel(wheel) then
+            operation.enter()
+            restoreShipWheelReward(wheel, lease, operation)
+          end
+          wheelLeases[wheel] = nil
+        end
+        releaseHook("CreateDoorRewardPreview")
+        releaseHook("LeaveRoom")
+      end, { "session", "run", "hero", "room", "map" })
     end
 
     local function available()
@@ -12459,6 +12567,7 @@ if __MacGamingTrainerV1 == nil then
   local function installGraspLock()
     requireFunctions("grasp lock", { "GetMaxMetaUpgradeCost" })
     if type(GameState) == "table" and M.statTargets.grasp ~= nil then
+      runtimeState.markMutation()
       GameState.MaxMetaUpgradeCostCache = M.statTargets.grasp
     end
     if not owns("GetMaxMetaUpgradeCost") then
@@ -12599,7 +12708,12 @@ if __MacGamingTrainerV1 == nil then
     grasp = {
       install = installGraspLock, release = releaseGraspLock, min = 0, max = 999, integer = true, available = function() return true end,
       support = function() return type(GetMaxMetaUpgradeCost) == "function" end,
-      value = function(_, support) if support.grasp then local ok,v=pcall(GetMaxMetaUpgradeCost); if ok and finite(v) then return v end end end,
+      value = function(_, support)
+        if not support.grasp then return nil end
+        -- This native query refreshes GameState's cache, even during observation.
+        local ok, value = pcall(runtimeState.nativeMutation, GetMaxMetaUpgradeCost)
+        return ok and finite(value) and value or nil
+      end,
     },
     dodge = {
       install = installDodgeLock, release = releaseDodgeLock, min = 0, max = 100, available = M.runtimeOwners.heroAvailable,
@@ -12659,13 +12773,14 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
     if M.featureErrors[key] ~= nil and not raiseOnError then return false end
-    local ok, message = pcall(install)
+    local ok, message = nativeOperations.run(nil, "completed", install)
     if ok then
       M.featureErrors[key] = nil
       return true
     end
-    pcall(release)
     M.featureErrors[key] = tostring(message)
+    if M.terminalActionUnknown then error(message) end
+    runtimeState.protectMutation(release)
     if raiseOnError then error(message) end
     return false
   end
@@ -12678,15 +12793,16 @@ if __MacGamingTrainerV1 == nil then
       return true
     end
     if M.featureErrors.economy ~= nil and not raiseOnError then return false end
-    local ok, message = pcall(function()
+    local ok, message = nativeOperations.run(nil, "completed", function()
       installEconomy()
       M.infiniteMoney = M.desiredFeatures.infiniteMoney
       M.moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled
       M.resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled
     end)
     if ok then M.featureErrors.economy = nil; return true end
-    releaseEconomyRuntime()
     M.featureErrors.economy = tostring(message)
+    if M.terminalActionUnknown then error(message) end
+    runtimeState.protectMutation(releaseEconomyRuntime)
     if raiseOnError then error(message) end
     return false
   end
@@ -12696,6 +12812,9 @@ if __MacGamingTrainerV1 == nil then
     return featureAttempt("stat:" .. stat, M.statTargets[stat] ~= nil, entry.install, entry.release, raiseOnError)
   end
   reconcileDesired = function(raiseOnError, onlyKey)
+    -- Reject a missing observer before an installer changes hooks or native
+    -- properties. Restoring desired fields alone cannot undo those effects.
+    if anyDesired() and not M.guardWrapper then requireFunctions("scene observer", { "UpdateTimers" }) end
     local allOk = true
     local function run(key, desired, entry)
       if onlyKey == nil or onlyKey == key then
@@ -12798,7 +12917,7 @@ if __MacGamingTrainerV1 == nil then
       generate_chaos_gate = { "session", "run", "hero", "room", "map" },
       generate_chamber_facility = { "session", "run", "hero", "room", "map" },
       mature_garden = { "session", "gameState", "gardenPlots", "run", "hero", "room", "map" },
-      acquire_chaos_pair = { "session", "run", "hero" },
+      acquire_chaos_pair = { "session", "gameState", "run", "hero" },
       spawn_reward = function(context)
         return type(context) == "table" and context.ownerKeys
           or { "session", "run", "hero", "room", "map" }
@@ -12896,9 +13015,15 @@ if __MacGamingTrainerV1 == nil then
     end
     local function encodeObservation(result)
       local ok, payload = pcall(M.json, result)
-      if ok then return payload end
+      if ok then
+        if type(result) == "table" then runtimeState.mutationResults[result] = nil end
+        return payload
+      end
       local record = M.requests[result.requestId]
-      if record == nil then error(payload) end
+      if record == nil then
+        if runtimeState.mutationResults[result] then error(nativeOperations.taint("Mutation result could not be encoded")) end
+        error(payload)
+      end
       -- Once action work has a receipt, unrelated state must not mask it.
       if result.__trainerActionObservationError == nil then
         ok, payload = pcall(M.json, receiptOnly(record, result.duplicate, payload))
@@ -12933,7 +13058,13 @@ if __MacGamingTrainerV1 == nil then
         status = "outcome_unknown", nativeOwner = nativeOperations.owner(ownerKeys) }
       M.requests[requestId] = record
       M.requestOrder[#M.requestOrder + 1] = requestId
+      runtimeState.markMutation()
       local ok, value, outcome = pcall(work, record)
+      if ok and outcome ~= "accepted" and outcome ~= "failed"
+          and record.status ~= "accepted" and record.status ~= "failed"
+          and not nativeOperations.sameOwner(record.nativeOwner) then
+        ok, value = false, "Action owner changed after mutation"
+      end
       if not ok then
         record.status = "outcome_unknown"
         record.error = tostring(value)
@@ -13171,6 +13302,16 @@ if __MacGamingTrainerV1 == nil then
       return plan
     end
 
+    local function validatePersistentAcquisitionOwner(entry, plan)
+      if GameState ~= plan.gameState
+          or (plan.resources ~= nil and GameState.Resources ~= plan.resources)
+          or (plan.weaponSelections ~= nil and GameState.LastWeaponUpgradeName ~= plan.weaponSelections)
+          or (plan.arcanaStates ~= nil and (GameState.MetaUpgradeState ~= plan.arcanaStates
+            or plan.arcanaStates[entry.sourceId] ~= plan.state)) then
+        error("Exact acquisition owner changed")
+      end
+    end
+
     local function prepareExactReward(entry, acquisition)
       if entry.kind ~= "trait" or entry.group ~= "exact" then return nil end
       if entry.acquisitionMode == "managedObserved" then error("Selected boon is already owned") end
@@ -13246,7 +13387,12 @@ if __MacGamingTrainerV1 == nil then
         if not freeSwap and entry.trait == "BonusMoneyKeepsake" then
           requireFunctions("keepsake currency grant", { "AddResource", "GetHeroTrait", "GetTotalHeroTraitValue", "round" })
         end
-        return { mode = "keepsake", previous = previous, freeSwap = freeSwap, cache = cache }
+        local resources = not freeSwap and entry.trait == "BonusMoneyKeepsake" and GameState.Resources or nil
+        if not freeSwap and entry.trait == "BonusMoneyKeepsake" and type(resources) ~= "table" then
+          error("Selected boon is not currently eligible")
+        end
+        return { mode = "keepsake", previous = previous, freeSwap = freeSwap, cache = cache,
+          gameState = GameState, resources = resources }
       end
       if entry.acquisitionMode == "storeTrait" then
         requireFunctions("exact temporary effect", {
@@ -13282,7 +13428,8 @@ if __MacGamingTrainerV1 == nil then
           if not weaponLookup[name] then weapons[#weapons + 1] = name end
           weaponLookup[name] = true
         end
-        return { mode = entry.acquisitionMode, weapons = weapons, weaponLookup = weaponLookup }
+        return { mode = entry.acquisitionMode, weapons = weapons, weaponLookup = weaponLookup,
+          gameState = GameState, weaponSelections = GameState.LastWeaponUpgradeName }
       end
       if entry.acquisitionMode == "arcana" then
         requireFunctions("exact Arcana acquisition", { "GetMetaUpgradeLevel", "AddTraitToHero" })
@@ -13301,12 +13448,16 @@ if __MacGamingTrainerV1 == nil then
             requireFunctions("exact Arcana grant callback", { "thread", "CallFunctionName" })
           end
         end
+        local plan = { mode = "arcana", grant = not state.Equipped,
+          card = card, state = state, gameState = GameState, arcanaStates = states }
         local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
         local rarity = type(rarities) == "table" and rarities[GetMetaUpgradeLevel(entry.sourceId)] or nil
+        validatePersistentAcquisitionOwner(entry, plan)
         if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
         local adj = state.Equipped and state.AdjacencyBonuses or nil
-        return { mode = "arcana", grant = not state.Equipped, rarity = rarity,
-          multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0), card = card, state = state }
+        plan.rarity = rarity
+        plan.multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0)
+        return plan
       end
       if entry.acquisitionMode == "familiar" then
         requireFunctions("exact Familiar acquisition", {
@@ -13325,7 +13476,7 @@ if __MacGamingTrainerV1 == nil then
         if unit == nil or GameState.EquippedFamiliar == entry.sourceId then
           error("Familiar is not available in this room")
         end
-        return { mode = "familiar", unit = unit }
+        return { mode = "familiar", unit = unit, gameState = GameState }
       end
       if entry.acquisitionMode == "biomeState" then
         requireFunctions("exact biome state", { "CheckBiomeStateStart", "IsGameStateEligible" })
@@ -13607,14 +13758,22 @@ if __MacGamingTrainerV1 == nil then
         return nil
       end
       if exactPlan and exactPlan.mode == "keepsake" then
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         local hero = CurrentRun.Hero
         local previous = exactPlan.previous
         GameState.LastAwardTrait = entry.trait
-        local reAdd = previous and HeroHasTrait(previous) and UnequipKeepsake(hero, previous) or nil
+        local hasPrevious = previous and HeroHasTrait(previous)
+        validatePersistentAcquisitionOwner(entry, exactPlan)
+        local reAdd = hasPrevious and UnequipKeepsake(hero, previous) or nil
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache })
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if not HeroHasTrait(entry.trait) then error("Exact keepsake did not mount") end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if reAdd ~= nil then TraitUIAdd(reAdd) end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if previous ~= nil and not exactPlan.freeSwap then
           CurrentRun.BlockedKeepsakes[#CurrentRun.BlockedKeepsakes + 1] = previous
         end
@@ -13623,11 +13782,15 @@ if __MacGamingTrainerV1 == nil then
         end
         if not exactPlan.freeSwap and entry.trait == "BonusMoneyKeepsake" then
           local trait = GetHeroTrait(entry.trait)
-          AddResource("Money", round(trait.BonusMoney * GetTotalHeroTraitValue("MoneyMultiplier", {
+          local amount = round(trait.BonusMoney * GetTotalHeroTraitValue("MoneyMultiplier", {
             IsMultiplier = true,
-          })), entry.trait)
+          }))
+          validatePersistentAcquisitionOwner(entry, exactPlan)
+          AddResource("Money", amount, entry.trait)
+          validatePersistentAcquisitionOwner(entry, exactPlan)
         end
         UpdateFateStatus()
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         return nil
       end
       if exactPlan and exactPlan.mode == "storeTrait" then
@@ -13636,19 +13799,26 @@ if __MacGamingTrainerV1 == nil then
         return nil
       end
       if exactPlan and (exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase") then
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         local hero = CurrentRun.Hero
         UnequipWeaponUpgrade()
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         UnequipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons, UnloadPackages = false })
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = nil end
         EquipWeapon({ DestinationId = hero.ObjectId, Names = exactPlan.weapons })
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         for _, name in ipairs(exactPlan.weapons) do MapState.EquippedWeapons[name] = true end
         OrderAndApplyPropertyChanges(exactPlan.weaponLookup)
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         GameState.LastWeaponUpgradeName[entry.sourceId] = exactPlan.mode == "weaponAspect" and entry.trait or nil
         EquipWeaponUpgrade(hero, { SkipTraitHighlight = true, SkipQuestStatusCheck = true })
         if not HeroHasTrait(entry.trait) then error("Exact weapon state did not mount") end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         return nil
       end
       if exactPlan and exactPlan.mode == "arcana" then
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if exactPlan.grant then
           exactPlan.state.Equipped = true
           CurrentRun.TemporaryMetaUpgrades[entry.sourceId] = true
@@ -13657,17 +13827,26 @@ if __MacGamingTrainerV1 == nil then
           TraitName = entry.trait, Rarity = exactPlan.rarity, SkipNewTraitHighlight = true,
           CustomMultiplier = exactPlan.multiplier, SourceName = entry.sourceId,
         })
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if type(trait) ~= "table" or not HeroHasTrait(entry.trait) then error("Exact Arcana did not mount") end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         local card = exactPlan.card
         if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
           thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
+          validatePersistentAcquisitionOwner(entry, exactPlan)
         end
         return nil
       end
       if exactPlan and exactPlan.mode == "familiar" then
-        if GameState.EquippedFamiliar ~= nil then UnequipFamiliar(CurrentRun.Hero, { SkipPresentation = true }) end
+        validatePersistentAcquisitionOwner(entry, exactPlan)
+        if GameState.EquippedFamiliar ~= nil then
+          UnequipFamiliar(CurrentRun.Hero, { SkipPresentation = true })
+          validatePersistentAcquisitionOwner(entry, exactPlan)
+        end
         EquipFamiliar(exactPlan.unit, { FamiliarName = entry.sourceId, EnableAI = true })
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         UpdateFamiliarKits()
+        validatePersistentAcquisitionOwner(entry, exactPlan)
         if GameState.EquippedFamiliar ~= entry.sourceId or not HeroHasTrait(entry.trait) then
           error("Exact Familiar effect did not mount")
         end
@@ -13895,13 +14074,18 @@ if __MacGamingTrainerV1 == nil then
         or exactPlan.mode == "familiar" or exactPlan.mode == "biomeState"
         or (exactPlan.mode == "arcana" and exactPlan.grant)
         or (exactPlan.mode == "standaloneEffect" and exactPlan.effect.operation == "AddArmor"))
+      local ownerKeys = exactTrait and not roomScoped
+        and { "session", "run", "hero" } or { "session", "run", "hero", "room", "map" }
+      -- Native AddTraitData records TraitsTaken under GameState for every
+      -- mounted acquisition, including Chaos and source-derived effects.
+      if entry.kind == "trait" then ownerKeys[#ownerKeys + 1] = "gameState" end
+      local persistentPlan = exactPlan and (exactPlan.ownerPlan or exactPlan)
+      if persistentPlan and persistentPlan.resources ~= nil then ownerKeys[#ownerKeys + 1] = "resources" end
       return {
         rewardId = rewardId,
         entry = entry,
         exactPlan = exactPlan,
-        ownerKeys = exactTrait and not roomScoped
-          and { "session", "run", "hero" }
-          or { "session", "run", "hero", "room", "map" },
+        ownerKeys = ownerKeys,
       }
     end
 
@@ -13949,11 +14133,13 @@ if __MacGamingTrainerV1 == nil then
     if vital == "health" then
       if field == "max" then
         if value < 1 then error("Maximum health must be at least 1") end
+        runtimeState.markMutation()
         hero.MaxHealth = value
         if number(hero.Health) > value then hero.Health = value end
         if number(hero.Health) < 1 then hero.Health = 1 end
       else
         if value < 1 then error("Current health must be at least 1") end
+        runtimeState.markMutation()
         hero.Health = math.min(value, number(hero.MaxHealth))
       end
       if type(M.vitalLocks.health) == "table" then
@@ -13965,6 +14151,7 @@ if __MacGamingTrainerV1 == nil then
     if vital == "mana" then
       requireFunctions("mana editing", { "UpdateWeaponMana", "UpdateManaMeterUI" })
       if field == "max" then
+        runtimeState.markMutation()
         hero.MaxMana = value
         local available = value
         if type(GetHeroMaxAvailableMana) == "function" then
@@ -13978,6 +14165,7 @@ if __MacGamingTrainerV1 == nil then
           local ok, result = pcall(GetHeroMaxAvailableMana)
           if ok and finite(result) then available = result end
         end
+        runtimeState.markMutation()
         hero.Mana = math.min(value, math.max(0, available))
       end
       if type(M.vitalLocks.mana) == "table" then
@@ -13992,12 +14180,13 @@ if __MacGamingTrainerV1 == nil then
     -- it is neither displayed nor locked as an independent stat.
     if field ~= "current" then error("Armor exposes only a current value") end
     local maximum = number(hero.MaxHealthBuffer)
+    runtimeState.markMutation()
     if value > maximum then hero.MaxHealthBuffer = value; maximum = value end
     hero.HealthBuffer = math.min(value, maximum)
     if type(M.vitalLocks.armor) == "table" then M.vitalLocks.armor.current = number(hero.HealthBuffer) end
     refreshHealth()
   end
-  function M.dispatch(command, params)
+  function runtimeState.dispatch(command, params)
     params = params or {}
     if type(params) ~= "table" then error("Parameters must be a table") end
     -- A yielding native action can become uncertain between Host observations.
@@ -14008,7 +14197,7 @@ if __MacGamingTrainerV1 == nil then
       if command ~= "cleanup" and command ~= "disable_all" then
         error("MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry")
       end
-    elseif runtimeState.preferenceReplayDepth == 0 then synchronize() end
+    end
     if command == "status" then return state(params.includeCatalogs) end
     if command == "stage_desired_locks" then
       -- This is an internal, idempotent preference-replay operation. In a menu
@@ -14052,6 +14241,7 @@ if __MacGamingTrainerV1 == nil then
       local rerolls = params.rerollsLock
       if rerolls ~= nil and (not finite(rerolls) or rerolls % 1 ~= 0
           or rerolls < 0 or rerolls > 999999) then error("Invalid staged rerolls") end
+      runtimeState.markMutation()
       M.statTargets, M.vitalLocks, M.resourceLocks = stats, vitals, resources
       M.elementLocks, M.rerollsLock = elements, rerolls
       reconcileDesired(false)
@@ -14102,6 +14292,7 @@ if __MacGamingTrainerV1 == nil then
     end
     if command == "cleanup" or command == "disable_all" then
       local hadMana = M.infiniteMana
+      runtimeState.markMutation()
       disable()
       if hadMana and M.runtimeOwners.manaAvailable() and type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function" then refreshMana() end
       return state(params.includeCatalogs)
@@ -14122,13 +14313,15 @@ if __MacGamingTrainerV1 == nil then
         if M.biomeTimerFrozen and params.value <= 0 then
           error("Restore a positive balance before freezing the biome timer")
         end
+        runtimeState.markMutation()
         CurrentRun.BiomeTime = params.value
         return state(params.includeCatalogs)
       end
       if params.counter ~= "spellCharge" then error("Unknown counter") end
       if not finite(params.value) or params.value < 0 or params.value > 999999 then error("Counter value must be 0..999999") end
+      runtimeState.markMutation()
       CurrentRun.SpellCharge = params.value
-      if type(UpdateSpellActiveStatus) == "function" then pcall(UpdateSpellActiveStatus) end
+      if type(UpdateSpellActiveStatus) == "function" then runtimeState.nativeMutation(UpdateSpellActiveStatus) end
       -- If the always-ready feature is desired, its invariant wins on the next
       -- guard pass; setting a lower value while it is enabled is therefore
       -- intentionally temporary.
@@ -14138,6 +14331,7 @@ if __MacGamingTrainerV1 == nil then
       if type(params.locked) ~= "boolean" then error("locked must be boolean") end
       -- Desired intent can replay before a timed run; a nonpositive balance
       -- remains expired until a positive value is explicitly restored.
+      runtimeState.markMutation()
       M.biomeTimerFrozen = params.locked
       if params.locked then installGuard()
       elseif not anyDesired() and not anyRuntimeActive() then releaseGuard() end
@@ -14147,6 +14341,7 @@ if __MacGamingTrainerV1 == nil then
       if params.vital ~= "health" and params.vital ~= "mana" and params.vital ~= "armor" then error("Unknown vital") end
       if not M.runtimeOwners.vitalAvailable(params.vital) then error("Vital owner is unavailable for locking") end
       if type(params.locked) ~= "boolean" then error("locked must be boolean") end
+      runtimeState.markMutation()
       if params.locked then
         local hero = CurrentRun.Hero
         if params.vital == "health" then M.vitalLocks.health = { current = number(hero.Health), max = number(hero.MaxHealth) }
@@ -14164,12 +14359,14 @@ if __MacGamingTrainerV1 == nil then
       if type(element) ~= "string" or (type(TraitElementData) == "table" and TraitElementData[element] == nil) then error("Unknown element") end
       if command == "set_element" then
         integer(params.amount, 0)
+        runtimeState.markMutation()
         CurrentRun.Hero.Elements[element] = params.amount
         if M.elementLocks[element] ~= nil then M.elementLocks[element] = params.amount end
         refreshHighestElementCount()
-        if type(CheckActivatedTraits) == "function" then pcall(CheckActivatedTraits, CurrentRun.Hero, { SkipPresentation = true }) end
+        if type(CheckActivatedTraits) == "function" then runtimeState.nativeMutation(CheckActivatedTraits, CurrentRun.Hero, { SkipPresentation = true }) end
       else
         if type(params.locked) ~= "boolean" then error("locked must be boolean") end
+        runtimeState.markMutation()
         if params.locked then M.elementLocks[element] = number(CurrentRun.Hero.Elements[element]); installGuard()
         else M.elementLocks[element] = nil end
       end
@@ -14189,8 +14386,10 @@ if __MacGamingTrainerV1 == nil then
         if not support[stat] then error("Stat is unavailable in this game build") end
         local available = statAvailableMap(support)
         if not available[stat] then error("Stat owner is unavailable") end
+        runtimeState.markMutation()
         M.statTargets[stat] = value
       else
+        runtimeState.markMutation()
         M.statTargets[stat] = nil
         entry.release()
       end
@@ -14232,6 +14431,7 @@ if __MacGamingTrainerV1 == nil then
       if target ~= "Common" and target ~= "Rare" and target ~= "Epic" and target ~= "Heroic" then error("Unknown boon rarity target") end
       if params.forceLegendary ~= nil and type(params.forceLegendary) ~= "boolean" then error("forceLegendary must be boolean") end
       if params.forceDuo ~= nil and type(params.forceDuo) ~= "boolean" then error("forceDuo must be boolean") end
+      runtimeState.markMutation()
       M.boonRarityTarget = target
       if params.forceLegendary ~= nil then M.boonForceLegendary = params.forceLegendary end
       if params.forceDuo ~= nil then M.boonForceDuo = params.forceDuo end
@@ -14257,15 +14457,18 @@ if __MacGamingTrainerV1 == nil then
         end
         if anyDesired() then installGuard()
         elseif not anyRuntimeActive() then releaseGuard() end
+        runtimeState.markMutation()
         return state(params.includeCatalogs)
       end
       if feature == "moneyMultiplier" then
         if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
+        runtimeState.markMutation()
         M.moneyMultiplier = value
         return state(params.includeCatalogs)
       end
       if feature == "resourceMultiplier" then
         if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
+        runtimeState.markMutation()
         M.resourceMultiplier = value
         return state(params.includeCatalogs)
       end
@@ -14301,6 +14504,7 @@ if __MacGamingTrainerV1 == nil then
       end
       if anyDesired() then installGuard()
       elseif not anyRuntimeActive() then releaseGuard() end
+      runtimeState.markMutation()
       return state(params.includeCatalogs)
     end
     if command == "lock_resource" then
@@ -14318,11 +14522,13 @@ if __MacGamingTrainerV1 == nil then
         and number(GameState.Resources[params.resource]) or nil
       local ok, message = pcall(reconcileDesired, true, "economy")
       if not ok then
+        if M.terminalActionUnknown then error(message) end
         M.resourceLocks[params.resource] = previous
         M.featureErrors.economy = nil
         reconcileDesired(false, "economy")
         error(message)
       end
+      runtimeState.markMutation()
       return state(params.includeCatalogs)
     end
     if command == "lock_rerolls" then
@@ -14334,10 +14540,11 @@ if __MacGamingTrainerV1 == nil then
       if params.locked then
         if not finite(CurrentRun.NumRerolls) then error("Unsupported rerolls: counter unavailable") end
         requireFunctions("reroll lock", { "UpdateRerollUI" })
+        runtimeState.markMutation()
         M.rerollsLock = CurrentRun.NumRerolls
         M.rerollCurrency.install()
         installGuard()
-      else M.rerollsLock = nil; reconcileDesired(false, "rerolls") end
+      else runtimeState.markMutation(); M.rerollsLock = nil; reconcileDesired(false, "rerolls") end
       if not anyDesired() and not anyRuntimeActive() then releaseGuard() end
       return state(params.includeCatalogs)
     end
@@ -14539,13 +14746,12 @@ if __MacGamingTrainerV1 == nil then
     set_element = true,
     lock_element = true,
   }
-  function M.dispatchBatch(calls, includeCatalogs)
+  function runtimeState.dispatchBatch(calls, includeCatalogs)
     if type(calls) ~= "table" then error("Preference replay batch must be a table") end
     if runtimeState.preferenceReplayDepth ~= 0 then error("Nested preference replay is unsupported") end
     if M.terminalActionUnknown then
       error("MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry")
     end
-    synchronize()
     runtimeState.preferenceReplayDepth = 1
     local ok, message = pcall(function()
       for index = 1, #calls do
@@ -14562,5 +14768,47 @@ if __MacGamingTrainerV1 == nil then
     if not ok then error(message) end
     synchronize()
     return state(includeCatalogs == true)
+  end
+  runtimeConfig.directMutationOwners = {
+    status = { "session", "gameState", "resources", "run", "hero" },
+    set_vital = { "session", "run", "hero" },
+    lock_vital = { "session", "run", "hero" },
+    set_counter = { "session", "run", "hero" },
+    lock_biome_time = { "session", "run" },
+    set_element = { "session", "run", "hero" },
+    lock_element = { "session", "run", "hero" },
+    lock_resource = { "session", "gameState", "resources" },
+    lock_rerolls = { "session", "run" },
+    set_stat = { "session", "gameState", "run", "hero" },
+    set_feature = { "session", "gameState", "run", "hero" },
+    set_boon_rarity = { "session" },
+    set_chaos_gate_probability = { "session" },
+    set_gathering_probabilities = { "session" },
+    stage_desired_locks = { "session", "gameState", "run", "hero" },
+    cleanup = { "session", "gameState", "run", "hero" },
+    disable_all = { "session", "gameState", "run", "hero" },
+  }
+  function M.dispatch(command, params)
+    -- A completed lifecycle reconciliation owns its result independently of a
+    -- command's later preflight refusal. Failures within reconciliation still
+    -- retain their own first-effect evidence.
+    local before = runtimeState.mutationRevision()
+    if not M.terminalActionUnknown and runtimeState.preferenceReplayDepth == 0 then synchronize() end
+    local prepared = runtimeState.mutationRevision() ~= before
+    local result = runtimeState.protectMutation(function()
+      return runtimeState.dispatch(command, params)
+    end, runtimeConfig.directMutationOwners[command])
+    if prepared and type(result) == "table" then runtimeState.mutationResults[result] = true end
+    return result
+  end
+  function M.dispatchBatch(calls, includeCatalogs)
+    local before = runtimeState.mutationRevision()
+    if not M.terminalActionUnknown and runtimeState.preferenceReplayDepth == 0 then synchronize() end
+    local prepared = runtimeState.mutationRevision() ~= before
+    local result = runtimeState.protectMutation(function()
+      return runtimeState.dispatchBatch(calls, includeCatalogs)
+    end, { "session", "gameState", "resources", "run", "hero" })
+    if prepared and type(result) == "table" then runtimeState.mutationResults[result] = true end
+    return result
   end
 end

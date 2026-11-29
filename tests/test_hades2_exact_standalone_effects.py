@@ -357,6 +357,30 @@ CurrentRun.BlockedKeepsakes = {}
 blocked("PersistentDionysusSkipKeepsake", "does not support the requested rarity", { rarity = "Epic" })
 blocked("PersistentDionysusSkipKeepsake", "does not support the requested level", { level = 2 })
 assert(ownerCalls == 0)
+if arg[3] == "keepsake-owner" or arg[3] == "derived-keepsake-owner" then
+  local originalState = GameState
+  UpdateFateStatus = function()
+    local replacement = {}
+    for key, value in pairs(GameState) do replacement[key] = value end
+    replacement.LastAwardTrait = nil
+    GameState = replacement
+  end
+  local reward = arg[3] == "keepsake-owner" and "keepsake:SkipEncounterKeepsake"
+    or "effect:PersistentDionysusSkipKeepsake"
+  local params = { reward = reward, requestId = "keepsake-owner-replaced", includeCatalogs = false }
+  local accepted, failure = pcall(M.dispatch, "spawn_reward", params)
+  assert(not accepted and tostring(failure):find("owner changed", 1, true), tostring(failure))
+  assert(GameState ~= originalState and originalState.LastAwardTrait == "SkipEncounterKeepsake")
+  assert(GameState.LastAwardTrait == nil and HeroHasTrait("PersistentDionysusSkipKeepsake") and ownerCalls == 1)
+  assert(M.terminalActionUnknown and M.lastActionReceipt.outcome == "outcome_unknown")
+  local replayed = pcall(M.dispatch, "spawn_reward", params)
+  assert(not replayed and ownerCalls == 1, "replacement owner allowed acquisition replay")
+  local health = hero.Health
+  local continued = pcall(M.dispatch, "set_vital", { vital = "health", field = "current", value = health + 1 })
+  assert(not continued and hero.Health == health, "replacement owner allowed an unrelated mutation")
+  print("hades2_exact_standalone_effects_ok")
+  return
+end
 local acquired = acquire("PersistentDionysusSkipKeepsake", { requestId = "native-fig-leaf" })
 assert(acquired.applied and ownerCalls == 1)
 local derived = GetHeroTrait("PersistentDionysusSkipKeepsake")
@@ -392,13 +416,14 @@ print("hades2_exact_standalone_effects_ok")
 with tempfile.TemporaryDirectory(prefix="mgt-exact-standalone-effects-") as temporary:
     fixture = Path(temporary) / "standalone_effects.lua"
     fixture.write_text(SCENARIO, encoding="utf-8")
-    result = subprocess.run(
-        [LUA, str(fixture), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "hades2_exact_standalone_effects_ok" in result.stdout, result.stdout
-    print(result.stdout.strip())
+    for scenario in ("normal", "keepsake-owner", "derived-keepsake-owner"):
+        result = subprocess.run(
+            [LUA, str(fixture), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, scenario + ": " + result.stdout + result.stderr
+        assert "hades2_exact_standalone_effects_ok" in result.stdout, result.stdout
+        print(scenario + ": " + result.stdout.strip())
