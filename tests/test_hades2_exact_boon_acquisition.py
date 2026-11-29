@@ -363,8 +363,19 @@ end
 local function resetTraits(...)
   CurrentRun.Hero.Traits = { ... }
 end
-local function findReward(id)
+local function managedCatalogState()
   local state = M.dispatch("status", { includeCatalogs = true })
+  local targets = {}
+  for _, row in ipairs(state.rewards or {}) do
+    if row.group == "exact" then targets[row.trait] = true end
+  end
+  for _, row in ipairs(state.currentRunTraits or {}) do
+    check(targets[row.name], "managed inventory target omitted: " .. row.name)
+  end
+  return state
+end
+local function findReward(id)
+  local state = managedCatalogState()
   for _, row in ipairs(state.rewards or {}) do
     if row.id == id then return row end
   end
@@ -527,6 +538,7 @@ do
   eq(added.Rarity, "Epic", "ordinary requested rarity")
   eq(added.StackNum, 3, "ordinary requested level")
   eq(result.actionOutcome, "completed", "ordinary action outcome")
+  managedCatalogState()
 
   -- The same Boon Rarity configuration still raises a natural offer.
   local natural = { Name = "ZeusUpgrade", GodLoot = true, Traits = { "ZeusCastBoon" } }

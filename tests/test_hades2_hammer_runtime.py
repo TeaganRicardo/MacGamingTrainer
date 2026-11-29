@@ -511,6 +511,31 @@ do
   })
   eq(calls.add, beforeAdd + 1, "completed Hammer request replayed mutation")
   check(duplicate.duplicate == true, "completed Hammer request lost duplicate receipt")
+  local mountedTarget = assert(findReward("hammer:LobAmmoTrait"))
+  eq(mountedTarget.acquisitionMode, "hammerNative", "mounted Hammer lost native acquisition identity")
+  expectError("already owned", function()
+    M.dispatch("spawn_reward", {
+      reward = mountedTarget.id, rarity = "Legendary", requestId = "hammer-owned-refused", includeCatalogs = false,
+    })
+  end)
+  -- A physical owner can outlive the source's current eligibility. Catalog
+  -- coverage follows Boon Management even across an observed weapon change.
+  CurrentRun.Hero.Weapons = { WeaponStaffSwing = true }
+  local catalog = status(true)
+  local targets = {}
+  for _, row in ipairs(catalog.rewards) do
+    if row.group == "exact" then targets[row.trait] = row end
+  end
+  for _, row in ipairs(catalog.currentRunTraits) do
+    check(targets[row.name], "managed Hammer inventory target omitted: " .. row.name)
+  end
+  expectError("already owned", function()
+    M.dispatch("spawn_reward", {
+      reward = targets.LobAmmoTrait.id, requestId = "hammer-previous-owner-refused", includeCatalogs = false,
+    })
+  end)
+  eq(calls.add, beforeAdd + 1, "observed Hammer bypassed current owner requirements")
+  CurrentRun.Hero.Weapons = { WeaponLob = true }
 end
 
 -- A stale target is rejected when weapon ownership changes.

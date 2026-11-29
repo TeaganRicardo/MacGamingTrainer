@@ -397,6 +397,10 @@ if __MacGamingTrainerV1 == nil then
     GodModeTrait = { operation = "AddTraitToHero" },
     InfernalContractBoon = { nativeEvent = "contract" },
     SurfacePenalty = { nativeEvent = "surfacePenalty" },
+    ErisCurseTrait = { nativeEvent = "erisCurse" },
+    FallbackGold = { nativeEvent = "fallbackChoice" },
+    PersistentDionysusSkipKeepsake = { keepsake = "SkipEncounterKeepsake" },
+    StorePendingDeliveryItem = { nativeEvent = "surfacePurchase" },
     ManaOverTimeRefundTrait = { pickup = "LimitedManaRegenDrop", operation = "AddLimitedManaRegen",
       counter = "TotalManaRecovered", source = "WellShop" },
     LimitedSwapBonusTrait = { pickup = "LimitedSwapTraitDrop", operation = "AddLimitedSwapTrait",
@@ -1843,7 +1847,7 @@ if __MacGamingTrainerV1 == nil then
     M.originalUpdateTimers, M.guardWrapper = original, wrapper
     UpdateTimers = wrapper
   end
-  local seleneModel, hammerModel, echoModel
+  local seleneModel, hammerModel, echoModel, traitManagement
   M.catalogProjection = (function()
     local function resourceSectionKind(id)
       if string.find(id, "Gift", 1, true) then return "gifts" end
@@ -2092,6 +2096,58 @@ if __MacGamingTrainerV1 == nil then
       for _, name in ipairs(fallback) do add(name) end
       return result
     end
+    local function sortRewards(result)
+      table.sort(result, function(a, b)
+        local sa, sb = a.sortSection or 999, b.sortSection or 999
+        if sa ~= sb then return sa < sb end
+        local ga, gb = a.sortGroup or 999, b.sortGroup or 999
+        if ga ~= gb then return ga < gb end
+        local oa, ob = a.sortOrder or 999, b.sortOrder or 999
+        if oa ~= ob then return oa < ob end
+        return a.id < b.id
+      end)
+    end
+
+    local function includeManagedInventory(result, allowed)
+      local listed = {}
+      for _, entry in ipairs(result) do
+        if entry.group == "exact" then listed[entry.trait] = true end
+      end
+      local targets = traitManagement.unlistedTargets(listed)
+      if #targets == 0 then return result, allowed end
+
+      -- Keep the native reward cache independent of mounted instances. The
+      -- inventory join is fresh for this Run/Hero and never grants an effect
+      -- merely because Boon Management can observe it.
+      local joined, joinedAllowed, nativeTargets = setmetatable({}, arrayMeta), {}, {}
+      for _, entry in ipairs(result) do joined[#joined + 1] = entry end
+      for id, entry in pairs(allowed) do
+        joinedAllowed[id] = entry
+        if entry.group == "exact" and type(entry.trait) == "string"
+            and (nativeTargets[entry.trait] == nil or id < nativeTargets[entry.trait].id) then
+          nativeTargets[entry.trait] = entry
+        end
+      end
+      for _, target in ipairs(targets) do
+        -- Invested Selene nodes and mounted, ineligible Hammer upgrades retain
+        -- their native acquisition identity and its current owner validation.
+        local entry = nativeTargets[target.name]
+        if entry == nil then
+          entry = {
+            id = "managed:" .. target.name, name = target.name, trait = target.name,
+            kind = "trait", group = "exact", acquisitionMode = "managedObserved",
+            family = target.family, sourceId = target.sourceId, displayId = target.displayId,
+            rarities = setmetatable({}, arrayMeta), supportsLevel = false,
+            sortSection = 25, sortGroup = 900, sortOrder = 0,
+          }
+        end
+        joined[#joined + 1] = entry
+        joinedAllowed[entry.id] = entry
+      end
+      sortRewards(joined)
+      return joined, joinedAllowed
+    end
+
     local function rewards()
       local cached = M.catalogCache.rewards
       local seleneSignature = seleneModel.catalogSignature()
@@ -2101,7 +2157,7 @@ if __MacGamingTrainerV1 == nil then
           and cached.seleneSignature == seleneSignature
           and cached.hammerSignature == hammerSignature
           and cached.echoSignature == echoSignature then
-        return cached.list, cached.allowed
+        return includeManagedInventory(cached.list, cached.allowed)
       end
       local result, allowed = setmetatable({}, arrayMeta), {}
       local officialSourceOrder = officialSpecialSourceOrder()
@@ -2468,15 +2524,7 @@ if __MacGamingTrainerV1 == nil then
           addManagedTrait("biome:" .. data.TraitName, data.TraitName, "biomeState", "biomeState", state)
         end
       end
-      table.sort(result, function(a, b)
-        local sa, sb = a.sortSection or 999, b.sortSection or 999
-        if sa ~= sb then return sa < sb end
-        local ga, gb = a.sortGroup or 999, b.sortGroup or 999
-        if ga ~= gb then return ga < gb end
-        local oa, ob = a.sortOrder or 999, b.sortOrder or 999
-        if oa ~= ob then return oa < ob end
-        return a.id < b.id
-      end)
+      sortRewards(result)
       if type(LootData) == "table" and type(ConsumableData) == "table"
           and type(RewardStoreData) == "table" and type(UnitSetData) == "table" and type(TraitData) == "table" then
         M.catalogCache.rewards = {
@@ -2484,7 +2532,7 @@ if __MacGamingTrainerV1 == nil then
           hammerSignature = hammerSignature, echoSignature = echoSignature,
         }
       end
-      return result, allowed
+      return includeManagedInventory(result, allowed)
     end
     return {
       resourceCatalog = resourceCatalog,
@@ -3256,7 +3304,7 @@ if __MacGamingTrainerV1 == nil then
   -- target snapshot: resident generation + CurrentRun table identity + trait.Id.
   -- None is persisted, and every mutation re-resolves the selection immediately
   -- before it calls a game-owned operation.
-  local traitManagement = (function()
+  traitManagement = (function()
     local deferredTraitIssues = {
       other = 221,
     }
@@ -4842,6 +4890,42 @@ if __MacGamingTrainerV1 == nil then
       return result
     end
 
+    local function traitIdentity(trait, sellEligible)
+      local family = traitFamily(trait, sellEligible)
+      local displayId = trait.Name
+      if type(GetTraitTooltipTitle) == "function" then
+        local titleOk, title = pcall(GetTraitTooltipTitle, trait)
+        if titleOk and type(title) == "string" and title ~= "" then displayId = title end
+      elseif type(trait.CustomTitle) == "string" and trait.CustomTitle ~= "" then
+        displayId = trait.CustomTitle
+      end
+      local sourceId = family == "chaos" and "Chaos"
+        or ((family == "hex" or family == "hexTalent") and "Selene"
+        or (family == "hammer" and "WeaponUpgrade"
+        or (family == "familiar" and familiarModel.ownerName()
+        or (family == "keepsake" and keepsakeModel.ownerName()
+        or (family == "arcana" and arcanaModel.ownerName(trait)
+        or (family == "weaponAspect" and "" or traitSourceId(trait)))))))
+      return {
+        name = trait.Name, displayId = displayId, family = family, sourceId = sourceId,
+        owner = family == "weaponAspect" and "WeaponAspect" or sourceId,
+      }
+    end
+
+    local function unlistedTargets(listed)
+      local targets = {}
+      local owner = M.runtimeOwners.traitInventory()
+      if owner == nil then return targets end
+      for _, trait in ipairs(owner.traits) do
+        if type(trait) == "table" and type(trait.Name) == "string" and trait.Name ~= ""
+            and not listed[trait.Name] then
+          listed[trait.Name] = true
+          targets[#targets + 1] = traitIdentity(trait, sellScreenEligible(trait))
+        end
+      end
+      return targets
+    end
+
     local currentRunTraits = function()
       local result = setmetatable({}, arrayMeta)
       local owner = M.runtimeOwners.traitInventory()
@@ -4858,15 +4942,9 @@ if __MacGamingTrainerV1 == nil then
       for index, trait in ipairs(owner.traits) do
         if type(trait) == "table" and type(trait.Name) == "string" and trait.Name ~= "" then
           local sellEligible, sellReason = sellScreenEligible(trait)
-          local family = traitFamily(trait, sellEligible)
+          local identity = traitIdentity(trait, sellEligible)
+          local family = identity.family
           local count = observation.nameCounts[trait.Name]
-          local displayId = trait.Name
-          if type(GetTraitTooltipTitle) == "function" then
-            local titleOk, title = pcall(GetTraitTooltipTitle, trait)
-            if titleOk and type(title) == "string" and title ~= "" then displayId = title end
-          elseif type(trait.CustomTitle) == "string" and trait.CustomTitle ~= "" then
-            displayId = trait.CustomTitle
-          end
           local levelCapability, levelReason, rarityCapability, rarityReason,
             removalCapability, removalReason = operationCapabilities(trait, family, sellEligible, count, observation)
           if removalCapability == "none" and removalReason == "ownerSpecificLifecycle"
@@ -4879,22 +4957,10 @@ if __MacGamingTrainerV1 == nil then
             -- A row without the game-owned Id remains observable but cannot mutate.
             instanceId = trait.Id ~= nil and tostring(trait.Id) or ("missing:" .. tostring(index)),
             name = trait.Name,
-            displayId = displayId,
+            displayId = identity.displayId,
             family = family,
-            sourceId = family == "chaos" and "Chaos"
-              or ((family == "hex" or family == "hexTalent") and "Selene"
-              or (family == "hammer" and "WeaponUpgrade"
-              or (family == "familiar" and familiarModel.ownerName()
-              or (family == "keepsake" and keepsakeModel.ownerName()
-              or (family == "arcana" and arcanaModel.ownerName(trait)
-              or (family == "weaponAspect" and "" or traitSourceId(trait))))))),
-            owner = family == "chaos" and "Chaos"
-              or ((family == "hex" or family == "hexTalent") and "Selene"
-              or (family == "hammer" and "WeaponUpgrade"
-              or (family == "familiar" and familiarModel.ownerName()
-              or (family == "keepsake" and keepsakeModel.ownerName()
-              or (family == "arcana" and arcanaModel.ownerName(trait)
-              or (family == "weaponAspect" and "WeaponAspect" or traitSourceId(trait))))))),
+            sourceId = identity.sourceId,
+            owner = identity.owner,
             level = traitLevel(trait),
             rarity = traitRarity(trait),
             hasRarity = trait.Rarity ~= nil,
@@ -5321,6 +5387,7 @@ if __MacGamingTrainerV1 == nil then
 
     return {
       currentRunTraits = currentRunTraits,
+      unlistedTargets = unlistedTargets,
       observationFingerprint = observationFingerprint,
       mutate = mutate,
       isArachneCostumeChoice = isArachneCostumeChoice,
@@ -13034,6 +13101,9 @@ if __MacGamingTrainerV1 == nil then
     local function prepareStandaloneEffect(entry, effect)
       if effect.nativeEvent == "contract" then error("Infernal Contract is awarded by its native encounter") end
       if effect.nativeEvent == "surfacePenalty" then error("Surface curse is applied by the opening story event") end
+      if effect.nativeEvent == "erisCurse" then error("Eris curse requires its native story interaction") end
+      if effect.nativeEvent == "fallbackChoice" then error("Fallback Gold requires an exhausted native boon choice") end
+      if effect.nativeEvent == "surfacePurchase" then error("Pending delivery requires a native Surface Shop purchase") end
       requireFunctions("exact standalone effect", { effect.operation })
       local plan = { mode = "standaloneEffect", effect = effect }
       if effect.pickup then
@@ -13103,6 +13173,7 @@ if __MacGamingTrainerV1 == nil then
 
     local function prepareExactReward(entry, acquisition)
       if entry.kind ~= "trait" or entry.group ~= "exact" then return nil end
+      if entry.acquisitionMode == "managedObserved" then error("Selected boon is already owned") end
       if type(entry.trait) ~= "string" or type(TraitData) ~= "table"
           or type(TraitData[entry.trait]) ~= "table" then
         error("Exact boon target is unavailable")
@@ -13117,6 +13188,21 @@ if __MacGamingTrainerV1 == nil then
         error("Selected boon is already owned")
       end
 
+      if effect and effect.keepsake then
+        local owner = TraitData[effect.keepsake]
+        if type(owner) ~= "table" or owner.AcquireFunctionName ~= "DionysusSkipTrait"
+            or HeroHasTrait(effect.keepsake) then
+          error("Persistent Fig Leaf effect requires its native keepsake acquisition")
+        end
+        requireFunctions("native keepsake effect", { "DionysusSkipTrait" })
+        local ownerEntry = {
+          kind = "trait", group = "exact", trait = effect.keepsake, acquisitionMode = "keepsake",
+        }
+        return {
+          mode = "keepsakeEffect", ownerEntry = ownerEntry,
+          ownerPlan = prepareExactReward(ownerEntry, acquisition),
+        }
+      end
       if effect then return prepareStandaloneEffect(entry, effect) end
 
       if entry.acquisitionMode == "keepsake" then
@@ -13515,6 +13601,11 @@ if __MacGamingTrainerV1 == nil then
       if exactPlan and exactPlan.mode == "standaloneEffect" then
         return applyStandaloneEffect(entry, exactPlan)
       end
+      if exactPlan and exactPlan.mode == "keepsakeEffect" then
+        addTraitReward(exactPlan.ownerEntry, exactPlan.ownerPlan)
+        if not HeroHasTrait(entry.trait) then error("Exact effect did not mount") end
+        return nil
+      end
       if exactPlan and exactPlan.mode == "keepsake" then
         local hero = CurrentRun.Hero
         local previous = exactPlan.previous
@@ -13799,7 +13890,7 @@ if __MacGamingTrainerV1 == nil then
       -- Pickups and loot carry no acquisition options, so they accept neither.
       local acquisition = requestedAcquisition(params, exactTrait and entry or noAcquisitionOptions)
       local exactPlan = prepareExactReward(entry, acquisition)
-      local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "storeTrait"
+      local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "keepsakeEffect" or exactPlan.mode == "storeTrait"
         or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase"
         or exactPlan.mode == "familiar" or exactPlan.mode == "biomeState"
         or (exactPlan.mode == "arcana" and exactPlan.grant)

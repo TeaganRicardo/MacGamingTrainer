@@ -345,7 +345,7 @@ def localize_catalog(decoded, game_path=None):
             if isinstance(base_zh,str) and base_zh and official_zh==base_zh:
                 official_zh=None
         managed_mode=item.get('acquisitionMode') in (
-            'arcana','biomeState','familiar','keepsake','standaloneEffect','storeTrait','weaponBase','weaponAspect'
+            'arcana','biomeState','familiar','keepsake','managedObserved','standaloneEffect','storeTrait','weaponBase','weaponAspect'
         )
         derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier) if managed_mode else None
         if isinstance(official_en,str) and official_en:
