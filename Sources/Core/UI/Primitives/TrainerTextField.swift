@@ -301,6 +301,7 @@ package struct TrainerTextField: NSViewRepresentable {
         private var tracking: NSTrackingArea?
         private let emphasis = CAShapeLayer()
         private var didRequestFocus = false
+        private var changingNativeAvailability = false
         override var isEnabled: Bool {
             get { super.isEnabled }
             set {
@@ -308,6 +309,8 @@ package struct TrainerTextField: NSViewRepresentable {
                     if newValue { owner.discardDraftBeforeNativeDisable() }
                     else { owner.captureDraftBeforeNativeDisable(self) }
                 }
+                changingNativeAvailability = true
+                defer { changingNativeAvailability = false }
                 super.isEnabled = newValue
             }
         }
@@ -323,7 +326,12 @@ package struct TrainerTextField: NSViewRepresentable {
 
         override func abortEditing() -> Bool {
             let aborted = super.abortEditing()
-            if aborted { (delegate as? Coordinator)?.reconcileNativeEditor(self) }
+            // AppKit can abort internally while changing isEnabled. That is
+            // not an independent cancellation: the disclosure update or rapid
+            // re-enable still owns its edit until SwiftUI resolves the change.
+            if aborted, !changingNativeAvailability {
+                (delegate as? Coordinator)?.reconcileNativeEditor(self)
+            }
             return aborted
         }
 
