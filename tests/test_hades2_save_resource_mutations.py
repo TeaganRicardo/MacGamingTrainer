@@ -42,7 +42,7 @@ class ResourceMutationTests(unittest.TestCase):
 
     def open(self):
         target = {'rootId': 'main', 'relativePath': 'Profile1.sav'}
-        return Hades2SaveWorkspace.open(self.service, source=target, target=target)
+        return Hades2SaveWorkspace.open(self.service, game_path=self.service.store.data_root / "AbsentGame.app", source=target, target=target)
 
     def browse(self, search):
         return [row for entity in self.editor.query(domain='entities', scope='resources',

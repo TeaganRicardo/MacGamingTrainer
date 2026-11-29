@@ -53,8 +53,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-narrative-editing-') as temporary:
         provider='games.hades2.save_provider:Hades2SaveProvider', hot_backup=True,
         restore_policy='hotPreferred', staged_restore=True)
     service = CoreSaveService('hades2', spec, base / 'data', lambda: False,
-        provider_loader=lambda _: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2")))
-    work = Hades2SaveWorkspace.open(service)
+        provider_loader=lambda _: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")))
+    work = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
     work.stage('quest:QuestCatchFish', 'setEnum', 'Unrecorded')
     assert work.review()['actionCount'] == 0, 'absent→unrecorded created a no-op basket that Apply cannot write'
     work.stage('resource:GiftPoints', 'set', 1_000_000)
@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-narrative-editing-') as temporary:
     assert work.review()['actionCount'] == 11
     applied = work.apply()
     assert applied['applied'] and applied['runtimeReloaded'] is False
-    reopened = Hades2SaveWorkspace.open(service)
+    reopened = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
     saved = reopened.document.lua_state
     state = saved['GameState']
     assert state['QuestStatus']['QuestHelpDora'] == 'Unlocked'
@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-narrative-editing-') as temporary:
     repair_document = Hades2SaveDocument.load(path)
     repair_document.lua_state['GameState']['QuestsCompleted'].pop('QuestCatchFish')
     path.write_bytes(repair_document.to_bytes())
-    repair = Hades2SaveWorkspace.open(service)
+    repair = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
     repair.stage('quest:QuestCatchFish', 'setEnum', 'Complete')
     assert repair.review()['actionCount'] == 1, 'same status suppressed a necessary completion repair'
     repair.apply()

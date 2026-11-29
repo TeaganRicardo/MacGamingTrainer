@@ -17,6 +17,7 @@ from core.structured_save_edit import StructuredSaveEditSession
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
+from games.hades2 import localization
 from games.hades2.command_contract import Hades2CommandContract
 
 
@@ -48,6 +49,7 @@ def save_bytes(state):
 
 def environment(name, state):
     base = Path(tempfile.mkdtemp(prefix="mgt-save-actions-")) / name
+    localization.GAME_APP = base / "AbsentGame.app"
     saves = base / "saves"
     saves.mkdir(parents=True)
     profile = b"Profile1"
@@ -60,9 +62,9 @@ def environment(name, state):
     )
     service = CoreSaveService(
         "hades2", spec, base / "data", lambda: False,
-        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2")),
+        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")),
     )
-    return saves, Hades2SaveWorkspace.open(service)
+    return saves, Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
 
 
 state = {
