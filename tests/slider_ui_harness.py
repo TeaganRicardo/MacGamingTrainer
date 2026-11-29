@@ -48,6 +48,7 @@ func exerciseModuleSlider<Content: View>(
     _ content: Content, localization: TrainerLocalizationStore,
     sliderLabel: String, fieldLabel: String, gameID: String, mutation: String,
     currentValue: () -> Double, busy: () -> Bool, commands: () -> [[String: Any]],
+    retainedRejectedDrafts: [String] = [],
     observe: (Double) throws -> Void
 ) rethrows {
     NSApp.setActivationPolicy(.regular)
@@ -77,6 +78,26 @@ func exerciseModuleSlider<Content: View>(
         }
     }
     func value(_ text: String) -> Bool { field()?.stringValue == text }
+    func completeFieldEdit(_ draft: String? = nil) {
+        let numberField = field()!
+        sliderJourneyCheck(window.makeFirstResponder(numberField), "could not focus real speed field")
+        guard let editor = numberField.currentEditor() as? NSTextView else {
+            fatalError("module slider journey: missing native field editor")
+        }
+        if let draft {
+            editor.selectAll(nil)
+            editor.insertText(draft, replacementRange: editor.selectedRange())
+        }
+        sliderJourneyCheck(window.makeFirstResponder(nil), "native speed field refused completion")
+    }
+    func observedSliderValue() -> Double? {
+        guard let target = slider() else { return nil }
+        let selector = NSSelectorFromString("accessibilityValue")
+        guard target.object.responds(to: selector),
+              let observed = target.object.perform(selector)?.takeUnretainedValue() else { return nil }
+        if let number = observed as? NSNumber { return number.doubleValue }
+        return (observed as? String).flatMap { Double($0) }
+    }
     func mouse(_ type: NSEvent.EventType, position: Double) {
         let bounds = window.convertFromScreen(slider()!.frame)
         sliderJourneyCheck(bounds.width > 20 && bounds.height > 0, "missing native slider geometry")
@@ -143,19 +164,69 @@ func exerciseModuleSlider<Content: View>(
     sliderJourneyWait(host, "observation after unchanged click") { !busy() && value("1.4") }
     sliderJourneyCheck(mutations().count == before + 1, "unchanged click emitted a mutation")
 
-    let numberField = field()!
-    sliderJourneyCheck(window.makeFirstResponder(numberField), "could not focus real speed field")
-    guard let editor = numberField.currentEditor() as? NSTextView else {
-        fatalError("module slider journey: missing native field editor")
-    }
-    editor.selectAll(nil)
-    editor.insertText("1.7", replacementRange: editor.selectedRange())
-    sliderJourneyCheck(window.makeFirstResponder(nil), "native speed field refused commit")
+    completeFieldEdit("1.7")
     sliderJourneyWait(host, "one numeric-field commit through the same adapter") {
         mutations().count == before + 2 && !busy() && value("1.7") && abs(currentValue() - 1.7) < 0.000001
     }
     sliderJourneyCheck(commands().count == receivedBefore + 4,
                        "numeric completion or observation emitted extra backend traffic")
+    completeFieldEdit()
+    sliderJourneyPump(0.06)
+    sliderJourneyCheck(commands().count == receivedBefore + 4 && value("1.7"),
+                       "unchanged numeric blur emitted a command or changed its value")
+
+    for draft in retainedRejectedDrafts {
+        let accepted = currentValue()
+        let traffic = commands().count
+        let commits = mutations().count
+        completeFieldEdit(draft)
+        sliderJourneyWait(host, "retained nonfinite draft and rejection presentation") {
+            value(draft) && field()?.toolTip?.isEmpty == false && !busy()
+        }
+        let rejection = field()!.toolTip
+        sliderJourneyWait(host, "finite slider observation from accepted value") {
+            observedSliderValue().map { $0.isFinite && abs($0 - accepted) < 0.000001 } == true
+        }
+        completeFieldEdit()
+        sliderJourneyPump(0.06)
+        sliderJourneyCheck(value(draft) && field()?.toolTip == rejection
+            && commands().count == traffic && abs(currentValue() - accepted) < 0.000001,
+            "rejected or unchanged draft lost its presentation or dispatched a command")
+
+        // Focus without a pointer gesture: a pointer preview would replace the
+        // rejected text and conceal the field-to-keyboard value boundary.
+        let target = slider()!
+        let focusSelector = NSSelectorFromString("setAccessibilityFocused:")
+        let focusedSelector = NSSelectorFromString("isAccessibilityFocused")
+        sliderJourneyCheck(target.object.responds(to: focusSelector)
+            && target.object.responds(to: focusedSelector), "slider has no native keyboard focus route")
+        typealias FocusSetter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        typealias FocusGetter = @convention(c) (AnyObject, Selector) -> Bool
+        unsafeBitCast(target.object.method(for: focusSelector), to: FocusSetter.self)(
+            target.object, focusSelector, true)
+        let focused = unsafeBitCast(target.object.method(for: focusedSelector), to: FocusGetter.self)
+        sliderJourneyWait(host, "native slider focus after rejection") {
+            NSApp.isActive && window.isKeyWindow && focused(target.object, focusedSelector)
+        }
+        sliderJourneyCheck(value(draft) && field()?.toolTip == rejection,
+                           "slider focus replaced the rejected draft before keyboard adjustment")
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let arrow = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: arrow, charactersIgnoringModifiers: arrow,
+                isARepeat: false, keyCode: 124)!
+            NSApp.sendEvent(event)
+            sliderJourneyPump(0.02)
+        }
+        let expected = ((accepted + 0.1) * 10).rounded() / 10
+        sliderJourneyWait(host, "live finite keyboard adjustment after rejected draft") {
+            mutations().count == commits + 1 && !busy() && currentValue().isFinite
+                && abs(currentValue() - expected) < 0.000001 && value(String(format: "%.1f", expected))
+        }
+        sliderJourneyCheck(commands().count == traffic + 1,
+                           "keyboard recovery emitted extra backend traffic")
+    }
     sliderJourneyCheck(mutations().allSatisfy { $0["fixtureGame"] as? String == gameID },
                        "real module speed requests escaped their original game")
     print(gameID + "_slider_module_journey_ok")
