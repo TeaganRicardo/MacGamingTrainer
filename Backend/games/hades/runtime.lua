@@ -2266,7 +2266,9 @@ world = (function()
     local edit = edits[door]
     if type(edit) ~= "table" then return nil end
     if edit.run ~= CurrentRun or edit.hero ~= hero()
-        or edit.sourceRoom ~= currentRoom() then
+        or edit.sourceRoom ~= currentRoom()
+        or type(OfferedExitDoors) ~= "table" or OfferedExitDoors[door.ObjectId] ~= door
+        or type(door.Room) ~= "table" then
       edits[door] = nil
       return nil
     end
