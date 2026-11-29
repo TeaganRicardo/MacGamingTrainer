@@ -35,6 +35,7 @@ import argparse, json, pathlib, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--game', required=True); args = p.parse_args()
 worker_path = pathlib.Path(__file__)
 log_path = worker_path.with_suffix('.commands.jsonl')
+progress_path = worker_path.with_suffix('.progress.jsonl')
 remount_ashes = worker_path.with_suffix('.remount-ashes')
 resource_value = 123
 pending_value = None
@@ -50,6 +51,15 @@ retired_fixture_applied = False
 detail_counts = {}
 refused_recovery_review = False
 refused_large_scalar = False
+
+def progress(phase):
+    with progress_path.open('a', encoding='utf-8') as handle:
+        handle.write(json.dumps({'time': time.monotonic(), 'phase': phase,
+                                 'command': req['command'], 'id': req['id']}) + '\n')
+
+def respond(reply):
+    print(json.dumps(reply), flush=True)
+    progress('replied')
 
 def staged_result():
     if pending_value is None or pending_entry_id is None or pending_operation is None:
@@ -98,7 +108,10 @@ for raw in sys.stdin:
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\\n')
     command = req['command']
+    progress('received')
     reply_gate = worker_path.with_suffix('.hold-' + command)
+    if reply_gate.exists():
+        progress('reply-held')
     deadline = time.monotonic() + 5
     while reply_gate.exists():
         if time.monotonic() >= deadline:
@@ -550,7 +563,7 @@ for raw in sys.stdin:
             refused_large_scalar = True
             time.sleep(0.10)
         if req['params']['value'] == 445 or refuse_large_scalar:
-            print(json.dumps({
+            respond({
                 'type': 'result',
                 'id': req['id'],
                 'protocolVersion': 6,
@@ -562,7 +575,7 @@ for raw in sys.stdin:
                     'presentation': 'hades2.saveEditor.error.invalidMutation',
                     'arguments': [],
                 },
-            }), flush=True)
+            })
             continue
         pending_entry_id = req['params']['entryId']
         pending_operation = req['params']['operation']
@@ -577,12 +590,12 @@ for raw in sys.stdin:
     elif command == 'save_editor_review':
         if pending_value == 600 and not refused_recovery_review:
             refused_recovery_review = True
-            print(json.dumps({
+            respond({
                 'type': 'result', 'id': req['id'], 'protocolVersion': 6,
                 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
                 'error': {'code': 'invalid_request',
                           'presentation': 'hades2.saveEditor.error.invalidResponse', 'arguments': []},
-            }), flush=True)
+            })
             continue
         result = staged_result()
     elif command == 'save_editor_cancel':
@@ -593,7 +606,7 @@ for raw in sys.stdin:
     elif command == 'save_editor_apply':
         apply_count += 1
         if pending_value == 600:
-            print(json.dumps({
+            respond({
                 'type': 'result',
                 'id': req['id'],
                 'protocolVersion': 6,
@@ -606,7 +619,7 @@ for raw in sys.stdin:
                     'arguments': ['/tmp/mgt-recovery/save-600'],
                     'recoveryPath': '/tmp/mgt-recovery/save-600',
                 },
-            }), flush=True)
+            })
             continue
         baseline_generation += 1
         retired_fixture_applied = pending_value == 777
@@ -635,7 +648,7 @@ for raw in sys.stdin:
             pathlib.Path(__file__).with_suffix('.applied-evidence').write_text(str(resource_value))
             drop_reply.unlink()
             sys.exit(7)
-    print(json.dumps({
+    respond({
         'type': 'result',
         'id': req['id'],
         'protocolVersion': 6,
@@ -643,7 +656,7 @@ for raw in sys.stdin:
         'gameID': args.game,
         'ok': True,
         'result': result,
-    }), flush=True)
+    })
 '''
 
 harness = r'''
@@ -651,12 +664,22 @@ import Foundation
 import SwiftUI
 import AppKit
 
+func recordPhase(_ name: String, line: UInt = #line) {
+    let phase = "\(ProcessInfo.processInfo.systemUptime) \(name) line=\(line)"
+    let worker = URL(fileURLWithPath: CommandLine.arguments[2])
+    try? phase.write(to: worker.deletingPathExtension().appendingPathExtension("phase"),
+                     atomically: true, encoding: .utf8)
+    FileHandle.standardError.write(Data("save_editor_frontend_phase: \(phase)\n".utf8))
+}
+
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\\n", stderr)
     exit(1)
 }
 
-func pump(_ seconds: TimeInterval) {
+func pump(_ seconds: TimeInterval, line: UInt = #line) {
+    recordPhase("pump \(seconds)s start", line: line)
+    defer { recordPhase("pump complete", line: line) }
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if let event = NSApp.nextEvent(matching: .any,
@@ -669,16 +692,29 @@ func pump(_ seconds: TimeInterval) {
 
 func pumpUntil(
     timeout: TimeInterval = 2.0,
+    nativeEvents: Bool = false,
     line: UInt = #line,
     _ condition: () -> Bool
 ) {
+    recordPhase("wait \(timeout)s start", line: line)
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline {
-        RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.02)))
+        if nativeEvents {
+            // Positive UI readiness replaces a fixed pump without changing
+            // its event delivery. Timed absence checks still use pump(_:).
+            if let event = NSApp.nextEvent(matching: .any,
+                until: min(deadline, Date().addingTimeInterval(0.01)), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+            NSApp.updateWindows()
+        } else {
+            RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.02)))
+        }
     }
     if !condition() {
         fail("pumpUntil timed out at harness line \(line)")
     }
+    recordPhase("wait complete", line: line)
 }
 
 func commands(at url: URL) -> [[String: Any]] {
@@ -715,6 +751,7 @@ struct Main {
     static func main() throws {
         let args = CommandLine.arguments
         guard args.count == 3 else { fail("expected python + worker") }
+        recordPhase("typed values and entity grouping")
         for input in [#"{"luaType":"number","value":9007199254740993}"#,
                       #"{"luaType":"table","entries":[{"key":{"luaType":"number","value":9.007199254740993e15},"value":{"luaType":"nil"}}]}"#] {
             if Hades2SaveTypedValue(text: input) != nil { fail("typed JSON silently rounded an integral input") }
@@ -858,6 +895,7 @@ struct Main {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         let app = NSApplication.shared
+        recordPhase("native window and initial document")
         app.setActivationPolicy(.regular)
         app.finishLaunching()
         enableNativeAccessibility()
@@ -924,6 +962,7 @@ struct Main {
             fail("query page contract drifted")
         }
 
+        recordPhase("draft validation and stage")
         var draft = "123"
         let entry = model.items[0]
         let fieldHost = NSHostingView(rootView: TrainerTextField(
@@ -999,6 +1038,7 @@ struct Main {
             fail("stage params drifted: \(stageParams)")
         }
 
+        recordPhase("review and cancellation")
         model.review()
         pump(0.20)
         if model.pendingCount != 1 || model.pendingActions.first?.after != AnyHashable(500) {
@@ -1010,7 +1050,9 @@ struct Main {
         }
 
         model.cancel(baseline: model.baselineGeneration)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) {
+            !model.busy && model.pendingCount == 0 && inlineField("7")?.window === window
+        }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("cancel did not clear the authoritative pending batch")
         }
@@ -1129,6 +1171,7 @@ struct Main {
             fail("Native basket field did not revise the authoritative staged action")
         }
 
+        recordPhase("entry lock and review collapse")
         let removeTarget = SaveUnstageAction(
             model: model,
             entryID: "resource:MetaCurrency"
@@ -1233,6 +1276,7 @@ struct Main {
             fail("Removing an unrelated action cleared the invalid draft's correction feedback")
         }
 
+        recordPhase("stage lock across row remount")
         let previousBaseline = model.baselineGeneration!
         let previousEntry = model.items.first!
         guard window.makeFirstResponder(retainedDraft),
@@ -1314,6 +1358,7 @@ struct Main {
         }
         let capturedDraftIDs = Set(model.textDrafts.keys)
             .union(model.typedDrafts.keys).union(model.membershipDrafts.keys)
+        recordPhase("apply lock and retained drafts")
         let beforeHeldApply = commands(at: commandLog).count
         try holdReply("save_editor_apply")
         model.apply(baseline: model.baselineGeneration)
@@ -1329,7 +1374,14 @@ struct Main {
             fail("Apply unlocked native input/closure or changed its captured draft set while busy")
         }
         try releaseReply("save_editor_apply")
-        pump(0.35)
+        pumpUntil(nativeEvents: true) {
+            !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
+                && inlineField("3.5")?.window === window
+                && namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) != nil
+                && fields(window.contentView!).contains(where: {
+                    $0.isEditable && $0.isEnabled && $0.accessibilityLabel() == "Ashes" && $0.stringValue == "3.5"
+                })
+        }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
             fail("successful Apply did not clear the committed batch")
         }
@@ -1375,7 +1427,9 @@ struct Main {
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 550, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
-        pump(0.35)
+        pumpUntil(nativeEvents: true) {
+            !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
+        }
         guard let coldReceipt = model.lastApplyReceipt else {
             fail("cold Apply did not expose its backend receipt")
         }
@@ -1393,20 +1447,20 @@ struct Main {
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 600, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.busy && model.operationFailures[.saveEditorApply] != nil }
         if model.pendingCount != 1
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("Save Editor lost rollback failure/recovery context")
         }
         model.review()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { model.operationFailures[.saveEditorReview] != nil }
         if model.operationFailures[.saveEditorReview]?.key != "hades2.saveEditor.error.invalidResponse"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("A second failed operation replaced Apply recovery evidence")
         }
         model.review()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { model.operationFailures[.saveEditorReview] == nil }
         if model.operationFailures[.saveEditorReview] != nil
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
@@ -1429,6 +1483,7 @@ struct Main {
             fail("Discarding requested edits erased a failed disk transaction's recovery path")
         }
 
+        recordPhase("structural apply and retired drafts")
         // This Apply replaces structural identities while an unrelated scalar
         // retains its editable correction. Detail finishes before Apply; captured
         // controls from that old baseline cannot submit afterward.
@@ -1528,8 +1583,9 @@ struct Main {
         model.cancel(baseline: model.baselineGeneration)
         pumpUntil { !model.busy }
 
+        recordPhase("entity scopes and narrative evidence")
         model.selectScope("all")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.search = "Nemesis"
         model.submitSearch()
         pumpUntil { model.entityResults.first?.entries.count == 2 && !model.querying }
@@ -1571,7 +1627,7 @@ struct Main {
 
         model.search = "ash"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let searchParams = commands(at: commandLog).last?["params"] as? [String: Any],
               searchParams["search"] as? String == "ash" else {
             fail("search was not delegated to the backend query")
@@ -1579,10 +1635,10 @@ struct Main {
 
         // Raw/unknown data is an explicit read-only diagnostic fallback.
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.search = "MysteryCounter"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let unknown = model.items.first,
               unknown.domain == "advanced",
               unknown.discoveryState == "unknown",
@@ -1590,7 +1646,7 @@ struct Main {
             fail("unknown raw discovery row was not decoded")
         }
         model.openDiscoveryEntry(unknown)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.selectedDomain != .advanced
             || model.advancedPath != [.string("GameState"), .string("UnknownFutureField")]
             || model.search != "MysteryCounter" {
@@ -1598,9 +1654,9 @@ struct Main {
         }
 
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         model.setDiscoveryFilter("absent")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let discoveryFilterCommand = commands(at: commandLog).last(where: {
                   $0["command"] as? String == "save_editor_query"
               }),
@@ -1610,7 +1666,7 @@ struct Main {
             fail("discovery state filter did not reach Save Workspace")
         }
         model.setDiscoveryFilter("unsupported")
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let unsupportedFilterCommand = commands(at: commandLog).last(where: {
                   $0["command"] as? String == "save_editor_query"
               }),
@@ -1620,13 +1676,13 @@ struct Main {
         }
 
         model.selectDomain(.investigate)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.count != 1 || model.items[0].investigationStatus != "recorded"
             || model.items[0].investigationSnippet != "I still remember" {
             fail("searchable narrative entry was not projected to the player model")
         }
         model.inspect(model.items[0])
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { model.investigationDetail != nil || model.detailFailure != nil }
         guard let nativeDetail = model.investigationDetail else {
             fail("on-demand narrative detail did not cross Host command boundary")
         }
@@ -1639,20 +1695,21 @@ struct Main {
             fail("native source, bilingual line or future-eligibility evidence was lost")
         }
         model.setInvestigationFilter("notRecorded")
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let filtering = commands(at: commandLog).last(where: { $0["command"] as? String == "save_editor_query" }),
               let filteringParams = filtering["params"] as? [String: Any],
               filteringParams["stateFilter"] as? String == "notRecorded" else {
             fail("narrative filter did not reach Save Workspace")
         }
         model.setLanguage(.zhCN)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.first?.investigationSnippet != "我从未忘记" {
             fail("narrative evidence did not follow active UI language")
         }
 
+        recordPhase("typed scalar preservation and refusal")
         model.selectDomain(.playerStats)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.items.first?.id != "playerStat:GameplayTime"
             || model.items.first?.valueType != "number"
             || model.items.first?.constraints?.minimum != 0
@@ -1767,7 +1824,7 @@ struct Main {
         }
 
         model.selectDomain(.weapons)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let selector = model.items.first else { fail("equipment selector is missing") }
         if selector.id != "aspectSelection:WeaponDagger"
             || selector.valueType != "enum"
@@ -1785,7 +1842,7 @@ struct Main {
             fail("The actual Save enum control is named only by its generic value label")
         }
         model.setLanguage(.en)
-        pump(0.25)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let localizedWeapon = Hades2SaveEditorEntityGrouping.entities(from: model.items).first
         if chosenWeaponID != "weapon:WeaponDagger"
             || localizedWeapon?.id != chosenWeaponID
@@ -1798,6 +1855,7 @@ struct Main {
             fail("The Save enum control kept its old native name after a language reload")
         }
 
+        recordPhase("native pagination and search authority")
         model.search = "pagination-fixture"
         model.submitSearch()
         pumpUntil { !model.querying && model.total == 205 }
@@ -1918,15 +1976,16 @@ struct Main {
         model.submitSearch()
         pumpUntil { !model.querying }
 
+        recordPhase("advanced navigation and evidence warnings")
         model.selectDomain(.advanced)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.advancedPath != [] || model.items.first?.rawID != "GameState"
             || model.items.first?.editable != false || model.items.first?.childCount != 2 {
             fail("Advanced root did not load as a lazy read-only page")
         }
         guard let advancedRoot = model.items.first else { fail("Advanced root row missing") }
         model.enterAdvanced(advancedRoot)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.advancedPath != [.string("GameState")] || model.items.first?.rawID != "Resources" {
             fail("Advanced navigation did not load only the requested child path")
         }
@@ -1937,13 +1996,13 @@ struct Main {
         }
         guard let resourcesNode = model.items.first else { fail("Advanced resource table missing") }
         model.enterAdvanced(resourcesNode)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         guard let numericNode = model.items.first else { fail("Advanced numeric key missing") }
         if numericNode.path.last != .integer(1) {
             fail("Advanced numeric key 1 was decoded as a boolean")
         }
         model.enterAdvanced(numericNode)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let rawCommands = try String(contentsOf: commandLog, encoding: .utf8)
         if !rawCommands.contains(#""path": ["GameState", "Resources", 1]"#) {
             fail("Advanced numeric key 1 was sent to the backend as a boolean")
@@ -1951,7 +2010,7 @@ struct Main {
 
         model.search = "invalid-offset"
         model.submitSearch()
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         if model.queryFailure == nil {
             fail("A boolean query offset was accepted as a numeric offset")
         }
@@ -1974,17 +2033,18 @@ struct Main {
         // A scene found by the all-content search must open authored details
         // directly, without bouncing through a separate investigation mode.
         model.selectDomain(.discover)
-        pump(0.20)
+        pumpUntil(nativeEvents: true) { !model.querying }
         let discoveredScene = sample(
             "investigate:NemesisPostTrueEnding01", "investigate",
             "NemesisPostTrueEnding01", "Nemesis", baseline: model.baselineGeneration!
         )
         model.inspect(discoveredScene)
-        pump(0.30)
+        pumpUntil(nativeEvents: true) { model.investigationDetail != nil || model.detailFailure != nil }
         if model.investigationDetail?.scene != "NemesisPostTrueEnding01" {
             fail("All-content discovery could not inspect narrative evidence")
         }
 
+        recordPhase("detail request ownership races")
         // Non-occupying detail reads must remain owned by the exact request,
         // language, workspace and baseline captured when the entry was read.
         model.selectScope("all")
@@ -2056,6 +2116,7 @@ struct Main {
             fail("A source selection did not load the pinned document in one action")
         }
 
+        recordPhase("manual source selection and pinned inventory")
         // An inventory can offer selectable files without a default profile.
         // This must open through the mounted workbench's first source change,
         // while the ordinary default above still opens exactly once.
@@ -2119,6 +2180,7 @@ struct Main {
             }
         }
 
+        recordPhase("managed backup source and target ownership")
         // A managed backup uses the same session and semantic model. Source
         // selection remains an explicit proposal in an unmounted model; targets
         // are independent.
@@ -2186,6 +2248,7 @@ struct Main {
             fail("explicit read did not replace the document and reset its staged batch")
         }
 
+        recordPhase("source switching and close reopen races")
         // A delayed query and two consecutive source reads race on the same
         // persistent model. Only the final source may update its projection;
         // stale first-read workspaces are released rather than adopted.
@@ -2266,6 +2329,7 @@ struct Main {
         }
         backupModel.close()
         pump(0.05)
+        recordPhase("worker replacement and lost apply reply")
         let fixtureGeneration = session.lifecycleID
         session.restart()
         pumpUntil { session.currentStatus.backendAvailable && !session.currentStatus.busy && session.lifecycleID != fixtureGeneration }
@@ -2314,6 +2378,7 @@ struct Main {
         firstDocument.close()
         session.stop()
         pump(0.10)
+        recordPhase("complete")
         print("hades2_save_editor_frontend_ok")
     }
 }
@@ -2345,6 +2410,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     proc = launch_fixture(
         [str(binary), PYTHON, str(worker_path)],
         journey="hades2.save_editor", budgets=JOURNEY_BUDGETS,
+        phase_file=worker_path.with_suffix(".phase"),
+        diagnostics=(worker_path.with_suffix(".progress.jsonl"),),
         cwd=ROOT,
         env=env,
         text=True,
@@ -2354,4 +2421,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
         print(proc.stdout)
         print(proc.stderr)
         raise SystemExit(proc.returncode)
+    print(proc.stderr, end="")
     print(proc.stdout.strip())
