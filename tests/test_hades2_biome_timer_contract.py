@@ -58,14 +58,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-biome-timer-projection-") as tempor
     adapter.state.update(biomeTime=150, biomeTimeLocked=False)
     adapter.preferences = Hades2PreferenceStore.normalize({"biomeTimerFrozen": True})
     adapter._overlay_preferences()
-    assert adapter.state["biomeTimeLocked"] is True
+    assert adapter.state["biomeTimeLocked"] is False and adapter.state["biomeTime"] == 150
+    assert adapter.state["desiredLocks"]["biomeTime"] is True
     clear_active(adapter.state, preserve_desired=True)
     assert adapter.state["biomeTime"] is None and adapter.state["biomeTimeLocked"] is False
     adapter._overlay_preferences()
-    assert adapter.state["biomeTimeLocked"] is True
+    assert adapter.state["biomeTimeLocked"] is False and adapter.state["biomeTime"] is None
+    assert adapter.state["desiredLocks"]["biomeTime"] is True
     adapter.preferences["biomeTimerFrozen"] = False
     adapter._overlay_preferences()
     assert adapter.state["biomeTimeLocked"] is False
+    assert adapter.state["desiredLocks"]["biomeTime"] is False
 
 diff = Hades2DesiredStateReconciler(None)
 def biome_actions(desired, observed):
