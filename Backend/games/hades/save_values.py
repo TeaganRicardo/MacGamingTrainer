@@ -24,8 +24,10 @@ def typed(value):
                     'value': base64.b64encode(value.encode('utf-8', errors='surrogateescape')).decode('ascii')}
         return {'luaType': 'string', 'value': value}
     if isinstance(value, LuaTable):
-        return {'luaType': 'table', 'arraySize': value.array_size, 'hashSize': value.hash_size,
-                'entries': [{'key': typed(key), 'value': typed(item)} for key, item in value.entries()]}
+        # Alternating typed keys/values use two JSON levels per Lua table.
+        # The native 250-table limit therefore fits Foundation's JSON parser.
+        return {'luaType': 'table', 'encoding': 'pairs', 'arraySize': value.array_size, 'hashSize': value.hash_size,
+                'entries': [typed(item) for pair in value.entries() for item in pair]}
     raise SaveFormatError('Unsupported typed Lua value.')
 
 
@@ -62,8 +64,12 @@ def from_typed(node, depth=0):
         if encoding is None:
             value.encode('utf-8', errors='surrogateescape')
             return value
-    if kind == 'table' and encoding is None:
+    if kind == 'table' and encoding in (None, 'pairs'):
         entries = node.get('entries')
+        if encoding == 'pairs':
+            if not isinstance(entries, list) or len(entries) % 2:
+                raise HadesSaveValueError('hades.saveEditor.error.invalidTypedValue', 'Typed Lua pairs require alternating key/value nodes.')
+            entries = [{'key': entries[index], 'value': entries[index + 1]} for index in range(0, len(entries), 2)]
         array = node.get('arraySize', 0)
         hashed = node.get('hashSize', len(entries) - array if isinstance(entries, list) and type(array) is int else -1)
         if (not isinstance(entries, list) or type(array) is not int or type(hashed) is not int
