@@ -115,6 +115,14 @@ class Hades2LuaTransport:
                         arguments=(DISPLAY_NAME, requirement),
                         diagnostic=f'{DISPLAY_NAME} 适配器需要 {requirement} 原生游戏。',
                     )
+                if self.runtime_uuid != self.known_uuid:
+                    raise TransportError(
+                        'incompatible',
+                        'hades2.error.unsupportedBuild',
+                        arguments=(DISPLAY_NAME,),
+                        diagnostic=(f'{DISPLAY_NAME} runtime image UUID {self.runtime_uuid} '
+                                    f'does not match supported image UUID {self.known_uuid}.'),
+                    )
             finally:
                 profile['identity']=time.monotonic()-phase
 

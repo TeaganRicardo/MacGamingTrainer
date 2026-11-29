@@ -3,7 +3,7 @@ import signal
 import sys
 import types
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -351,5 +351,76 @@ with patch.object(hades2_transport, "prepare_native_query", return_value=None), 
     send_signal.assert_called_once_with(7778, signal.SIGCONT)
 assert resume_proc.state == fake_lldb.eStateDetached
 assert resume_fail_attach.process is None and resume_fail_attach.pid is None
+
+# Runtime attachment requires the declared image before either accepted mode
+# can resolve symbols, load a helper, or reach an expression/command dispatch.
+from games.hades2.config import DISPLAY_NAME, SUPPORTED_BUILD
+
+supported_uuid = SUPPORTED_BUILD["uuid"]
+different_uuid = ("0" if supported_uuid[0] != "0" else "1") + supported_uuid[1:]
+for mode in ("lldb", "mailbox"):
+    for runtime_uuid in (different_uuid, supported_uuid):
+        candidate, candidate_process = make_attach_transport(uuid=runtime_uuid)
+        candidate.known_uuid = supported_uuid
+        candidate.mailbox_mode = mode
+        candidate.symbols = {"fixture_symbol": {}}
+        candidate.address = Mock(return_value=123)
+        candidate.resume = Mock(side_effect=lambda deadline: setattr(
+            candidate_process, "state", fake_lldb.eStateRunning))
+        candidate_process.LoadImage = Mock()
+        candidate_process.AllocateMemory = Mock()
+        candidate_process.WriteMemory = Mock()
+        evaluate = Mock()
+        candidate_process.GetSelectedThread = Mock(return_value=types.SimpleNamespace(
+            GetFrameAtIndex=lambda index: types.SimpleNamespace(EvaluateExpression=evaluate)))
+        query_library, mailbox_library = object(), object()
+        with patch.object(hades2_transport, "prepare_native_query", return_value=query_library) as query, \
+             patch.object(hades2_transport, "prepare_command_mailbox", return_value=mailbox_library) as mailbox, \
+             patch.object(hades2_transport, "Hades2CommandMailbox") as dispatch, \
+             patch("os.kill") as send_signal:
+            if runtime_uuid != supported_uuid:
+                try:
+                    candidate.attach(7790)
+                except TransportError as error:
+                    assert error.code == "incompatible"
+                    assert error.presentation == "hades2.error.unsupportedBuild"
+                    assert error.arguments == [DISPLAY_NAME]
+                    assert runtime_uuid in error.diagnostic and supported_uuid in error.diagnostic
+                else:
+                    raise AssertionError(f"{mode} attached to an unsupported runtime image")
+                candidate.address.assert_not_called()
+                query.assert_not_called()
+                mailbox.assert_not_called()
+                candidate.resume.assert_not_called()
+                send_signal.assert_called_once_with(7790, signal.SIGCONT)
+                assert candidate_process.state == fake_lldb.eStateDetached
+                assert candidate.process is None and candidate.pid is None
+                assert not candidate.cleanup_pending and candidate.addresses == {}
+                assert candidate.native_runtime_installer is None and candidate.native_mailbox_library is None
+                try:
+                    candidate.execute("return {}")
+                except TransportError as error:
+                    assert error.code == "disconnected"
+                else:
+                    raise AssertionError(f"{mode} dispatched after rejecting the runtime image")
+            else:
+                candidate.attach(7791)
+                candidate.address.assert_called_once_with("fixture_symbol")
+                query.assert_called_once_with(candidate, fake_lldb)
+                assert candidate.native_runtime_installer is query_library
+                if mode == "mailbox":
+                    mailbox.assert_called_once_with(candidate, fake_lldb)
+                    assert candidate.native_mailbox_library is mailbox_library
+                else:
+                    mailbox.assert_not_called()
+                    assert candidate.native_mailbox_library is None
+                candidate.resume.assert_called_once()
+                send_signal.assert_not_called()
+                assert candidate.alive() and candidate.pid == 7791
+            dispatch.assert_not_called()
+            candidate_process.LoadImage.assert_not_called()
+            candidate_process.AllocateMemory.assert_not_called()
+            candidate_process.WriteMemory.assert_not_called()
+            evaluate.assert_not_called()
 
 print("hades2_transport_detach_ok")
