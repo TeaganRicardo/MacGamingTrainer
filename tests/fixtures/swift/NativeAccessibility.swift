@@ -66,10 +66,35 @@ func enableNativeAccessibility() {
 /// episode remain owned. Unexpected input produces a nonpassing attempt.
 @MainActor
 final class NativeInputOwnership {
+    private struct EventIdentity {
+        let type: NSEvent.EventType
+        let timestamp: TimeInterval
+        let windowNumber: Int
+        let detail: Int
+
+        init(_ event: NSEvent) {
+            type = event.type
+            timestamp = event.timestamp
+            windowNumber = event.windowNumber
+            detail = type == .keyDown || type == .keyUp ? Int(event.keyCode) : event.eventNumber
+        }
+
+        func matches(_ other: Self) -> Bool {
+            // Posting can copy an NSEvent through the native event queue.
+            // Its floating-point timestamp is a value, not a stable string ID.
+            type == other.type && windowNumber == other.windowNumber && detail == other.detail
+                && abs(timestamp - other.timestamp) < 0.000001
+        }
+
+        var diagnostic: String {
+            "type=\(type.rawValue) timestamp=\(timestamp) window=\(windowNumber) detail=\(detail)"
+        }
+    }
+
     private weak var window: NSWindow?
     private var monitor: Any?
-    private var expected: Set<String> = []
-    private var received: Set<String> = []
+    private var expected: [EventIdentity] = []
+    private var received: [EventIdentity] = []
     private(set) var interruption: String?
     var delivered: Int { received.count }
 
@@ -79,24 +104,20 @@ final class NativeInputOwnership {
             matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .keyDown, .keyUp]
         ) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self else { return event }
-                let identity = Self.identity(event)
-                if self.expected.remove(identity) != nil || self.received.contains(identity) {
-                    self.received.insert(identity)
-                } else if self.interruption == nil {
-                    self.interruption = "unexpected input type=\(event.type.rawValue) window=\(event.windowNumber)"
+                guard let self else { return }
+                let identity = EventIdentity(event)
+                if let index = self.expected.firstIndex(where: { $0.matches(identity) }) {
+                    self.received.append(self.expected.remove(at: index))
+                } else if !self.received.contains(where: { $0.matches(identity) }), self.interruption == nil {
+                    self.interruption = "unexpected input \(identity.diagnostic); pending=\(self.expected.map(\.diagnostic))"
                 }
-                return event
             }
+            return event
         }
     }
 
-    private static func identity(_ event: NSEvent) -> String {
-        "\(event.type.rawValue):\(event.timestamp):\(event.windowNumber)"
-    }
-
-    func expect(_ event: NSEvent) { expected.insert(Self.identity(event)) }
-    func didReceive(_ event: NSEvent) -> Bool { received.contains(Self.identity(event)) }
+    func expect(_ event: NSEvent) { expected.append(EventIdentity(event)) }
+    func didReceive(_ event: NSEvent) -> Bool { received.contains { $0.matches(EventIdentity(event)) } }
 
     func issue(allowingKeyWindows: [NSWindow] = []) -> String? {
         if let interruption { return interruption }
