@@ -1,5 +1,6 @@
 """Automatic retention exercises real Core transactions in temporary trees."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from core.save_resolution import ResolvedSaveFile
 from core.save_restore import SaveRestoreError, SaveRollbackError
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
+from core.save_snapshots import SaveSnapshotError
 
 
 class BackupRetentionTests(unittest.TestCase):
@@ -68,6 +70,66 @@ class BackupRetentionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.service.configure_retention(count, size)
         self.assertEqual(reloaded.list_state()['retention']['maxCount'], 1)
+
+    def test_future_policy_is_preserved_when_configuration_is_requested(self):
+        self.edit(b'a')
+        self.edit(b'b')
+        path = self.service.retention.policy_path
+        original = b'{"schemaVersion":2,"maxCount":1,"maxBytes":4096,"future":{"keep":true}}\n'
+        path.write_bytes(original)
+        self.assertFalse(self.service.list_state()['retention']['policyValid'])
+        with self.assertRaises(SaveSnapshotError):
+            self.configure(1, 4096)
+        self.assertEqual(path.read_bytes(), original)
+        result = self.edit(b'c')
+        self.assertEqual(result['retention']['warning'], 'policy_invalid')
+        self.assertEqual(len(self.rows()), 3)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_unreadable_policy_is_preserved_until_a_later_read_succeeds(self):
+        self.configure(4, 4096)
+        path = self.service.retention.policy_path
+        original = path.read_bytes()
+        read_text = Path.read_text
+
+        def denied(candidate, *args, **kwargs):
+            if candidate == path:
+                raise PermissionError('synthetic policy read denial')
+            return read_text(candidate, *args, **kwargs)
+
+        with mock.patch.object(Path, 'read_text', denied):
+            with self.assertRaises(SaveSnapshotError):
+                self.configure(1, 4096)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(list(path.parent.glob('.retention-*')), [])
+        self.configure(2, 8192)
+        self.assertEqual(self.service.list_state()['retention']['maxCount'], 2)
+
+    def test_explicit_configuration_can_repair_a_malformed_policy(self):
+        path = self.service.retention.policy_path
+        path.write_text('{invalid', encoding='utf-8')
+        self.assertFalse(self.service.list_state()['retention']['policyValid'])
+        self.configure(3, 4096)
+        state = self.service.list_state()['retention']
+        self.assertTrue(state['policyValid'])
+        self.assertEqual(state['maxCount'], 3)
+        self.assertEqual(state['maxBytes'], 4096)
+
+    def test_future_policy_published_during_staging_is_preserved(self):
+        self.configure(4, 4096)
+        path = self.service.retention.policy_path
+        future = b'{"schemaVersion":2,"future":"published during staging"}\n'
+        fsync = os.fsync
+
+        def publish_future(descriptor):
+            fsync(descriptor)
+            path.write_bytes(future)
+
+        with mock.patch('core.save_retention.os.fsync', publish_future):
+            with self.assertRaises(SaveSnapshotError):
+                self.configure(1, 4096)
+        self.assertEqual(path.read_bytes(), future)
+        self.assertEqual(list(path.parent.glob('.retention-*')), [])
 
     def test_origin_does_not_follow_name_and_legacy_is_never_reclassified(self):
         manual = self.service.store.create_snapshot(self.service._resolve, describe=lambda files, stamp: (

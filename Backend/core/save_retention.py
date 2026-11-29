@@ -57,6 +57,24 @@ class SaveBackupRetention:
                 handle.write('\n')
                 handle.flush()
                 os.fsync(handle.fileno())
+            # Inspect the destination after staging, immediately before replacing
+            # it. An unreadable or newer policy must remain owned by its writer.
+            if path.is_symlink():
+                raise SaveSnapshotError('Automatic backup policy cannot be a symbolic link.')
+            try:
+                existing = json.loads(path.read_text(encoding='utf-8'))
+            except FileNotFoundError:
+                existing = None
+            except OSError as error:
+                raise SaveSnapshotError(
+                    'Automatic backup policy could not be read; existing data was preserved.'
+                ) from error
+            except (ValueError, RecursionError):
+                # Explicit configuration can repair malformed policy data.
+                existing = None
+            version = existing.get('schemaVersion') if isinstance(existing, dict) else None
+            if isinstance(version, (int, float)) and version > 1:
+                raise SaveSnapshotError('Automatic backup policy uses a newer schema version.')
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
