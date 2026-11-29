@@ -355,7 +355,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-investigation-') as directory:
         def __init__(self):
             self.document = Hades2SaveDocument.from_bytes(target.read_bytes())
 
-        def apply(self, candidate=None):
+        def apply(self, candidate=None, *, allow_running=False):
+            assert allow_running is False
             target_doc = self.document if candidate is None else candidate
             encoded = target_doc.to_bytes()
             Hades2SaveDocument.from_bytes(encoded)

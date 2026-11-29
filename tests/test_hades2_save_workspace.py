@@ -273,7 +273,7 @@ newer = _save_bytes(
 )
 pinned_path = pinned_saves / "Profile1.sav"
 pinned_path.write_bytes(newer)
-applied = pinned.apply()
+applied = pinned.apply(allow_running=True)
 assert applied["applied"] is True
 assert applied["hot"] is True
 assert applied["runtimeReloaded"] is False

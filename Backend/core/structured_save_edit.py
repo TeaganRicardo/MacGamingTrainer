@@ -154,7 +154,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_source_identity",
         "_target",
         "_version_pinned",
-        "_allow_running",
         "_eligibility",
         "_source_metadata",
         "_source_sha256",
@@ -175,7 +174,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         document: _Document,
         *,
         version_pinned: bool = False,
-        allow_running: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> None:
@@ -185,7 +183,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._source_identity = dict(source_identity)
         self._target = target
         self._version_pinned = bool(version_pinned)
-        self._allow_running = allow_running
         self._eligibility = eligibility
         self._source_metadata = dict(source_metadata) if source_metadata is not None else dict(source_identity)
         self._source_sha256 = original_sha256
@@ -204,7 +201,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         snapshot_id: Optional[str] = None,
         target: object = None,
         version_pinned: bool = False,
-        allow_running: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> StructuredSaveEditSession[_Document]:
@@ -224,7 +220,6 @@ class StructuredSaveEditSession(Generic[_Document]):
             sha256(raw).hexdigest(),
             document,
             version_pinned=version_pinned,
-            allow_running=allow_running,
             eligibility=eligibility,
             source_metadata=source_metadata,
         )
@@ -258,7 +253,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         target: Optional[Mapping[str, Any]] = None,
         default_target: bool = False,
         version_pinned: bool = False,
-        allow_running: bool = False,
     ) -> StructuredSaveEditSession[_Document]:
         is_source_fn = getattr(eligibility, "is_source", None)
         if not callable(is_source_fn):
@@ -322,7 +316,6 @@ class StructuredSaveEditSession(Generic[_Document]):
             snapshot_id=snapshot_id,
             target=selected_target,
             version_pinned=version_pinned,
-            allow_running=allow_running,
             eligibility=eligibility,
             source_metadata=source_metadata,
         )
@@ -447,7 +440,9 @@ class StructuredSaveEditSession(Generic[_Document]):
         if self._recovery_unresolved:
             raise StructuredSaveEditRecoveryError(self._recovery_paths)
 
-    def apply(self, candidate: _Document) -> dict[str, object]:
+    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+        if type(allow_running) is not bool:
+            raise ValueError("allow_running must be boolean.")
         self._require_resolved()
         if self._target is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
@@ -492,7 +487,7 @@ class StructuredSaveEditSession(Generic[_Document]):
                     expected_hashes,
                     post_install_verify=verify_installed,
                     expected_paths={key: target_path},
-                    allow_running=self._allow_running,
+                    allow_running=allow_running,
                 )
             except BaseException as error:
                 self._capture_recovery_after_failure(error, recovery_before)
@@ -803,6 +798,13 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             return _as_dict_result(workspace.cancel(resolved_language), name)
         if name == "apply":
             apply_kwargs: dict[str, Any] = {}
+            allow_running = payload.get("allowRunning", False)
+            if type(allow_running) is not bool:
+                raise ValueError("allowRunning must be boolean.")
+            if self._accepts_kwarg(workspace.apply, "allow_running"):
+                apply_kwargs["allow_running"] = allow_running
+            elif allow_running:
+                raise ValueError("This Save Editor does not support running-game writes.")
             if self._accepts_kwarg(workspace.apply, "baseline_generation"):
                 apply_kwargs["baseline_generation"] = baseline
             if self._accepts_kwarg(workspace.apply, "draft_entry_ids"):

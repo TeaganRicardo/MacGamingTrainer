@@ -265,7 +265,6 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
             target=target,
             default_target=False,
             version_pinned=True,
-            allow_running=True,
         )
         return cls(session)
 
@@ -779,7 +778,7 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
             self._preview_document = None
         return continuous
 
-    def apply(self, *, baseline_generation, draft_entry_ids=()):
+    def apply(self, *, baseline_generation, draft_entry_ids=(), allow_running=False):
         self.require_baseline(baseline_generation)
         if not self.pending:
             raise HadesSaveValueError('hades.saveEditor.error.noChanges', 'There are no staged changes to apply.')
@@ -788,5 +787,6 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
         continuous = self._continuous_drafts(candidate, draft_entry_ids)
         return self.commit_candidate(
             candidate,
+            allow_running=allow_running,
             extra={'continuousDraftEntryIds': continuous, 'changeCount': change_count},
         )

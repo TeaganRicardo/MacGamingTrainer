@@ -464,6 +464,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     var pendingCount: Int { pendingActions.count }
     var busy: Bool { client.busy }
     var documentCurrent: Bool { client.documentCurrent }
+    var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
 
     /// A pending stage/unstage owns one entry, not another field's native draft.
     /// Command admission and window closure still use the full busy lifetime.
@@ -1007,6 +1008,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     func completeTypedEdit(_ entry: Hades2SaveEditorEntry, text: String, changed: Bool = true) -> String {
         guard changed else { return text }
         guard owns(entry.baselineGeneration) else { return text }
+        client.cancelRunningApplyConsent()
         typedDrafts[entry.id] = text
         guard !busy else {
             editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
@@ -1023,11 +1025,13 @@ final class Hades2SaveEditorModel: ObservableObject {
 
     func retainMembershipDraft(_ draft: Hades2SaveAdvancedMembershipDraft, for entryID: String, baseline: String) {
         guard owns(baseline) else { return }
+        client.cancelRunningApplyConsent()
         membershipDrafts[entryID] = draft
     }
 
     func retainTextDraft(_ text: String, for entry: Hades2SaveEditorEntry) {
         guard owns(entry.baselineGeneration) else { return }
+        if textDrafts[entry.id] != text { client.cancelRunningApplyConsent() }
         textDrafts[entry.id] = text
     }
 
@@ -1175,7 +1179,21 @@ final class Hades2SaveEditorModel: ObservableObject {
         }
     }
 
+    func cancelRunningApplyConsent() {
+        client.cancelRunningApplyConsent()
+    }
+
+    func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
+        guard owns(consent.baselineGeneration), !pendingActions.isEmpty, hasWriteTarget,
+              client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
+        apply(baseline: consent.baselineGeneration, allowRunning: true)
+    }
+
     func apply(baseline: String?) {
+        apply(baseline: baseline, allowRunning: false)
+    }
+
+    private func apply(baseline: String?, allowRunning: Bool) {
         guard owns(baseline), !busy, !pendingActions.isEmpty, hasWriteTarget else { return }
         let appliedOffset = offset
         let source = sourceRootID + "/" + sourceRelativePath
@@ -1183,12 +1201,15 @@ final class Hades2SaveEditorModel: ObservableObject {
         let workspace = workspaceID
         lastApplyReceipt = nil
         perform(
-            .saveEditorApply,
+            .saveEditorApply(allowRunning: allowRunning),
             operation: "hades2.saveEditor.operation.apply",
             draftEntryIDs: Array(Set(textDrafts.keys).union(typedDrafts.keys).union(membershipDrafts.keys))
         ) { [weak self] reply in
-            guard let self, self.workspaceID == workspace,
-                  reply.success, let result = reply.result else { return }
+            guard let self, self.workspaceID == workspace else { return }
+            if !allowRunning, reply.failure?.code == "save_target_running", self.selectedTargetID == target {
+                self.client.offerRunningApplyConsent(targetID: target)
+            }
+            guard reply.success, let result = reply.result else { return }
             guard let receipt = self.decodeApplyReceipt(
                 result,
                 source: source,
@@ -1459,7 +1480,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             lane: request.command == .saveEditorInventory ? .inventory : lane,
             isOpenCommand: request.command == .saveEditorOpen,
             isApplyCommand: request.command == .saveEditorApply,
-            invalidatesReview: [.saveEditorStage, .saveEditorUnstage, .saveEditorCancel, .saveEditorApply].contains(request.command),
+            invalidatesReview: [.saveEditorTarget, .saveEditorStage, .saveEditorUnstage, .saveEditorCancel, .saveEditorApply].contains(request.command),
             onExpired: { [weak self] in
                 self?.operationFailures[.saveEditorOpen] = TrainerTextToken(key: "host.save.error.workspaceExpired")
                 self?.querying = false

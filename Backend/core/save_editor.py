@@ -307,7 +307,6 @@ class SaveEditorSpec(Generic[_Document]):
     version_pinned: bool = True
     default_target: bool = False
     clone_document: Optional[Callable[[_Document], _Document]] = None
-    allow_running: bool = False
 
 
 class CoreSaveWorkspace(Generic[_Document]):
@@ -432,8 +431,9 @@ class CoreSaveWorkspace(Generic[_Document]):
         candidate: _Document,
         *,
         extra: Optional[Mapping[str, Any]] = None,
+        allow_running: bool = False,
     ) -> dict[str, Any]:
-        result = self.session.apply(candidate)
+        result = self.session.apply(candidate, allow_running=allow_running)
         self.clear_pending()
         self.baseline_generation = uuid.uuid4().hex
         receipt: dict[str, Any] = {
@@ -508,7 +508,6 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
             target=target,
             default_target=spec.default_target,
             version_pinned=spec.version_pinned,
-            allow_running=spec.allow_running,
         )
         return cls(session, spec)
 
@@ -882,9 +881,9 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         _, review_payload = self._plan(language)
         return review_payload
 
-    def apply(self, *, baseline_generation: object) -> dict[str, Any]:
+    def apply(self, *, baseline_generation: object, allow_running: bool = False) -> dict[str, Any]:
         self.require_baseline(baseline_generation)
         if not self._pending:
             raise ValueError("There are no staged changes to apply.")
         candidate, _ = self._plan("en")
-        return self.commit_candidate(candidate)
+        return self.commit_candidate(candidate, allow_running=allow_running)

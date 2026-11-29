@@ -148,10 +148,23 @@ expected_calls = [
     ("unstage", {"entryId": "resource:MetaCurrency", "language": "en"}),
     ("review", {"language": "zh-CN"}),
     ("cancel", {"language": "en"}),
-    ("apply", {"draftEntryIds": []}),
+    ("apply", {"draftEntryIds": [], "allowRunning": False}),
 ]
 assert probe.calls == [(name, dict(params, workspaceId="selected-document") if name != "open" else params)
                        for name, params in expected_calls]
+assert contract.dispatch("save_editor_apply", {"workspaceId": "selected-document",
+    "baselineGeneration": probe.baseline_generation, "allowRunning": True}, "hot-apply")["applied"]
+assert probe.calls[-1] == ("apply", {"workspaceId": "selected-document", "draftEntryIds": [], "allowRunning": True})
+for invalid in (None, 1, "true", [], {}):
+    before = list(probe.calls)
+    try:
+        contract.dispatch("save_editor_apply", {"workspaceId": "selected-document",
+            "baselineGeneration": probe.baseline_generation, "allowRunning": invalid}, "invalid-hot-apply")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Apply accepted non-boolean running permission")
+    assert probe.calls == before
 assert contract.dispatch("save_editor_close", {"workspaceId": "selected-document"}, "close") == {"closed": True}
 assert probe.calls[-1] == ("close", {"workspaceId": "selected-document"})
 

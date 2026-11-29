@@ -85,6 +85,11 @@ struct HadesSaveEditorView: View {
                        value: model.receipt?.installedSHA256)
         }
         .trainerSaveEditorWindow()
+        .trainerSaveEditorRunningApplyConsent(
+            model.runningApplyConsent,
+            onConfirm: model.confirmRunningApply,
+            onCancel: model.cancelRunningApplyConsent
+        )
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                    value: model.failures.keys.sorted())
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),

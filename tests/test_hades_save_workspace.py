@@ -33,8 +33,8 @@ def set_target(workspace, target):
     return workspace.set_target(target, baseline_generation=workspace.baseline_generation)
 
 
-def apply(workspace):
-    return workspace.apply(baseline_generation=workspace.baseline_generation)
+def apply(workspace, *, allow_running=False):
+    return workspace.apply(baseline_generation=workspace.baseline_generation, allow_running=allow_running)
 
 
 def rejects(kind, action):
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     external_target = build_save(999, 'external-newer-target')
     (saves / 'Profile2.sav').write_bytes(external_target)
     (saves / 'Profile2.sav').chmod(0o600)
-    receipt = apply(workspace)
+    receipt = apply(workspace, allow_running=True)
     assert receipt['applied'] and receipt['verified'] and receipt['hot']
     assert not receipt['runtimeReloaded'] and receipt['target'] == target
     assert receipt['source'] == {'kind': 'currentFile', **source}
@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     json.dumps(appended, ensure_ascii=False, allow_nan=False).encode('utf-8')
     foreign_again = build_save(700, 'do-not-rebase')
     (saves / 'Profile2.sav').write_bytes(foreign_again)
-    second = apply(workspace)
+    second = apply(workspace, allow_running=True)
     assert second['sourceSHA256'] == original_hash and workspace.session.source == {'kind': 'currentFile', **source}
     installed = state(saves / 'Profile2.sav')
     assert installed['Resources']['MetaPoints'] == 18 and installed['TimesCleared'] == 50
@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     assert backup.session.source['snapshotId'] == snapshot['id']
     assert backup.document.lua_state['GameState']['Resources']['MetaPoints'] == 12
     set_target(backup, target)
-    apply(backup)
+    apply(backup, allow_running=True)
     assert state(saves / 'Profile2.sav')['Resources']['MetaPoints'] == 81
     assert state(saves / 'Profile2.sav')['UnknownFutureField']['Marker'] == 'fixed-source'
     assert state(saves / 'Profile1.sav')['Resources']['MetaPoints'] == 88
@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     stage(physical_workspace, values.identifier(path + (3,), physical_workspace.baseline_generation), 'set', scalar(17))
     stage(physical_workspace, values.identifier(path + (9,), physical_workspace.baseline_generation), 'set',
         {'luaType': 'string', 'encoding': 'base64', 'value': '/wA='})
-    apply(physical_workspace)
+    apply(physical_workspace, allow_running=True)
     physical_table = state(saves / 'Profile2.sav')['UnknownFutureField']
     assert physical_table.entries()[0] == ('Duplicate', 17)
     assert physical_table[True] == 'bool' and physical_table[1] == 'numeric'

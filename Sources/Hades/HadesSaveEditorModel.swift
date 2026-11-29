@@ -320,6 +320,7 @@ final class HadesSaveEditorModel: ObservableObject {
     var baselineGeneration: String? { client.baselineGeneration }
     var busy: Bool { client.busy }
     var recoveryPath: String? { client.recoveryPath }
+    var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
     private struct PageScope: Equatable {
         let domain: String
         let language: String
@@ -368,6 +369,7 @@ final class HadesSaveEditorModel: ObservableObject {
         let key = draftKey(id, baseline)
         if active {
             guard baseline == baselineGeneration, canEditRows else { return }
+            client.cancelRunningApplyConsent()
             activeEdits.insert(key)
         } else { activeEdits.remove(key) }
     }
@@ -505,6 +507,7 @@ final class HadesSaveEditorModel: ObservableObject {
     func dismissDetail() { client.invalidate(.detail); editingRow = nil; editingTyped = false }
     func updateTextDraft(_ text: String?, for entryID: String, baseline: String? = nil) {
         if let baseline, baseline != baselineGeneration { return }
+        if textDrafts[entryID] != text { client.cancelRunningApplyConsent() }
         if let text {
             textDrafts[entryID] = text
         } else {
@@ -514,6 +517,7 @@ final class HadesSaveEditorModel: ObservableObject {
 
     func discardDraft(_ row: HadesSaveEditorRow, workspace captured: String?) {
         if captured == workspaceID, row.baselineGeneration == baselineGeneration {
+            client.cancelRunningApplyConsent()
             failedDrafts.remove(draftKey(row.id, row.baselineGeneration))
             textDrafts.removeValue(forKey: row.id)
             activeEdits.remove(draftKey(row.id, row.baselineGeneration))
@@ -558,7 +562,7 @@ final class HadesSaveEditorModel: ObservableObject {
         var params: [String: Any] = ["entryId": id, "operation": operation, "language": language.rawValue]
         if let value { params["value"] = value }
         perform("stage", params: params, scope: id, workspace: workspaceID, baseline: baseline,
-                failed: { [weak self] in
+                failed: { [weak self] _ in
                     guard let self else { return }; self.failedDrafts.insert(self.draftKey(id, baseline)); accepted(false)
                 }) { [weak self] result in
             guard let self else { return }
@@ -574,7 +578,7 @@ final class HadesSaveEditorModel: ObservableObject {
     func unstage(_ id: String, baseline: String, accepted: @escaping (Bool) -> Void = { _ in }) {
         guard ownsMutation(workspaceID, baseline), let workspaceID else { return }
         perform("unstage", params: ["entryId": id, "language": language.rawValue], scope: id, workspace: workspaceID, baseline: baseline,
-                failed: { accepted(false) }) { [weak self] result in
+                failed: { _ in accepted(false) }) { [weak self] result in
             guard let self else { return }
             guard self.applyReview(result, scope: id) else { accepted(false); return }
             self.failedDrafts.remove(self.draftKey(id, baseline)); self.textDrafts.removeValue(forKey: id); self.typedEntries.remove(id)
@@ -595,14 +599,31 @@ final class HadesSaveEditorModel: ObservableObject {
             _ = self?.applyReview(result, scope: "review")
         }
     }
+    func cancelRunningApplyConsent() {
+        client.cancelRunningApplyConsent()
+    }
+    func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
+        guard canApply, client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
+        apply(baseline: consent.baselineGeneration, allowRunning: true)
+    }
     func apply(baseline: String?) {
+        apply(baseline: baseline, allowRunning: false)
+    }
+    private func apply(baseline: String?, allowRunning: Bool) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
+        let target = selectedTargetID
         applying = true; readyGeneration = nil; receipt = nil; searchTask?.cancel()
         client.invalidate(.query); client.invalidate(.detail)
         queryLoading = false
         let sentDrafts = textDrafts
-        perform("apply", params: ["draftEntryIds": Array(sentDrafts.keys).sorted()], scope: "apply", workspace: workspaceID, baseline: baseline,
-                failed: { [weak self] in self?.readyGeneration = baseline },
+        perform("apply", params: ["draftEntryIds": Array(sentDrafts.keys).sorted(), "allowRunning": allowRunning], scope: "apply", workspace: workspaceID, baseline: baseline,
+                failed: { [weak self] failure in
+                    guard let self else { return }
+                    self.readyGeneration = baseline
+                    if !allowRunning, failure?.code == "save_target_running", self.selectedTargetID == target {
+                        self.client.offerRunningApplyConsent(targetID: target)
+                    }
+                },
                 finished: { [weak self] in self?.applying = false }) { [weak self] result in
             guard let self else { return }
             guard let receipt: HadesSaveEditorReceipt = self.decode(result, scope: "apply") else {
@@ -663,7 +684,7 @@ final class HadesSaveEditorModel: ObservableObject {
     }
     private func perform(_ suffix: String, params: [String: Any] = [:], scope: String, workspace: String?, baseline: String? = nil,
                          blocking: Bool = true, lane: TrainerSaveEditorReplyCoordinator.Lane? = nil,
-                         failed: @escaping () -> Void = {}, finished: @escaping () -> Void = {},
+                         failed: @escaping (BackendFailure?) -> Void = { _ in }, finished: @escaping () -> Void = {},
                          receive: @escaping ([String: Any]) -> Void) {
         failures.removeValue(forKey: scope)
         guard let command = HadesCommand(rawValue: "save_editor_" + suffix) else {
@@ -684,7 +705,7 @@ final class HadesSaveEditorModel: ObservableObject {
             lane: lane,
             isOpenCommand: suffix == "open",
             isApplyCommand: suffix == "apply",
-            invalidatesReview: ["stage", "unstage", "cancel", "apply"].contains(suffix),
+            invalidatesReview: ["target", "stage", "unstage", "cancel", "apply"].contains(suffix),
             onExpired: { [weak self] in
                 self?.failures["workspace"] = TrainerTextToken(key: "host.save.error.workspaceExpired")
                 finished()
@@ -695,7 +716,7 @@ final class HadesSaveEditorModel: ObservableObject {
                     receive(result)
                 } else if let failure = reply.failure {
                     self.failures[scope] = TrainerTextToken(key: failure.presentation, arguments: failure.presentationArguments)
-                    failed()
+                    failed(failure)
                 }
             },
             onTransportFailure: { [weak self] transport in
@@ -705,7 +726,7 @@ final class HadesSaveEditorModel: ObservableObject {
                     self.readyGeneration = nil
                     self.applying = false
                 } else {
-                    failed()
+                    failed(nil)
                 }
             },
             onCompletion: { accepted in

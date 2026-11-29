@@ -59,6 +59,11 @@ class SaveBusyError(CoreSaveError):
     presentation_key = 'host.save.error.busy'
 
 
+class SaveTargetRunningError(SaveBusyError):
+    code = 'save_target_running'
+    presentation_key = 'host.save.error.targetRunning'
+
+
 class SaveRestoreError(CoreSaveError):
     code = 'restore_failed'
     presentation_key = 'host.save.error.restoreFailed'
@@ -218,7 +223,7 @@ class SaveRestoreTransaction:
 
     def _ensure_cold_target_still_stopped(self, target_running):
         if not target_running and self.target_running_probe is not None and self.target_running_probe():
-            raise SaveBusyError('Game started during a stopped-game save operation.')
+            raise SaveTargetRunningError('Game started during a stopped-game save operation.')
 
     def _capture_rollback(self, target_running, require_idle=False):
         self._ensure_cold_target_still_stopped(target_running)

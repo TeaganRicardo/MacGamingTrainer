@@ -1239,7 +1239,9 @@ class Hades2Adapter(GameAdapter):
         return self._require_save_workspace(params["workspaceId"]).cancel(language=params["language"])
 
     def apply_save_editor(self, params):
-        return self._require_save_workspace(params["workspaceId"]).apply(params["draftEntryIds"])
+        return self._require_save_workspace(params["workspaceId"]).apply(
+            params["draftEntryIds"], allow_running=params["allowRunning"]
+        )
 
     def state_for_error(self) -> dict[str, Any]:
         return self.state

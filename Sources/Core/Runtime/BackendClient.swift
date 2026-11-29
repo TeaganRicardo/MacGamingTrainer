@@ -27,7 +27,7 @@ struct BackendProtocolExpectation {
 }
 
 package struct BackendFailure: Equatable {
-    let code: String
+    package let code: String
     package let presentation: String
     let diagnostic: String?
     package let recoveryPath: String?
