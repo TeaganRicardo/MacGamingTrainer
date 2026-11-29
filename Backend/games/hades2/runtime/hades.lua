@@ -7955,6 +7955,18 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local pendingRerollOwners = setmetatable({}, { __mode = "k" })
+    local callbacksInstalled = false
+    local function releaseUnusedCallbacks()
+      if callbacksInstalled or next(pendingRerollOwners) ~= nil then return end
+      if _G[callbackName] == callback then _G[callbackName] = nil end
+      if _G[seleneCallbackName] == seleneCallback then _G[seleneCallbackName] = nil end
+      if _G[surfaceShopCallbackName] == surfaceShopCallback then
+        _G[surfaceShopCallbackName] = nil
+      end
+      if _G[nemesisTradeCallbackName] == nemesisTradeCallback then
+        _G[nemesisTradeCallbackName] = nil
+      end
+    end
     local function reportRerollFailure(screen, message)
       if M.terminalActionUnknown then
         M.featureErrors.forceEnableRerolls = "hades2.error.outcomeUnknownRuntime"
@@ -7964,10 +7976,10 @@ if __MacGamingTrainerV1 == nil then
         DebugPrint({ Text = "MacGamingTrainer native reroll: " .. tostring(message) })
       end
     end
-    local function runReroll(screen, work)
-      local pending = pendingRerollOwners[screen]
+    local function runReroll(screen, button, work)
+      local pending = pendingRerollOwners[button]
       local frame = pending and pending.owner or nil
-      pendingRerollOwners[screen] = nil
+      pendingRerollOwners[button] = nil
       local ok, message = nativeOperations.run(nil, "completed", function(operation)
         -- Hades invokes this callback only after reroll currency/history have
         -- been mutated. A captured pre-spend frame therefore enters here with
@@ -7982,7 +7994,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     callback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         local source = type(button) == "table" and button.LootData
           or type(screen) == "table" and screen.Source
         local kind, definition = owner(source)
@@ -8052,7 +8064,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     seleneCallback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or type(button) ~= "table"
             or button.RerollFunctionName ~= seleneCallbackName then
           error("Force reroll source changed")
@@ -8076,7 +8088,7 @@ if __MacGamingTrainerV1 == nil then
     end
 
     surfaceShopCallback = function(screen, button)
-      runReroll(screen, function(operation)
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or screen.Name ~= "SurfaceShop"
             or type(button) ~= "table"
             or button.RerollFunctionName ~= surfaceShopCallbackName
@@ -8088,8 +8100,10 @@ if __MacGamingTrainerV1 == nil then
     end
 
     nemesisTradeCallback = function(screen, button)
-      local owner = type(screen) == "table" and nemesisTradeScreens[screen] or nil
-      runReroll(screen, function(operation)
+      local pending = pendingRerollOwners[button]
+      local owner = pending and pending.nemesisTradeOwner
+        or type(screen) == "table" and nemesisTradeScreens[screen] or nil
+      runReroll(screen, button, function(operation)
         if type(screen) ~= "table" or screen.Name ~= "TradeScreen"
             or type(button) ~= "table"
             or button.RerollFunctionName ~= nemesisTradeCallbackName
@@ -8137,10 +8151,15 @@ if __MacGamingTrainerV1 == nil then
         or rerollFunctionName == seleneCallbackName
         or rerollFunctionName == surfaceShopCallbackName
         or rerollFunctionName == nemesisTradeCallbackName
+      -- Native acceptance reads the cost now, then dispatches the callback
+      -- after a wait. Live eligibility and teardown may change the UI button
+      -- in between; keep this action's data and source references intact.
+      if type(button) == "table" then button = shallowCopy(button) end
       if trainerOwnedCallback then
-        pendingRerollOwners[screen] = {
+        pendingRerollOwners[button] = {
           owner = nativeOperations.owner(),
           spend = M.rerollCurrency.pendingSpend(),
+          nemesisTradeOwner = nemesisTradeScreens[screen],
         }
       end
 
@@ -8148,7 +8167,10 @@ if __MacGamingTrainerV1 == nil then
       -- yield through wait(). Keep that game coroutine outside protected
       -- Trainer calls; classify only our callback after the native spend.
       local result = original(screen, button, ...)
-      if trainerOwnedCallback then pendingRerollOwners[screen] = nil end
+      if trainerOwnedCallback then
+        pendingRerollOwners[button] = nil
+        releaseUnusedCallbacks()
+      end
       return result
     end
 
@@ -8171,6 +8193,7 @@ if __MacGamingTrainerV1 == nil then
           and _G[nemesisTradeCallbackName] ~= nemesisTradeCallback then
         error("Force Enable Rerolls Nemesis trade callback name is already owned")
       end
+      callbacksInstalled = true
       _G[callbackName] = callback
       if seleneSupported() then
         _G[seleneCallbackName] = seleneCallback
@@ -8394,14 +8417,8 @@ if __MacGamingTrainerV1 == nil then
       if hadStorePanelRuntime then updateCurrentStorePanels() end
       if hadDoorRuntime then restoreCurrentDoorOwners() end
       nativeDoorCapability = nil
-      if _G[callbackName] == callback then _G[callbackName] = nil end
-      if _G[seleneCallbackName] == seleneCallback then _G[seleneCallbackName] = nil end
-      if _G[surfaceShopCallbackName] == surfaceShopCallback then
-        _G[surfaceShopCallbackName] = nil
-      end
-      if _G[nemesisTradeCallbackName] == nemesisTradeCallback then
-        _G[nemesisTradeCallbackName] = nil
-      end
+      callbacksInstalled = false
+      releaseUnusedCallbacks()
       for args in pairs(nemesisTradeArgs) do nemesisTradeArgs[args] = nil end
       for screen in pairs(nemesisTradeScreens) do nemesisTradeScreens[screen] = nil end
       restoreCurrentSelene()
