@@ -344,10 +344,19 @@ def localize_catalog(decoded, game_path=None):
             base_zh=_clean(zh.get(variant_rule[0]))
             if isinstance(base_zh,str) and base_zh and official_zh==base_zh:
                 official_zh=None
+        managed_mode=item.get('acquisitionMode') in (
+            'arcana','biomeState','familiar','keepsake','standaloneEffect','storeTrait','weaponBase','weaponAspect'
+        )
+        derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier) if managed_mode else None
         if isinstance(official_en,str) and official_en:
             item['englishName']=official_en
             item['englishNameSource']='official_en'
-        if isinstance(official_zh,str) and official_zh:
+        if derived_name:
+            item['name'],item['englishName']=derived_name
+            item['nameSource']='trainer_product_zh'
+            item['englishNameSource']='trainer_product_en'
+            item['officialName']=False
+        elif isinstance(official_zh,str) and official_zh:
             # Keep the item label exactly equal to the game's official Chinese
             # DisplayName. Source/person grouping belongs in sectionTitle.
             item['name']=official_zh
@@ -372,9 +381,6 @@ def localize_catalog(decoded, game_path=None):
             item['sectionTitle']=_OLYMPIAN_GROUP_TITLE
             item['englishSectionTitle']=_OLYMPIAN_GROUP_TITLE_EN
         elif group in ('special','exact'):
-            managed_mode=item.get('acquisitionMode') in (
-                'arcana','biomeState','familiar','keepsake','storeTrait','weaponBase','weaponAspect'
-            )
             if managed_mode:
                 family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS[item['family']]
                 item['sectionTitle']=family_zh
@@ -417,14 +423,11 @@ def localize_catalog(decoded, game_path=None):
                     item['sectionTitle']=f"{item['sectionTitle']} · {official_source}"
                 if official_source_en:
                     item['englishSectionTitle']=f"{item['englishSectionTitle']} · {official_source_en}"
-            if managed_mode and identifier in _CURRENT_RUN_DERIVED_NAMES:
-                derived_zh,derived_en=_CURRENT_RUN_DERIVED_NAMES[identifier]
-                has_named_owner=item.get('family') in ('arcana','familiar')
-                item['name']=f'{official_source} · {derived_zh}' if has_named_owner and official_source else derived_zh
-                item['englishName']=f'{official_source_en} · {derived_en}' if has_named_owner and official_source_en else derived_en
-                item['nameSource']='trainer_product_zh'
-                item['englishNameSource']='trainer_product_en'
-                item['officialName']=False
+            if derived_name and item.get('family') in ('arcana','familiar'):
+                if official_source:
+                    item['name']=f'{official_source} · {derived_name[0]}'
+                if official_source_en:
+                    item['englishName']=f'{official_source_en} · {derived_name[1]}'
             if group=='special' or item.get('nativeChoice'):
                 title_text_id=_NATIVE_CHOICE_TITLE_IDS.get(source_id)
                 official_title=_clean(zh.get(title_text_id)) if title_text_id else None
