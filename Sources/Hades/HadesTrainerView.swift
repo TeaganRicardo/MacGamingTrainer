@@ -202,7 +202,12 @@ struct HadesTrainerView: View {
 
     private var gameSpeedSliderValue: Binding<Double> {
         Binding(
-            get: { Double(gameSpeedInput) ?? model.number(.gameSpeed) },
+            get: {
+                guard let value = Double(gameSpeedInput), value.isFinite else {
+                    return model.number(.gameSpeed)
+                }
+                return value
+            },
             set: { value in
                 gameSpeedPreview = nil
                 gameSpeedInput = speedNumber(value)
