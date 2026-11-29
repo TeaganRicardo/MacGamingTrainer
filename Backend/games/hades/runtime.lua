@@ -393,6 +393,7 @@ local function restoreRerollDoors()
     runtime.rerollDoors[door] = nil
   end
 end
+local world
 local function installHooks()
   if type(SaveIgnores) == "table" then SaveIgnores.MacGamingTrainerHades = true end
   hook("Save", function(original)
@@ -630,6 +631,7 @@ local function installHooks()
   hook("AssignRoomToExitDoor", function(original)
     runtime.nativeAssignRoom = original
     return function(door, room, ...)
+      local previous = door.Room
       local lease = runtime.rerollDoors[door]
       if lease then
         if lease.run == CurrentRun and lease.room == CurrentRun.CurrentRoom and lease.targetRoom == room then
@@ -643,6 +645,7 @@ local function installHooks()
           and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
         runtime.rerollDoors[door] = { run = CurrentRun, room = CurrentRun.CurrentRoom, targetRoom = room, native = native }
       end
+      world.didAssignDoor(door, previous, room)
       return table.unpack(result, 1, result.n)
     end
   end)
@@ -899,8 +902,6 @@ local function installHooks()
   end)
   adoptScheduledMovement()
 end
-
-local world
 
 local function sceneName()
   -- CurrentRun.CurrentRoom stays non-nil in the House of Hades and IsDead stays
@@ -1831,7 +1832,8 @@ world = (function()
     for room, selected in pairs(occurrenceSelectedRooms) do
       if selected.leaseToken ~= request.leaseToken or selected.run ~= CurrentRun
           or selected.hero ~= hero() or selected.sourceRoom ~= currentRoom()
-          or (selected.door and selected.door.Room ~= room) then
+          or (selected.door and (selected.door.Room ~= room
+            or type(OfferedExitDoors) ~= "table" or OfferedExitDoors[selected.door.ObjectId] ~= selected.door)) then
         occurrenceSelectedRooms[room] = nil
       else
         return true
@@ -2611,6 +2613,13 @@ world = (function()
     return room
   end
   local api = {}
+  function api.didAssignDoor(door, previous, room)
+    if type(previous) == "table" and previous ~= room then
+      occurrenceSelectedRooms[previous] = nil
+    end
+    local selected = occurrenceSelectedRooms[room]
+    if selected then selected.door = door end
+  end
   function api.install()
     for _, name in ipairs({ "IsSecretDoorEligible", "IsShrinePointDoorEligible", "IsChallengeSwitchEligible",
         "IsWellShopEligible", "IsSellTraitShopEligible", "IsFishingEligible" }) do
@@ -2720,18 +2729,6 @@ world = (function()
           end
         end
         return table.unpack(result, 2, result.n)
-      end
-    end)
-    hook("AssignRoomToExitDoor", function(original)
-      return function(door, room, ...)
-        local previous = type(door) == "table" and door.Room or nil
-        local result = table.pack(original(door, room, ...))
-        if type(previous) == "table" and previous ~= room then
-          occurrenceSelectedRooms[previous] = nil
-        end
-        local selected = occurrenceSelectedRooms[room]
-        if selected then selected.door = door end
-        return table.unpack(result, 1, result.n)
       end
     end)
     hook("ChooseNextRoomData", function(original)
