@@ -373,9 +373,7 @@ class ProfileStore:
         self._retired_shortcut_actions = frozenset(retired_shortcut_actions)
         self._include_shortcuts_in_list = include_shortcuts_in_list
         self._invalid_name_error = invalid_name_error or (lambda reason: ValueError(reason))
-        self._corrupt_error = corrupt_error or (
-            lambda reason, exc: ValueError(reason) if exc is None else ValueError(reason)
-        )
+        self._corrupt_error = corrupt_error or (lambda reason, exc: ValueError(reason))
         self._not_found_error = not_found_error or (lambda name: ValueError(f"Profile {name!r} not found"))
         self._delete_not_found_error = delete_not_found_error or self._not_found_error
         self._newer_schema_error = newer_schema_error or (

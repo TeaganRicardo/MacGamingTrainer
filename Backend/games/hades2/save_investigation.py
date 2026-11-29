@@ -687,12 +687,12 @@ class NativeDialogueInvestigation:
                     speech = state.get('SpeechRecord')
                     if not isinstance(speech, LuaTable):
                         continue
-                    count = speech.get(cue)
-                    if count is None:
+                    if speech.get(cue) is None:
                         continue
-                    reason = None if type(count) is bool or (type(count) in (int, float) and math.isfinite(count) and count >= 0 and count == int(count)) else 'unsupportedOwner'
                 except (KeyError, TypeError, AmbiguousLuaKeyError):
-                    count, reason = None, 'ambiguousOwner'
+                    # Keep ambiguous owners visible; entry_row owns their
+                    # read-only reason and the saved value's type validation.
+                    pass
                 phrases = line['zhCN' if zh else 'en']
                 english = line['en']
                 title = next(iter(phrases), '未翻译台词' if zh else 'Untranslated line')
