@@ -1,5 +1,6 @@
 """Generic verified file reads and captured physical replacement identities."""
 import os
+import json
 import resource
 import sys
 import tempfile
@@ -30,6 +31,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-generic-source-") as temporary:
     assert raw == b"original opaque game bytes"
     assert (source.root_id, source.relative_path) == ("files", "slot.dat")
     assert service.source_files(snapshot) == (source,)
+    manifest_path = Path(service.folder(snapshot)) / "manifest.json"
+    original_manifest = manifest_path.read_text()
+    manifest = json.loads(original_manifest)
+    for spelling in ("./slot.dat", ".//slot.dat"):
+        manifest["files"][0]["relativePath"] = spelling
+        manifest_path.write_text(json.dumps(manifest))
+        captured_files, captured_bytes = service.source_files_with_bytes(snapshot, is_source=lambda _: True)
+        captured_identity = (captured_files[0].root_id, captured_files[0].relative_path)
+        assert captured_identity == ("files", spelling)
+        assert captured_bytes[captured_identity] == raw
+        assert service.read_source_file(*captured_identity, snapshot)[1] == raw
+    manifest_path.write_text(original_manifest)
     target.write_bytes(b"a newer live version")
     assert service.read_source_file("files", "slot.dat")[1] == b"a newer live version"
     assert service.read_source_file("files", "slot.dat", snapshot)[1] == raw

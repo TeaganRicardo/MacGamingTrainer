@@ -2,6 +2,7 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -187,12 +188,51 @@ with tempfile.TemporaryDirectory(prefix="mgt-backup-selection-") as temporary:
     snapshot = backup["id"]
     snapshot_folder = Path(service.folder(snapshot))
     preserved = contents(snapshot_folder)
+    import core.save_snapshots as snapshot_module
+    original_manifest_reader = service.store._read_manifest
+    original_snapshot_reader = snapshot_module.read_resolved_save_file
+    inventory_counts = {"manifests": 0, "members": 0}
+    def count_manifest(root, **kwargs):
+        inventory_counts["manifests"] += 1
+        return original_manifest_reader(root, **kwargs)
+    def count_member(*args, **kwargs):
+        inventory_counts["members"] += 1
+        return original_snapshot_reader(*args, **kwargs)
+    service.store._read_manifest = count_manifest
+    snapshot_module.read_resolved_save_file = count_member
     inventory = request(adapter, "save_editor_inventory", snapshotId=snapshot)
+    service.store._read_manifest = original_manifest_reader
+    snapshot_module.read_resolved_save_file = original_snapshot_reader
+    assert inventory_counts["manifests"] == 1
+    assert inventory_counts["members"] == len([name for name in preserved if name.startswith("files/")])
     assert inventory["defaultSource"] == identity("Profile2_Temp.sav")
     sources = {row["relativePath"] for row in inventory["sources"]}
     assert "Profile2_Archive.sav" in sources and "Profile7_Invalid.sav" not in sources
     assert not {"activeProfile", "Profile2.v.sav"} & sources
     assert identity("Profile3.sav") in [{k: row[k] for k in ("rootId", "relativePath")} for row in inventory["targets"]]
+
+    original_resolve = service._resolve
+    resolution_count = [0]
+    def count_resolution():
+        resolution_count[0] += 1
+        return original_resolve()
+    service._resolve = count_resolution
+    import core.save_service as service_module
+    original_live_reader = service_module.read_resolved_save_file
+    live_reads = []
+    def read_live_source(root, row):
+        live_reads.append(row.relative_path)
+        if row.relative_path == "Profile2.v.sav":
+            raise PermissionError("validation marker is not readable")
+        return original_live_reader(root, row)
+    with patch.object(service_module, "read_resolved_save_file", side_effect=read_live_source):
+        live_inventory = Hades2SaveWorkspace.inventory(service)
+    service._resolve = original_resolve
+    assert live_inventory["defaultSource"] == identity("Profile2_Temp.sav")
+    assert resolution_count[0] == 1
+    assert set(live_reads) == {"Profile1.sav", "Profile2.sav", "Profile3.sav",
+                              "Profile2_Temp.sav", "Profile2_Archive.sav", "Profile7_Invalid.sav"}
+    assert len(live_reads) == len(set(live_reads))
 
     # Temp and extra codec-supported variants use the same workspace/commands.
     for source, expected in (("Profile2_Temp.sav", 21), ("Profile2_Archive.sav", 22)):

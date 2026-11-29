@@ -226,6 +226,48 @@ def wire_path(path):
             or (type(key) is float and math.isinf(key))) else key for key in path]
 
 
+def row_from_entry(root, path, index, key, value, ambiguous, language):
+    """Materialize one already-enumerated physical entry without rescanning its owner."""
+    identifier = entry_id([*path, key], index)
+    raw_id = display_key(key)
+    result = {"id": identifier, "domain": "advanced", "rawId": raw_id,
+              "name": raw_id, "englishName": raw_id,
+              "path": wire_path([*path, key]), "editable": False, "mutationKinds": [],
+              "warning": warning(language), "reason": warning(language)}
+    kind = value_type(value)
+    if ambiguous:
+        reason = ("此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
+                  if language == "zh-CN" else
+                  "This path contains duplicate physical Lua keys, so its write target is ambiguous.")
+        result.update(pathAmbiguous=True, readOnlyReason=reason,
+                      readOnlyReasonDiagnostic="Save Editor Advanced path has duplicate physical keys.",
+                      value=None, valueType=kind)
+        if isinstance(value, LuaTable):
+            result["childCount"] = len(value)
+        elif kind != "number":
+            result["value"] = json_value(value)
+        return result
+    try:
+        if kind != "table" and not (kind == "number" and not math.isfinite(value)):
+            validate_scalar(value, kind)
+    except (ValueError, TypeError):
+        return row(root, identifier, language)
+    result.update(valueType=kind, editable=True,
+                  mutationKinds=(["set", "unset", "addMembership", "removeMembership"]
+                                 if kind == "table" else ["set", "unset"]),
+                  pathAmbiguous=False)
+    if isinstance(value, LuaTable):
+        result.update(value=None, childCount=len(value))
+    else:
+        encoded = typed_value(value)
+        result["value"] = None if encoded.get("encoding") else value
+        if encoded.get("encoding") == "base64":
+            result["valueType"] = "binary"
+        elif encoded.get("encoding") in ("nonfinite", "ieee754"):
+            result["typedValue"] = encoded
+    return result
+
+
 def row(root, identifier, language):
     path, suffix = parse_id(identifier)
     result = {"id": identifier, "domain": "advanced", "rawId": display_key(path[-1]),
