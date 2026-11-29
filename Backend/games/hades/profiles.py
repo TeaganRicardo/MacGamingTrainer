@@ -33,6 +33,8 @@ def _read_failed(_reason=None, error=None):
 
 
 def _write_failed(error):
+    if isinstance(error, AdapterError):
+        return error
     return AdapterError('profile_write_failed', 'hades.error.profileWriteFailed', diagnostic=str(error))
 
 
@@ -64,6 +66,7 @@ class HadesProfileStore:
             include_shortcuts_in_list=False,
             invalid_name_error=_invalid_name,
             corrupt_error=_read_failed,
+            read_error=lambda error: _read_failed('io', error),
             not_found_error=lambda _name: _read_failed('not_found'),
             delete_not_found_error=lambda _name: _write_failed(FileNotFoundError('Profile not found')),
             newer_schema_error=_newer_format,

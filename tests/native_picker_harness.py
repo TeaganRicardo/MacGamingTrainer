@@ -16,6 +16,7 @@ private final class NativePickerSelectionState {
     var menuStructure: [String] = []
     var accessibilityAction: [String: Any] = [:]
     var nilHighlightTicks = 0
+    var inputInterruption: String?
 }
 
 @MainActor
@@ -46,7 +47,9 @@ func activateNativePickerWindow(_ window: NSWindow) {
     NSApp.finishLaunching()
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    nativePickerPump(0.1)
+    nativePickerWait("active and key fixture window", onFailure: {
+        nativeInputInconclusive("picker activation", reason: "fixture did not acquire foreground and keyboard ownership")
+    }) { NSApp.isActive && window.isKeyWindow && window.isVisible }
     window.contentView?.layoutSubtreeIfNeeded()
 }
 
@@ -74,6 +77,9 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
                      "accessibility picker selection requires the AppKit application event loop")
     }
     activateNativePickerWindow(window)
+    let input = NativeInputOwnership(window: window)
+    defer { input.stop() }
+    let pointerAtInput = NSEvent.mouseLocation
     let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
     let state = NativePickerSelectionState()
     let began = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
@@ -111,6 +117,8 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
             "pickerLabel": picker.label ?? "nil", "pickerTitle": title.flatMap { NativeAccessibilityControl(object: $0).text } ?? "nil",
             "pickerValue": picker.valueText ?? "nil", "pickerFrame": NSStringFromRect(picker.frame),
             "active": active, "key": key, "running": running,
+            "inputInterruption": state.inputInterruption ?? "none", "expectedEventsDelivered": input.delivered,
+            "pointerAtInput": NSStringFromPoint(pointerAtInput), "pointerNow": NSStringFromPoint(NSEvent.mouseLocation),
             "opened": opened, "awaitingArrow": awaitingArrow, "returnQueued": returnQueued,
             "failure": failure ?? "nil", "destination": destination ?? "nil",
             "accessibilityAction": accessibilityAction,
@@ -182,14 +190,15 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
     }
     @MainActor
     func postKey(_ characters: String, code: UInt16) {
-        for kind in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+        let events = [NSEvent.EventType.keyDown, .keyUp].map { kind in
+            NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: (NSApp.keyWindow ?? window).windowNumber, context: nil,
                 characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: false, keyCode: code)!
-            NSApp.postEvent(event, atStart: false)
         }
+        events.forEach { input.expect($0) }
+        events.forEach { NSApp.postEvent($0, atStart: false) }
     }
     // SwiftUI can replace native NSMenuItem objects while a menu tracks.
     // These fixtures use unique visible choice titles: preserve the initially
@@ -198,6 +207,18 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
     let inputDeadline = Date().addingTimeInterval(3)
     let timer = Timer(timeInterval: 0.02, repeats: true) { timer in
         MainActor.assumeIsolated {
+            let menuWindows = NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+            let cursor = NSEvent.mouseLocation
+            let pointerMoved = abs(cursor.x - pointerAtInput.x) > 1 || abs(cursor.y - pointerAtInput.y) > 1
+            if let interruption = input.issue(allowingKeyWindows: menuWindows)
+                ?? (pointerMoved ? "picker pointer displaced" : nil) {
+                state.inputInterruption = interruption
+                state.failure = interruption
+                reportFailure("input ownership interrupted")
+                state.trackingMenu?.cancelTrackingWithoutAnimation()
+                timer.invalidate()
+                return
+            }
             if Date() >= inputDeadline {
                 state.failure = "destination=\(state.destinationTitle ?? "nil"), highlight=\(state.trackingMenu?.highlightedItem?.title ?? "nil")"
                 reportFailure("input deadline")
@@ -305,12 +326,14 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
     switch opening {
     case .pointer:
         let point = window.convertPoint(fromScreen: NSPoint(x: picker.frame.midX, y: picker.frame.midY))
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+        let events = [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { kind in
+            NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
-            NSApp.postEvent(event, atStart: false)
         }
+        // Register the complete click before a posted down enters menu tracking.
+        events.forEach { input.expect($0) }
+        events.forEach { NSApp.postEvent($0, atStart: false) }
     case .keyboard:
         let focus = NSSelectorFromString("setAccessibilityFocused:")
         precondition(picker.object.responds(to: focus), "native popup lacks its public accessibility focus setter")
@@ -330,9 +353,12 @@ func selectNativePicker(_ picker: NativeAccessibilityControl, in window: NSWindo
                      onFailure: { reportFailure("menu completion wait deadline") }) {
         state.failure != nil || (state.opened && state.returnQueued && state.trackingMenu == nil && visibleMenu() == nil)
     }
+    nativePickerPump()
+    if let interruption = state.inputInterruption {
+        nativeInputInconclusive("picker selection", reason: interruption)
+    }
     if state.failure != nil { reportFailure("menu selection rejected") }
     precondition(state.failure == nil, "native picker selection failed: " + (state.failure ?? ""))
-    nativePickerPump()
     return state.menuStructure
 }
 '''
