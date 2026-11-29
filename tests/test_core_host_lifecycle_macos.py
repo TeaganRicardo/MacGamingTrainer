@@ -33,7 +33,7 @@ int main(void) {
 '''
 
 WORKER_PY = r'''
-import argparse, json, sys, time
+import argparse, json, os, sys, time
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -41,7 +41,7 @@ parser.add_argument("--game", required=True)
 args = parser.parse_args()
 if Path(__file__).with_suffix(".crash").exists():
     with Path(__file__).with_suffix(".starts").open("a", encoding="utf-8") as output:
-        output.write("start\n")
+        output.write(json.dumps({"script": str(Path(__file__).resolve()), "pid": os.getpid()}) + "\n")
     sys.exit(7)
 for raw in sys.stdin:
     request = json.loads(raw)
@@ -314,13 +314,14 @@ struct Runner {
         func makeContext<Module: TrainerGameModule>(
             _ module: Module.Type,
             model: Module.Model,
-            localization: TrainerLocalizationStore? = nil
+            localization: TrainerLocalizationStore? = nil,
+            backendScriptURL: URL? = nil
         ) -> TrainerGameContext<Module> {
             let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
                 executableURL: pythonURL, argumentsPrefix: ["-u"], forceKillDelay: 0.05
             )))
             let log = TrainerLogSink(url: workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
-            return TrainerGameContext<Module>(session: session, backendScriptURL: workerURL,
+            return TrainerGameContext<Module>(session: session, backendScriptURL: backendScriptURL ?? workerURL,
                 logSink: log, localization: localization) { _ in model }
         }
 
@@ -1198,15 +1199,19 @@ struct Runner {
         // 10. A worker that exits before a verified reply exhausts the session
         // retries and one Host fallback, even with a foreground detached target.
         do {
-            let crashMarker = workerURL.deletingPathExtension().appendingPathExtension("crash")
-            let startsURL = workerURL.deletingPathExtension().appendingPathExtension("starts")
+            // Earlier rendered contexts can still observe the workspace launch.
+            // Keep this fault and its complete startup journal owned by this case.
+            let crashWorkerURL = workerURL.deletingLastPathComponent().appendingPathComponent("startup-crash-worker.py")
+            try FileManager.default.copyItem(at: workerURL, to: crashWorkerURL)
+            let crashMarker = crashWorkerURL.deletingPathExtension().appendingPathExtension("crash")
+            let startsURL = crashWorkerURL.deletingPathExtension().appendingPathExtension("starts")
             try Data().write(to: crashMarker)
             defer { try? FileManager.default.removeItem(at: crashMarker) }
             app.fakeActive = true
             defer { app.fakeActive = false }
             let model = LifecycleStubModel()
             model.connected = true
-            let context = makeContext(LifecycleStubModule.self, model: model)
+            let context = makeContext(LifecycleStubModule.self, model: model, backendScriptURL: crashWorkerURL)
             defer { context.session.stop() }
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: 41010)
             context.performConnectionAction()
@@ -1218,7 +1223,16 @@ struct Runner {
             pump(0.25)
             let starts = try String(contentsOf: startsURL, encoding: .utf8).split(separator: "\n")
             check(model.restartBackendCount == 1 && starts.count == 4,
-                  "unverified worker repeatedly rearmed Host fallback: \(model.restartBackendCount), \(starts.count)")
+                  "unverified worker repeatedly rearmed Host fallback: \(model.restartBackendCount), \(starts.count); \(starts)")
+            let expectedWorker = crashWorkerURL.resolvingSymlinksInPath().standardizedFileURL.path
+            for start in starts {
+                guard let record = try JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any],
+                      let script = record["script"] as? String, let pid = record["pid"] as? Int, pid > 0 else {
+                    fail("startup journal omitted its worker identity: \(start)")
+                }
+                check(URL(fileURLWithPath: script).resolvingSymlinksInPath().standardizedFileURL.path == expectedWorker,
+                      "startup journal included a different context's worker: \(start)")
+            }
             check(!context.backendStatus.backendAvailable && !context.backendStatus.busy,
                   "exhausted startup crash did not settle")
         }
