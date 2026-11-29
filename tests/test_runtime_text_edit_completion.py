@@ -456,8 +456,8 @@ struct HeaderFixture: View {
          "reopening Save while runtime-busy recreated or re-read its document")
    saveWindow.performClose(nil); pump()
    model.connected=false; model.pid=nil; pump()
-   check(!managementAction("host.disableAll").enabled,
-         "Disable All remained available without a runtime connection")
+   check(managementAction("host.disableAll").enabled,
+         "Disable All lost the offline desired-settings reset action")
    check(managementAction("hades2.manage.prepareSigning").enabled
          && managementAction("hades2.manage.restoreSigning").enabled,
          "stopped-game signature maintenance required an unrelated connection")
@@ -525,13 +525,29 @@ struct HeaderFixture: View {
   let levelName=localization.string("hades2.traits.targetLevel")
   let usesName=localization.string("hades2.traits.remainingUses")
   let traitPickerName=localization.string("hades2.traits.manager")
+  // Native menu input needs an on-screen viewport. A full-height workbench
+  // can expose mounted accessibility nodes below the physical display.
+  let screen=NSScreen.main!.visibleFrame
+  window.setContentSize(NSSize(width:min(1400,screen.width-80),height:min(780,screen.height-80)))
+  window.center()
+  activateNativePickerWindow(window)
   var mountedLevel:NSTextField?
   var mountedPicker:NativeAccessibilityControl?
-  wait("native Hades II selected-trait inputs did not mount") {
+  wait("native Hades II selected-trait inputs did not become visible") {
    host.layoutSubtreeIfNeeded()
    mountedLevel=fields(host).first(where:{$0.accessibilityLabel()==levelName && $0.isEnabled})
    mountedPicker=namedNativeControl(host,role:"AXPopUpButton",name:traitPickerName)
-   return mountedLevel != nil && mountedPicker?.valueText?.contains("Input First")==true
+   guard let level=mountedLevel, let picker=mountedPicker,
+         picker.valueText?.contains("Input First")==true,
+         let scroll=level.enclosingScrollView, let document=scroll.documentView else { return false }
+   let levelFrame=window.convertToScreen(level.convert(level.bounds,to:nil))
+   let target=document.convert(window.convertFromScreen(picker.frame.union(levelFrame)),from:nil)
+   _ = document.scrollToVisible(target)
+   host.layoutSubtreeIfNeeded()
+   let viewport=window.convertToScreen(scroll.contentView.convert(scroll.contentView.bounds,to:nil))
+   let inputs=picker.frame.union(window.convertToScreen(level.convert(level.bounds,to:nil)))
+   return !picker.frame.isEmpty && viewport.contains(inputs)
+       && window.screen?.visibleFrame.contains(inputs)==true
   }
   guard let oldLevel=mountedLevel, let picker=mountedPicker else {
    fatalError("native Hades II selected-trait inputs missing")
