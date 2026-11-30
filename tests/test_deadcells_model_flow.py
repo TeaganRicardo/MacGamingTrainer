@@ -66,6 +66,7 @@ class Run:
         rows = [
             {**field.row(field.name, self.values.get(field.name, 0)), "editable": field.name in EDITABLE}
             for field in FIELDS if field.name != "heroInfection"
+            and not (field.name == "gameSpeed" and (self.home / "omit-speed").exists())
         ]
         run_id = 2 if (self.home / "new-run").exists() else 1
         passage = (self.home / "enter-passage").exists()
@@ -101,6 +102,8 @@ class Run:
         elif action == "spawn":
             return {**self.state(), "spawnedEnemy": {"id": identifier, "elite": elite}}
         elif action == "clear":
+            if (self.home / "deny-clear").exists():
+                raise AdapterError("action_unavailable", "deadcells.live.actionUnavailable")
             return {**self.state(), "clearedEnemies": 2}
         elif action == "exit":
             return {**self.state(), "travelTo": identifier}
@@ -189,13 +192,16 @@ precondition(curse.targetID == "deadcells-control-curseCounter")
 curse.onNavigate()
 precondition(model.numericControlsExpanded)
 precondition(search.search("curse", localization).map(\.id) == [curse.id])
-precondition(search.search("词缀", localization).first?.sectionID == DeadCellsWorkbenchSection.equipment.id)
+let affix = search.search("词缀", localization).first!
+precondition(affix.sectionID == DeadCellsWorkbenchSection.equipment.id && affix.targetID == "deadcells-control-affixes")
+precondition(search.search("Generate Equipment", localization).first?.targetID == "deadcells-control-equipmentDrop")
+precondition(search.search("添加突变", localization).first?.targetID == "deadcells-control-addMutation")
 let offlineEnemy = search.search("spawn enemy", localization).first!
 precondition(offlineEnemy.sectionID == DeadCellsWorkbenchSection.encounters.id)
 precondition(!offlineEnemy.canNavigate)
 precondition(localization.string("deadcells.status.process", arguments: ["4141"], language: .en) == "Connected to process 4141")
-precondition(localization.string("deadcells.live.noObservation", language: .en) == "Awaiting run data")
-precondition(localization.string("deadcells.live.noObservation", language: .zhCN) == "等待读取本局数据")
+precondition(localization.string("deadcells.live.noObservation", language: .en) == "Available during a run")
+precondition(localization.string("deadcells.live.noObservation", language: .zhCN) == "进入一局后可用")
 let management = context.resolvedManagementCatalog(localization: localization)!
 precondition(management.saveEditor != nil && management.saveManagement != nil
              && management.shortcuts != nil && management.diagnostics != nil)

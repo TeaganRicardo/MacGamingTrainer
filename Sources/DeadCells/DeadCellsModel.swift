@@ -231,6 +231,8 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
         return live?.rows.first { $0.id == field.rawValue }
     }
 
+    func canEdit(_ field: DeadCellsRunField) -> Bool { canMutate && self.field(field)?.editable == true }
+
     func enabled(_ field: DeadCellsRunField) -> Bool { self.field(field)?.value == .boolean(true) }
 
     @discardableResult
@@ -248,8 +250,9 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     func spawnEquipment(_ id: String, level: Int) {
         guard canMutate, let runId = live?.runId, spawnableEquipment.contains(id), (1...50).contains(level) else { return }
+        lastEquipmentDrop = nil
         sendLive(.liveSpawn, params: ["runId": runId, "itemId": id, "level": level],
-                 operation: "deadcells.live.spawnEquipment")
+                 operation: "deadcells.live.spawnEquipment", announceSuccess: false)
     }
 
     func editMutation(_ action: DeadCellsEditAction, id: String, scope: UUID? = nil) {
@@ -289,11 +292,12 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func spawnEnemy(_ id: String, elite: Bool, in encounter: DeadCellsEncounter) {
-        editEncounter("spawn", in: encounter, options: ["id": id, "elite": elite], operation: "deadcells.encounter.spawn")
+        editEncounter("spawn", in: encounter, options: ["id": id, "elite": elite],
+                      operation: "deadcells.encounter.spawn", announce: false)
     }
 
     func clearEncounterRoom(_ encounter: DeadCellsEncounter) {
-        editEncounter("clear", in: encounter, operation: "deadcells.encounter.clear")
+        editEncounter("clear", in: encounter, operation: "deadcells.encounter.clear", announce: false)
     }
 
     func takeExit(_ id: String, from encounter: DeadCellsEncounter) {
@@ -303,6 +307,10 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     private func editEncounter(_ action: String, in encounter: DeadCellsEncounter, options: [String: Any] = [:],
                                operation: String, announce: Bool = true) {
         guard canEditEncounter, let runId = live?.runId, live?.encounter?.sceneId == encounter.sceneId else { return }
+        if action == "spawn" || action == "clear" {
+            lastSpawnedEnemy = nil
+            lastClearedEnemies = nil
+        }
         var params = options
         params["runId"] = runId
         params["sceneId"] = encounter.sceneId
@@ -352,7 +360,8 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     private func install(_ observed: DeadCellsLiveState) {
         if let pid = observed.pid, let runningPID = services.targetObservation.processIdentifier, pid != runningPID { return }
-        if live?.pid != observed.pid || live?.runId != observed.runId || live?.phase != observed.phase {
+        let runChanged = live?.pid != observed.pid || live?.runId != observed.runId || live?.phase != observed.phase
+        if runChanged {
             targetScope = UUID()
             affixChoices = [:]
             lastEquipmentDrop = nil
@@ -362,10 +371,10 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             }
             for slot in changed { affixChoices.removeValue(forKey: slot) }
         }
-        if live?.encounter?.sceneId != observed.encounter?.sceneId {
+        if runChanged || live?.encounter?.sceneId != observed.encounter?.sceneId {
             lastSpawnedEnemy = nil
             lastClearedEnemies = nil
-            if observed.encounter != nil { travelDestination = nil }
+            if runChanged || observed.encounter != nil { travelDestination = nil }
         }
         if let choices = observed.affixOptions,
            observed.loadout?.contains(where: { $0.slot == choices.slot && $0.token == choices.token }) == true {

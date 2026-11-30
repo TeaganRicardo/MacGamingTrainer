@@ -105,6 +105,13 @@ enum DeadCellsWorkbenchCatalog {
             if let field = DeadCellsRunField.allCases.first(where: { $0.titleKey == titleKey }) {
                 return "deadcells-control-\(field == .maxLife ? DeadCellsRunField.life.rawValue : field.rawValue)"
             }
+            switch titleKey {
+            case "deadcells.live.spawnEquipment": return "deadcells-control-equipmentDrop"
+            case "deadcells.affix.title": return "deadcells-control-affixes"
+            case "deadcells.mutation.add": return "deadcells-control-addMutation"
+            case "deadcells.mutation.remove": return "deadcells-control-removeMutation"
+            default: break
+            }
             let prefix = "deadcells.encounter."
             let key = String(titleKey.dropFirst(prefix.count))
             guard titleKey.hasPrefix(prefix), ["reveal", "spawn", "clear", "travel"].contains(key) else { return nil }

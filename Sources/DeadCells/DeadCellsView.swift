@@ -103,7 +103,7 @@ struct DeadCellsTrainerView: View {
                         title: text("deadcells.field.health"), icon: life.icon, tint: life.tint,
                         current: $drafts.binding(.life), maximum: $drafts.binding(.maxLife),
                         focus: $focusedField, currentField: .life, onCurrentCommit: completing(.life),
-                        maximumField: .maxLife, locked: model.enabled(.lifeLock), editable: model.canMutate,
+                        maximumField: .maxLife, locked: model.enabled(.lifeLock), editable: model.canEdit(.life),
                         maximumEditable: false, onLock: { model.toggle(.lifeLock) }
                     )
                     .trainerSectionTarget("deadcells-control-life")
@@ -127,7 +127,7 @@ struct DeadCellsTrainerView: View {
         TrainerCounterMetricCard(title: text(field.titleKey), icon: field.icon, tint: field.tint,
                                  text: $drafts.binding(field), focus: $focusedField, focusValue: field,
                                  detail: nil, onCommit: completing(field),
-                                 editable: model.canMutate && model.field(field)?.editable == true)
+                                 editable: model.canEdit(field))
             .help(field == .heroInfection && model.live?.phase == .ready && model.field(field) == nil
                   ? text("deadcells.live.malaiseUnavailable") : "")
             .trainerSectionTarget("deadcells-control-\(field.rawValue)")
@@ -156,22 +156,23 @@ struct DeadCellsTrainerView: View {
                 Divider()
                 toggle(.stopGameTime, shortcut: .stopGameTime)
                     .trainerSectionTarget("deadcells-control-stopGameTime")
-                Divider()
-                speedControl
-                    .trainerSectionTarget("deadcells-control-gameSpeed")
             }
             .trainerGroupedRows()
+            speedControl
+                .trainerGroupedRows()
+                .trainerSectionTarget("deadcells-control-gameSpeed")
         }
     }
 
     private func toggle(_ field: DeadCellsRunField, shortcut: DeadCellsShortcut) -> some View {
         let enabled = model.enabled(field)
         let state = TrainerFeaturePresentation(
-            enabled: enabled, supported: true, connected: model.connected, active: enabled,
-            dormant: false, activationPending: false, canActivate: model.canMutate, canEditDesired: model.canMutate
+            enabled: enabled, supported: model.field(field) != nil, connected: model.connected, active: enabled,
+            dormant: false, activationPending: false, canActivate: model.canEdit(field), canEditDesired: model.canEdit(field)
         )
         return TrainerCheatToggleRow(definition: field.cheat, state: state.trainerControlState(using: theme, localization: localization),
                                      shortcutText: model.shortcutText(shortcut)) { model.toggle(field) }
+            .help(field == .lifeLock ? text("deadcells.live.healthLockHint") : "")
     }
 
     private var speedControl: some View {
@@ -180,24 +181,25 @@ struct DeadCellsTrainerView: View {
         let scope = model.targetScope
         let preview = Binding(
             get: { speedPreview.map { String(format: "%g", $0) } ?? drafts[field] },
-            set: { drafts[field] = $0 }
+            set: { speedPreview = nil; drafts[field] = $0 }
         )
         let speed = Binding(
             get: { Double(model.field(field)?.value.display ?? "") ?? 1 },
             set: { model.change(field, value: .number($0), scope: scope) }
         )
         return TrainerLabeledControlRow(title: title, icon: field.icon,
-                                         tint: model.canMutate ? theme.accent : theme.inactive,
-                                         emphasized: model.canMutate) {
+                                         tint: model.canEdit(field) ? theme.accent : theme.inactive,
+                                         emphasized: model.canEdit(field),
+                                         helpText: text("deadcells.live.speedHint")) {
             TrainerNumberField(text: preview, placeholder: "1.0", accessibilityLabel: title,
-                               width: theme.inlineFieldWidth, enabled: model.canMutate,
+                               width: theme.inlineFieldWidth, enabled: model.canEdit(field),
                                onEditingChanged: TrainerTextField.editingTracker($focusedField, equals: field),
                                onCommit: completing(field))
             Text("×").foregroundStyle(.secondary)
             TrainerGamePageVisibilityGate { visible in
                 TrainerMappedSlider(value: speed, mapping: Self.speedMapping, accessibilityLabel: title,
-                                    accessibilityHint: text("host.timeWarp.hint"),
-                                    enabled: visible && model.canMutate, onPreviewValue: { speedPreview = $0 })
+                                    accessibilityHint: text("deadcells.live.speedHint"),
+                                    enabled: visible && model.canEdit(field), onPreviewValue: { speedPreview = $0 })
                     .frame(width: 200)
             }
         }
@@ -274,6 +276,7 @@ private struct DeadCellsEquipmentPanel: View {
                 }
             }
         }
+        .trainerSectionTarget("deadcells-control-equipmentDrop")
         .onChange(of: items.map(\.id), initial: true) { _, ids in
             if !ids.contains(selection) { selection = ids.first ?? "" }
         }

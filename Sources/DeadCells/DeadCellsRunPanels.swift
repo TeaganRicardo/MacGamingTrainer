@@ -36,26 +36,33 @@ struct DeadCellsMutationPanel: View {
                     emptyLabel: text(query.isEmpty ? "deadcells.mutation.select" : "host.resource.noMatches"),
                     actionTitle: text("deadcells.mutation.add"), shortcutText: nil, itemLabel: { name($0.id) }
                 ) { model.editMutation(.add, id: $0, scope: scope) }
+                .trainerSectionTarget("deadcells-control-addMutation")
                 .help(localized(choices.first { $0.id == selection }?.detail, fallback: "", using: localization))
-                TrainerIconLabel(title: activeTitle, icon: TrainerSemanticIcon.Section.effects,
-                                 tint: observed == nil ? theme.inactive : theme.accent, emphasized: observed != nil)
-                if let observed, !observed.isEmpty {
-                    ForEach(observed, id: \.self) { id in
-                        observedRemovalRow(remove: text("deadcells.live.remove"), label: name(id), enabled: model.canMutate,
-                                           accessibilityLabel: text("deadcells.mutation.remove") + " " + name(id)) {
-                            model.editMutation(.remove, id: id, scope: scope)
-                        }
-                        .help(localized(catalog.first { $0.id == id }?.detail, fallback: "", using: localization))
-                    }
-                } else {
-                    let empty = text(observed == nil ? "deadcells.live.noObservation" : "deadcells.mutation.none")
-                    observedRemovalRow(remove: text("deadcells.live.remove"), label: empty, enabled: false,
-                                       accessibilityLabel: text("deadcells.mutation.remove")) {}
+                VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                    TrainerIconLabel(title: activeTitle, icon: TrainerSemanticIcon.Section.effects,
+                                     tint: observed == nil ? theme.inactive : theme.accent, emphasized: observed != nil)
+                    mutationRoster(observed, catalog: catalog, scope: scope)
                 }
+                .trainerSectionTarget("deadcells-control-removeMutation")
             }
         }
         .onChange(of: sections.flatMap(\.items).map(\.id), initial: true) { _, ids in
             if !ids.contains(selection) { selection = ids.first ?? "" }
+        }
+    }
+
+    @ViewBuilder
+    private func mutationRoster(_ observed: [String]?, catalog: [DeadCellsMutationOption], scope: UUID) -> some View {
+        if let observed, !observed.isEmpty {
+            ForEach(observed, id: \.self) { id in
+                observedRemovalRow(remove: text("deadcells.live.remove"), label: name(id), enabled: model.canMutate,
+                                   accessibilityLabel: text("deadcells.mutation.remove") + " " + name(id)) {
+                    model.editMutation(.remove, id: id, scope: scope)
+                }
+                .help(localized(catalog.first { $0.id == id }?.detail, fallback: "", using: localization))
+            }
+        } else {
+            TrainerEmptyState(text: text(observed == nil ? "deadcells.live.noObservation" : "deadcells.mutation.none"))
         }
     }
 
@@ -100,7 +107,7 @@ struct DeadCellsAffixPanel: View {
                     .trainerPicker(.rowAction)
                     TrainerShortcutBadgeSlot(text: nil)
                     TrainerSecondaryActionButton(title: text("deadcells.affix.check"),
-                                                 enabled: item != nil && options == nil && model.canMutate
+                                                 enabled: item != nil && model.canMutate
                                                      && model.catalog?.affixes != nil,
                                                  widthRole: .compactRow) {
                         if model.targetScope == target.scope, let item { model.requestAffixChoices(for: item) }
@@ -110,6 +117,7 @@ struct DeadCellsAffixPanel: View {
                 currentRow(target, hasLoadout: observed != nil)
             }
         }
+        .trainerSectionTarget("deadcells-control-affixes")
         .onChange(of: target, initial: true) { _, current in
             requestedTarget = nil
             loadChoices(current)
@@ -173,8 +181,7 @@ struct DeadCellsAffixPanel: View {
                     }
                 }
             } else {
-                observedRemovalRow(remove: text("deadcells.live.remove"), label: text(empty),
-                                   enabled: false, accessibilityLabel: text("deadcells.affix.remove")) {}
+                TrainerEmptyState(text: text(empty))
             }
         }
     }
@@ -209,11 +216,13 @@ struct DeadCellsEncounterPanel: View {
             world(encounter)
             enemies(encounter)
         }
-        .onChange(of: encounter?.sceneId) {
-            // Taking an exit is a one-shot transition, always chosen for this exact scene.
-            exit = ""
-            elite = false
-        }
+        .onChange(of: encounter?.sceneId, resetEncounterChoice)
+        .onChange(of: model.targetScope, resetEncounterChoice)
+    }
+
+    private func resetEncounterChoice() {
+        exit = ""
+        elite = false
     }
 
     private func world(_ encounter: DeadCellsEncounter?) -> some View {
@@ -230,7 +239,8 @@ struct DeadCellsEncounterPanel: View {
                 }
                 TrainerSecondaryActionButton(
                     title: text(encounter?.mapRevealed == true ? "deadcells.encounter.revealed" : "deadcells.encounter.reveal"),
-                    enabled: model.canEditEncounter && encounter?.mapRevealed == false
+                    enabled: model.canEditEncounter && encounter?.mapRevealed == false,
+                    widthRole: .compactRow
                 ) { if model.targetScope == scope, let encounter { model.revealMap(in: encounter) } }
             }
             .trainerSectionTarget("deadcells-control-reveal")
@@ -290,7 +300,8 @@ struct DeadCellsEncounterPanel: View {
                 TrainerLabeledControlRow(title: text("deadcells.encounter.currentRoom"),
                                          icon: TrainerSemanticIcon.Concept.impact, tint: canEdit ? theme.accent : theme.inactive,
                                          emphasized: canEdit) {
-                    TrainerSecondaryActionButton(title: text("deadcells.encounter.clear"), enabled: canEdit) {
+                    TrainerSecondaryActionButton(title: text("deadcells.encounter.clear"), enabled: canEdit,
+                                                 widthRole: .compactRow) {
                         if model.targetScope == scope, let encounter { model.clearEncounterRoom(encounter) }
                     }
                 }

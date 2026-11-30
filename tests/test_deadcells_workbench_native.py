@@ -119,6 +119,18 @@ func check(_ phase: String, enabled: Set<String> = []) {
             }
             guard containsText(localization.string(unavailableRun ? "deadcells.live.noObservation" : "deadcells.mutation.none"))
                 else { fail("unknown and empty observations must remain distinct at \(whereTested)") }
+            for key in ["deadcells.mutation.remove", "deadcells.affix.remove"] {
+                guard button(localization.string(key)) == nil else {
+                    fail("empty roster showed a removal action at \(whereTested)")
+                }
+            }
+            let speed = localization.string(DeadCellsRunField.gameSpeed.titleKey)
+            let speedAvailable = !unavailableRun && phase != "unsupported-speed"
+            guard fields(in: host).contains(where: { $0.accessibilityLabel() == speed && $0.isEnabled == speedAvailable })
+                else { fail("speed input did not follow the field capability at \(whereTested)") }
+            let timer = localization.string(DeadCellsRunField.gameTimeS.titleKey)
+            guard fields(in: host).contains(where: { $0.accessibilityLabel() == timer && !$0.isEnabled })
+                else { fail("run clock looked editable at \(whereTested)") }
             let malaise = localization.string(DeadCellsRunField.heroInfection.titleKey)
             guard fields(in: host).contains(where: { $0.accessibilityLabel() == malaise && !$0.isEnabled && !$0.bounds.isEmpty })
                 else { fail("missing disabled Malaise editor at \(whereTested)") }
@@ -171,8 +183,31 @@ for language in [TrainerPresentationLanguage.en, .zhCN] {
     let cleared = localization.string("deadcells.encounter.cleared", arguments: ["2"])
     wait("confirmed clear replaces spawn receipt") { model.lastClearedEnemies == 2 && containsText(cleared) && !containsText(receipt) }
 }
+let clear = localization.string("deadcells.encounter.clear")
+mark("deny-clear")
+press(clear)
+wait("a rejected action discards the previous receipt") {
+    model.canEditEncounter && model.lastClearedEnemies == nil
+}
+guard !containsText(localization.string("deadcells.encounter.cleared", arguments: ["2"]))
+    else { fail("old clear success remained visible after rejection") }
+try! FileManager.default.removeItem(at: home.appendingPathComponent("deny-clear"))
+press(clear)
+wait("clear produces a new receipt after retry") { model.lastClearedEnemies == 2 }
+let lastScene = model.live?.encounter?.sceneId
+let lastScope = model.targetScope
+mark("new-run")
+mark("omit-speed")
+wait("a new run can reuse the scene identifier") {
+    model.targetScope != lastScope && model.live?.encounter?.sceneId == lastScene
+        && model.field(.gameSpeed) == nil && model.canMutate
+}
+guard model.lastClearedEnemies == nil && model.lastSpawnedEnemy == nil
+    else { fail("encounter receipts survived the run that owned them") }
+check("unsupported-speed", enabled: live)
+try! FileManager.default.removeItem(at: home.appendingPathComponent("omit-speed"))
 mark("enter-passage")
-wait("noncombat passage") { model.canEditEncounter && !model.encounterOffersCombat }
+wait("noncombat passage") { model.canEditEncounter && !model.encounterOffersCombat && model.canEdit(.gameSpeed) }
 check("passage", enabled: live.subtracting(["deadcells.encounter.spawn", "deadcells.encounter.clear"]))
 window.orderOut(nil)
 context.beginTermination()
