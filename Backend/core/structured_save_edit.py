@@ -88,6 +88,26 @@ class StructuredSaveEditValidationError(PresentableError, ValueError):
         super().__init__("invalid_request", "host.save.error.failed", diagnostic=message, message=message)
 
 
+class SaveEditorRequestError(PresentableError, ValueError):
+    """Invalid Save Editor request, state, or baseline carrying a Host presentation key."""
+
+    def __init__(
+        self,
+        code: str,
+        presentation: str,
+        diagnostic: str,
+        *,
+        arguments: Sequence[object] = (),
+    ) -> None:
+        super().__init__(
+            code,
+            presentation,
+            diagnostic=diagnostic,
+            arguments=arguments,
+            message=diagnostic,
+        )
+
+
 class StructuredSaveEditRecoveryError(PresentableError, ValueError):
     """A prior uncertain Apply locks this session until recovery is inspected."""
 
@@ -142,6 +162,8 @@ class StructuredSaveEligibility:
     editor_files: Callable[..., list[dict[str, Any]]]
     is_source: Callable[[str], bool]
     default_source: Optional[Callable[[Sequence[ResolvedSaveFile]], Optional[dict[str, str]]]] = None
+    target_files: Optional[Callable[..., list[dict[str, Any]]]] = None
+    is_source_file: Optional[Callable[[ResolvedSaveFile], bool]] = None
 
 
 class StructuredSaveEditSession(Generic[_Document]):
@@ -231,12 +253,13 @@ class StructuredSaveEditSession(Generic[_Document]):
     def _eligible_target_identities(
         save_service: CoreSaveService, eligibility: StructuredSaveEligibilityProtocol
     ) -> list[dict[str, str]]:
-        editor_files_fn = getattr(eligibility, "editor_files", None)
-        if not callable(editor_files_fn):
-            raise TypeError("Save eligibility must expose callable editor_files.")
+        target_files_fn = getattr(eligibility, "target_files", None)
+        files_fn = target_files_fn if callable(target_files_fn) else getattr(eligibility, "editor_files", None)
+        if not callable(files_fn):
+            raise TypeError("Save eligibility must expose callable editor_files or target_files.")
         return [
             {"rootId": str(row["rootId"]), "relativePath": str(row["relativePath"])}
-            for row in editor_files_fn(save_service.resolved_files())
+            for row in files_fn(save_service.resolved_files())
         ]
 
     @classmethod
@@ -294,6 +317,13 @@ class StructuredSaveEditSession(Generic[_Document]):
             raise ValueError("Save Editor source is missing or ambiguous.")
 
         matched = matches[0]
+        is_source_file_fn = getattr(eligibility, "is_source_file", None)
+        if callable(is_source_file_fn) and not is_source_file_fn(matched):
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Save Editor source is not a supported structured save.",
+            )
         identity = {"rootId": matched.root_id, "relativePath": matched.relative_path}
         source_metadata: dict[str, str] = {"kind": "managedBackup" if snapshot_id is not None else "currentFile"}
         if snapshot_id is not None:
@@ -564,11 +594,25 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
         self._open_workspace = open_workspace
         self._max_open = max_open
         self._unavailable_error = unavailable_error or (
-            lambda: ValueError("Save Editor save management is unavailable.")
+            lambda: SaveEditorRequestError(
+                "save_management_unavailable",
+                "host.save.error.failed",
+                "Save Editor save management is unavailable.",
+            )
         )
-        self._not_open_error = not_open_error or (lambda _identifier: ValueError("Save Editor workspace is not open."))
+        self._not_open_error = not_open_error or (
+            lambda _identifier: SaveEditorRequestError(
+                "invalid_request",
+                "host.save.error.workspaceExpired",
+                "Save Editor workspace is not open.",
+            )
+        )
         self._stale_baseline_error = stale_baseline_error or (
-            lambda: ValueError("Save Editor document baseline is stale; refresh before editing.")
+            lambda: SaveEditorRequestError(
+                "stale_baseline",
+                "host.saveEditor.staleBaseline",
+                "Save Editor document baseline is stale; refresh before editing.",
+            )
         )
         self._workspaces: OrderedDict[str, _Workspace] = OrderedDict()
 
@@ -706,6 +750,39 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             return True
         return any(item.kind is inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values())
 
+    @staticmethod
+    def _require_param(payload: Mapping[str, Any], key: str) -> Any:
+        if key not in payload:
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                f"Save Editor request is missing required parameter {key!r}.",
+            )
+        return payload[key]
+
+    @staticmethod
+    def _validate_query_params(fn: object, query_params: Mapping[str, Any]) -> None:
+        if not callable(fn):
+            return
+        try:
+            signature = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return
+        if any(item.kind is inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values()):
+            return
+        allowed = {
+            param_name
+            for param_name, param in signature.parameters.items()
+            if param.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        }
+        unknown = sorted(key for key in query_params if key not in allowed)
+        if unknown:
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                "Unexpected Save Editor query parameter(s): " + ", ".join(unknown),
+            )
+
     def target(
         self,
         params: Mapping[str, Any],
@@ -715,6 +792,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
     ) -> dict[str, Any]:
         identifier = params.get("workspaceId")
         baseline = params.get("baselineGeneration")
+        target_value = self._require_param(params, "target")
         if require_baseline:
             workspace = self.require_baseline(identifier, baseline)
         else:
@@ -724,7 +802,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             kwargs["baseline_generation"] = baseline
         if language is not None and self._accepts_kwarg(workspace.set_target, "language"):
             kwargs["language"] = language
-        return _as_dict_result(workspace.set_target(params["target"], **kwargs), "target")
+        return _as_dict_result(workspace.set_target(target_value, **kwargs), "target")
 
     def handle(
         self,
@@ -758,10 +836,12 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                 and self._accepts_kwarg(workspace.query, "language")
             ):
                 query_params["language"] = language
+            self._validate_query_params(workspace.query, query_params)
             return _as_dict_result(workspace.query(**query_params), name)
         if name == "detail":
             workspace = cast(FullSaveEditorWorkspaceProtocol, self.require(identifier))
-            return _as_dict_result(workspace.detail(payload["entryId"], resolved_language), name)
+            entry_id = self._require_param(payload, "entryId")
+            return _as_dict_result(workspace.detail(entry_id, resolved_language), name)
         if name == "review":
             workspace = cast(FullSaveEditorWorkspaceProtocol, self.require(identifier))
             return _as_dict_result(workspace.review(resolved_language), name)
@@ -770,11 +850,13 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             self.require_baseline(identifier, baseline) if require_baseline else self.require(identifier),
         )
         if name == "stage":
+            entry_id = self._require_param(payload, "entryId")
+            operation = self._require_param(payload, "operation")
             if self._accepts_kwarg(workspace.stage, "baseline_generation"):
                 return _as_dict_result(
                     workspace.stage(
-                        payload["entryId"],
-                        payload["operation"],
+                        entry_id,
+                        operation,
                         payload.get("value"),
                         resolved_language,
                         baseline_generation=baseline,
@@ -782,16 +864,17 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                     name,
                 )
             return _as_dict_result(
-                workspace.stage(payload["entryId"], payload["operation"], payload.get("value"), resolved_language),
+                workspace.stage(entry_id, operation, payload.get("value"), resolved_language),
                 name,
             )
         if name == "unstage":
+            entry_id = self._require_param(payload, "entryId")
             if self._accepts_kwarg(workspace.unstage, "baseline_generation"):
                 return _as_dict_result(
-                    workspace.unstage(payload["entryId"], resolved_language, baseline_generation=baseline),
+                    workspace.unstage(entry_id, resolved_language, baseline_generation=baseline),
                     name,
                 )
-            return _as_dict_result(workspace.unstage(payload["entryId"], resolved_language), name)
+            return _as_dict_result(workspace.unstage(entry_id, resolved_language), name)
         if name == "cancel":
             if self._accepts_kwarg(workspace.cancel, "baseline_generation"):
                 return _as_dict_result(workspace.cancel(resolved_language, baseline_generation=baseline), name)
@@ -800,14 +883,26 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             apply_kwargs: dict[str, Any] = {}
             allow_running = payload.get("allowRunning", False)
             if type(allow_running) is not bool:
-                raise ValueError("allowRunning must be boolean.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.backend.error.invalidRequest",
+                    "allowRunning must be boolean.",
+                )
             if self._accepts_kwarg(workspace.apply, "allow_running"):
                 apply_kwargs["allow_running"] = allow_running
             elif allow_running:
-                raise ValueError("This Save Editor does not support running-game writes.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.backend.error.invalidRequest",
+                    "This Save Editor does not support running-game writes.",
+                )
             if self._accepts_kwarg(workspace.apply, "baseline_generation"):
                 apply_kwargs["baseline_generation"] = baseline
             if self._accepts_kwarg(workspace.apply, "draft_entry_ids"):
                 apply_kwargs["draft_entry_ids"] = payload.get("draftEntryIds", ())
             return _as_dict_result(workspace.apply(**apply_kwargs), name)
-        raise ValueError("Unknown standard Save Editor operation.")
+        raise SaveEditorRequestError(
+            "unknown_command",
+            "host.backend.error.invalidRequest",
+            "Unknown standard Save Editor operation.",
+        )

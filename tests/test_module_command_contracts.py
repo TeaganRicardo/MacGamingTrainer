@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from module_inventory import discover_module_ids  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, resolve_swiftc  # noqa: E402
 
 
@@ -22,16 +24,16 @@ def test_manifests_declare_command_contract_and_generate_parity() -> None:
     assert generator.is_file(), f"missing generic generator {generator}"
     assert not (ROOT / "Tools/games/hades2/generate_hades2_command_binding.py").exists()
 
-    for game_id, swift_dir, enum_name in (
-        ("hades", "Sources/Hades", "HadesCommand"),
-        ("hades2", "Sources/Hades2", "Hades2Command"),
-    ):
-        manifest = json.loads((ROOT / "Backend/games" / game_id / "module.json").read_text(encoding="utf-8"))
-        assert "commandContract" in manifest, f"{game_id}/module.json missing commandContract"
-        checked_in = ROOT / swift_dir / "Generated" / f"{enum_name}.generated.swift"
+    discovered = discover_module_ids()
+    assert discovered, "expected at least one shipped module"
+    for game_id in discovered:
+        manifest = load_manifest(game_id)
+        contract = manifest.command_contract
+        assert contract is not None, f"{game_id}/module.json missing commandContract"
+        checked_in = ROOT / manifest.frontend.source_directory / "Generated" / f"{contract.enum_name}.generated.swift"
         assert checked_in.is_file(), f"missing checked-in generated file {checked_in}"
         with tempfile.TemporaryDirectory(prefix=f"mgt-cmd-{game_id}-") as tmp:
-            out = Path(tmp) / f"{enum_name}.generated.swift"
+            out = Path(tmp) / f"{contract.enum_name}.generated.swift"
             subprocess.run(
                 [sys.executable, str(generator), game_id, str(out)],
                 cwd=ROOT,
@@ -145,7 +147,8 @@ def test_small_timeout_values_preserved() -> None:
     import generate_module_commands as generator
     spec = SimpleNamespace(metadata='fixture:commands', enum_name='FixtureCommand', default_timeout_seconds=1e-10)
     rows = [{'name': 'quick', 'timeoutSeconds': 0.04, 'requiresTrustedTarget': True, 'supportsOfflineIntent': False},
-            {'name': 'precise', 'timeoutSeconds': 2e-10, 'requiresTrustedTarget': True, 'supportsOfflineIntent': False}]
+            {'name': 'precise', 'timeoutSeconds': 2e-10, 'requiresTrustedTarget': True, 'supportsOfflineIntent': False},
+            {'name': 'normal', 'timeoutSeconds': 1e-10, 'requiresTrustedTarget': True, 'supportsOfflineIntent': False}]
     with patch.object(generator, 'load_manifest', return_value=SimpleNamespace(command_contract=spec)), \
             patch.object(generator, 'load_command_rows', return_value=rows):
         text = generator.render_commands('fixture')
@@ -193,9 +196,59 @@ def test_hades2_retired_boon_rarity_multiplier_rejected_on_wire() -> None:
         raise AssertionError("set_boon_rarity_desired accepted retired multiplier field")
 
 
+def test_uniform_command_flag_contracts_typecheck() -> None:
+    import generate_module_commands as generator
+
+    swiftc = resolve_swiftc()
+    cases = (
+        (
+            "AllDefaultTimeoutTrusted",
+            6.0,
+            [
+                {"name": "status", "timeoutSeconds": 6.0, "requiresTrustedTarget": True, "supportsOfflineIntent": False},
+                {"name": "ping", "timeoutSeconds": 6.0, "requiresTrustedTarget": True, "supportsOfflineIntent": False},
+            ],
+        ),
+        (
+            "AllCustomOfflineUntrusted",
+            6.0,
+            [
+                {"name": "inventory", "timeoutSeconds": 12.0, "requiresTrustedTarget": False, "supportsOfflineIntent": True},
+                {"name": "save_apply", "timeoutSeconds": 18.0, "requiresTrustedTarget": False, "supportsOfflineIntent": True},
+            ],
+        ),
+        (
+            "SingleCustomTimeout",
+            6.0,
+            [
+                {"name": "only_action", "timeoutSeconds": 15.0, "requiresTrustedTarget": False, "supportsOfflineIntent": False},
+            ],
+        ),
+    )
+    with tempfile.TemporaryDirectory(prefix="mgt-cmd-uniform-") as tmp:
+        work = Path(tmp)
+        for index, (enum_name, default_timeout, rows) in enumerate(cases):
+            spec = SimpleNamespace(
+                metadata="fixture:commands",
+                enum_name=enum_name,
+                default_timeout_seconds=default_timeout,
+            )
+            with patch.object(generator, "load_manifest", return_value=SimpleNamespace(command_contract=spec)), \
+                    patch.object(generator, "load_command_rows", return_value=rows):
+                text = generator.render_commands("fixture")
+            swift_file = work / f"{enum_name}_{index}.swift"
+            swift_file.write_text(text, encoding="utf-8")
+            subprocess.run(
+                [swiftc, "-typecheck", "-warnings-as-errors", str(swift_file)],
+                cwd=ROOT,
+                check=True,
+            )
+
+
 if __name__ == "__main__":
     test_manifests_declare_command_contract_and_generate_parity()
     test_small_timeout_values_preserved()
+    test_uniform_command_flag_contracts_typecheck()
     test_generated_flags_match_both_swift_apis()
     test_every_command_outer_timeout_exceeds_worst_case_inner_budget()
     test_hades2_retired_boon_rarity_multiplier_rejected_on_wire()

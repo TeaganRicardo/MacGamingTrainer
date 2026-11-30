@@ -74,6 +74,33 @@ class GameAdapterContext:
         """Resolve the Host's contained session log directory at time of use."""
         return trainer_log_directory(self.game_id, home=self.home)
 
+    def module_resource_path(self, relative_path: str) -> Path:
+        """Resolve a module-owned resource under packaged `Contents/Resources/Modules/<id>/` or dev `module_dir`."""
+        if not isinstance(relative_path, str) or not relative_path or "\\" in relative_path:
+            raise ValueError("Module resource path must be a non-empty POSIX relative path.")
+        candidate_rel = Path(relative_path)
+        if candidate_rel.is_absolute() or ".." in candidate_rel.parts:
+            raise ValueError("Module resource path must stay inside the module directory.")
+
+        resolved_module = self.module_dir.resolve()
+        # Packaged backends live at <App>/Contents/Resources/Backend/games/<id>.
+        packaged_root = None
+        if (
+            resolved_module.parent.name == "games"
+            and len(resolved_module.parents) >= 4
+            and resolved_module.parents[1].name == "Backend"
+            and resolved_module.parents[2].name == "Resources"
+            and resolved_module.parents[3].name == "Contents"
+        ):
+            packaged_root = resolved_module.parents[2] / "Modules" / self.game_id
+
+        base = packaged_root if packaged_root is not None else resolved_module
+        target = (base / candidate_rel).resolve()
+        resolved_base = base.resolve()
+        if target == resolved_base or resolved_base not in target.parents:
+            raise ValueError("Resolved module resource escapes its module directory.")
+        return target
+
 
 class GameAdapter(ABC):
     """Per-game backend contract.

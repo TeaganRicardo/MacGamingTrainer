@@ -29,6 +29,14 @@
     "referenceFixture.diagnostics.session.name": "Reference Session",
     "referenceFixture.diagnostics.session.detail": "{0} completed context handshake",
     "referenceFixture.diagnostics.profileStore.name": "Profile Store",
-    "referenceFixture.diagnostics.profileStore.detail": "{0} saved profile(s)"
+    "referenceFixture.diagnostics.profileStore.detail": "{0} saved profile(s)",
+    "referenceFixture.disclosure.show": "Show Details",
+    "referenceFixture.disclosure.hide": "Hide Details",
+    "referenceFixture.metric.profiles": "Saved Profiles",
+    "referenceFixture.metric.profilesDetail": "Observed",
+    "referenceFixture.search.placeholder": "Search fixture controls",
+    "referenceFixture.search.empty": "No matching fixture controls.",
+    "referenceFixture.search.connectedDiagnostics": "Connected Diagnostics",
+    "referenceFixture.search.requiresConnection": "Connect to the fixture first."
   }
 }

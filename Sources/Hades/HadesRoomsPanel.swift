@@ -1,65 +1,8 @@
 import SwiftUI
 import TrainerCore
 
-private struct HadesOccurrenceSetting: View {
-    @Environment(\.trainerTheme) private var theme
-    let title: String
-    let icon: String
-    @Binding var input: String
-    let hasOverride: Bool
-    let enabled: Bool
-    let probabilityLabel: String
-    let nativeLabel: String
-    let resetLabel: String
-    let probabilityHelp: String
-    let onEditingChanged: (Bool) -> Void
-    let onCommit: (TrainerTextField.Completion) -> String
-    let onReset: () -> Void
-    let generateLabel: String
-    let generateShortcutText: String?
-    let generateHelp: String
-    let canGenerate: Bool
-    var generateAccessibilityLabel: String? = nil
-    let onGenerate: () -> Void
-
-    var body: some View {
-        TrainerLabeledControlRow(
-            title: title,
-            icon: icon,
-            tint: hasOverride ? theme.accent : theme.inactive,
-            emphasized: hasOverride,
-            helpText: probabilityHelp
-        ) {
-            TrainerNumberField(
-                text: $input,
-                placeholder: nativeLabel,
-                accessibilityLabel: title + " " + probabilityLabel,
-                width: theme.occurrenceFieldWidth,
-                enabled: enabled,
-                onEditingChanged: onEditingChanged,
-                onCommit: onCommit
-            )
-            .help(probabilityHelp)
-            Text(input.isEmpty ? "" : "%")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
-            if hasOverride {
-                TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
-            } else {
-                TrainerLockSlot()
-            }
-            TrainerShortcutBadgeSlot(text: generateShortcutText)
-            TrainerSecondaryActionButton(
-                title: generateLabel,
-                enabled: canGenerate,
-                helpText: generateHelp,
-                accessibilityLabel: generateAccessibilityLabel ?? (title + " " + generateLabel),
-                action: onGenerate
-            )
-        }
-    }
-}
+import SwiftUI
+import TrainerCore
 
 struct HadesGatheringPanel: View {
     @ObservedObject var model: HadesTrainerModel
@@ -108,7 +51,7 @@ struct HadesGatheringPanel: View {
                 )
                 TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate, action: gain)
             }
-            HadesOccurrenceSetting(
+            TrainerPercentageSettingRow(
                 title: text("hades.fishing.title"),
                 icon: HadesWorkbenchIcon.fishing,
                 input: $fishingInput,
@@ -133,12 +76,12 @@ struct HadesGatheringPanel: View {
                     fishingEditing = false
                     model.setFishingChance(nil)
                 },
-                generateLabel: text("hades.generate"),
-                generateShortcutText: model.shortcutText(.generateFishing),
-                generateHelp: fishingHelp,
-                canGenerate: model.canMutate && model.canAcceptRuntimeAction && model.world?.canFish == true,
-                generateAccessibilityLabel: text("hades.generateFishing"),
-                onGenerate: { _ = model.generateFishing() }
+                actionLabel: text("hades.generate"),
+                actionShortcutText: model.shortcutText(.generateFishing),
+                actionHelp: fishingHelp,
+                actionEnabled: model.canMutate && model.canAcceptRuntimeAction && model.world?.canFish == true,
+                actionAccessibilityLabel: text("hades.generateFishing"),
+                onAction: { _ = model.generateFishing() }
             )
             .onChange(of: model.fishingChance, initial: true) { _, value in
                 if !fishingEditing {
@@ -582,7 +525,7 @@ struct HadesRoomsPanel: View {
     }
 
     private var chaosGateRow: some View {
-        HadesOccurrenceSetting(
+        TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
             icon: HadesWorkbenchIcon.portal,
             input: $chaosGateInput,
@@ -607,12 +550,12 @@ struct HadesRoomsPanel: View {
                 chaosGateEditing = false
                 model.setChaosGateChance(nil)
             },
-            generateLabel: text("hades.generate"),
-            generateShortcutText: model.shortcutText(.generateChaosGate),
-            generateHelp: chaosGateHelp,
-            canGenerate: model.canMutate && model.canAcceptRuntimeAction && model.world?.canChaos == true,
-            generateAccessibilityLabel: text("hades.generateChaosGate"),
-            onGenerate: { _ = model.generateChaosGate() }
+            actionLabel: text("hades.generate"),
+            actionShortcutText: model.shortcutText(.generateChaosGate),
+            actionHelp: chaosGateHelp,
+            actionEnabled: model.canMutate && model.canAcceptRuntimeAction && model.world?.canChaos == true,
+            actionAccessibilityLabel: text("hades.generateChaosGate"),
+            onAction: { _ = model.generateChaosGate() }
         )
         .onChange(of: model.chaosGateChance, initial: true) { _, value in
             if !chaosGateEditing {

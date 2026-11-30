@@ -14,9 +14,10 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let maximumField: Field
     let locked: Bool
     let editable: Bool
+    let maximumEditable: Bool
     let onLock: () -> Void
 
-    package init(title: String, icon: String, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, onLock: @escaping () -> Void) {
+    package init(title: String, icon: String, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, onLock: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -29,6 +30,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.maximumField = maximumField
         self.locked = locked
         self.editable = editable
+        self.maximumEditable = maximumEditable
         self.onLock = onLock
     }
 
@@ -41,9 +43,17 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     .frame(width: 54)
                     .disabled(!editable)
                 Text("/").foregroundStyle(.secondary)
-                TrainerTextField(title: "—", text: $maximum, accessibilityLabel: localization.localized("host.input.maximumValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
-                    .frame(width: 54)
-                    .disabled(!editable)
+                if maximumEditable {
+                    TrainerTextField(title: "—", text: $maximum, accessibilityLabel: localization.localized("host.input.maximumValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
+                        .frame(width: 54)
+                        .disabled(!editable)
+                } else {
+                    Text(maximum.isEmpty ? "—" : maximum)
+                        .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 54)
+                        .accessibilityLabel(localization.localized("host.input.maximumValue", arguments: [title]))
+                }
             }
         }
     }

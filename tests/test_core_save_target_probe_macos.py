@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 if sys.platform != "darwin":
     raise SystemExit("macOS-only Core Save target probe test")
@@ -72,4 +73,42 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-probe-") as temporary:
             target.kill()
             target.wait(timeout=10)
     assert probe(name) == "False", "a stopped target was reported running"
+
+sys.path.insert(0, str(ROOT / "Backend"))
+import core.target_probe as target_probe  # noqa: E402
+
+def _mock_ps(comm_stdout, pid_comm_stdout):
+    def _run(argv, *_args, **_kwargs):
+        if argv == ["/bin/ps", "-axo", "comm="]:
+            return subprocess.CompletedProcess(argv, 0, comm_stdout, "")
+        if argv == ["/bin/ps", "-axo", "pid=,comm="]:
+            return subprocess.CompletedProcess(argv, 0, pid_comm_stdout, "")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    return _run
+
+
+with patch.object(
+    target_probe,
+    "bounded_run",
+    side_effect=_mock_ps("Contents/MacOS/ProbeGameTargetName\n", "   4321 Contents/MacOS/ProbeGameTargetName\n"),
+), patch.object(
+    target_probe,
+    "process_executable_path",
+    return_value="/tmp/Library/Application Support/Steam/steamapps/common/GameDir/Game.app/Contents/MacOS/ProbeGameTargetName",
+):
+    assert target_probe.target_process_running("ProbeGameTargetName", "GameDir/Game.app/Contents/MacOS/ProbeGameTargetName") is True
+    assert target_probe.target_process_running("ProbeGameTargetName", "OtherDir/Game.app/Contents/MacOS/ProbeGameTargetName") is False
+
+with patch.object(
+    target_probe,
+    "bounded_run",
+    side_effect=_mock_ps("ProbeGameTarget\n", "   4322 ProbeGameTarget\n"),
+), patch.object(
+    target_probe,
+    "process_executable_path",
+    return_value="/tmp/GameDir/Game.app/Contents/MacOS/ProbeGameTargetExtended",
+):
+    assert target_probe.target_process_running("ProbeGameTargetExtended", "GameDir/Game.app/Contents/MacOS/ProbeGameTargetExtended") is True
+
 print("core_save_target_probe_macos_ok")

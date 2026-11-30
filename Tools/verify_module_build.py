@@ -65,12 +65,6 @@ def verify_python_runtime(resources, manifest):
 
 
 
-SHIPPED_LUA_RUNTIMES = {
-    'hades': Path('runtime.lua'),
-    'hades2': Path('runtime/hades.lua'),
-}
-
-
 def _lua52_executable():
     override = os.environ.get('MGT_LUA52')
     candidates = [Path(override).expanduser()] if override else []
@@ -132,15 +126,14 @@ def _verify_native_library_architectures(path, architectures):
 
 
 def _verify_shipped_runtime(module, games_dir):
-    relative = SHIPPED_LUA_RUNTIMES.get(module.id)
-    if relative is None:
-        return
-    source = ROOT / 'Backend/games' / module.id / relative
-    packaged = games_dir / module.id / relative
-    if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
-            or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
-        raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')
-    _verify_lua_syntax(packaged)
+    lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
+    for relative in lua_scripts:
+        source = ROOT / 'Backend/games' / module.id / relative
+        packaged = games_dir / module.id / relative
+        if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
+                or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
+            raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')
+        _verify_lua_syntax(packaged)
 
 
 def verify_module_build(game_id, dist_dir):

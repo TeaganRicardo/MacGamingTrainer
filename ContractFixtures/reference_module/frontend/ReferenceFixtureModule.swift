@@ -82,12 +82,6 @@ struct ReferenceFixtureShortcutStore {
     }
 }
 
-struct ReferenceFixtureProfile: Decodable, Identifiable, Equatable {
-    let name: String
-    let updatedAt: String
-    var id: String { name }
-}
-
 enum ReferenceFixtureRequest {
     case status
     case connect
@@ -134,12 +128,14 @@ enum ReferenceFixtureRequest {
 final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
     @Published private(set) var connected = false
     @Published private(set) var enabled = false
-    @Published private(set) var profiles: [ReferenceFixtureProfile] = []
+    @Published private(set) var profiles: [TrainerProfileEntry] = []
     @Published private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     @Published private(set) var shortcutRevision = 0
     @Published private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     @Published private(set) var profileShortcutWarning: TrainerTextToken?
     @Published private(set) var sampleIssueArgument: String?
+    @Published var searchQuery = ""
+    @Published var detailsExpanded = false
     @Published var shortcutSettingsPresented = false
     @Published var profilesPresented = false
     @Published var diagnosticsPresented = false
@@ -364,7 +360,7 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
     private func applyProfileMetadata(_ payload: [String: Any]) {
         if let rows = payload["profiles"],
            let data = try? JSONSerialization.data(withJSONObject: rows),
-           let decoded = try? JSONDecoder().decode([ReferenceFixtureProfile].self, from: data)
+           let decoded = try? JSONDecoder().decode([TrainerProfileEntry].self, from: data)
         {
             profiles = decoded
         }
@@ -420,32 +416,63 @@ enum ReferenceFixtureLocalizationProbe {
 }
 
 struct ReferenceFixtureContent: View {
+    private enum MetricField: Hashable {
+        case profileCount
+    }
+
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerManagementGroups) private var managementGroups
+    @Environment(\.trainerTheme) private var theme
     @ObservedObject var model: ReferenceFixtureModel
+    @State private var focusedMetric: MetricField?
+    @State private var metricDrafts = TrainerObservedDrafts<MetricField>([.profileCount: "0"])
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ReferenceFixtureLocalizationProbe.hostGameLibrary(using: localization))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TrainerFeatureToggleRow(
-                title: localization.string(ReferenceFixtureShortcutAction.toggleFeature.labelKey),
-                icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
-                state: TrainerFeatureControlState(
-                    isOn: model.enabled,
-                    isInteractive: model.backendAvailable && !model.busy,
-                    canEditValue: false,
-                    opacity: 1,
-                    indicatorColor: .accentColor,
-                    helpText: "",
-                    isWarning: false
-                ),
-                shortcutText: model.shortcutText(.toggleFeature)
-            ) {
-                model.setEnabled(!model.enabled)
+            VStack(alignment: .leading, spacing: 8) {
+                TrainerFeatureToggleRow(
+                    title: localization.string(ReferenceFixtureShortcutAction.toggleFeature.labelKey),
+                    icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
+                    state: TrainerFeatureControlState(
+                        isOn: model.enabled,
+                        isInteractive: model.backendAvailable && !model.busy,
+                        canEditValue: false,
+                        opacity: 1,
+                        indicatorColor: .accentColor,
+                        helpText: "",
+                        isWarning: false
+                    ),
+                    shortcutText: model.shortcutText(.toggleFeature)
+                ) {
+                    model.setEnabled(!model.enabled)
+                }
+                TrainerDisclosureButton(
+                    isExpanded: $model.detailsExpanded,
+                    expandTitle: localization.string("referenceFixture.disclosure.show"),
+                    collapseTitle: localization.string("referenceFixture.disclosure.hide")
+                )
+                TrainerDisclosure(isExpanded: model.detailsExpanded) {
+                    TrainerCounterMetricCard(
+                        title: localization.string("referenceFixture.metric.profiles"),
+                        icon: TrainerSemanticIcon.Tool.profiles,
+                        tint: theme.accent,
+                        text: $metricDrafts.binding(.profileCount),
+                        focus: $focusedMetric,
+                        focusValue: .profileCount,
+                        detail: localization.string("referenceFixture.metric.profilesDetail"),
+                        editable: false
+                    )
+                }
             }
             .trainerSectionTarget("referenceFixture.main")
+            .trainerObservedDrafts(
+                $metricDrafts,
+                observed: [.profileCount: String(model.profiles.count)],
+                focused: focusedMetric
+            )
             TrainerManagementGroups(groups: managementGroups)
                 .trainerPanel()
                 .trainerSectionTarget("referenceFixture.management")
@@ -522,7 +549,7 @@ private struct ReferenceFixtureProfileManagerView: View {
                 load: text("referenceFixture.profile.load"),
                 empty: text("referenceFixture.profile.empty")
             ),
-            entries: model.profiles.map { .init(id: $0.id, name: $0.name, updatedAt: $0.updatedAt) },
+            entries: model.profiles,
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
@@ -601,6 +628,53 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 separatedFromPrevious: true
             ),
         ]
+    }
+
+    static func workbenchSearch(model: ReferenceFixtureModel) -> TrainerWorkbenchSearchCatalog? {
+        let queryBinding = Binding(
+            get: { model.searchQuery },
+            set: { model.searchQuery = $0 }
+        )
+        return TrainerWorkbenchSearchCatalog(
+            query: queryBinding,
+            placeholderKey: "referenceFixture.search.placeholder",
+            emptyLabelKey: "referenceFixture.search.empty"
+        ) { query, localization in
+            let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let results = [
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search.toggleFeature",
+                    title: localization.string(ReferenceFixtureShortcutAction.toggleFeature.labelKey),
+                    detail: localization.string("referenceFixture.section.main"),
+                    icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
+                    sectionID: "referenceFixture.main",
+                    isAvailable: true,
+                    onNavigate: {
+                        model.detailsExpanded = true
+                    }
+                ),
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search.connectedDiagnostics",
+                    title: localization.string("referenceFixture.search.connectedDiagnostics"),
+                    detail: localization.string("referenceFixture.section.management"),
+                    icon: TrainerSemanticIcon.Tool.diagnostics,
+                    sectionID: "referenceFixture.management",
+                    isAvailable: model.connected,
+                    unavailableReason: model.connected
+                        ? nil
+                        : localization.string("referenceFixture.search.requiresConnection"),
+                    onNavigate: {
+                        model.diagnosticsPresented = true
+                        model.runDiagnostics()
+                    }
+                ),
+            ]
+            guard !normalized.isEmpty else { return results }
+            return results.filter {
+                $0.title.localizedCaseInsensitiveContains(normalized)
+                    || $0.detail.localizedCaseInsensitiveContains(normalized)
+            }
+        }
     }
 
     static func makeManagementCatalog(

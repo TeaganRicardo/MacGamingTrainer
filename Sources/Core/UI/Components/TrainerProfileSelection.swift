@@ -1,16 +1,30 @@
 import Foundation
 
-package struct TrainerProfileEntry: Identifiable, Equatable {
+package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
     package let id: String
-    let name: String
-    let updatedAt: String
+    package let name: String
+    package let updatedAt: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, updatedAt
+    }
 
     package init(id: String, name: String, updatedAt: String) {
         self.id = id
         self.name = name
         self.updatedAt = updatedAt
     }
-    var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
+
+    package init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedName = try container.decode(String.self, forKey: .name)
+        let decodedID = try container.decodeIfPresent(String.self, forKey: .id)
+        self.name = decodedName
+        self.id = (decodedID?.isEmpty == false ? decodedID! : decodedName)
+        self.updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+
+    package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
 }
 
 /// The draft is independent of the selected stored profile. A save's own

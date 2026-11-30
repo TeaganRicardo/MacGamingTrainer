@@ -55,6 +55,7 @@ class BuildRequirements:
     entitlements: str
     test_prerequisites: tuple = ()
     process_time_warp: bool = False
+    lua_scripts: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -243,12 +244,30 @@ def load_manifest(game_id: str) -> BuildManifest:
         if not (ROOT / 'Tools' / 'ci_prerequisites' / f'{prereq}.sh').is_file():
             raise ManifestError(f'buildRequirements.testPrerequisites references unknown prerequisite: {prereq!r}.')
         test_prerequisites.append(prereq)
+    raw_lua_scripts = req.get('luaScripts', [])
+    if not isinstance(raw_lua_scripts, list):
+        raise ManifestError('buildRequirements.luaScripts must be a list of unique relative Lua script paths.')
+    lua_scripts = []
+    seen_lua_scripts = set()
+    module_dir = path.parent.resolve()
+    for raw_lua in raw_lua_scripts:
+        lua_rel = _safe_relative_path(raw_lua, 'buildRequirements.luaScripts')
+        if '\\' in lua_rel or Path(lua_rel).suffix != '.lua':
+            raise ManifestError(f'buildRequirements.luaScripts entries must be .lua files: {lua_rel!r}.')
+        if lua_rel in seen_lua_scripts:
+            raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
+        seen_lua_scripts.add(lua_rel)
+        lua_path = (module_dir / lua_rel).resolve()
+        if lua_path.is_symlink() or not lua_path.is_file() or module_dir not in lua_path.parents:
+            raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
+        lua_scripts.append(lua_rel)
     requirements = BuildRequirements(
         lldb_python,
         debugger_entitlement,
         entitlements,
         tuple(test_prerequisites),
         process_time_warp=process_time_warp,
+        lua_scripts=tuple(lua_scripts),
     )
 
     resources_value = raw.get('appResources', [])
@@ -377,6 +396,7 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'processTimeWarp': manifest.requirements.process_time_warp,
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
             'entitlements': manifest.requirements.entitlements,
+            **({'luaScripts': list(manifest.requirements.lua_scripts)} if manifest.requirements.lua_scripts else {}),
         },
         'appResources': [
             {'source': resource.source, 'destination': resource.destination}

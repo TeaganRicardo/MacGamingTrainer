@@ -1063,6 +1063,153 @@ def main() -> None:
         finally:
             h2_router.close()
 
+        # 4. Request error wrapping, empty-pending fast-path, candidate hooks,
+        # target_files / is_source_file, and draftEntryIds / changeCount.
+        req_saves = root / "req/saves"
+        _write_sample_saves(req_saves)
+        req_spec_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(req_saves)),))
+        req_ctx = replace(sample_ctx, game_id="req_json", save_management=req_spec_mgmt, home=root / "req/home")
+
+        class _CountingCodec(_SampleJsonCodec):
+            def __init__(self) -> None:
+                self.encode_calls = 0
+                self.decode_calls = 0
+
+            def encode(self, document: dict) -> bytes:
+                self.encode_calls += 1
+                return super().encode(document)
+
+            def decode(self, payload: bytes) -> dict:
+                self.decode_calls += 1
+                return super().decode(payload)
+
+        counting_codec = _CountingCodec()
+
+        def _finalize(doc: dict) -> dict:
+            out = deepcopy(doc)
+            if out.get("player", {}).get("heroName") != "Astra":
+                out["checksumTag"] = "verified"
+            return out
+
+        def _validate(doc: dict) -> None:
+            if doc.get("player", {}).get("heroName") == "FORBIDDEN":
+                raise RuntimeError("Hero name is forbidden by fixture validator.")
+
+        base_spec = _sample_spec(codec=counting_codec)
+        hooked_eligibility = StructuredSaveEligibility(
+            editor_files=lambda files: [
+                row
+                for row in base_spec.eligibility.editor_files(files)
+                if row["relativePath"] == "Slot1.json"
+            ],
+            is_source=base_spec.eligibility.is_source,
+            target_files=lambda files: [
+                {"rootId": row.root_id, "relativePath": row.relative_path, "label": row.relative_path}
+                for row in files
+                if row.relative_path == "Slot2.json"
+            ],
+            is_source_file=lambda row: row.relative_path == "Slot1.json",
+            default_source=base_spec.eligibility.default_source,
+        )
+        hooked_spec = replace(
+            base_spec,
+            eligibility=hooked_eligibility,
+            finalize_candidate=_finalize,
+            validate_candidate=_validate,
+        )
+        hooked_service = CoreSaveService("req_json", req_spec_mgmt, root / "req/data", lambda: False)
+        hooked_registry = CatalogSaveWorkspace.registry(lambda: hooked_service, hooked_spec)
+
+        inv = hooked_registry.handle("save_editor_inventory", {})
+        assert [row["relativePath"] for row in inv["sources"]] == ["Slot1.json"]
+        assert [row["relativePath"] for row in inv["targets"]] == ["Slot2.json"]
+        try:
+            hooked_registry.handle("save_editor_open", {"source": {"rootId": "main", "relativePath": "Slot2.json"}})
+        except Exception as err:
+            assert getattr(err, "code", None) in ("save_invalid_source", "invalid_request", None) or "source" in str(err).lower()
+        else:
+            raise AssertionError("is_source_file rejection did not block Slot2.json open")
+
+        # Omitting source opens default_source; missing required params and unexpected query kwargs raise invalid_request.
+        opened = hooked_registry.handle("save_editor_open", {})
+        ws = opened["workspaceId"]
+        gen = opened["baselineGeneration"]
+        encode_after_open = counting_codec.encode_calls
+        decode_after_open = counting_codec.decode_calls
+
+        # Empty-pending review/_plan skips codec encode/decode round-trip.
+        empty_review = hooked_registry.handle("save_editor_review", {"workspaceId": ws, "baselineGeneration": gen})
+        assert empty_review["count"] == 0
+        assert counting_codec.encode_calls == encode_after_open
+        assert counting_codec.decode_calls == decode_after_open
+
+        for bad_cmd, bad_params in (
+            ("save_editor_target", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_detail", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_stage", {"workspaceId": ws, "baselineGeneration": gen, "operation": "set"}),
+            ("save_editor_stage", {"workspaceId": ws, "baselineGeneration": gen, "entryId": "inventory.gold"}),
+            ("save_editor_unstage", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_query", {"workspaceId": ws, "bogusFlag": True}),
+        ):
+            try:
+                hooked_registry.handle(bad_cmd, bad_params)
+            except Exception as err:
+                assert getattr(err, "code", None) == "invalid_request", (bad_cmd, err)
+            else:
+                raise AssertionError(f"{bad_cmd} with invalid params was accepted: {bad_params}")
+
+        hooked_registry.handle(
+            "save_editor_target",
+            {"workspaceId": ws, "baselineGeneration": gen, "target": {"rootId": "main", "relativePath": "Slot2.json"}},
+        )
+        # Candidate validator failure rejects invalid heroName at stage/review time.
+        try:
+            hooked_registry.handle(
+                "save_editor_stage",
+                {
+                    "workspaceId": ws,
+                    "baselineGeneration": gen,
+                    "entryId": "player.heroName",
+                    "operation": "set",
+                    "value": "FORBIDDEN",
+                },
+            )
+        except RuntimeError as err:
+            assert "forbidden" in str(err).lower()
+        else:
+            raise AssertionError("validate_candidate did not reject forbidden document state")
+
+        # Valid edit passes finalize_candidate + validate_candidate, blocks unconfirmed drafts, then applies.
+        hooked_registry.handle(
+            "save_editor_stage",
+            {
+                "workspaceId": ws,
+                "baselineGeneration": gen,
+                "entryId": "player.heroName",
+                "operation": "set",
+                "value": "Melinoe",
+            },
+        )
+        try:
+            hooked_registry.handle(
+                "save_editor_apply",
+                {"workspaceId": ws, "baselineGeneration": gen, "draftEntryIds": ["player.heroName"]},
+            )
+        except Exception as err:
+            assert getattr(err, "code", None) == "invalid_request"
+        else:
+            raise AssertionError("draftEntryIds did not block Apply")
+
+        hooked_apply = hooked_registry.handle(
+            "save_editor_apply",
+            {"workspaceId": ws, "baselineGeneration": gen},
+        )
+        assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 1
+        written = json.loads((req_saves / "Slot2.json").read_text(encoding="utf-8"))
+        assert written["player"]["heroName"] == "Melinoe" and written["checksumTag"] == "verified"
+        hooked_registry.clear()
+        del req_ctx
+
     print("core_generic_save_editor_ok")
 
 

@@ -253,8 +253,16 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             onPrimary: performConnectionAction,
             onRestart: restartBackend,
             targetRunning: services.targetObservation.isRunning,
-            onLaunch: onLaunch
+            onLaunch: onLaunch,
+            connectionMode: model.connectionMode,
+            primaryActionOverride: model.primaryConnectionAction,
+            onPrimaryOverride: performPrimaryOverrideAction
         )
+    }
+
+    func performPrimaryOverrideAction() {
+        guard !terminationRequested else { return }
+        model.performPrimaryConnectionActionFromHost()
     }
 
     func performConnectionAction() {
@@ -420,7 +428,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             foreground: NSApp?.isActive == true,
             backendAvailable: status.backendAvailable, busy: status.busy,
             connected: model.connected, actionsEnabled: model.hostActionsEnabled,
-            recoveryAllowed: backendRestartAllowed, requiresTargetRestart: status.requiresTargetRestart
+            recoveryAllowed: backendRestartAllowed, requiresTargetRestart: status.requiresTargetRestart,
+            connectionMode: model.connectionMode
         ) {
         case .refreshAfterTargetExit:
             model.refreshFromHost()

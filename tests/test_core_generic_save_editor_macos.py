@@ -35,6 +35,7 @@ sys.path.insert(0, str(REPO_ROOT / "Backend"))
 import core.protocol as protocol_mod
 import core.server as server_mod
 from core.adapter import GameAdapter, GameAdapterContext
+from core.errors import PresentableError
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_editor import (
     CatalogSaveWorkspace,
@@ -55,6 +56,9 @@ DATA_DIR = FIXTURE_DIR / "data"
 COMMAND_LOG = FIXTURE_DIR / "commands.jsonl"
 GATE_FILE = FIXTURE_DIR / "hold-stage"
 ROLLBACK_FAIL_FLAG = FIXTURE_DIR / "fail-rollback"
+EMPTY_RECOVERY_ROLLBACK_FLAG = FIXTURE_DIR / "fail-rollback-empty"
+RUNNING_FLAG = FIXTURE_DIR / "target-running"
+FAIL_OPEN_FLAG = FIXTURE_DIR / "fail-open"
 DELAYED_OPEN_FLAG = FIXTURE_DIR / "delay-first-open"
 DELAYED_OPEN_DONE = FIXTURE_DIR / "delayed-open-released"
 ABANDON_RELEASED_FILE = FIXTURE_DIR / "abandoned-open-id"
@@ -148,6 +152,32 @@ def _sample_spec() -> SaveEditorSpec[dict]:
                 max_value=5.0,
             ),
             SaveFieldSpec(
+                id="inventory.bonusFlag",
+                domain="inventory",
+                path=("inventory", "bonusFlag"),
+                names={"en": "Bonus Flag", "zh-CN": "额外开关"},
+                group_id="currency",
+                group_names={"en": "Currency", "zh-CN": "货币"},
+                owner_id="owner.inventory",
+                owner_names={"en": "Stash", "zh-CN": "仓库"},
+                value_type="boolean",
+                allow_unset=True,
+            ),
+            SaveFieldSpec(
+                id="inventory.bonusPoints",
+                domain="inventory",
+                path=("inventory", "bonusPoints"),
+                names={"en": "Bonus Points", "zh-CN": "额外点数"},
+                group_id="currency",
+                group_names={"en": "Currency", "zh-CN": "货币"},
+                owner_id="owner.inventory",
+                owner_names={"en": "Stash", "zh-CN": "仓库"},
+                value_type="integer",
+                min_value=1,
+                max_value=500,
+                allow_unset=True,
+            ),
+            SaveFieldSpec(
                 id="formatVersion",
                 domain="advanced",
                 path=("formatVersion",),
@@ -191,10 +221,27 @@ class SampleJsonGameAdapter(GameAdapter):
         with COMMAND_LOG.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"command": command, "params": params}, sort_keys=True) + "\n")
         if command.startswith("save_editor_"):
+            if command == "save_editor_open" and FAIL_OPEN_FLAG.exists():
+                raise ValueError("Synthetic save_editor_open failure.")
             if command == "save_editor_stage" and GATE_FILE.exists():
                 deadline = time.monotonic() + 5.0
                 while GATE_FILE.exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
+            if command == "save_editor_apply" and EMPTY_RECOVERY_ROLLBACK_FLAG.exists():
+                with patch.object(
+                    self.save_service,
+                    "replace_files",
+                    side_effect=PresentableError(
+                        "rollback_failed",
+                        "host.save.error.rollbackFailed",
+                        diagnostic="synthetic rollback without path",
+                    ),
+                ), patch.object(
+                    self.save_service,
+                    "recovery_paths",
+                    side_effect=[(), OSError("unreadable recovery evidence")],
+                ):
+                    return self.dispatch_save_editor(command, params)
             if command == "save_editor_apply" and ROLLBACK_FAIL_FLAG.exists():
                 install = _SaveFileChange.install
 
@@ -242,7 +289,7 @@ _RealRouter = protocol_mod.JsonlRequestRouter
 
 class _TestRouter(_RealRouter):
     def __init__(self, adapter):
-        super().__init__(adapter, save_data_root=DATA_DIR, target_running_probe=lambda: False)
+        super().__init__(adapter, save_data_root=DATA_DIR, target_running_probe=lambda: RUNNING_FLAG.exists())
 
 
 server_mod.create_adapter = _create_adapter
@@ -308,6 +355,9 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let commandLog = fixtureDir.appendingPathComponent("commands.jsonl")
         let savesDir = fixtureDir.appendingPathComponent("saves")
         let rollbackFlag = fixtureDir.appendingPathComponent("fail-rollback")
+        let emptyRecoveryRollbackFlag = fixtureDir.appendingPathComponent("fail-rollback-empty")
+        let runningFlag = fixtureDir.appendingPathComponent("target-running")
+        let failOpenFlag = fixtureDir.appendingPathComponent("fail-open")
         let stageGate = fixtureDir.appendingPathComponent("hold-stage")
 
         let app = NSApplication.shared
@@ -318,6 +368,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         let localization = TrainerLocalizationStore(defaults: defaults)
+        localization.registerModulePresentation(prefix: "sampleJson.") { key, _, language in
+            if key == "sampleJson.saveEditor.title" {
+                return language == .zhCN ? "示例存档编辑器" : "Custom Sample Editor"
+            }
+            return key
+        }
 
         let descriptor = GameModuleDescriptor(
             id: "sample_json",
@@ -414,7 +470,28 @@ func readCommands(at url: URL) -> [[String: Any]] {
             !model.busy && model.review.count == 2 && !model.hasFailedDraft(goldRow)
         }
 
-        // Select Advanced category: verify unknown discovered field has unknown-impact warning and is editable!
+        // Unset boolean & scalar inline controls: unset optional fields render toggle and text field cleanly.
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let bonusFlagToggle = namedNativeControl(root, role: "AXCheckBox", name: "Bonus Flag"),
+              bonusFlagToggle.enabled else { fail("unset boolean Bonus Flag toggle missing") }
+        let bonusPointsRow = model.rows.first { $0.id == "inventory.bonusPoints" }!
+        check(bonusPointsRow.value == nil && bonusPointsRow.displayValue == "∅",
+              "expected Bonus Points to start unset")
+        _ = model.commitText(bonusPointsRow, text: "999", workspace: model.workspaceID)
+        check(model.hasFailedDraft(bonusPointsRow), "out-of-bounds unset scalar was not rejected")
+        _ = model.commitText(bonusPointsRow, text: "42", workspace: model.workspaceID)
+        wait("unset scalar staged cleanly") {
+            !model.busy && model.review.count == 3 && !model.hasFailedDraft(bonusPointsRow)
+        }
+        check(bonusFlagToggle.press(), "failed to press unset Bonus Flag toggle")
+        wait("unset boolean staged cleanly") { !model.busy && model.review.count == 4 }
+        let bonusFlagRow = model.rows.first { $0.id == "inventory.bonusFlag" }!
+        model.unstage(bonusFlagRow.id, baseline: bonusFlagRow.baselineGeneration)
+        wait("bonusFlag unstaged cleanly") { !model.busy && model.review.count == 3 }
+        model.unstage(bonusPointsRow.id, baseline: bonusPointsRow.baselineGeneration)
+        wait("bonusPoints unstaged back to baseline count") { !model.busy && model.review.count == 2 }
+
+        // Switch to Advanced category: verify unknown discovered field has unknown-impact warning and is editable!
         model.selectDomain("advanced")
         wait("advanced domain loaded") {
             !model.queryLoading && model.rows.contains { $0.id == "discovered:customStats/luckyCharm" }
@@ -473,6 +550,14 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("reopened Slot2.json from disk") {
             !model.busy && !model.queryLoading && model.source?.relativePath == "Slot2.json"
         }
+        // Failed openSelection() reverts selectedSourceID back to the active loaded source.
+        FileManager.default.createFile(atPath: failOpenFlag.path, contents: Data())
+        model.selectedSourceID = "main/Slot1.json"
+        wait("failed openSelection reverted selectedSourceID to Slot2.json") {
+            !model.busy && model.failures["open"] != nil && model.selectedSourceID == "main/Slot2.json"
+                && model.source?.relativePath == "Slot2.json"
+        }
+        try? FileManager.default.removeItem(at: failOpenFlag)
         model.selectDomain("inventory")
         wait("reopened inventory domain loaded Gold=650") {
             !model.queryLoading && model.rows.first(where: { $0.id == "inventory.gold" })?.displayValue == "650"
@@ -622,6 +707,105 @@ func readCommands(at url: URL) -> [[String: Any]] {
               "backend restart retained permission from the retired worker")
         window.performClose(nil); pump()
         closeSession.stop(); pump()
+
+        // Part 4: Module-owned titleKey (makeWindow), runningApplyConsent flow,
+        // empty-recoveryPath unresolved banner, and close() full reset.
+        let sessionTitle = try makeSession()
+        let makeWindowContent = TrainerSaveEditorModel.makeWindow(
+            session: sessionTitle,
+            titleKey: "sampleJson.saveEditor.title"
+        )
+        let titleOnlyWindow = windows.open(id: "core-save-title-probe", title: "Sample", localization: localization, theme: .standard) {
+            makeWindowContent
+        }
+        pump(0.15)
+        titleOnlyWindow.contentView?.layoutSubtreeIfNeeded(); pump()
+        check(namedNativeControl(titleOnlyWindow.contentView!, role: "AXStaticText", name: "Custom Sample Editor") != nil,
+              "module-owned titleKey was not rendered by TrainerSaveEditorModel.makeWindow")
+        titleOnlyWindow.performClose(nil); pump()
+        sessionTitle.stop(); pump()
+
+        let session4 = try makeSession()
+
+        let model4 = TrainerSaveEditorModel(session: session4)
+        let window4 = windows.open(id: "core-generic-save-editor-4", title: "Save Editor 4", localization: localization, theme: .standard) {
+            TrainerToolWindowContent(canClose: { !model4.busy }, onClose: model4.close) {
+                TrainerSaveEditorView(model: model4, titleKey: "sampleJson.saveEditor.title")
+            }
+        }
+        wait("part 4 workspace ready") {
+            model4.workspaceID != nil && !model4.busy && !model4.queryLoading && !model4.rows.isEmpty
+        }
+        let root4 = window4.contentView!
+        root4.layoutSubtreeIfNeeded(); pump()
+        check(namedNativeControl(root4, role: "AXStaticText", name: "Custom Sample Editor") != nil,
+              "module-owned titleKey was not rendered in TrainerSaveEditorView")
+
+        model4.selectDomain("inventory")
+        wait("part 4 inventory domain loaded") {
+            !model4.queryLoading && model4.rows.contains { $0.id == "inventory.gold" }
+        }
+        let gold4 = model4.rows.first { $0.id == "inventory.gold" }!
+        _ = model4.commitText(gold4, text: "888", workspace: model4.workspaceID)
+        wait("part 4 staged Gold=888") { !model4.busy && model4.review.count == 1 }
+
+        // Target-running blocks cold Apply and surfaces runningApplyConsent; cancel clears, confirm sends allowRunning:true.
+        FileManager.default.createFile(atPath: runningFlag.path, contents: Data())
+        model4.apply(baseline: model4.baselineGeneration)
+        wait("save_target_running triggered runningApplyConsent") {
+            !model4.busy && model4.runningApplyConsent != nil && model4.failures["apply"] == nil
+        }
+        model4.cancelRunningApplyConsent()
+        check(model4.runningApplyConsent == nil, "cancelRunningApplyConsent did not clear consent")
+
+        model4.apply(baseline: model4.baselineGeneration)
+        wait("second save_target_running triggered runningApplyConsent") {
+            !model4.busy && model4.runningApplyConsent != nil
+        }
+        let consent4 = model4.runningApplyConsent!
+        let beforeConfirmGen = model4.baselineGeneration!
+        model4.confirmRunningApply(consent4)
+        wait("hot Apply completed after consent") {
+            !model4.busy && model4.receipt?.hot == true && model4.receipt?.verified == true
+                && model4.baselineGeneration != beforeConfirmGen
+        }
+        try? FileManager.default.removeItem(at: runningFlag)
+        check(readCommands(at: commandLog).contains {
+            ($0["command"] as? String == "save_editor_apply")
+                && (($0["params"] as? [String: Any])?["allowRunning"] as? Bool == true)
+        }, "confirmRunningApply did not send allowRunning=true")
+
+        // Rollback failure without a recoveryPath still sets recoveryUnresolved & shows warning notice.
+        wait("part 4 reloaded after hot apply") {
+            !model4.queryLoading && model4.rows.contains { $0.id == "inventory.gold" }
+        }
+        let gold4After = model4.rows.first { $0.id == "inventory.gold" }!
+        _ = model4.commitText(gold4After, text: "777", workspace: model4.workspaceID)
+        wait("part 4 staged Gold=777") { !model4.busy && model4.review.count == 1 }
+        FileManager.default.createFile(atPath: emptyRecoveryRollbackFlag.path, contents: Data())
+        model4.apply(baseline: model4.baselineGeneration)
+        wait("empty-recoveryPath rollback surfaced recoveryUnresolved") {
+            !model4.busy && model4.recoveryUnresolved && (model4.recoveryPath ?? "").isEmpty
+        }
+        try? FileManager.default.removeItem(at: emptyRecoveryRollbackFlag)
+        root4.layoutSubtreeIfNeeded(); pump()
+        check(!model4.canEditRows && !model4.canApply, "recoveryUnresolved without path did not lock edits/Apply")
+        check(namedNativeControl(root4, role: "AXStaticText", name: localization.localized("host.save.error.recoveryUnresolved")) != nil,
+              "recoveryUnresolved notice missing when recoveryPath is empty")
+
+        // close() resets all workspace/source/target/domain/row/receipt/recovery state.
+        model4.close()
+        check(model4.source == nil
+              && model4.selectedSourceID.isEmpty
+              && model4.selectedTargetID.isEmpty
+              && model4.domains.isEmpty
+              && model4.rows.isEmpty
+              && model4.failures.isEmpty
+              && model4.receipt == nil
+              && !model4.recoveryUnresolved,
+              "model4.close() left stale state behind")
+        window4.performClose(nil); pump()
+        session4.stop(); pump()
         print("core_generic_save_editor_macos_ok")
     }
 }

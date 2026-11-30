@@ -7,7 +7,7 @@
 "host.disconnectGame" = "断开游戏连接";
 "host.connected" = "已连接";
 "host.disconnected" = "未连接";
-"host.refreshStatusHelp" = "按需读取状态，不进行持续调试轮询";
+"host.refreshStatusHelp" = "按需刷新当前状态，不进行持续后台轮询";
 "host.restartBackend" = "重启后端";
 "host.accessibility.on" = "开启";
 "host.accessibility.off" = "关闭";

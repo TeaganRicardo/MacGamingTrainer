@@ -681,114 +681,6 @@ private struct HadesSaveEditorField: View {
     }
 }
 
-private struct HadesSaveJSONEditor: NSViewRepresentable {
-    let title: String
-    @Binding var text: String
-    @Binding var focused: Bool
-    var onCancel: (() -> Void)? = nil
-    @Environment(\.isEnabled) private var enabled
-
-    final class ScrollView: NSScrollView {
-        override func tile() {
-            super.tile()
-            guard let view = documentView as? NSTextView else { return }
-            let minimum = NSSize(width: 0, height: contentSize.height)
-            if view.minSize != minimum { view.minSize = minimum }
-            let size = NSSize(width: contentSize.width, height: max(view.frame.height, contentSize.height))
-            if view.frame.size != size { view.setFrameSize(size) }
-        }
-    }
-    final class TextView: NSTextView {
-        var focusChanged: ((Bool) -> Void)?
-        var onCancel: (() -> Void)?
-        override func becomeFirstResponder() -> Bool {
-            guard isEditable && isSelectable else { return false }
-            let accepted = super.becomeFirstResponder()
-            if accepted { focusChanged?(true) }
-            return accepted
-        }
-        override func resignFirstResponder() -> Bool {
-            let accepted = super.resignFirstResponder()
-            if accepted { focusChanged?(false) }
-            return accepted
-        }
-        override func cancelOperation(_ sender: Any?) {
-            if !hasMarkedText(), let onCancel {
-                onCancel()
-                return
-            }
-            super.cancelOperation(sender)
-        }
-    }
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: HadesSaveJSONEditor
-        init(_ parent: HadesSaveJSONEditor) { self.parent = parent }
-        func focusChanged(_ focused: Bool) {
-            if parent.focused != focused { parent.focused = focused }
-        }
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            parent.text = view.string
-        }
-        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText(),
-               let cancel = parent.onCancel {
-                cancel()
-                return true
-            }
-            return false
-        }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = ScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.borderType = .noBorder
-        let view = TextView(frame: scroll.contentView.bounds)
-        view.delegate = context.coordinator
-        view.focusChanged = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
-        view.onCancel = onCancel
-        view.isRichText = false
-        view.importsGraphics = false
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.isAutomaticTextReplacementEnabled = false
-        view.isAutomaticSpellingCorrectionEnabled = false
-        view.allowsUndo = true
-        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        view.isVerticallyResizable = true
-        view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width]
-        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
-        view.textContainer?.widthTracksTextView = true
-        view.textContainerInset = NSSize(width: 6, height: 6)
-        view.string = text
-        view.isEditable = enabled
-        view.isSelectable = enabled
-        view.setAccessibilityLabel(title)
-        scroll.documentView = view
-        return scroll
-    }
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        let view = scroll.documentView as! TextView
-        view.onCancel = onCancel
-        if view.string != text { view.string = text }
-        view.isEditable = enabled
-        view.isSelectable = enabled
-        view.setAccessibilityLabel(title)
-        if !enabled || !focused, view.window?.firstResponder === view { view.window?.makeFirstResponder(nil) }
-    }
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        let view = scroll.documentView as! TextView
-        view.focusChanged = nil
-        view.onCancel = nil
-        view.delegate = nil
-    }
-}
-
 private struct HadesSaveTypedEditor: View {
     @ObservedObject var model: HadesSaveEditorModel
     let row: HadesSaveEditorRow
@@ -856,12 +748,12 @@ private struct HadesSaveTypedEditor: View {
                     }
                     if append {
                         Text(text("hades.saveEditor.key")).font(.caption)
-                        HadesSaveJSONEditor(title: text("hades.saveEditor.key"), text: $appendKey, focused: $editingKey, onCancel: finishSheet)
+                        TrainerSaveJSONEditorView(title: text("hades.saveEditor.key"), text: $appendKey, focused: $editingKey, onCancel: finishSheet)
                             .frame(height: 70)
                             .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
                             .disabled(staging)
                     }
-                    HadesSaveJSONEditor(title: row.name, text: $json, focused: $editing, onCancel: finishSheet)
+                    TrainerSaveJSONEditorView(title: row.name, text: $json, focused: $editing, onCancel: finishSheet)
                         .frame(minHeight: 280)
                         .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
                         .disabled(staging)

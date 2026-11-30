@@ -100,6 +100,61 @@ for (card, title) in [
 if selectedActions != ["launch", "connect", "disconnect", "restart", "connect"] {
     fail("connection card routed to the wrong module/Host action: \(selectedActions)")
 }
+
+// Exercise universal connectionMode + primaryActionOverride + !backendAvailable precedence
+// plus TrainerProfileEntry decoding.
+let decodedProfiles = try JSONDecoder().decode(
+    [TrainerProfileEntry].self,
+    from: Data(#"[{"name":"Alpha","updatedAt":"Now"},{"id":"explicit","name":"Beta"}]"#.utf8)
+)
+if decodedProfiles != [
+    TrainerProfileEntry(id: "Alpha", name: "Alpha", updatedAt: "Now"),
+    TrainerProfileEntry(id: "explicit", name: "Beta", updatedAt: ""),
+] {
+    fail("TrainerProfileEntry decoding mismatch: \(decodedProfiles)")
+}
+
+var overrides: [String] = []
+let overrideActionCard = TrainerConnectionStatusCard(
+    connected: false,
+    backendAvailable: true,
+    actionsEnabled: true,
+    restartEnabled: true,
+    onRefresh: {},
+    onPrimary: { overrides.append("primary") },
+    onRestart: { overrides.append("restart") },
+    targetRunning: false,
+    onLaunch: nil,
+    connectionMode: .launchOwned,
+    primaryActionOverride: .action(title: TrainerTextToken(key: "host.connectGame"), enabled: true),
+    onPrimaryOverride: { overrides.append("override") }
+)
+overrideActionCard.performPrimaryAction()
+
+let backendDownOverridesOverride = TrainerConnectionStatusCard(
+    connected: false,
+    backendAvailable: false,
+    actionsEnabled: false,
+    restartEnabled: true,
+    onRefresh: {},
+    onPrimary: { overrides.append("primary") },
+    onRestart: { overrides.append("restart") },
+    targetRunning: false,
+    onLaunch: nil,
+    connectionMode: .offlineOnly,
+    primaryActionOverride: .unavailable(
+        title: TrainerTextToken(key: "host.connectGame"),
+        reason: TrainerTextToken(key: "host.gameLibrary")
+    ),
+    onPrimaryOverride: { overrides.append("override") }
+)
+if backendDownOverridesOverride.primaryActionTitleKey != "host.restartBackend" {
+    fail("!backendAvailable did not keep host.restartBackend title precedence")
+}
+backendDownOverridesOverride.performPrimaryAction()
+if overrides != ["override", "restart"] {
+    fail("unexpected override/restart dispatch order: \(overrides)")
+}
 let backendPythonURL = URL(fileURLWithPath: args[2])
 
 guard let temporaryHome = ProcessInfo.processInfo.environment["HOME"] else { fail("HOME is not set") }
@@ -339,6 +394,27 @@ let localizationContractPassed = MainActor.assumeIsolated {
           localization.string("referenceFixture.section.management") == "Management & Diagnostics" else {
         return false
     }
+    guard model.connectionMode == .attachable, model.primaryConnectionAction == nil else {
+        return false
+    }
+    model.searchQuery = " "
+    guard let searchCatalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else {
+        return false
+    }
+    let items = searchCatalog.search("", localization)
+    guard items.contains(where: { $0.id == "referenceFixture.search.toggleFeature" && $0.isAvailable }),
+          let lockedItem = items.first(where: { $0.id == "referenceFixture.search.connectedDiagnostics" }) else {
+        return false
+    }
+    if model.connected {
+        guard lockedItem.isAvailable, lockedItem.unavailableReason == nil else { return false }
+    } else {
+        guard !lockedItem.isAvailable,
+              lockedItem.unavailableReason == localization.string("referenceFixture.search.requiresConnection") else {
+            return false
+        }
+    }
+    model.searchQuery = ""
     let groups = context.managementGroups(localization: localization)
     guard groups.map(\.id) == ["daily", "settings", "maintenance"],
           groups.flatMap(\.actions).map(\.id) == [
@@ -504,6 +580,32 @@ guard waitUntil(2.0, { !model.connected && !model.busy }) else {
 model.refreshFromHost()
 guard waitUntil(2.0, { !model.connected && !model.enabled && !model.busy }) else {
     fail("status refresh did not preserve backend truth")
+}
+
+// Disconnected state: unavailable search entry exposes localized unavailableReason,
+// and available entry triggers navigation hook when invoked.
+let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
+    let localization = TrainerLocalizationStore(defaults: localizationDefaults)
+    localization.registerModulePresentation(prefix: ReferenceFixtureGameModule.presentationKeyPrefix) {
+        ReferenceFixtureGameModule.presentationText(key: $0, arguments: $1, language: $2)
+    }
+    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { return false }
+    let results = catalog.search("", localization)
+    guard let toggleItem = results.first(where: { $0.id == "referenceFixture.search.toggleFeature" }),
+          let diagItem = results.first(where: { $0.id == "referenceFixture.search.connectedDiagnostics" }) else {
+        return false
+    }
+    guard toggleItem.isAvailable,
+          !diagItem.isAvailable,
+          diagItem.unavailableReason == localization.string("referenceFixture.search.requiresConnection") else {
+        return false
+    }
+    let navigatedBefore = model.detailsExpanded
+    toggleItem.onNavigate()
+    return !navigatedBefore && model.detailsExpanded
+}
+if !disconnectedSearchPassed {
+    fail("unavailable/available workbenchSearch contract failed when disconnected")
 }
 
 var canTerminate: Bool? = nil

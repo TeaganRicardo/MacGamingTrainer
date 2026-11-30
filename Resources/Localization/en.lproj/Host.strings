@@ -7,7 +7,7 @@
 "host.disconnectGame" = "Disconnect Game";
 "host.connected" = "Connected";
 "host.disconnected" = "Disconnected";
-"host.refreshStatusHelp" = "Read status on demand without continuous debugger polling";
+"host.refreshStatusHelp" = "Refresh status on demand without continuous background polling";
 "host.restartBackend" = "Restart Backend";
 "host.accessibility.on" = "On";
 "host.accessibility.off" = "Off";

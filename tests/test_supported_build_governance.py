@@ -168,4 +168,46 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
     write()
     assert validate_supported_build(module, root=root) == build
 
+with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
+    root = Path(nonsteam_tmp)
+    module_dir = root / "Backend/games/standalone"
+    reference_dir = root / "docs/reference/standalone/2.4.1-gog"
+    module_dir.mkdir(parents=True)
+    reference_dir.mkdir(parents=True)
+    nonsteam_build = {
+        "architecture": "arm64",
+        "buildVersion": "2.4.1-gog",
+        "uuid": "11111111-2222-3333-4444-555555555555",
+        "originalExecutableSHA256": "c" * 64,
+        "referenceDirectory": "docs/reference/standalone/2.4.1-gog",
+    }
+    module = module_dir / "module.json"
+    module.write_text(
+        json.dumps({"id": "standalone", "displayName": "Standalone", "supportedBuild": nonsteam_build}),
+        encoding="utf-8",
+    )
+    assert validate_supported_build(module, root=root) == nonsteam_build
+    assert "Standalone 2.4.1-gog arm64" in native_header(nonsteam_build, game_name="Standalone")
+
+    for invalid_payload in (
+        {
+            "id": "standalone",
+            "displayName": "Standalone",
+            "supportedBuild": {**nonsteam_build, "bundleVersion": "241"},
+        },
+        {
+            "id": "standalone",
+            "displayName": "Standalone",
+            "steamAppId": "123456",
+            "supportedBuild": nonsteam_build,
+        },
+    ):
+        module.write_text(json.dumps(invalid_payload), encoding="utf-8")
+        try:
+            validate_supported_build(module, root=root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid non-Steam/Steam supportedBuild was accepted: " + repr(invalid_payload))
+
 print("supported_build_governance_ok")

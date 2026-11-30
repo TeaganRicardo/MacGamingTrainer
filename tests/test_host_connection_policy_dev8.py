@@ -427,6 +427,43 @@ if ordered.nextAutomaticAction(foreground: true, backendAvailable: true, busy: f
     fail("automatic connection repeated without another eligible event")
 }
 
+// Connection mode gating: offlineOnly suppresses restart and connect;
+// launchOwned allows recovery restart and exit refresh, never auto-connect.
+var offline = TrainerConnectionPolicy()
+offline.targetStateChanged(running: true)
+if offline.nextAutomaticAction(
+    foreground: true, backendAvailable: false, busy: false, connected: false,
+    actionsEnabled: true, recoveryAllowed: true, requiresTargetRestart: false,
+    connectionMode: .offlineOnly
+) != .none {
+    fail("offlineOnly mode requested backend restart")
+}
+if offline.nextAutomaticAction(
+    foreground: true, backendAvailable: true, busy: false, connected: false,
+    actionsEnabled: true, recoveryAllowed: true, requiresTargetRestart: false,
+    connectionMode: .offlineOnly
+) != .none {
+    fail("offlineOnly mode requested automatic attach")
+}
+
+var launchOwned = TrainerConnectionPolicy()
+launchOwned.targetStateChanged(running: true)
+if launchOwned.nextAutomaticAction(
+    foreground: true, backendAvailable: false, busy: false, connected: false,
+    actionsEnabled: false, recoveryAllowed: true, requiresTargetRestart: false,
+    connectionMode: .launchOwned
+) != .restartBackend {
+    fail("launchOwned mode did not allow recovery backend restart")
+}
+launchOwned.backendBecameAvailable()
+if launchOwned.nextAutomaticAction(
+    foreground: true, backendAvailable: true, busy: false, connected: false,
+    actionsEnabled: true, recoveryAllowed: true, requiresTargetRestart: false,
+    connectionMode: .launchOwned
+) != .none {
+    fail("launchOwned mode issued automatic attach")
+}
+
 print("host_connection_policy_dev8_ok")
 '''
 

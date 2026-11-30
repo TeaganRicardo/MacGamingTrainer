@@ -48,11 +48,23 @@ package struct TrainerSaveEditorView: View {
                 message: text("host.saveEditor.recovery"),
                 recoveryPath: model.recoveryPath
             )
+            if model.recoveryUnresolved && (model.recoveryPath ?? "").isEmpty {
+                TrainerInlineNotice(color: theme.warning) {
+                    Text(text("host.save.error.recoveryUnresolved"))
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, theme.rowHorizontalPadding)
+                .padding(.top, theme.controlPadding)
+            }
             Divider()
             workbenchBar
             Divider()
             TrainerSaveEditorWorkspace(
-                identity: model.workspaceID.map(AnyHashable.init),
+                identity: model.baselineGeneration.map(AnyHashable.init)
+                    ?? model.workspaceID.map(AnyHashable.init),
                 hasReview: hasReview,
                 busy: model.hasWorkspaceLock,
                 showsPaging: model.offset > 0 || model.nextOffset < model.total
@@ -75,6 +87,11 @@ package struct TrainerSaveEditorView: View {
             )
         }
         .trainerSaveEditorWindow()
+        .trainerSaveEditorRunningApplyConsent(
+            model.runningApplyConsent,
+            onConfirm: model.confirmRunningApply,
+            onCancel: model.cancelRunningApplyConsent
+        )
         .animation(
             TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
             value: model.failures.keys.sorted()
@@ -140,7 +157,7 @@ package struct TrainerSaveEditorView: View {
 
     private var headerBar: some View {
         TrainerSaveEditorWindowHeader(
-            title: text(titleKey),
+            title: localization.string(titleKey),
             subtitle: model.source.map { $0.snapshotId ?? $0.relativePath },
             busy: model.busy || model.queryLoading,
             refreshTitle: text("host.saveEditor.read"),
@@ -401,10 +418,31 @@ private struct TrainerSaveEditorFieldRow: View {
     @State private var draft: String?
     @State private var focused = false
 
+    private func scalarTextOrEmptyIfUnset(_ value: TrainerSaveEditorJSONValue?) -> String? {
+        if let value {
+            if value == .null { return "" }
+            return value.scalarText
+        }
+        return ""
+    }
+
+    private func isUnsetOrBool(_ value: TrainerSaveEditorJSONValue?) -> Bool {
+        guard let value else { return true }
+        switch value {
+        case .null, .bool:
+            return true
+        default:
+            return false
+        }
+    }
+
     private func text(_ key: String) -> String { localization.localized(key) }
     private var pending: TrainerSaveEditorReview.Action? { model.review.actions.first { $0.id == row.id } }
     private var effectiveValue: TrainerSaveEditorJSONValue? {
-        pending?.operation == "set" ? (pending?.value ?? row.value) : row.value
+        if let pending {
+            return pending.operation == "unset" ? nil : pending.value
+        }
+        return row.value
     }
     private var displayValue: String { pending?.after ?? row.displayValue }
     private var editable: Bool { model.canEdit(row) }
@@ -481,7 +519,8 @@ private struct TrainerSaveEditorFieldRow: View {
             }
             .labelsHidden()
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
-        } else if row.valueType == "boolean", case .some(.bool(let enabled)) = effectiveValue {
+        } else if row.valueType == "boolean", isUnsetOrBool(effectiveValue) {
+            let enabled: Bool = if case .some(.bool(let value)) = effectiveValue { value } else { false }
             TrainerToggleControl(
                 title: row.name,
                 isOn: enabled,
@@ -497,7 +536,7 @@ private struct TrainerSaveEditorFieldRow: View {
                 )
             }
         } else if (row.valueType == "integer" || row.valueType == "number" || row.valueType == "string"),
-                  let scalar = effectiveValue?.scalarText {
+                  let scalar = scalarTextOrEmptyIfUnset(effectiveValue) {
             TrainerTextField(
                 title: row.name,
                 text: Binding(get: { draft ?? scalar }, set: { draft = $0 }),
@@ -507,9 +546,14 @@ private struct TrainerSaveEditorFieldRow: View {
                 },
                 onCommit: { completed in
                     guard completed.changed else {
-                        return model.hasFailedDraft(row) ? completed.text : (effectiveValue?.scalarText ?? completed.text)
+                        return model.hasFailedDraft(row) ? completed.text : (effectiveValue?.scalarText ?? "")
                     }
-                    return model.commitText(row, text: completed.text, workspace: workspace)
+                    return model.commitText(
+                        row,
+                        completion: completed,
+                        workspace: workspace,
+                        localize: text
+                    )
                 }
             )
             .frame(width: row.valueType == "string" ? 280 : 155)
@@ -530,12 +574,24 @@ private struct TrainerSaveEditorFieldRow: View {
     }
 }
 
-private struct TrainerSaveJSONEditorView: NSViewRepresentable {
+package struct TrainerSaveJSONEditorView: NSViewRepresentable {
     let title: String
     @Binding var text: String
     @Binding var focused: Bool
     var onCancel: (() -> Void)? = nil
     @Environment(\.isEnabled) private var enabled
+
+    package init(
+        title: String,
+        text: Binding<String>,
+        focused: Binding<Bool>,
+        onCancel: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self._text = text
+        self._focused = focused
+        self.onCancel = onCancel
+    }
 
     final class ScrollView: NSScrollView {
         override func tile() {
@@ -571,17 +627,17 @@ private struct TrainerSaveJSONEditorView: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    package final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: TrainerSaveJSONEditorView
         init(_ parent: TrainerSaveJSONEditorView) { self.parent = parent }
         func focusChanged(_ focused: Bool) {
             if parent.focused != focused { parent.focused = focused }
         }
-        func textDidChange(_ notification: Notification) {
+        package func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             parent.text = view.string
         }
-        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        package func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.cancelOperation(_:)),
                !textView.hasMarkedText(),
                let cancel = parent.onCancel {
@@ -592,9 +648,9 @@ private struct TrainerSaveJSONEditorView: NSViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    package func makeNSView(context: Context) -> NSScrollView {
         let scroll = ScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -626,7 +682,7 @@ private struct TrainerSaveJSONEditorView: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    package func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         let view = scroll.documentView as! TextView
         view.onCancel = onCancel
@@ -639,7 +695,7 @@ private struct TrainerSaveJSONEditorView: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+    package static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         let view = scroll.documentView as! TextView
         view.focusChanged = nil
         view.onCancel = nil
@@ -698,8 +754,7 @@ private struct TrainerSaveJSONSheet: View {
                             .foregroundStyle(theme.warning)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }
-                if let failure = model.failures[row.id] {
+                } else if let failure = model.failures[row.id] {
                     TrainerInlineNotice(color: theme.warning) {
                         Text(localization.string(failure))
                             .font(.caption)

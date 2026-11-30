@@ -1,27 +1,18 @@
 """Exact-image loading for Hades-owned, process-lifetime native libraries."""
 from dataclasses import dataclass
 from pathlib import Path
-import struct
+
+from core.macho import CPU_TYPE_ARM64, MH_DYLIB, macho_slice_uuid
 
 
 def image_uuid(path):
-    data = Path(path).read_bytes()
-    if len(data) < 32:
-        raise ValueError("Incomplete native image")
-    magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", data)
-    if magic != 0xFEEDFACF or cpu != 0x100000C or kind != 6 or size > len(data) - 32:
-        raise ValueError("Native image must be an arm64 Mach-O dylib")
-    cursor, end = 32, 32 + size
-    for _ in range(count):
-        if cursor + 8 > end:
-            break
-        command, length = struct.unpack_from("<II", data, cursor)
-        if length < 8 or cursor + length > end:
-            break
-        if command == 0x1B and length == 24:
-            return data[cursor + 8:cursor + 24].hex().upper()
-        cursor += length
-    raise ValueError("Native image has no valid UUID")
+    return macho_slice_uuid(
+        path,
+        target_cputype=CPU_TYPE_ARM64,
+        require_filetype=MH_DYLIB,
+        allow_fat=False,
+        dashed=False,
+    )
 
 
 @dataclass(frozen=True)

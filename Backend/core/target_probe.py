@@ -225,10 +225,19 @@ def locate_target(
     return matches[0] if matches else None
 
 
+def _matches_relative_command(command: str, *, process_name: str, expected_name: str) -> bool:
+    if not command or command.startswith('/'):
+        return False
+    command_name = Path(command).name
+    truncated_match = len(expected_name) >= 15 and command_name.startswith(expected_name[:15])
+    return command_name == expected_name or command_name == process_name or truncated_match
+
+
 def target_process_running(process_name: str, executable_path_suffix: str = '') -> bool:
     """Return whether a target game executable is running on Darwin."""
     if not process_name:
         return False
+    expected_suffix = executable_path_suffix.strip().lstrip('/')
     # macOS `ps -o comm` prints each executable path; the kernel name that
     # `pgrep` compares is truncated to MAXCOMLEN and cannot identify long names.
     try:
@@ -242,7 +251,51 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
         )
     except (OSError, subprocess.CalledProcessError, BoundedCommandTimeoutError) as error:
         raise SaveBusyError('无法确认目标游戏是否正在运行，请稍后重试。') from error
+
     executables = [row.strip() for row in result.stdout.splitlines()]
-    if executable_path_suffix:
-        return any(executable.endswith('/' + executable_path_suffix) for executable in executables)
-    return any(executable.rsplit('/', 1)[-1] == process_name for executable in executables)
+    if not expected_suffix:
+        return any(executable.rsplit('/', 1)[-1] == process_name for executable in executables)
+
+    if any(executable.startswith('/') and executable.endswith('/' + expected_suffix) for executable in executables):
+        return True
+
+    expected_name = Path(expected_suffix).name or process_name
+    if not any(
+        _matches_relative_command(executable, process_name=process_name, expected_name=expected_name)
+        for executable in executables
+    ):
+        return False
+
+    # Direct relative launches can omit the leading path (and long basenames
+    # may be truncated to MAXCOMLEN). Inspect `pid=,comm=` and resolve the full
+    # executable via `proc_pidpath` before deciding whether the suffix matches.
+    try:
+        pid_result = bounded_run(
+            ['/bin/ps', '-axo', 'pid=,comm='],
+            TARGET_QUERY_TIMEOUT_SECONDS,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError, BoundedCommandTimeoutError) as error:
+        raise SaveBusyError('无法确认目标游戏是否正在运行，请稍后重试。') from error
+
+    for row in pid_result.stdout.splitlines():
+        parts = row.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        command = parts[1].strip()
+        if command.startswith('/'):
+            if command.endswith('/' + expected_suffix):
+                return True
+            continue
+        if _matches_relative_command(command, process_name=process_name, expected_name=expected_name):
+            resolved = process_executable_path(pid)
+            if resolved and resolved.endswith('/' + expected_suffix):
+                return True
+    return False
