@@ -110,6 +110,12 @@ enum DeadCellsWorkbenchCatalog {
             case "deadcells.affix.title": return "deadcells-control-affixes"
             case "deadcells.mutation.add": return "deadcells-control-addMutation"
             case "deadcells.mutation.remove": return "deadcells-control-removeMutation"
+            case "deadcells.save.title": return "trainer-management-saveEditor"
+            case "deadcells.mod.title": return "trainer-management-deadcells-workshop"
+            case "host.saveManagement": return "trainer-management-saveManagement"
+            case "host.shortcutSettings": return "trainer-management-shortcuts"
+            case "deadcells.diagnostics.title": return "trainer-management-diagnostics"
+            case "host.disableAll": return "trainer-management-disableAll"
             default: break
             }
             let prefix = "deadcells.encounter."

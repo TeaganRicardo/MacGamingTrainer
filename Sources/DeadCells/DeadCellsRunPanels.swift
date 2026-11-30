@@ -31,8 +31,10 @@ struct DeadCellsMutationPanel: View {
         } rows: {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerGroupedOptionPicker(
-                    title: nil, icon: nil, pickerLabel: text("deadcells.mutation.catalog"), selection: $selection,
+                    title: text("deadcells.mutation.item"), icon: TrainerSemanticIcon.Action.acquire,
+                    pickerLabel: text("deadcells.mutation.catalog"), selection: $selection,
                     sections: sections, enabled: !choices.isEmpty, actionEnabled: model.canMutate && observed != nil,
+                    inline: true,
                     emptyLabel: text(query.isEmpty ? "deadcells.mutation.select" : "host.resource.noMatches"),
                     actionTitle: text("deadcells.mutation.add"), shortcutText: nil, itemLabel: { name($0.id) }
                 ) { model.editMutation(.add, id: $0, scope: scope) }
@@ -106,10 +108,11 @@ struct DeadCellsAffixPanel: View {
                     .labelsHidden()
                     .trainerPicker(.rowAction)
                     TrainerShortcutBadgeSlot(text: nil)
-                    TrainerSecondaryActionButton(title: text("deadcells.affix.check"),
+                    TrainerSecondaryActionButton(title: text("deadcells.affix.refresh"),
                                                  enabled: item != nil && model.canMutate
                                                      && model.catalog?.affixes != nil,
-                                                 widthRole: .compactRow) {
+                                                 widthRole: .compactRow,
+                                                 accessibilityLabel: text("deadcells.affix.check")) {
                         if model.targetScope == target.scope, let item { model.requestAffixChoices(for: item) }
                     }
                 }
@@ -289,19 +292,21 @@ struct DeadCellsEncounterPanel: View {
         } rows: {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerGroupedOptionPicker(
-                    title: nil, icon: nil, pickerLabel: text("deadcells.encounter.enemies"), selection: $enemy,
-                    sections: sections, enabled: !options.isEmpty, actionEnabled: canEdit && ownedSelection,
+                    title: text("deadcells.encounter.enemy"), icon: TrainerSemanticIcon.Concept.impact,
+                    pickerLabel: text("deadcells.encounter.enemies"), selection: $enemy,
+                    sections: sections, enabled: !options.isEmpty, actionEnabled: canEdit && ownedSelection, inline: true,
                     emptyLabel: text(query.isEmpty ? "deadcells.encounter.selectEnemy" : "host.resource.noMatches"),
                     actionTitle: text("deadcells.encounter.spawn"), shortcutText: nil, itemLabel: { enemyName($0.id) }
                 ) { id in
                     if model.targetScope == scope, let encounter { model.spawnEnemy(id, elite: elite && canElite, in: encounter) }
                 }
                 .trainerSectionTarget("deadcells-control-spawn")
-                TrainerLabeledControlRow(title: text("deadcells.encounter.currentRoom"),
+                TrainerLabeledControlRow(title: text("deadcells.encounter.regularEnemies"),
                                          icon: TrainerSemanticIcon.Concept.impact, tint: canEdit ? theme.accent : theme.inactive,
                                          emphasized: canEdit) {
-                    TrainerSecondaryActionButton(title: text("deadcells.encounter.clear"), enabled: canEdit,
-                                                 widthRole: .compactRow) {
+                    TrainerSecondaryActionButton(title: text("deadcells.encounter.clearAction"), enabled: canEdit,
+                                                 widthRole: .compactRow,
+                                                 accessibilityLabel: text("deadcells.encounter.clear")) {
                         if model.targetScope == scope, let encounter { model.clearEncounterRoom(encounter) }
                     }
                 }

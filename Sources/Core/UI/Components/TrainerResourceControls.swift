@@ -143,11 +143,12 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     var inline: Bool = false
     let emptyLabel: String
     let actionTitle: String
+    let actionAccessibilityLabel: String?
     let shortcutText: String?
     let itemLabel: (Item) -> String
     let onAction: (String) -> Void
 
-    package init(title: String?, icon: String?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, onAction: @escaping (String) -> Void) {
+    package init(title: String?, icon: String?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, actionAccessibilityLabel: String? = nil, shortcutText: String?, itemLabel: @escaping (Item) -> String, onAction: @escaping (String) -> Void) {
         self.title = title
         self.icon = icon
         self.pickerLabel = pickerLabel
@@ -158,6 +159,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
         self.inline = inline
         self.emptyLabel = emptyLabel
         self.actionTitle = actionTitle
+        self.actionAccessibilityLabel = actionAccessibilityLabel
         self.shortcutText = shortcutText
         self.itemLabel = itemLabel
         self.onAction = onAction
@@ -213,7 +215,8 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
         TrainerSecondaryActionButton(
             title: actionTitle,
             enabled: actionAvailable,
-            widthRole: .compactRow
+            widthRole: .compactRow,
+            accessibilityLabel: actionAccessibilityLabel
         ) {
             guard actionAvailable else { return }
             onAction(selection)

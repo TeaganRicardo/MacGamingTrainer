@@ -84,6 +84,7 @@ struct DeadCellsTrainerView: View {
         if field == .gameTimeS, let seconds = Double(value.display), seconds.isFinite {
             return Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
         }
+        if field == .gameSpeed, let number = Double(value.display), number.isFinite { return speedText(number) }
         if case .number(let number) = value { return String(format: "%g", number) }
         return value.display
     }
@@ -150,10 +151,9 @@ struct DeadCellsTrainerView: View {
     private var commonSection: some View {
         let section = DeadCellsWorkbenchSection.common
         return TrainerSection(title: text(section.titleKey), icon: section.icon) {
-            VStack(spacing: 0) {
+            VStack(spacing: 1) {
                 toggle(.lifeLock, shortcut: .lifeLock)
                     .trainerSectionTarget("deadcells-control-lifeLock")
-                Divider()
                 toggle(.stopGameTime, shortcut: .stopGameTime)
                     .trainerSectionTarget("deadcells-control-stopGameTime")
             }
@@ -167,7 +167,8 @@ struct DeadCellsTrainerView: View {
     private func toggle(_ field: DeadCellsRunField, shortcut: DeadCellsShortcut) -> some View {
         let enabled = model.enabled(field)
         let state = TrainerFeaturePresentation(
-            enabled: enabled, supported: model.field(field) != nil, connected: model.connected, active: enabled,
+            enabled: enabled, supported: model.live?.phase != .ready || model.field(field) != nil,
+            connected: model.connected, active: enabled,
             dormant: false, activationPending: false, canActivate: model.canEdit(field), canEditDesired: model.canEdit(field)
         )
         return TrainerCheatToggleRow(definition: field.cheat, state: state.trainerControlState(using: theme, localization: localization),
@@ -175,12 +176,16 @@ struct DeadCellsTrainerView: View {
             .help(field == .lifeLock ? text("deadcells.live.healthLockHint") : "")
     }
 
+    private func speedText(_ value: Double) -> String {
+        value.rounded() == value ? String(format: "%.1f", value) : String(format: "%g", value)
+    }
+
     private var speedControl: some View {
         let field = DeadCellsRunField.gameSpeed
         let title = text(field.titleKey)
         let scope = model.targetScope
         let preview = Binding(
-            get: { speedPreview.map { String(format: "%g", $0) } ?? drafts[field] },
+            get: { speedPreview.map(speedText) ?? drafts[field] },
             set: { speedPreview = nil; drafts[field] = $0 }
         )
         let speed = Binding(
@@ -257,12 +262,13 @@ private struct DeadCellsEquipmentPanel: View {
         } rows: {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerGroupedOptionPicker(
-                    title: nil, icon: nil, pickerLabel: text("deadcells.live.equipment"), selection: $selection,
+                    title: text("deadcells.live.equipmentItem"), icon: TrainerSemanticIcon.Concept.item,
+                    pickerLabel: text("deadcells.live.equipment"), selection: $selection,
                     sections: [.init(id: 0, title: text("deadcells.live.equipment"), items: items)],
-                    enabled: !items.isEmpty, actionEnabled: permitted && validLevel,
+                    enabled: !items.isEmpty, actionEnabled: permitted && validLevel, inline: true,
                     emptyLabel: text(query.isEmpty ? "deadcells.live.selectEquipment" : "host.resource.noMatches"),
-                    actionTitle: text("deadcells.live.spawnEquipment"),
-                    shortcutText: nil, itemLabel: { name($0.id) }
+                    actionTitle: text("deadcells.live.generate"),
+                    actionAccessibilityLabel: text("deadcells.live.spawnEquipment"), shortcutText: nil, itemLabel: { name($0.id) }
                 ) { id in
                     if model.targetScope == scope, let parsed = Int(level), (1...50).contains(parsed) {
                         model.spawnEquipment(id, level: parsed)

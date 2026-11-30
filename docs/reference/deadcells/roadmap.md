@@ -6,7 +6,7 @@ The immediate scope is consistent presentation and staged live feature work. The
 
 See issue #1025 and the module UX acceptance guide. Keep the existing Dead Cells gameplay, Save, and Workshop contracts. Deliver stable stopped/menu/active layouts using shared controls, accurate connection affordances, search/row availability, unobtrusive observation, and a Save Stage dialog that owns its input until acceptance. Only then expand the real-time controls.
 
-Use the same interaction vocabulary as Hades where the behavior matches: **Game Speed** is an observed multiplier, **Freeze Run Timer** is a switch separate from the read-only timer, and **Generate Equipment** creates a pickup rather than equipping it. **Keep Health Full** is automatic healing, not immunity. **Take Selected Exit** acts on an explicitly chosen exit in this area and never carries a selection across runs. Empty rosters explain what is missing, with no pretend removal buttons. A confirmed result belongs to the run or area that produced it, not to the next action.
+Use the same interaction vocabulary as Hades where the behavior matches: **Game Speed** is an observed multiplier, **Freeze Run Timer** is a switch separate from the read-only timer, and **Generate Equipment** creates a pickup rather than equipping it. **Keep Health Full** is automatic healing, not immunity. **Take Exit** acts on an explicitly chosen exit in this area and never carries a selection across runs. Empty rosters explain what is missing, with no pretend removal buttons. A confirmed result belongs to the run or area that produced it, not to the next action.
 
 ## 2. First real-time features
 

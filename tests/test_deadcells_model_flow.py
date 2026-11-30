@@ -196,6 +196,8 @@ let affix = search.search("词缀", localization).first!
 precondition(affix.sectionID == DeadCellsWorkbenchSection.equipment.id && affix.targetID == "deadcells-control-affixes")
 precondition(search.search("Generate Equipment", localization).first?.targetID == "deadcells-control-equipmentDrop")
 precondition(search.search("添加突变", localization).first?.targetID == "deadcells-control-addMutation")
+precondition(search.search("Save Editor", localization).first?.targetID == "trainer-management-saveEditor")
+precondition(search.search("Workshop Mod", localization).first?.targetID == "trainer-management-deadcells-workshop")
 let offlineEnemy = search.search("spawn enemy", localization).first!
 precondition(offlineEnemy.sectionID == DeadCellsWorkbenchSection.encounters.id)
 precondition(!offlineEnemy.canNavigate)
@@ -218,7 +220,34 @@ precondition(workshop.draft.isEmpty)
 workshop.change(workshopRule, value: .number(2))
 workshop.export(to: home)
 wait("Workshop export") { workshop.exportFolder != nil && !workshop.busy && model.hostActionsEnabled }
-precondition(FileManager.default.fileExists(atPath: workshop.exportFolder!.appendingPathComponent("res.pak").path))
+let exported = workshop.exportFolder!
+precondition(FileManager.default.fileExists(atPath: exported.appendingPathComponent("res.pak").path))
+let badDestination = home.appendingPathComponent("not-a-folder")
+write("not-a-folder")
+workshop.export(to: badDestination)
+wait("failed re-export keeps the draft but retires the previous receipt") {
+    workshop.error != nil && workshop.exportFolder == nil && !workshop.busy
+}
+precondition(workshop.draft["health"] == .number(2))
+let originalArchive = URL(fileURLWithPath: workshop.catalog!.sourcePath)
+let alternate = home.appendingPathComponent("alternate")
+try! FileManager.default.createDirectory(at: alternate, withIntermediateDirectories: true)
+let alternateArchive = alternate.appendingPathComponent("res.pak")
+try! FileManager.default.copyItem(at: originalArchive, to: alternateArchive)
+precondition(workshop.requiresDiscardConfirmation(for: alternateArchive))
+precondition(!workshop.requiresDiscardConfirmation(for: originalArchive))
+workshop.load(from: alternateArchive)
+precondition(!workshop.busy && workshop.draft["health"] == .number(2))
+workshop.load(from: home.appendingPathComponent("missing/res.pak"), discardDraft: true)
+wait("failed source read leaves the current changes intact") {
+    workshop.error != nil && !workshop.busy
+}
+precondition(workshop.draft["health"] == .number(2) && workshop.catalog?.sourcePath == originalArchive.path)
+workshop.load(from: alternateArchive, discardDraft: true)
+wait("confirmed source change commits only once the new archive has loaded") {
+    workshop.catalog?.sourcePath.hasSuffix("alternate/res.pak") == true && !workshop.busy
+}
+precondition(workshop.draft.isEmpty && workshop.exportFolder == nil && workshop.error == nil)
 
 let editor = model.makeSaveEditorModel()
 editor.refreshInventory()

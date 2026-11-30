@@ -226,6 +226,7 @@ package struct TrainerManagementGroups: View {
             TrainerSecondaryActionButton(title: action.title,
                                          enabled: action.isEnabled, action: action.perform)
                 .accessibilityIdentifier("trainer.management.\(action.id)")
+                .trainerSectionTarget("trainer-management-\(action.id)")
         }
     }
 

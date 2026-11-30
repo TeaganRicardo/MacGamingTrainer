@@ -47,6 +47,10 @@ final class DeadCellsSaveEditorModel: ObservableObject {
     var recoveryPath: String? { editor.recoveryPath }
     var gameRunning: Bool { services.targetObservation.isRunning }
     var backendReady: Bool { services.backendStatus.backendAvailable && services.backendStatus.protocolCompatible }
+    var currentListedSource: DeadCellsSaveSource? {
+        guard let source else { return nil }
+        return sources.first { $0.id == source.id }
+    }
     var canEdit: Bool { backendReady && !busy && workspace != nil && editor.documentCurrent }
     var canApply: Bool {
         canEdit && !gameRunning && workspace?.target != nil && (workspace?.pendingCount ?? 0) > 0
@@ -104,8 +108,7 @@ final class DeadCellsSaveEditorModel: ObservableObject {
     }
 
     func reload() {
-        guard let source else { refreshInventory(); return }
-        open(source)
+        if let currentListedSource { open(currentListedSource) }
     }
 
     func selectTarget(_ id: String) {

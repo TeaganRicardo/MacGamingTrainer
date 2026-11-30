@@ -1,6 +1,7 @@
 """Exercise the real Dead Cells workbench without a game, real profile or foreground input."""
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -35,9 +36,19 @@ app.setActivationPolicy(.prohibited)
 app.finishLaunching()
 enableNativeAccessibility()
 model.numericControlsExpanded = true
-let host = NSHostingView(rootView: ScrollView {
-    DeadCellsGameModule.makeContent(model: model).frame(maxWidth: .infinity, alignment: .leading)
-}.environmentObject(localization))
+struct FixtureWorkbench: View {
+    @ObservedObject var context: TrainerGameContext<DeadCellsGameModule>
+    @EnvironmentObject var localization: TrainerLocalizationStore
+
+    var body: some View {
+        ScrollView {
+            DeadCellsGameModule.makeContent(model: context.model)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.trainerManagementGroups, context.managementGroups(localization: localization))
+        }
+    }
+}
+let host = NSHostingView(rootView: FixtureWorkbench(context: context).environmentObject(localization))
 let window = NSPanel(contentRect: NSRect(x: -4800, y: 20, width: 760, height: 2400),
                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 window.isReleasedWhenClosed = false
@@ -89,6 +100,12 @@ func check(_ phase: String, enabled: Set<String> = []) {
             window.setContentSize(NSSize(width: width, height: 2400))
             settle()
             let tree = nativeAccessibilityControls(host)
+            for key in ["host.manage.daily", "host.saveManagement", "host.shortcutSettings"] {
+                let label = localization.string(key)
+                guard label != key, tree.contains(where: { $0.label == label || $0.text == label }) else {
+                    fail("shared management label did not render: \(key)")
+                }
+            }
             var found: [String: NativeAccessibilityControl] = [:]
             for key in ["deadcells.live.noObservation", "deadcells.mutation.equipped", "deadcells.affix.catalog",
                         "deadcells.encounter.currentBiome"] where localization.string(key) == key {
@@ -134,8 +151,25 @@ func check(_ phase: String, enabled: Set<String> = []) {
             let malaise = localization.string(DeadCellsRunField.heroInfection.titleKey)
             guard fields(in: host).contains(where: { $0.accessibilityLabel() == malaise && !$0.isEnabled && !$0.bounds.isEmpty })
                 else { fail("missing disabled Malaise editor at \(whereTested)") }
-            guard abs(found["deadcells.encounter.clear"]!.frame.maxX - found["deadcells.encounter.spawn"]!.frame.maxX) <= 32
-                else { fail("room and spawn action columns drifted at \(whereTested)") }
+            for id in ["saveEditor", "saveManagement", "deadcells-workshop", "shortcuts", "diagnostics"] {
+                let identifier = "trainer.management." + id
+                guard tree.contains(where: { $0.identifier == identifier && $0.enabled && !$0.frame.isEmpty }) else {
+                    fail("offline-safe tool was hidden or disabled at \(whereTested): \(id)")
+                }
+            }
+            let secondRow = [DeadCellsRunField.healings, .brutalityTier, .tacticTier, .survivalTier]
+            let allFields = fields(in: host)
+            let baselines = secondRow.compactMap { field in
+                allFields.first(where: { $0.accessibilityLabel() == localization.string(field.titleKey) })
+                    .map { $0.convert($0.bounds, to: host).midY }
+            }
+            guard baselines.count == secondRow.count, baselines.max()! - baselines.min()! <= 1 else {
+                fail("expanded stat cards do not share a baseline at \(whereTested): \(baselines)")
+            }
+            let rightEdges = found.values.map(\.frame.maxX)
+            guard rightEdges.max()! - rightEdges.min()! <= 2 else {
+                fail("picker and action columns drifted at \(whereTested): \(found.mapValues { $0.frame.maxX })")
+            }
         }
     }
 }
@@ -205,6 +239,7 @@ wait("a new run can reuse the scene identifier") {
 guard model.lastClearedEnemies == nil && model.lastSpawnedEnemy == nil
     else { fail("encounter receipts survived the run that owned them") }
 check("unsupported-speed", enabled: live)
+precondition(model.searchBlockReason(for: DeadCellsRunField.gameSpeed.titleKey) == "deadcells.live.valueUnavailable")
 try! FileManager.default.removeItem(at: home.appendingPathComponent("omit-speed"))
 mark("enter-passage")
 wait("noncombat passage") { model.canEditEncounter && !model.encounterOffersCombat && model.canEdit(.gameSpeed) }
@@ -244,6 +279,10 @@ def main() -> None:
         home, tmp = root / "home", root / "tmp"
         tmp.mkdir()
         write_test_catalog(home)
+        for language in ("en", "zh-CN"):
+            lproj = root / f"{language}.lproj"
+            lproj.mkdir()
+            shutil.copy2(ROOT / "Resources/Localization" / lproj.name / "Host.strings", lproj / "Host.strings")
         worker = root / "worker.py"
         worker.write_text(f"BACKEND_ROOT={str(ROOT / 'Backend')!r}\n" + WORKER, encoding="utf-8")
         source = root / "main.swift"

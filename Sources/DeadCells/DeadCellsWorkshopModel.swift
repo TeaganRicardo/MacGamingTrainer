@@ -9,20 +9,42 @@ final class DeadCellsWorkshopModel: ObservableObject {
     @Published private(set) var exportFolder: URL?
     @Published private(set) var error: TrainerTextToken?
     @Published private(set) var busy = false
+    @Published private(set) var backendReady: Bool
 
     private let session: TrainerBackendSession
+    private var statusSubscription: AnyCancellable?
 
-    init(session: TrainerBackendSession, catalog: DeadCellsWorkshopCatalog?) {
-        self.session = session
+    init(services: TrainerModuleServices, catalog: DeadCellsWorkshopCatalog?) {
+        session = services.session
         self.catalog = catalog
+        let status = services.backendStatus
+        backendReady = status.backendAvailable && status.protocolCompatible
+        statusSubscription = services.backendStatusTransitions.sink { [weak self] _, current in
+            let ready = current.backendAvailable && current.protocolCompatible
+            if self?.backendReady != ready { self?.backendReady = ready }
+        }
     }
 
-    func load(from archive: URL? = nil) {
+    var canEdit: Bool { backendReady && !busy && catalog != nil }
+    var canExport: Bool { canEdit && !draft.isEmpty }
+
+    func requiresDiscardConfirmation(for archive: URL) -> Bool {
+        guard !draft.isEmpty, let sourcePath = catalog?.sourcePath else { return false }
+        return !Self.sameArchive(sourcePath, archive.path)
+    }
+
+    private static func sameArchive(_ lhs: String, _ rhs: String) -> Bool {
+        URL(fileURLWithPath: lhs).resolvingSymlinksInPath()
+            == URL(fileURLWithPath: rhs).resolvingSymlinksInPath()
+    }
+
+    func load(from archive: URL? = nil, discardDraft: Bool = false) {
+        if let archive, requiresDiscardConfirmation(for: archive), !discardDraft { return }
         let path = archive?.path ?? catalog?.sourcePath
         let params = path.map { ["sourcePath": $0] } ?? [:]
         send(.workshopCatalog, params: params, operation: "deadcells.mod.read") { [weak self] payload in
             guard let self, let read = DeadCellsReply.decode(DeadCellsWorkshopCatalog.self, from: payload) else { return false }
-            if self.catalog?.sourcePath != read.sourcePath {
+            if self.catalog.map({ Self.sameArchive($0.sourcePath, read.sourcePath) }) != true {
                 self.draft = [:]
                 self.exportFolder = nil
             } else {
@@ -35,7 +57,7 @@ final class DeadCellsWorkshopModel: ObservableObject {
     }
 
     func change(_ field: DeadCellsField, value: DeadCellsValue) {
-        guard !busy, let original = catalog?.rules.first(where: { $0.id == field.id }) else { return }
+        guard canEdit, let original = catalog?.rules.first(where: { $0.id == field.id }) else { return }
         guard !value.matches(draft[field.id] ?? original.value) else { return }
         exportFolder = nil
         draft[field.id] = value.matches(original.value) ? nil : value
@@ -48,10 +70,11 @@ final class DeadCellsWorkshopModel: ObservableObject {
     }
 
     func export(to destination: URL) {
-        guard let catalog, !draft.isEmpty else { return }
+        guard canExport, let catalog else { return }
+        exportFolder = nil
         send(.workshopExport, params: ["sourcePath": catalog.sourcePath, "destination": destination.path,
                                       "changes": draft.mapValues(\.payload)],
-             operation: "deadcells.mod.export", announceSuccess: true) { [weak self] payload in
+             operation: "deadcells.mod.export") { [weak self] payload in
             guard let folder = payload?["folder"] as? String, !folder.isEmpty else { return false }
             self?.exportFolder = URL(fileURLWithPath: folder, isDirectory: true)
             return true

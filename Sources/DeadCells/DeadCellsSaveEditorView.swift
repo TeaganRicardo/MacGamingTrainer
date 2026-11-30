@@ -52,8 +52,11 @@ struct DeadCellsSaveEditorView: View {
             }
             if let receipt = model.workspace?.receipt {
                 Divider()
-                TrainerSaveEditorReceiptPanel(title: text("deadcells.save.applied"), maintenanceWarning: nil, namingWarning: nil) {
-                    Text(receipt.relativePath).textSelection(.enabled)
+                TrainerSaveEditorReceiptPanel(title: text("host.saveEditor.applied"), maintenanceWarning: nil, namingWarning: nil) {
+                    VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                        Text(receipt.relativePath).textSelection(.enabled)
+                        Text(text("host.saveEditor.loadInGame")).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -66,9 +69,10 @@ struct DeadCellsSaveEditorView: View {
             if !categories.contains(category) { category = "" }
         }
         .confirmationDialog(text("deadcells.save.readConfirm"), isPresented: $confirmRead) {
-            Button(text("deadcells.save.open"), role: .destructive) {
-                if let requestedSource { model.open(requestedSource) }
-                else { model.reload() }
+            Button(text("host.saveEditor.read"), role: .destructive) {
+                if let requestedSource, let source = model.sources.first(where: { $0.id == requestedSource.id }) {
+                    model.open(source)
+                }
                 requestedSource = nil
             }
             Button(text("host.cancel"), role: .cancel) { requestedSource = nil }
@@ -91,10 +95,11 @@ struct DeadCellsSaveEditorView: View {
         TrainerSaveEditorWindowHeader(
             title: text("deadcells.save.title"),
             subtitle: model.snapshotID ?? model.source?.relativePath,
-            busy: model.busy, refreshTitle: text("deadcells.save.open"),
-            refreshEnabled: model.source != nil && !model.busy && model.backendReady,
+            busy: model.busy, refreshTitle: text("deadcells.save.reread"),
+            refreshEnabled: model.currentListedSource != nil && !model.busy && model.backendReady,
             doneTitle: text("host.done"), doneEnabled: !model.busy,
-            onRefresh: { requestRead(model.source) }, onDone: { closeWindow?() }
+            onRefresh: { if let source = model.currentListedSource { requestRead(source) } },
+            onDone: { closeWindow?() }
         )
     }
 
@@ -103,14 +108,14 @@ struct DeadCellsSaveEditorView: View {
         let targetFiles = model.snapshotID == nil ? model.source.map { [$0] } ?? [] : model.matchingTargets
         let targets = targetFiles.map { TrainerSaveEditorDocumentOption(id: $0.id, title: $0.title(using: localization)) }
         return TrainerSaveEditorDocumentBar(
-            sourceLabel: text("deadcells.save.source"), sourcePlaceholder: text("deadcells.save.select"),
+            sourceLabel: text("host.saveEditor.source"), sourcePlaceholder: text("deadcells.save.select"),
             sourceSelection: Binding(get: { model.source?.id ?? "" }, set: { id in
                 guard let source = model.sources.first(where: { $0.id == id }), source != model.source else { return }
                 requestRead(source)
             }),
             sources: sources, sourceEnabled: model.backendReady && !model.busy,
             sourceRefreshTitle: text("deadcells.save.refresh"), onRefreshSources: model.refreshInventory,
-            targetLabel: text("deadcells.save.target"), targetPlaceholder: text("deadcells.save.selectTarget"),
+            targetLabel: text("host.saveEditor.target"), targetPlaceholder: text("deadcells.save.selectTarget"),
             targetSelection: Binding(get: { model.workspace?.target?.id ?? "" }, set: model.selectTarget),
             targets: targets, targetEnabled: model.snapshotID != nil && model.canEdit && !targets.isEmpty
         )
@@ -126,7 +131,7 @@ struct DeadCellsSaveEditorView: View {
     private var searchBar: some View {
         TrainerSaveEditorWorkbenchBar(
             search: $search, searchPlaceholder: text("deadcells.save.search"), clearLabel: text("host.search.clear"),
-            searchEnabled: model.workspace != nil, loading: false, onSubmit: { page = 0 }
+            searchEnabled: model.workspace != nil && !model.busy, loading: false, onSubmit: { page = 0 }
         ) {
             Picker(text("deadcells.fields.category"), selection: $category) {
                 Text(text("deadcells.fields.all")).tag("")
@@ -210,9 +215,9 @@ struct DeadCellsSaveEditorView: View {
         .trainerSurface(.panel)
     }
 
-    private func requestRead(_ source: DeadCellsSaveSource?) {
+    private func requestRead(_ source: DeadCellsSaveSource) {
         guard !model.busy else { return }
-        if staged.isEmpty, let source { model.open(source) }
+        if staged.isEmpty { model.open(source) }
         else {
             requestedSource = source
             confirmRead = true

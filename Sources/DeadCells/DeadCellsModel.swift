@@ -206,12 +206,14 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             "deadcells.encounter.reveal", "deadcells.encounter.spawn",
             "deadcells.encounter.clear", "deadcells.encounter.travel",
         ].contains(key)
-        let isMalaise = key == DeadCellsRunField.heroInfection.titleKey
-        guard needsEncounter || isMalaise else { return nil }
-        guard connected, live?.phase == .ready else { return connectionDetailText.key }
-        if isMalaise {
-            return field(.heroInfection) == nil ? "deadcells.live.malaiseUnavailable" : nil
+        let field = DeadCellsRunField.allCases.first { $0.titleKey == key }
+        if needsEncounter || field == .heroInfection || key == "host.disableAll" {
+            guard connected, live?.phase == .ready else { return connectionDetailText.key }
         }
+        if let field, connected, live?.phase == .ready, self.field(field) == nil {
+            return field == .heroInfection ? "deadcells.live.malaiseUnavailable" : "deadcells.live.valueUnavailable"
+        }
+        guard needsEncounter else { return nil }
         guard live?.encounter != nil else { return "deadcells.encounter.unavailableHere" }
         if key == "deadcells.encounter.spawn" || key == "deadcells.encounter.clear" {
             return encounterOffersCombat ? nil : "deadcells.encounter.unavailableHere"
@@ -475,7 +477,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     func makeWorkshopModel() -> DeadCellsWorkshopModel {
         if let workshopModel { return workshopModel }
-        let workshop = DeadCellsWorkshopModel(session: session, catalog: catalog)
+        let workshop = DeadCellsWorkshopModel(services: services, catalog: catalog)
         workshopModel = workshop
         return workshop
     }

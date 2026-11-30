@@ -9,6 +9,8 @@ struct DeadCellsWorkshopView: View {
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @State private var search = ""
     @State private var category = ""
+    @State private var archiveToOpen: URL?
+    @State private var confirmArchive = false
 
     init(model: DeadCellsWorkshopModel) { _model = StateObject(wrappedValue: model) }
 
@@ -19,7 +21,7 @@ struct DeadCellsWorkshopView: View {
         VStack(spacing: 0) {
             TrainerSaveEditorWindowHeader(
                 title: text("deadcells.mod.title"), subtitle: model.catalog?.sourcePath,
-                busy: model.busy, refreshTitle: text("deadcells.mod.select"), refreshEnabled: !model.busy,
+                busy: model.busy, refreshTitle: text("deadcells.mod.select"), refreshEnabled: model.backendReady && !model.busy,
                 doneTitle: text("host.done"), doneEnabled: !model.busy,
                 onRefresh: chooseArchive, onDone: { closeWindow?() }
             )
@@ -39,7 +41,7 @@ struct DeadCellsWorkshopView: View {
                     HStack {
                         Text(folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
-                        TrainerSecondaryActionButton(title: text("deadcells.mod.reveal"), widthRole: .sheet) {
+                        TrainerSecondaryActionButton(title: text("deadcells.mod.reveal"), enabled: !model.busy, widthRole: .sheet) {
                             NSWorkspace.shared.activateFileViewerSelecting([folder])
                         }
                     }
@@ -52,6 +54,18 @@ struct DeadCellsWorkshopView: View {
             if model.catalog == nil { model.load() }
         }
         .onChange(of: model.catalog?.sourcePath) { category = ""; search = "" }
+        .onChange(of: model.backendReady) {
+            if model.backendReady && model.catalog == nil { model.load() }
+        }
+        .confirmationDialog(text("deadcells.mod.changeSource"), isPresented: $confirmArchive) {
+            Button(text("deadcells.mod.openArchive"), role: .destructive) {
+                if let archiveToOpen { model.load(from: archiveToOpen, discardDraft: true) }
+                archiveToOpen = nil
+            }
+            Button(text("host.cancel"), role: .cancel) { archiveToOpen = nil }
+        } message: {
+            Text(text("deadcells.mod.discardOnChange"))
+        }
     }
 
     private var controls: some View {
@@ -60,14 +74,14 @@ struct DeadCellsWorkshopView: View {
         return VStack(spacing: 0) {
             TrainerSaveEditorWorkbenchBar(
                 search: $search, searchPlaceholder: text("deadcells.fields.search"),
-                clearLabel: text("host.search.clear"), searchEnabled: true, loading: false, onSubmit: {}
+                clearLabel: text("host.search.clear"), searchEnabled: model.canEdit, loading: false, onSubmit: {}
             ) {
                 Picker(text("deadcells.fields.category"), selection: $category) {
                     Text(text("deadcells.fields.all")).tag("")
                     ForEach(categories, id: \.self) { key in Text(text("deadcells.category.\(key)")).tag(key) }
                 }
                 .labelsHidden()
-                .trainerPicker(.form, state: .interactive)
+                .trainerPicker(.form, state: model.canEdit ? .interactive : .unavailable)
             } trailing: {
                 EmptyView()
             }
@@ -80,7 +94,7 @@ struct DeadCellsWorkshopView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(visible) { field in
                             DeadCellsWorkshopField(field: field, value: model.draft[field.id] ?? field.value,
-                                                   enabled: !model.busy) { model.change(field, value: $0) }
+                                                   enabled: model.canEdit) { model.change(field, value: $0) }
                             Divider()
                         }
                     }
@@ -97,7 +111,7 @@ struct DeadCellsWorkshopView: View {
                                          enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
                                          action: model.reset)
             TrainerPrimaryActionButton(title: text("deadcells.mod.export"),
-                                       enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
+                                       enabled: model.canExport, widthRole: .sheet,
                                        action: chooseFolder)
                 .accessibilityIdentifier("deadcells.workshop.export")
         }
@@ -110,7 +124,13 @@ struct DeadCellsWorkshopView: View {
         panel.title = text("deadcells.mod.select")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { model.load(from: url) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if model.requiresDiscardConfirmation(for: url) {
+            archiveToOpen = url
+            confirmArchive = true
+        } else {
+            model.load(from: url)
+        }
     }
 
     private func chooseFolder() {
@@ -143,6 +163,7 @@ private struct DeadCellsWorkshopField: View {
                 TrainerNumberField(text: $draft, placeholder: value.display, accessibilityLabel: title,
                                    width: theme.inlineFieldWidth, enabled: enabled, onEditingChanged: { editing = $0 },
                                    onCommit: { completion in
+                    guard completion.changed else { return value.display }
                     guard let parsed = field.parse(completion.text) else {
                         return completion.rejected(message: localization.string("deadcells.fields.invalid"), restoring: value.display)
                     }
