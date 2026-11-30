@@ -88,6 +88,12 @@ class StructuredSaveEditValidationError(PresentableError, ValueError):
         super().__init__("invalid_request", "host.save.error.failed", diagnostic=message, message=message)
 
 
+@dataclass(frozen=True)
+class _PreparedSaveCandidate(Generic[_Document]):
+    document: _Document
+    encoded: bytes
+
+
 class SaveEditorRequestError(PresentableError, ValueError):
     """Invalid Save Editor request, state, or baseline carrying a Host presentation key."""
 
@@ -470,23 +476,46 @@ class StructuredSaveEditSession(Generic[_Document]):
         if self._recovery_unresolved:
             raise StructuredSaveEditRecoveryError(self._recovery_paths)
 
-    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+    def _require_apply_target(self, allow_running: bool) -> ResolvedSaveFile:
         if type(allow_running) is not bool:
             raise ValueError("allow_running must be boolean.")
         self._require_resolved()
         if self._target is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
+        return self._target
 
+    def _prepare_candidate(self, candidate: _Document) -> _PreparedSaveCandidate[_Document]:
+        encoded = self._encode(candidate)
+        normalized = self._codec.decode(encoded)
+        if self._encode(normalized) != encoded:
+            raise StructuredSaveEditValidationError(
+                "Save codec output is not stable after decode; review cannot verify the installed result."
+            )
+        return _PreparedSaveCandidate(normalized, encoded)
+
+    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+        target = self._require_apply_target(allow_running)
         encoded = self._encode(candidate)
         # The game codec validates the entire candidate before Core begins a
         # filesystem transaction. No caller-supplied raw-byte write is exposed.
         self._codec.decode(encoded)
+        return self._install_candidate(candidate, encoded, target, allow_running=allow_running)
+
+    def _apply_prepared_candidate(
+        self, candidate: _PreparedSaveCandidate[_Document], *, allow_running: bool
+    ) -> dict[str, object]:
+        target = self._require_apply_target(allow_running)
+        return self._install_candidate(candidate.document, candidate.encoded, target, allow_running=allow_running)
+
+    def _install_candidate(
+        self, candidate: _Document, encoded: bytes, target: ResolvedSaveFile, *, allow_running: bool
+    ) -> dict[str, object]:
         encoded_sha256 = sha256(encoded).hexdigest()
         if encoded_sha256 == self._original_sha256:
             raise ValueError("Save Editor document has no changes to apply.")
 
-        target_path = Path(self._target.source_path)
-        key = (self._target.root_id, self._target.relative_path)
+        target_path = Path(target.source_path)
+        key = (target.root_id, target.relative_path)
         recovery_before = self._recovery_snapshot()
 
         temporary = tempfile.TemporaryDirectory(prefix="mgt-structured-save-edit-")
@@ -498,8 +527,8 @@ class StructuredSaveEditSession(Generic[_Document]):
                 os.fsync(handle.fileno())
 
             replacement = ResolvedSaveFile(
-                self._target.root_id,
-                self._target.relative_path,
+                target.root_id,
+                target.relative_path,
                 staged,
             )
 
@@ -537,7 +566,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             result['maintenanceWarning'] = 'staging_cleanup_failed'
         return {
             "applied": True,
-            "relativePath": self._target.relative_path,
+            "relativePath": target.relative_path,
             "runtimeReloaded": False,
             **result,
         }

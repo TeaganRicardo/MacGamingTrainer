@@ -36,7 +36,6 @@
     "referenceFixture.metric.profilesDetail": "Observed",
     "referenceFixture.search.placeholder": "Search fixture controls",
     "referenceFixture.search.empty": "No matching fixture controls.",
-    "referenceFixture.search.connectedDiagnostics": "Connected Diagnostics",
-    "referenceFixture.search.requiresConnection": "Connect to the fixture first."
+    "referenceFixture.action.backendBusy": "Wait for the backend to finish the current operation."
   }
 }

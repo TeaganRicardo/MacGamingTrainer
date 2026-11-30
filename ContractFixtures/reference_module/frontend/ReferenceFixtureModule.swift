@@ -163,8 +163,24 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
         TrainerTextToken(key: connected ? "host.connected" : "host.disconnected")
     }
     var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "host.gameLibrary") }
-    var hostActionsEnabled: Bool { canUseBackend && !busy }
+    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
     var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
+
+    var backendActionUnavailableKey: String? {
+        if !backendAvailable { return "host.backend.error.unavailable" }
+        if !backendStatus.protocolCompatible { return "host.backend.error.protocolMismatch" }
+        if busy { return "referenceFixture.action.backendBusy" }
+        return nil
+    }
+
+    var featureUnavailableKey: String? {
+        if let backendActionUnavailableKey { return backendActionUnavailableKey }
+        if backendStatus.requiresTargetRestart,
+           ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: connected) {
+            return "host.backend.error.targetRestartRequired"
+        }
+        return nil
+    }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
         guard let sampleIssueArgument else { return [] }
@@ -246,6 +262,12 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
         send(.diagnostics, operation: "referenceFixture.manage.diagnostics", announceSuccess: false)
     }
 
+    func openDiagnostics() {
+        guard hostActionsEnabled else { return }
+        diagnosticsPresented = true
+        runDiagnostics()
+    }
+
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         backendSession.flushDiagnostics()
         services.logSink.flush()
@@ -315,7 +337,7 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
         }
         switch action {
         case .toggleFeature:
-            guard hostActionsEnabled else { return }
+            guard featureUnavailableKey == nil else { return }
             setEnabled(!enabled)
         case .disableAll:
             disableAll()
@@ -428,6 +450,7 @@ struct ReferenceFixtureContent: View {
     @State private var metricDrafts = TrainerObservedDrafts<MetricField>([.profileCount: "0"])
 
     var body: some View {
+        let featureUnavailableKey = model.featureUnavailableKey
         VStack(alignment: .leading, spacing: 12) {
             Text(ReferenceFixtureLocalizationProbe.hostGameLibrary(using: localization))
                 .font(.caption)
@@ -438,11 +461,11 @@ struct ReferenceFixtureContent: View {
                     icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
                     state: TrainerFeatureControlState(
                         isOn: model.enabled,
-                        isInteractive: model.backendAvailable && !model.busy,
+                        isInteractive: featureUnavailableKey == nil,
                         canEditValue: false,
                         opacity: 1,
                         indicatorColor: .accentColor,
-                        helpText: "",
+                        helpText: featureUnavailableKey.map { localization.string($0) } ?? "",
                         isWarning: false
                     ),
                     shortcutText: model.shortcutText(.toggleFeature)
@@ -572,8 +595,6 @@ private struct ReferenceFixtureDiagnosticsView: View {
 
     private func text(_ key: String) -> String { localization.string(key) }
 
-    private var enabled: Bool { model.canUseBackend && model.canAcceptRuntimeAction }
-
     private var errorText: String {
         let key = model.backendStatus.error
         return key.isEmpty ? "" : localization.string(key, arguments: model.backendStatus.errorArguments)
@@ -589,8 +610,8 @@ private struct ReferenceFixtureDiagnosticsView: View {
             ),
             checks: model.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
             busy: model.busy,
-            canRefresh: enabled,
-            canExport: enabled,
+            canRefresh: model.hostActionsEnabled,
+            canExport: model.hostActionsEnabled,
             error: errorText,
             actions: .init(
                 refresh: model.runDiagnostics,
@@ -641,6 +662,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             emptyLabelKey: "referenceFixture.search.empty"
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let featureUnavailableKey = model.featureUnavailableKey
+            let diagnosticsUnavailableKey = model.backendActionUnavailableKey
             let results = [
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "referenceFixture.search.toggleFeature",
@@ -648,25 +671,21 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     detail: localization.string("referenceFixture.section.main"),
                     icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
                     sectionID: "referenceFixture.main",
-                    isAvailable: true,
+                    isAvailable: featureUnavailableKey == nil,
+                    unavailableReason: featureUnavailableKey.map { localization.string($0) },
                     onNavigate: {
                         model.detailsExpanded = true
                     }
                 ),
                 TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.connectedDiagnostics",
-                    title: localization.string("referenceFixture.search.connectedDiagnostics"),
+                    id: "referenceFixture.search.diagnostics",
+                    title: localization.string("referenceFixture.manage.diagnostics"),
                     detail: localization.string("referenceFixture.section.management"),
                     icon: TrainerSemanticIcon.Tool.diagnostics,
                     sectionID: "referenceFixture.management",
-                    isAvailable: model.connected,
-                    unavailableReason: model.connected
-                        ? nil
-                        : localization.string("referenceFixture.search.requiresConnection"),
-                    onNavigate: {
-                        model.diagnosticsPresented = true
-                        model.runDiagnostics()
-                    }
+                    isAvailable: diagnosticsUnavailableKey == nil,
+                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
+                    onNavigate: model.openDiagnostics
                 ),
             ]
             guard !normalized.isEmpty else { return results }
@@ -713,11 +732,9 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 id: "diagnostics",
                 title: localization.string("referenceFixture.manage.diagnostics"),
                 icon: TrainerSemanticIcon.Tool.diagnostics,
-                enabled: canStartBackendAction
-            ) {
-                model.diagnosticsPresented = true
-                model.runDiagnostics()
-            }
+                enabled: { model.hostActionsEnabled },
+                action: model.openDiagnostics
+            )
         )
     }
 

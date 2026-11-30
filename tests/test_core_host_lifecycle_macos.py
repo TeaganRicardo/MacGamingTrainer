@@ -131,8 +131,10 @@ final class LifecycleStubModel: TrainerHostModel {
     var connectionDetailText = TrainerTextToken(key: "lifecycleFixture.detail")
     var hostActionsEnabled: Bool = true
     var launchActionFromHost: (@MainActor () -> Void)? = nil
+    var primaryConnectionAction: TrainerHostPrimaryActionState? = nil
 
     var manualConnectCount = 0
+    var manualDisconnectCount = 0
     var connectAutomaticallyCalls: [Bool] = []
     var refreshCount = 0
     var didBecomeActiveCount = 0
@@ -150,7 +152,7 @@ final class LifecycleStubModel: TrainerHostModel {
         case .automatic(let targetJustLaunched): connectAutomaticallyCalls.append(targetJustLaunched)
         }
     }
-    func disconnectFromHost() {}
+    func disconnectFromHost() { manualDisconnectCount += 1 }
     func refreshFromHost() { refreshCount += 1 }
     func hostDidBecomeActive() { didBecomeActiveCount += 1 }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
@@ -539,6 +541,36 @@ struct Runner {
             pump(0.05)
             check(model.connectAutomaticallyCalls == [true, false],
                   "background reconnect ran without NSApp.isActive or launch permission: \(model.connectAutomaticallyCalls)")
+
+            model.connected = true
+            model.notifyChanged()
+            pump(0.05)
+            model.primaryConnectionAction = .action(title: .init(key: "lifecycleFixture.detail"), enabled: true)
+            context.connectionStatusCard(onLaunch: nil).performPrimaryAction()
+            check(model.manualDisconnectCount == 1, "changing the primary label bypassed manual disconnect")
+            model.connected = false
+            model.notifyChanged()
+            pump(0.05)
+            app.fakeActive = true
+            postWorkspace(NSWorkspace.didActivateApplicationNotification, pid: activeTarget.processIdentifier)
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            pump(0.05)
+            check(model.connectAutomaticallyCalls == [true, false],
+                  "activation reconnected a target after a manual disconnect through the custom label")
+
+            var handshakes = 0
+            model.primaryConnectionAction = .action(
+                title: .init(key: "lifecycleFixture.detail"), enabled: true,
+                perform: { handshakes += 1 }
+            )
+            let customCard = context.connectionStatusCard(onLaunch: nil)
+            customCard.performPrimaryAction()
+            check(handshakes == 1 && model.manualConnectCount == 0,
+                  "the module's custom handshake used the Host connect action")
+            model.primaryConnectionAction = .unavailable(title: .init(key: "lifecycleFixture.detail"),
+                                                         reason: .init(key: "host.backend.error.unavailable"))
+            customCard.performPrimaryAction()
+            check(handshakes == 1, "a queued action ran after the module made it unavailable")
         }
 
         // 3. PID-only target replacement while connected & running.

@@ -189,6 +189,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
     assert validate_supported_build(module, root=root) == nonsteam_build
     assert "Standalone 2.4.1-gog arm64" in native_header(nonsteam_build, game_name="Standalone")
 
+    version = nonsteam_build["buildVersion"]
+    reference_payloads = (
+        (module_dir / "catalog.json", {"sourceEvidence": {"files": {}}}, "buildVersion"),
+        (reference_dir / "installed_source_hashes.json", {}, "gameVersion"),
+        (reference_dir / "ui_terminology.json", {}, "gameVersion"),
+    )
+    for path, payload, identity_field in reference_payloads:
+        for fields in ({identity_field: "2.4.0-gog"}, {"steamBuildID": "123", "steamBuild": "123"}):
+            document = {**payload, **fields} if identity_field == "buildVersion" else {"target": fields}
+            path.write_text(json.dumps(document), encoding="utf-8")
+            try:
+                validate_supported_build(module, root=root)
+            except ValueError as error:
+                assert "supportedBuild" in str(error), error
+            else:
+                raise AssertionError(f"non-Steam build accepted mismatched or absent version in {path.name}")
+        current_identity = {identity_field: version}
+        valid = {**payload, **current_identity} if identity_field == "buildVersion" else {"target": current_identity}
+        path.write_text(json.dumps(valid), encoding="utf-8")
+        assert validate_supported_build(module, root=root) == nonsteam_build
+
     for invalid_payload in (
         {
             "id": "standalone",

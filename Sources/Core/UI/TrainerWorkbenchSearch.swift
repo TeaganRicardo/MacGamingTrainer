@@ -21,6 +21,7 @@ package enum TrainerWorkbenchSearch {
 
 /// Transient presentation never owns the query or a game action. The module
 /// keeps its input when hidden and supplies a navigation-only destination handler.
+/// Selection tracks only IDs that the current results allow the user to open.
 struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     var resultsPresented = false
     private(set) var selectedID: ID?
@@ -92,16 +93,16 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
         guard canSearch(query, pageVisible: pageVisible) else { dismiss(); return false }
         let results = search(query)
         guard !results.isEmpty else { dismiss(); return false }
-        let selected = resultsPresented ? selectedID : nil
-        if let selected, let chosen = results.first(where: { identifier($0) == selected }) {
-            guard isAvailable(chosen) else { return false }
-            dismiss()
-            navigate(chosen)
-            return true
+        let available = results.filter(isAvailable)
+        guard let firstAvailable = available.first else {
+            resultsPresented = true
+            selectedID = nil
+            return false
         }
-        guard let fallback = results.first(where: isAvailable) else { return false }
+        let selected = resultsPresented ? selectedID : nil
+        let entry = selected.flatMap { id in available.first { identifier($0) == id } } ?? firstAvailable
         dismiss()
-        navigate(fallback)
+        navigate(entry)
         return true
     }
 

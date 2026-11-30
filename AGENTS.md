@@ -59,27 +59,28 @@ A PR that changes only Markdown skips the work in both jobs. A manual run of `Bu
 
 ## Add a game
 
-Follow [the Universal Module Development Guide](docs/development/module-development-guide.md) across all four delivery stages (manifest/evidence -> backend/portable contracts -> Swift UI/model-flow -> packaged temp-`HOME` smoke inspection):
-
-1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase `<id>` and follow canonical filenames rather than legacy Hades/Hades2 quirks.
-2. Fill in `Backend/games/<id>/module.json`. Add optional blocks only when needed:
+1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase module ID.
+2. Fill in `Backend/games/<id>/module.json`. Add optional blocks only when needed.
 
 | Block | Use it when |
 | --- | --- |
-| `targetApplication` | Always: `processName`, plus `bundleIdentifier`, or `executablePathSuffix` when the game has no bundle ID |
-| `steamAppId` | The App launches the game through Steam (also requires `supportedBuild.steamBuildID` if `supportedBuild` is present) |
-| `supportedBuild` | Code depends on one exact game image (offsets, symbols, injected code). Use `bundleVersion`/`contentBuildInfo` + `steamBuildID` for Steam, or `buildVersion` for non-Steam builds |
+| `targetApplication` | Always. Declare `processName` and at least one of `bundleIdentifier` or `executablePathSuffix` |
+| `steamAppId` | The App launches the game through Steam. A module with `supportedBuild` also declares `steamBuildID` |
+| `supportedBuild` | Code depends on one exact game image for offsets, symbols or injected code. Use `buildVersion` for non-Steam builds |
 | `nativeLibraries` | The module builds C code that loads into the game |
 | `saveManagement` | The module offers backups and a Save Editor |
-| `commandContract` | Typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
-| `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or shipped Lua files (`luaScripts`) verified at build time |
-| `appResources` | The App bundles data files. `@supportedBuild/<file>` resolves to the reference directory |
+| `commandContract` | The module declares typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
+| `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
+| `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
-3. Add `<id>` to `modules` in `app.json` and reuse Core first:
-   - **Backend**: `core.command_contract`, `core.macho`, `core.steam_install`, `core.diagnostics`, `GameAdapterContext.module_resource_path`, and the turnkey Generic Save Editor (`SaveEditorSpec` + `CatalogSaveWorkspace` + `SaveEditorWorkspaceRegistry` + `TrainerSaveEditorModel.makeWindow`).
-   - **Frontend**: `TrainerHostModel.connectionMode` (`.attachable`, `.launchOwned`, `.offlineOnly`) & `primaryConnectionAction`, `workbenchSections`, `workbenchSearch` (with `isAvailable` / `unavailableReason`), `TrainerObservedDrafts`, `TrainerDisclosure`, and Core control rows (`TrainerTimeWarpRow`, `TrainerPercentageSettingRow`, `TrainerCounterMetricCard`, `TrainerVitalMetricCard`, etc.). Prefix every `UserDefaults` key and module localization key with `<id>.`.
-4. Text is bilingual (`zh-CN` and `en`) in `<id>.{en,zh-CN}.json` with 1:1 keys and placeholders; extract native game names from the game's own localization, never invent them.
-5. Add portable backend tests `tests/test_<id>_module.py` and macOS flow test `tests/test_<id>_model_flow.py` (`MGT_PLATFORM = "macos"`), then verify `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>`, and `./build.sh`.
+3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Sources/App.swift` or `build.sh`.
+4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
+5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
+6. Add a macOS behavior test `tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
+
+Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` in both the checkout and the built App. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
+
+For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 
 Architectures are separate. The App runs on the `app.json` architectures. The game's architecture belongs in `supportedBuild`, and injected code must match the game. An arm64 App can drive an x86_64 game through Rosetta and LLDB.
 

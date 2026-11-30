@@ -345,6 +345,15 @@ package struct TrainerSaveEditorView: View {
                 onDiscard: { model.cancel(baseline: baseline) },
                 onApply: { model.apply(baseline: baseline) }
             )
+            if let error = model.review.validationError {
+                TrainerInlineNotice(color: theme.warning) {
+                    Text(localization.string(error.presentation, arguments: error.arguments))
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                     ForEach(model.review.actions) { action in
@@ -362,7 +371,7 @@ package struct TrainerSaveEditorView: View {
                                     .help(text("host.saveEditor.remove"))
                                     .accessibilityLabel(text("host.saveEditor.remove"))
                                     .accessibilityIdentifier("saveEditor.remove." + action.id)
-                                    .disabled(!model.canEditRows || !model.client.canEditEntry(action.id, baseline: baseline))
+                                    .disabled(!model.canEditEntry(action.id, baseline: baseline))
                                 }
                                 Text(action.before + " → " + action.after)
                                     .font(.caption.monospacedDigit())

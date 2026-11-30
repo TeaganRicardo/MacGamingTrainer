@@ -210,6 +210,11 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
 }
 
 package struct TrainerSaveEditorReview: Decodable, Equatable {
+    package struct ValidationError: Decodable, Equatable {
+        package let presentation: String
+        package let arguments: [String]
+    }
+
     package struct Effect: Decodable, Identifiable, Equatable {
         package let id: String
         package let name: String
@@ -232,8 +237,9 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
     package let actions: [Action]
     package let count: Int
     package let effectCount: Int
+    package let validationError: ValidationError?
 
-    package static let empty = Self(baselineGeneration: "", actions: [], count: 0, effectCount: 0)
+    package static let empty = Self(baselineGeneration: "", actions: [], count: 0, effectCount: 0, validationError: nil)
 }
 
 package struct TrainerSaveEditorReceipt: Decodable, Equatable {
@@ -319,7 +325,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var editingRow: TrainerSaveEditorRow?
     @Published package private(set) var editRevision = 0
 
-    package let client: TrainerStructuredSaveEditorClient
+    private let client: TrainerStructuredSaveEditorClient
     package let snapshotID: String?
     package let allowRunningApply: Bool
     package var pageSize: Int = TrainerSaveEditorModel.pageSize
@@ -403,13 +409,15 @@ package final class TrainerSaveEditorModel: ObservableObject {
             && !selectedTargetID.isEmpty
             && review.count > 0
             && review.baselineGeneration == baselineGeneration
+            && review.validationError == nil
     }
 
     package func canEdit(_ row: TrainerSaveEditorRow) -> Bool {
-        row.editable
-            && canEditRows
-            && row.baselineGeneration == baselineGeneration
-            && client.canEditEntry(row.id, baseline: row.baselineGeneration)
+        row.editable && canEditEntry(row.id, baseline: row.baselineGeneration)
+    }
+
+    package func canEditEntry(_ id: String, baseline: String) -> Bool {
+        canEditRows && baseline == baselineGeneration && client.canEditEntry(id, baseline: baseline)
     }
 
     package func hasFailedDraft(_ row: TrainerSaveEditorRow) -> Bool {
@@ -916,7 +924,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
         }
     }
 
-    package func apply(baseline: String?, allowRunning: Bool = false) {
+    package func apply(baseline: String?) {
+        apply(baseline: baseline, allowRunning: false)
+    }
+
+    private func apply(baseline: String?, allowRunning: Bool) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
         applying = true
         readyGeneration = nil
@@ -964,7 +976,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 baselineGeneration: receipt.baselineGeneration,
                 actions: [],
                 count: 0,
-                effectCount: 0
+                effectCount: 0,
+                validationError: nil
             )
             self.editRevision += 1
             self.editingRow = nil
@@ -974,7 +987,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
-        guard client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
+        guard allowRunningApply, canApply,
+              client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
         apply(baseline: consent.baselineGeneration, allowRunning: true)
     }
 

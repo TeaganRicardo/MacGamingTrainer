@@ -175,8 +175,12 @@ package struct TrainerWorkbenchSearchCatalog {
     }
 }
 
-package enum TrainerHostPrimaryActionState: Equatable {
-    case action(title: TrainerTextToken, enabled: Bool, help: TrainerTextToken? = nil)
+package enum TrainerHostPrimaryActionState {
+    /// When the module supplies no operation, the Host handles manual connect and disconnect.
+    case action(
+        title: TrainerTextToken, enabled: Bool, help: TrainerTextToken? = nil,
+        perform: (@MainActor () -> Void)? = nil
+    )
     case unavailable(title: TrainerTextToken, reason: TrainerTextToken)
 }
 
@@ -207,7 +211,6 @@ package protocol TrainerHostModel: ObservableObject {
 
     func connectFromHost(reason: TrainerHostConnectReason)
     func disconnectFromHost()
-    func performPrimaryConnectionActionFromHost()
     func refreshFromHost()
     func hostDidBecomeActive()
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation)
@@ -238,13 +241,6 @@ extension TrainerHostModel {
     package var connectionMode: TrainerHostConnectionMode { .attachable }
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
-    package func performPrimaryConnectionActionFromHost() {
-        if connected {
-            disconnectFromHost()
-        } else {
-            connectFromHost(reason: .manual)
-        }
-    }
     package func backendDidStart() {}
     package func backendWillRestart() {}
     package func backendDidStop() {}

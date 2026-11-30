@@ -402,17 +402,9 @@ let localizationContractPassed = MainActor.assumeIsolated {
         return false
     }
     let items = searchCatalog.search("", localization)
-    guard items.contains(where: { $0.id == "referenceFixture.search.toggleFeature" && $0.isAvailable }),
-          let lockedItem = items.first(where: { $0.id == "referenceFixture.search.connectedDiagnostics" }) else {
+    guard items.map(\.id) == ["referenceFixture.search.toggleFeature", "referenceFixture.search.diagnostics"],
+          items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
-    }
-    if model.connected {
-        guard lockedItem.isAvailable, lockedItem.unavailableReason == nil else { return false }
-    } else {
-        guard !lockedItem.isAvailable,
-              lockedItem.unavailableReason == localization.string("referenceFixture.search.requiresConnection") else {
-            return false
-        }
     }
     model.searchQuery = ""
     let groups = context.managementGroups(localization: localization)
@@ -522,6 +514,8 @@ guard waitUntil(2.0, { !model.busy && model.profiles.isEmpty }) else {
 
 var exportedBundleData: Data? = nil
 var exportedFilename: String? = nil
+let searchLocalization = TrainerLocalizationStore(defaults: localizationDefaults)
+context.registerPresentation(searchLocalization)
 func rejectStaleDiagnosticsExport(_ stage: String) {
     let gate = URL(fileURLWithPath: temporaryHome).appendingPathComponent("hold-reference-diagnostics")
     let ready = URL(fileURLWithPath: temporaryHome).appendingPathComponent("reference-diagnostics-ready")
@@ -533,6 +527,21 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     guard waitUntil(2.0, { FileManager.default.fileExists(atPath: ready.path) }) else {
         fail("diagnostics export reply was not held (\(stage))")
     }
+    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model),
+          context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics?.isEnabled == false else {
+        fail("busy diagnostics control could not be resolved (\(stage))")
+    }
+    for (language, reason) in [
+        (TrainerPresentationLanguage.en, "Wait for the backend to finish the current operation."),
+        (.zhCN, "请等待后端完成当前操作。"),
+    ] {
+        searchLocalization.language = language
+        let items = catalog.search("", searchLocalization)
+        guard items.count == 2, items.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
+            fail("busy search availability or reason differs from the controls (\(stage))")
+        }
+    }
+    searchLocalization.language = .en
     fixtureTarget = TrainerTargetObservation(isRunning: true,
         launchGeneration: fixtureTarget.launchGeneration + 1,
         processIdentifier: (fixtureTarget.processIdentifier ?? 1000) + 1)
@@ -582,30 +591,28 @@ guard waitUntil(2.0, { !model.connected && !model.enabled && !model.busy }) else
     fail("status refresh did not preserve backend truth")
 }
 
-// Disconnected state: unavailable search entry exposes localized unavailableReason,
-// and available entry triggers navigation hook when invoked.
+// Both the offline toggle and read-only diagnostics remain available
+// while the backend is idle and the fixture target is disconnected.
 let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
-    let localization = TrainerLocalizationStore(defaults: localizationDefaults)
-    localization.registerModulePresentation(prefix: ReferenceFixtureGameModule.presentationKeyPrefix) {
-        ReferenceFixtureGameModule.presentationText(key: $0, arguments: $1, language: $2)
-    }
     guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { return false }
-    let results = catalog.search("", localization)
+    let results = catalog.search("", searchLocalization)
     guard let toggleItem = results.first(where: { $0.id == "referenceFixture.search.toggleFeature" }),
-          let diagItem = results.first(where: { $0.id == "referenceFixture.search.connectedDiagnostics" }) else {
+          let diagItem = results.first(where: { $0.id == "referenceFixture.search.diagnostics" }),
+          let diagnostics = context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics else {
         return false
     }
-    guard toggleItem.isAvailable,
-          !diagItem.isAvailable,
-          diagItem.unavailableReason == localization.string("referenceFixture.search.requiresConnection") else {
+    guard toggleItem.isAvailable, toggleItem.unavailableReason == nil,
+          diagnostics.isEnabled, diagItem.isAvailable, diagItem.unavailableReason == nil,
+          diagItem.title == diagnostics.title else {
         return false
     }
     let navigatedBefore = model.detailsExpanded
     toggleItem.onNavigate()
-    return !navigatedBefore && model.detailsExpanded
+    diagItem.onNavigate()
+    return !navigatedBefore && model.detailsExpanded && model.diagnosticsPresented
 }
-if !disconnectedSearchPassed {
-    fail("unavailable/available workbenchSearch contract failed when disconnected")
+guard disconnectedSearchPassed, waitUntil(2.0, { !model.busy && !model.connected }) else {
+    fail("workbench search disagreed with offline controls or did not open diagnostics")
 }
 
 var canTerminate: Bool? = nil

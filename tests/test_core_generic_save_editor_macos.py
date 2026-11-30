@@ -40,6 +40,7 @@ from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_editor import (
     CatalogSaveWorkspace,
     SaveDomainSpec,
+    SaveEditorRequestError,
     SaveEditorSpec,
     SaveFieldCatalog,
     SaveFieldChoice,
@@ -78,6 +79,14 @@ class _SampleJsonCodec:
 
     def load(self, path: Path) -> dict:
         return self.decode(path.read_bytes())
+
+
+def _validate_candidate(document: dict) -> None:
+    if document["inventory"]["gold"] == 666:
+        raise SaveEditorRequestError(
+            "invalid_request", "sampleJson.saveEditor.invalidGold", "The fixture disallows this Gold value.",
+            arguments=(666,),
+        )
 
 
 def _sample_spec() -> SaveEditorSpec[dict]:
@@ -205,7 +214,9 @@ def _sample_spec() -> SaveEditorSpec[dict]:
             else None
         ),
     )
-    return SaveEditorSpec(codec=_SampleJsonCodec(), eligibility=eligibility, catalog=catalog)
+    return SaveEditorSpec(
+        codec=_SampleJsonCodec(), eligibility=eligibility, catalog=catalog, validate_candidate=_validate_candidate,
+    )
 
 
 class SampleJsonGameAdapter(GameAdapter):
@@ -368,9 +379,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         let localization = TrainerLocalizationStore(defaults: defaults)
-        localization.registerModulePresentation(prefix: "sampleJson.") { key, _, language in
+        localization.registerModulePresentation(prefix: "sampleJson.") { key, arguments, language in
             if key == "sampleJson.saveEditor.title" {
                 return language == .zhCN ? "示例存档编辑器" : "Custom Sample Editor"
+            }
+            if key == "sampleJson.saveEditor.invalidGold", let value = arguments.first {
+                return language == .zhCN ? "金币不能为 \(value)" : "Gold cannot be \(value)"
             }
             return key
         }
@@ -576,8 +590,8 @@ func readCommands(at url: URL) -> [[String: Any]] {
         FileManager.default.createFile(atPath: stageGate.path, contents: Data())
         model.stage("player.heroName", operation: "set", value: "Melinoe", workspace: model.workspaceID, baseline: gen2)
         wait("per-entry lock held") { model.busy }
-        check(model.client.canEditEntry("player.hardcore", baseline: gen2), "entry lock blocked sibling field")
-        check(!model.client.canEditEntry("player.heroName", baseline: gen2), "entry lock allowed same field")
+        check(model.canEditEntry("player.hardcore", baseline: gen2), "entry lock blocked sibling field")
+        check(!model.canEditEntry("player.heroName", baseline: gen2), "entry lock allowed same field")
         check(model.hasWorkspaceLock == false, "stage erroneously acquired full workspace lock")
         try? FileManager.default.removeItem(at: stageGate)
         wait("held stage completed") { !model.busy && model.review.count == 1 }
@@ -746,8 +760,16 @@ func readCommands(at url: URL) -> [[String: Any]] {
             !model4.queryLoading && model4.rows.contains { $0.id == "inventory.gold" }
         }
         let gold4 = model4.rows.first { $0.id == "inventory.gold" }!
+        _ = model4.commitText(gold4, text: "666", workspace: model4.workspaceID)
+        wait("invalid candidate stays staged for correction") {
+            !model4.busy && model4.review.count == 1 && model4.review.validationError != nil
+        }
+        check(!model4.canApply && model4.canEdit(gold4), "invalid candidate did not block only Apply")
+        root4.layoutSubtreeIfNeeded(); pump()
+        check(namedNativeControl(root4, role: "AXStaticText", name: "Gold cannot be 666") != nil,
+              "localized candidate validation did not appear in review")
         _ = model4.commitText(gold4, text: "888", workspace: model4.workspaceID)
-        wait("part 4 staged Gold=888") { !model4.busy && model4.review.count == 1 }
+        wait("part 4 staged Gold=888") { !model4.busy && model4.canApply && model4.review.count == 1 }
 
         // Target-running blocks cold Apply and surfaces runningApplyConsent; cancel clears, confirm sends allowRunning:true.
         FileManager.default.createFile(atPath: runningFlag.path, contents: Data())
@@ -769,11 +791,30 @@ func readCommands(at url: URL) -> [[String: Any]] {
             !model4.busy && model4.receipt?.hot == true && model4.receipt?.verified == true
                 && model4.baselineGeneration != beforeConfirmGen
         }
-        try? FileManager.default.removeItem(at: runningFlag)
         check(readCommands(at: commandLog).contains {
             ($0["command"] as? String == "save_editor_apply")
                 && (($0["params"] as? [String: Any])?["allowRunning"] as? Bool == true)
         }, "confirmRunningApply did not send allowRunning=true")
+
+        let coldOnly = TrainerSaveEditorModel(session: session4, allowRunningApply: false)
+        coldOnly.open(language: .en)
+        wait("cold-only editor opened") { coldOnly.workspaceID != nil && coldOnly.canEditRows }
+        coldOnly.selectDomain("inventory")
+        wait("cold-only inventory loaded") { coldOnly.rows.contains { $0.id == "inventory.gold" } }
+        let coldGold = coldOnly.rows.first { $0.id == "inventory.gold" }!
+        _ = coldOnly.commitText(coldGold, text: "889", workspace: coldOnly.workspaceID)
+        wait("cold-only draft staged") { coldOnly.canApply }
+        coldOnly.apply(baseline: coldOnly.baselineGeneration)
+        wait("cold-only editor reported the running target") { !coldOnly.busy && coldOnly.failures["apply"] != nil }
+        check(coldOnly.runningApplyConsent == nil && coldOnly.receipt == nil,
+              "cold-only editor exposed hot Apply consent")
+        let beforeUnapprovedConfirmation = readCommands(at: commandLog).count
+        coldOnly.confirmRunningApply(consent4)
+        pump()
+        check(readCommands(at: commandLog).count == beforeUnapprovedConfirmation,
+              "cold-only editor submitted Apply when handed a consent token")
+        coldOnly.close(); pump()
+        try? FileManager.default.removeItem(at: runningFlag)
 
         // Rollback failure without a recoveryPath still sets recoveryUnresolved & shows warning notice.
         wait("part 4 reloaded after hot apply") {

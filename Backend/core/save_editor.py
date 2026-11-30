@@ -14,6 +14,7 @@ from urllib.parse import quote
 import uuid
 
 from .structured_save_edit import (
+    _PreparedSaveCandidate,
     SaveEditorRequestError,
     SaveEditorWorkspaceRegistry,
     StructuredSaveCodec,
@@ -305,7 +306,11 @@ def discover_mapping_fields(
 
 @dataclass(frozen=True)
 class SaveEditorSpec(Generic[_Document]):
-    """Complete game configuration needed for Core's generic CatalogSaveWorkspace."""
+    """Complete game configuration needed for Core's generic CatalogSaveWorkspace.
+
+    Candidate validators inspect the codec-normalized document and raise
+    SaveEditorRequestError for correctable drafts.
+    """
 
     codec: StructuredSaveCodec[_Document]
     eligibility: StructuredSaveEligibility
@@ -446,6 +451,9 @@ class CoreSaveWorkspace(Generic[_Document]):
         allow_running: bool = False,
     ) -> dict[str, Any]:
         result = self.session.apply(candidate, allow_running=allow_running)
+        return self._commit_receipt(result, extra)
+
+    def _commit_receipt(self, result: Mapping[str, object], extra: Optional[Mapping[str, Any]]) -> dict[str, Any]:
         self.clear_pending()
         self.baseline_generation = uuid.uuid4().hex
         receipt: dict[str, Any] = {
@@ -467,6 +475,12 @@ class CoreSaveWorkspace(Generic[_Document]):
         return receipt
 
 
+@dataclass(frozen=True)
+class _CatalogSavePlan(Generic[_Document]):
+    candidate: _PreparedSaveCandidate[_Document]
+    actions: tuple[tuple[SaveFieldSpec, dict[str, Any]], ...]
+
+
 class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     """Generic data-driven Save Editor workspace powered by a game's codec and field catalog."""
 
@@ -479,6 +493,24 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     ) -> None:
         super().__init__(session, stale_baseline_error=stale_baseline_error)
         self.spec = spec
+        self._reviewed_plan: Optional[_CatalogSavePlan[_Document]] = None
+
+    def clear_pending(self) -> None:
+        super().clear_pending()
+        self._reviewed_plan = None
+
+    def _mutate_pending(
+        self,
+        updater: Callable[[], None],
+        reviewer: Callable[[], dict[str, Any]],
+    ) -> dict[str, Any]:
+        previous_plan = self._reviewed_plan
+        self._reviewed_plan = None
+        try:
+            return super()._mutate_pending(updater, reviewer)
+        except Exception:
+            self._reviewed_plan = previous_plan
+            raise
 
     @staticmethod
     def inventory(
@@ -691,18 +723,9 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         encoded = self.spec.codec.encode(self.document)
         return self.spec.codec.decode(encoded)
 
-    def _plan(self, language: str) -> tuple[_Document, dict[str, Any]]:
-        lang = require_editor_language(language)
-        if not self._pending:
-            return (
-                self.document,
-                {
-                    "baselineGeneration": self.baseline_generation,
-                    "actions": [],
-                    "count": 0,
-                    "effectCount": 0,
-                },
-            )
+    def _plan(self) -> _CatalogSavePlan[_Document]:
+        if self._reviewed_plan is not None:
+            return self._reviewed_plan
         candidate = self._clone_document()
         field_map = self._field_map()
         staged: list[tuple[str, SaveFieldSpec, dict[str, Any]]] = []
@@ -738,11 +761,10 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
                         "Staged Save Editor fields overlap; review and apply them separately.",
                     )
 
-        actions: list[dict[str, Any]] = []
-        for entry_id, field, intent in staged:
-            present, before = field.read_value(self.document)
+        for _entry_id, field, intent in staged:
             operation = intent["operation"]
             if operation == "unset":
+                present, _ = field.read_value(self.document)
                 if not field.allow_unset or not present:
                     raise SaveEditorRequestError(
                         "invalid_request",
@@ -758,44 +780,38 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
                     "host.backend.error.invalidRequest",
                     "Unsupported Save Editor operation.",
                 )
-            actions.append(
-                {
-                    "id": entry_id,
-                    "name": localized_text(field.names, lang, entry_id),
-                    "before": _format_display_value(before, present=present),
-                    "after": None,
-                    "operation": operation,
-                    "valueType": field.value_type,
-                    "value": None,
-                    "effects": [],
-                }
-            )
-
         if self.spec.finalize_candidate is not None:
             candidate = self.spec.finalize_candidate(candidate)
-        if self.spec.validate_candidate is not None:
-            self.spec.validate_candidate(candidate)
-
-        encoded = self.spec.codec.encode(candidate)
-        normalized = self.spec.codec.decode(encoded)
-        if self.spec.codec.encode(normalized) != encoded:
-            raise ValueError("Save codec output is not stable after decode; review cannot verify the installed result.")
-        for action, (_entry_id, field, intent) in zip(actions, staged):
-            present, value = field.read_value(normalized)
+        prepared = self.session._prepare_candidate(candidate)
+        actions: list[tuple[SaveFieldSpec, dict[str, Any]]] = []
+        for entry_id, field, intent in staged:
+            before_present, before = field.read_value(self.document)
+            present, value = field.read_value(prepared.document)
             if intent["operation"] == "unset":
                 if present:
                     raise ValueError("Save codec did not preserve the staged removal.")
             elif not present:
                 raise ValueError("Save codec did not preserve the staged field.")
-            action["after"] = _format_display_value(value, present=present)
-            action["value"] = deepcopy(value) if present else None
+            actions.append(
+                (
+                    field,
+                    {
+                        "id": entry_id,
+                        "before": _format_display_value(before, present=before_present),
+                        "after": _format_display_value(value, present=present),
+                        "operation": intent["operation"],
+                        "valueType": field.value_type,
+                        "value": deepcopy(value) if present else None,
+                        "effects": [],
+                    },
+                )
+            )
+        self._reviewed_plan = _CatalogSavePlan(prepared, tuple(actions))
+        return self._reviewed_plan
 
-        return normalized, {
-            "baselineGeneration": self.baseline_generation,
-            "actions": actions,
-            "count": len(actions),
-            "effectCount": 0,
-        }
+    def _validate_candidate(self, candidate: _PreparedSaveCandidate[_Document]) -> None:
+        if self.spec.validate_candidate is not None:
+            self.spec.validate_candidate(self.spec.codec.decode(candidate.encoded))
 
     def _localized_domains(self, lang: str) -> list[dict[str, str]]:
         return [
@@ -989,8 +1005,28 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         return self._mutate_pending(update, lambda: self.review(lang))
 
     def review(self, language: str = "en") -> dict[str, Any]:
-        _, review_payload = self._plan(language)
-        return review_payload
+        lang = require_editor_language(language)
+        review: dict[str, Any] = {
+            "baselineGeneration": self.baseline_generation,
+            "actions": [],
+            "count": 0,
+            "effectCount": 0,
+        }
+        if self._pending:
+            plan = self._plan()
+            review["actions"] = [
+                {**deepcopy(action), "name": localized_text(field.names, lang, field.id)}
+                for field, action in plan.actions
+            ]
+            review["count"] = len(plan.actions)
+            try:
+                self._validate_candidate(plan.candidate)
+            except SaveEditorRequestError as error:
+                review["validationError"] = {
+                    "presentation": error.presentation,
+                    "arguments": [str(argument) for argument in error.arguments],
+                }
+        return review
 
     def apply(
         self,
@@ -1020,9 +1056,7 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
                 "host.backend.error.invalidRequest",
                 "There are no staged changes to apply.",
             )
-        candidate, review_payload = self._plan("en")
-        return self.commit_candidate(
-            candidate,
-            extra={"changeCount": review_payload["count"]},
-            allow_running=allow_running,
-        )
+        plan = self._plan()
+        self._validate_candidate(plan.candidate)
+        result = self.session._apply_prepared_candidate(plan.candidate, allow_running=allow_running)
+        return self._commit_receipt(result, {"changeCount": len(plan.actions)})

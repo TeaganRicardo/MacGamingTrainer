@@ -48,6 +48,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @FocusState private var searchFocused: Bool
 
     private var results: [Entry] { search(text) }
+    private var availableResultIDs: [Entry.ID] { results.compactMap { isAvailable($0) ? $0.id : nil } }
 
     private func locate(_ entry: Entry) {
         if presentation.select(entry.id, query: text, pageVisible: pageVisible,
@@ -76,7 +77,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     }
 
     private func moveSelection(by offset: Int) -> Bool {
-        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: results.map(\.id))
+        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: availableResultIDs)
     }
 
     private func dismissResults() {
@@ -153,9 +154,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             .onExitCommand(perform: dismissResults)
         }
         .onChange(of: text) { _, query in
-            presentation.queryChanged(query, pageVisible: pageVisible, results: results.map(\.id))
+            presentation.queryChanged(query, pageVisible: pageVisible, results: availableResultIDs)
         }
-        .onChange(of: results.map(\.id)) { _, ids in
+        .onChange(of: availableResultIDs) { _, ids in
             presentation.resultsChanged(ids)
         }
         .background {

@@ -36,7 +36,6 @@
     "referenceFixture.metric.profilesDetail": "当前观测",
     "referenceFixture.search.placeholder": "搜索夹具功能",
     "referenceFixture.search.empty": "没有匹配的夹具功能。",
-    "referenceFixture.search.connectedDiagnostics": "已连接诊断检查",
-    "referenceFixture.search.requiresConnection": "请先连接夹具再使用此功能。"
+    "referenceFixture.action.backendBusy": "请等待后端完成当前操作。"
   }
 }

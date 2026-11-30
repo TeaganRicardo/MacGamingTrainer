@@ -3,7 +3,6 @@ import math
 import plistlib
 import re
 import sys
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -15,7 +14,7 @@ if str(BACKEND) not in sys.path:
 
 from core.module_manifest import GameModuleManifest, ManifestError
 from core.protocol import HOST_PROTOCOL_VERSION
-from supported_build import validate_supported_build, resolved_resource_source
+from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
 _SWIFT_TYPE_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
@@ -56,12 +55,6 @@ class BuildRequirements:
     test_prerequisites: tuple = ()
     process_time_warp: bool = False
     lua_scripts: tuple = ()
-
-
-@dataclass(frozen=True)
-class AppResource:
-    source: str
-    destination: str
 
 
 @dataclass(frozen=True)
@@ -168,7 +161,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     runtime.validate_backend_layout(ROOT / 'Backend')
     raw = json.loads(path.read_text(encoding='utf-8'))
     try:
-        supported = validate_supported_build(path, root=ROOT)
+        validate_supported_build(path, root=ROOT)
     except (ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
 
@@ -270,29 +263,10 @@ def load_manifest(game_id: str) -> BuildManifest:
         lua_scripts=tuple(lua_scripts),
     )
 
-    resources_value = raw.get('appResources', [])
-    if not isinstance(resources_value, list):
-        raise ManifestError('appResources must be a list.')
-    app_resources = []
-    destinations = set()
-    for index, item in enumerate(resources_value):
-        field = f'appResources[{index}]'
-        if not isinstance(item, dict) or set(item) != {'source', 'destination'}:
-            raise ManifestError(f'{field} must contain exactly source and destination.')
-        source = _safe_relative_path(
-            resolved_resource_source(item.get('source', ''), supported), f'{field}.source'
-        )
-        destination = _safe_relative_path(item.get('destination'), f'{field}.destination')
-        source_path = (ROOT / source).resolve()
+    for index, resource in enumerate(runtime.app_resources):
+        source_path = (ROOT / resource.source).resolve()
         if not source_path.is_file() or ROOT.resolve() not in source_path.parents:
-            raise ManifestError(f'{field}.source must exist inside the project root.')
-        key = unicodedata.normalize('NFC', destination).casefold()
-        if key in destinations:
-            raise ManifestError(f'appResources has duplicate destination: {destination}.')
-        if any(key.startswith(other + '/') or other.startswith(key + '/') for other in destinations):
-            raise ManifestError(f'appResources has overlapping file/directory destinations: {destination}.')
-        destinations.add(key)
-        app_resources.append(AppResource(source, destination))
+            raise ManifestError(f'appResources[{index}].source must exist inside the project root.')
 
     frontend_path = (ROOT / source_directory).resolve()
     if not frontend_path.is_dir() or (ROOT / 'Sources').resolve() not in frontend_path.parents:
@@ -361,7 +335,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         frontend_spec,
         app_spec,
         requirements,
-        tuple(app_resources),
+        runtime.app_resources,
         tuple(native_libraries),
         raw,
         command_contract=command_contract,

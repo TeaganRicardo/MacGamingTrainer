@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import plistlib
 import struct
@@ -31,6 +32,7 @@ from core.macho import (  # noqa: E402
     macho_slice_uuid,
     macho_uuid_or_none,
 )
+from core.module_manifest import GameModuleManifest  # noqa: E402
 from core.protocol import APP_BACKEND_VERSION, HOST_PROTOCOL_VERSION  # noqa: E402
 from core.steam_install import (  # noqa: E402
     acf_install_dir,
@@ -205,7 +207,7 @@ def test_steam_install_and_launch_helpers() -> None:
             raise AssertionError("launch_steam_app accepted None URL")
 
 
-def test_diagnostics_builder_and_context_resource_path() -> None:
+def test_diagnostics_builder() -> None:
     builder = DiagnosticReportBuilder()
     builder.add("session", "fixture.session", True, "ok")
     builder.add("profile", "fixture.profile", False, "bad", name_arguments=[1], detail_arguments=["x"])
@@ -220,31 +222,58 @@ def test_diagnostics_builder_and_context_resource_path() -> None:
     assert report["checks"][1]["nameArguments"] == ["1"]
     assert report["checks"][2]["detailArguments"] == [str(HOST_PROTOCOL_VERSION), "3", APP_BACKEND_VERSION]
 
+
+def test_context_resource_path() -> None:
+    reference_dir = "docs/reference/fixture/standalone"
+    declarations = {
+        "id": "fixture",
+        "displayName": "Fixture",
+        "protocolVersion": 1,
+        "backend": {"adapter": "games.fixture.adapter:Adapter"},
+        "targetApplication": {"processName": "Fixture", "bundleIdentifier": "com.example.fixture"},
+        "supportedBuild": {"referenceDirectory": reference_dir},
+        "appResources": [
+            {"source": "@supportedBuild/original.json", "destination": "renamed.json"},
+            {"source": "Sources/Fixture/labels.json", "destination": "locale/en.json"},
+        ],
+    }
     with tempfile.TemporaryDirectory(prefix="mgt-ctx-res-") as tmp:
-        mod_dir = Path(tmp) / "fixture"
-        mod_dir.mkdir()
-        (mod_dir / "catalog.json").write_text("{}", encoding="utf-8")
-        ctx = GameAdapterContext(
-            game_id="fixture",
-            display_name="Fixture",
-            module_protocol_version=1,
-            module_dir=mod_dir,
-            public_metadata={"protocolVersion": 1},
-            home=Path(tmp),
-        )
-        assert ctx.module_resource_path("catalog.json") == (mod_dir / "catalog.json").resolve()
-        for bad in ("", "../outside", "/abs/path"):
+        project = Path(tmp)
+        bundle = project / "Fixture.app/Contents/Resources"
+        source_files = {
+            "renamed.json": project / reference_dir / "original.json",
+            "locale/en.json": project / "Sources/Fixture/labels.json",
+        }
+        for root in (project, bundle):
+            declaration = root / "Backend/games/fixture/module.json"
+            declaration.parent.mkdir(parents=True)
+            declaration.write_text(json.dumps(declarations), encoding="utf-8")
+            ctx = GameAdapterContext.from_manifest(GameModuleManifest.load(declaration), home=project)
+            for destination, source in source_files.items():
+                expected = source if root == project else bundle / "Modules/fixture" / destination
+                expected.parent.mkdir(parents=True, exist_ok=True)
+                expected.write_text(destination, encoding="utf-8")
+                assert ctx.module_resource_path(destination) == expected.resolve()
+                assert ctx.module_resource_path(destination).read_text(encoding="utf-8") == destination
+            for bad in ("", "../outside", "/abs/path"):
+                try:
+                    ctx.module_resource_path(bad)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f"unsafe relative resource accepted: {bad!r}")
             try:
-                ctx.module_resource_path(bad)
-            except ValueError as error:
-                assert "Module resource path" in str(error)
+                ctx.module_resource_path("original.json")
+            except LookupError:
+                pass
             else:
-                raise AssertionError(f"unsafe relative resource accepted: {bad!r}")
+                raise AssertionError("undeclared resource destination accepted")
 
 
 if __name__ == "__main__":
     test_command_contract_helpers()
     test_macho_uuid_inspection()
     test_steam_install_and_launch_helpers()
-    test_diagnostics_builder_and_context_resource_path()
+    test_diagnostics_builder()
+    test_context_resource_path()
     print("core_module_utilities_ok")

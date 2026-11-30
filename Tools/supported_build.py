@@ -5,11 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = str(ROOT / "Backend")
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
+from core.module_manifest import resolved_resource_source as resolved_resource_source
+
 _HEADER_KEY = "nativeUUIDHeader"
-_REFERENCE_TOKEN = "@supportedBuild/"
 _SOURCE_HASHES = "installed_source_hashes.json"
 _UUID = re.compile(r"^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -22,36 +28,25 @@ _OPTIONAL = {"steamBuildID", "bundleVersion", "contentBuildInfo", "buildVersion"
 _VERSION_KEYS = ("bundleVersion", "contentBuildInfo", "buildVersion")
 
 
-def resolved_resource_source(value: str, build: dict | None) -> str:
-    if not isinstance(value, str):
-        raise ValueError("appResources source must be a string")
-    if not value.startswith(_REFERENCE_TOKEN):
-        return value
-    if build is None:
-        raise ValueError("appResources references supportedBuild without a declaration")
-    relative = value[len(_REFERENCE_TOKEN):]
-    if not relative or relative.startswith("/") or ".." in Path(relative).parts or "\\" in relative:
-        raise ValueError("appResources supportedBuild reference is not contained")
-    return build["referenceDirectory"].rstrip("/") + "/" + relative
-
-
 def supported_reference_directory(game_id: str, *, root: Path = ROOT) -> Path:
     """Directory of the reference snapshot for the game's declared supported build."""
     declaration = json.loads((root / "Backend/games" / game_id / "module.json").read_text(encoding="utf-8"))
     return root / declaration["supportedBuild"]["referenceDirectory"]
 
 
+def _build_version(build: dict) -> str:
+    if "bundleVersion" in build:
+        return "1." + build["bundleVersion"]
+    if "contentBuildInfo" in build:
+        return build["contentBuildInfo"]
+    return build["buildVersion"]
+
+
 def native_header(build: dict, *, game_name: str) -> str:
     if not isinstance(game_name, str) or not game_name or '"' in game_name or chr(92) in game_name:
         raise ValueError("native header game display name is invalid")
     raw = bytes.fromhex(build["uuid"].replace("-", ""))
-    if "bundleVersion" in build:
-        version = "1." + build["bundleVersion"]
-    elif "contentBuildInfo" in build:
-        version = build["contentBuildInfo"]
-    else:
-        version = build["buildVersion"]
-    identity = f"{game_name} {version} {build['architecture']}"
+    identity = f"{game_name} {_build_version(build)} {build['architecture']}"
     return (
         "/* GENERATED FROM module.json supportedBuild; regenerate with Tools/supported_build.py. */\n"
         "#ifndef MGT_SUPPORTED_BUILD_IDENTITY_H\n"
@@ -77,12 +72,11 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
         raise ValueError(f"{game_id}: supportedBuild has missing or unknown fields")
     if build["architecture"] not in ("arm64", "x86_64") or not isinstance(build["uuid"], str) or not _UUID.fullmatch(build["uuid"]):
         raise ValueError(f"{game_id}: supportedBuild architecture/UUID is invalid")
-    steam_app_id = raw.get("steamAppId")
-    if steam_app_id is not None and "steamBuildID" not in build:
+    steam_build = build.get("steamBuildID")
+    if raw.get("steamAppId") is not None and "steamBuildID" not in build:
         raise ValueError(f"{game_id}: supportedBuild requires steamBuildID when steamAppId is declared")
-    if "steamBuildID" in build:
-        if not isinstance(build["steamBuildID"], str) or not _DECIMAL.fullmatch(build["steamBuildID"]):
-            raise ValueError(f"{game_id}: supportedBuild steamBuildID is invalid")
+    if "steamBuildID" in build and (not isinstance(steam_build, str) or not _DECIMAL.fullmatch(steam_build)):
+        raise ValueError(f"{game_id}: supportedBuild steamBuildID is invalid")
     if not isinstance(build["originalExecutableSHA256"], str) or not _SHA256.fullmatch(build["originalExecutableSHA256"]):
         raise ValueError(f"{game_id}: supportedBuild original executable hash is invalid")
     present_versions = [candidate for candidate in _VERSION_KEYS if candidate in build]
@@ -120,36 +114,34 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
     catalog_path = module.parent / "catalog.json"
     if catalog_path.is_file():
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-        if isinstance(catalog, dict) and ("sourceEvidence" in catalog or "steamBuildID" in catalog):
-            if "steamBuildID" not in build or catalog.get("steamBuildID") != build["steamBuildID"]:
+        if isinstance(catalog, dict) and ({"sourceEvidence", "steamBuildID", "buildVersion"} & catalog.keys()):
+            identity_field = "steamBuildID" if steam_build is not None else "buildVersion"
+            expected_identity = steam_build if steam_build is not None else _build_version(build)
+            if catalog.get(identity_field) != expected_identity:
                 raise ValueError(f"{game_id}: source-backed catalog build differs from supportedBuild")
 
-    terms = directory / "ui_terminology.json"
-    if terms.is_file() and "bundleVersion" in build:
-        target = json.loads(terms.read_text(encoding="utf-8")).get("target", {})
-        if target.get("gameVersion") != "1." + build["bundleVersion"] or (
-                "steamBuildID" in build and target.get("steamBuild") != build["steamBuildID"]):
-            raise ValueError(f"{game_id}: terminology reference does not match supportedBuild")
-
-    # Installed-source digests trusted by game code must be re-verified for
-    # every supported image: a carried-forward file still names its old build.
-    hashes = directory / _SOURCE_HASHES
-    if hashes.is_file():
-        data = json.loads(hashes.read_text(encoding="utf-8"))
+    # Legacy Steam content builds identify installed-source evidence by Steam
+    # build alone. A standalone snapshot always needs its own version.
+    expected_version = None if steam_build is not None and key == "contentBuildInfo" else _build_version(build)
+    references = [(_SOURCE_HASHES, "installed source hashes")]
+    if expected_version is not None:
+        references.append(("ui_terminology.json", "terminology reference"))
+    for filename, label in references:
+        snapshot = directory / filename
+        if not snapshot.is_file():
+            continue
+        data = json.loads(snapshot.read_text(encoding="utf-8"))
         target = data.get("target") if isinstance(data, dict) else None
-        expected_version = ("1." + build["bundleVersion"]) if "bundleVersion" in build else None
         if not isinstance(target, dict) or (
-                "steamBuildID" in build and target.get("steamBuild") != build["steamBuildID"]) or (
+                steam_build is not None and target.get("steamBuild") != steam_build) or (
                 expected_version is not None and target.get("gameVersion") != expected_version):
-            raise ValueError(f"{game_id}: installed source hashes do not match supportedBuild")
-        # Owner/file/digest shape is validated by its runtime consumer
-        # (`games.hades2.save_investigation`), whose test reads this snapshot.
+            raise ValueError(f"{game_id}: {label} does not match supportedBuild")
 
     for item in raw.get("appResources", []):
         if not isinstance(item, dict) or not isinstance(item.get("source"), str):
             raise ValueError(f"{game_id}: invalid appResource declaration")
         source = resolved_resource_source(item["source"], build)
-        if item["source"].startswith(_REFERENCE_TOKEN) and not (root / source).is_file():
+        if source != item["source"] and not (root / source).is_file():
             raise ValueError(f"{game_id}: supportedBuild app resource is missing from the reference directory")
 
     header = build.get(_HEADER_KEY)

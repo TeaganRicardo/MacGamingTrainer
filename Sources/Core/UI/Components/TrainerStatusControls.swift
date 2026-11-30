@@ -53,7 +53,17 @@ struct TrainerConnectionStatusCard: View {
         return "host.connectGame"
     }
 
-    var primaryActionEnabled: Bool { backendAvailable ? actionsEnabled : restartEnabled }
+    var primaryActionEnabled: Bool {
+        if !backendAvailable { return restartEnabled }
+        switch primaryActionOverride {
+        case .action(_, let enabled, _, let perform):
+            return enabled && (perform != nil || (actionsEnabled && connectionMode != .offlineOnly))
+        case .unavailable:
+            return false
+        case nil:
+            return actionsEnabled && connectionMode != .offlineOnly
+        }
+    }
 
     private var showsPrimaryButton: Bool {
         !backendAvailable || primaryActionOverride != nil || connectionMode != .offlineOnly
@@ -63,30 +73,17 @@ struct TrainerConnectionStatusCard: View {
         if !backendAvailable { return localization.localized("host.restartBackend") }
         if let primaryActionOverride {
             switch primaryActionOverride {
-            case .action(let title, _, _), .unavailable(let title, _):
+            case .action(let title, _, _, _), .unavailable(let title, _):
                 return localization.string(title)
             }
         }
         return localization.localized(primaryActionTitleKey)
     }
 
-    private var resolvedPrimaryButtonEnabled: Bool {
-        if !backendAvailable { return restartEnabled }
-        if let primaryActionOverride {
-            switch primaryActionOverride {
-            case .action(_, let enabled, _):
-                return enabled
-            case .unavailable:
-                return false
-            }
-        }
-        return primaryActionEnabled
-    }
-
     private var primaryButtonHelp: String? {
         guard backendAvailable, let primaryActionOverride else { return nil }
         switch primaryActionOverride {
-        case .action(_, _, let help):
+        case .action(_, _, let help, _):
             return help.map { localization.string($0) }
         case .unavailable(_, let reason):
             return localization.string(reason)
@@ -99,6 +96,7 @@ struct TrainerConnectionStatusCard: View {
     }
 
     func performPrimaryAction() {
+        guard primaryActionEnabled else { return }
         if !backendAvailable {
             onRestart()
         } else if primaryActionOverride != nil {
@@ -116,7 +114,7 @@ struct TrainerConnectionStatusCard: View {
                 if showsPrimaryButton {
                     let button = TrainerPrimaryActionButton(
                         title: primaryButtonTitle,
-                        enabled: resolvedPrimaryButtonEnabled,
+                        enabled: primaryActionEnabled,
                         widthRole: .connection,
                         action: performPrimaryAction
                     )

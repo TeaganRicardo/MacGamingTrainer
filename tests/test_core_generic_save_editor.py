@@ -24,6 +24,7 @@ from core.save_editor import (  # noqa: E402
     CatalogSaveWorkspace,
     CoreSaveWorkspace,
     SaveDomainSpec,
+    SaveEditorRequestError,
     SaveEditorSpec,
     SaveFieldCatalog,
     SaveFieldChoice,
@@ -1077,6 +1078,9 @@ def main() -> None:
 
             def encode(self, document: dict) -> bytes:
                 self.encode_calls += 1
+                if document["player"]["heroName"] == "normalize-to-forbidden":
+                    document = deepcopy(document)
+                    document["player"]["heroName"] = "FORBIDDEN"
                 return super().encode(document)
 
             def decode(self, payload: bytes) -> dict:
@@ -1084,16 +1088,25 @@ def main() -> None:
                 return super().decode(payload)
 
         counting_codec = _CountingCodec()
+        finalization_count = 0
 
         def _finalize(doc: dict) -> dict:
+            nonlocal finalization_count
+            finalization_count += 1
             out = deepcopy(doc)
-            if out.get("player", {}).get("heroName") != "Astra":
-                out["checksumTag"] = "verified"
+            out["checksumTag"] = finalization_count
             return out
 
         def _validate(doc: dict) -> None:
-            if doc.get("player", {}).get("heroName") == "FORBIDDEN":
-                raise RuntimeError("Hero name is forbidden by fixture validator.")
+            player = doc["player"]
+            if player["heroName"] == "FORBIDDEN":
+                raise SaveEditorRequestError(
+                    "invalid_request", "host.saveEditor.invalidValue", "Hero name is forbidden after normalization."
+                )
+            if (player["heroName"] == "Melinoe") != player["hardcore"]:
+                raise SaveEditorRequestError(
+                    "invalid_request", "host.saveEditor.invalidValue", "Hero name and mode must change together."
+                )
 
         base_spec = _sample_spec(codec=counting_codec)
         hooked_eligibility = StructuredSaveEligibility(
@@ -1117,7 +1130,8 @@ def main() -> None:
             finalize_candidate=_finalize,
             validate_candidate=_validate,
         )
-        hooked_service = CoreSaveService("req_json", req_spec_mgmt, root / "req/data", lambda: False)
+        target_running = False
+        hooked_service = CoreSaveService("req_json", req_spec_mgmt, root / "req/data", lambda: target_running)
         hooked_registry = CatalogSaveWorkspace.registry(lambda: hooked_service, hooked_spec)
 
         inv = hooked_registry.handle("save_editor_inventory", {})
@@ -1162,51 +1176,68 @@ def main() -> None:
             "save_editor_target",
             {"workspaceId": ws, "baselineGeneration": gen, "target": {"rootId": "main", "relativePath": "Slot2.json"}},
         )
-        # Candidate validator failure rejects invalid heroName at stage/review time.
-        try:
-            hooked_registry.handle(
-                "save_editor_stage",
-                {
-                    "workspaceId": ws,
-                    "baselineGeneration": gen,
-                    "entryId": "player.heroName",
-                    "operation": "set",
-                    "value": "FORBIDDEN",
-                },
-            )
-        except RuntimeError as err:
-            assert "forbidden" in str(err).lower()
-        else:
-            raise AssertionError("validate_candidate did not reject forbidden document state")
+        owner = {"workspaceId": ws, "baselineGeneration": gen}
+        target_path = req_saves / "Slot2.json"
+        original_bytes = target_path.read_bytes()
 
-        # Valid edit passes finalize_candidate + validate_candidate, blocks unconfirmed drafts, then applies.
-        hooked_registry.handle(
-            "save_editor_stage",
-            {
-                "workspaceId": ws,
-                "baselineGeneration": gen,
-                "entryId": "player.heroName",
-                "operation": "set",
-                "value": "Melinoe",
-            },
-        )
+        def stage(entry_id, value):
+            return hooked_registry.handle(
+                "save_editor_stage",
+                {**owner, "entryId": entry_id, "operation": "set", "value": value},
+            )
+
+        def assert_apply_refused(message: str) -> None:
+            try:
+                hooked_registry.handle("save_editor_apply", owner)
+            except SaveEditorRequestError as err:
+                assert message in str(err)
+            else:
+                raise AssertionError("Invalid candidate reached Apply")
+            assert target_path.read_bytes() == original_bytes
+            assert hooked_service.list_state()["snapshots"] == []
+
+        # Validation sees the bytes the codec would install, including normalization.
+        rejected = stage("player.heroName", "normalize-to-forbidden")
+        assert rejected["actions"][0]["value"] == "FORBIDDEN"
+        assert rejected["validationError"]["presentation"] == "host.saveEditor.invalidValue"
+        assert_apply_refused("forbidden after normalization")
+
+        # Correctable intermediate drafts remain pending so a second edit can complete the batch.
+        partial = stage("player.heroName", "Melinoe")
+        assert partial["count"] == 1 and "validationError" in partial
+        assert_apply_refused("must change together")
+        ready = stage("player.hardcore", True)
+        assert ready["count"] == 2 and "validationError" not in ready
+        reviewed_checksum = finalization_count
+        translated = hooked_registry.handle("save_editor_review", {**owner, "language": "zh-CN"})
+        assert translated["actions"][0]["name"] == "角色名称"
+        assert finalization_count == reviewed_checksum
+
         try:
             hooked_registry.handle(
                 "save_editor_apply",
-                {"workspaceId": ws, "baselineGeneration": gen, "draftEntryIds": ["player.heroName"]},
+                {**owner, "draftEntryIds": ["player.heroName"]},
             )
         except Exception as err:
             assert getattr(err, "code", None) == "invalid_request"
         else:
             raise AssertionError("draftEntryIds did not block Apply")
 
-        hooked_apply = hooked_registry.handle(
-            "save_editor_apply",
-            {"workspaceId": ws, "baselineGeneration": gen},
-        )
-        assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 1
-        written = json.loads((req_saves / "Slot2.json").read_text(encoding="utf-8"))
-        assert written["player"]["heroName"] == "Melinoe" and written["checksumTag"] == "verified"
+        target_running = True
+        try:
+            hooked_registry.handle("save_editor_apply", owner)
+        except SaveBusyError:
+            pass
+        else:
+            raise AssertionError("Apply wrote to a running target without consent")
+        assert target_path.read_bytes() == original_bytes
+        assert finalization_count == reviewed_checksum
+
+        hooked_apply = hooked_registry.handle("save_editor_apply", {**owner, "allowRunning": True})
+        assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 2 and hooked_apply["hot"] is True
+        written = json.loads(target_path.read_text(encoding="utf-8"))
+        assert written["player"]["heroName"] == "Melinoe" and written["player"]["hardcore"] is True
+        assert written["checksumTag"] == reviewed_checksum == finalization_count
         hooked_registry.clear()
         del req_ctx
 
