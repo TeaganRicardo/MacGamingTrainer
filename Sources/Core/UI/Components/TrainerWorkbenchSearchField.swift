@@ -14,9 +14,10 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     let title: (Entry) -> String
     let detail: (Entry) -> String
     let icon: (Entry) -> String
+    let canNavigate: (Entry) -> Bool
     let onNavigate: (Entry) -> Void
 
-    package init(text: Binding<String>, placeholder: String, clearLabel: String, emptyLabel: String, search: @escaping (String) -> [Entry], title: @escaping (Entry) -> String, detail: @escaping (Entry) -> String, icon: @escaping (Entry) -> String, onNavigate: @escaping (Entry) -> Void) {
+    package init(text: Binding<String>, placeholder: String, clearLabel: String, emptyLabel: String, search: @escaping (String) -> [Entry], title: @escaping (Entry) -> String, detail: @escaping (Entry) -> String, icon: @escaping (Entry) -> String, canNavigate: @escaping (Entry) -> Bool = { _ in true }, onNavigate: @escaping (Entry) -> Void) {
         self._text = text
         self.placeholder = placeholder
         self.clearLabel = clearLabel
@@ -25,6 +26,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         self.title = title
         self.detail = detail
         self.icon = icon
+        self.canNavigate = canNavigate
         self.onNavigate = onNavigate
     }
     @State private var presentation = TrainerWorkbenchSearchPresentation<Entry.ID>()
@@ -35,14 +37,14 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
 
     private func locate(_ entry: Entry) {
         if presentation.select(entry.id, query: text, pageVisible: pageVisible,
-                               search: search, identifier: { $0.id }, navigate: onNavigate) {
+                               search: search, identifier: { $0.id }, canNavigate: canNavigate, navigate: onNavigate) {
             searchFocused = false
         }
     }
 
     private func submitSearch() {
         if presentation.submit(query: text, pageVisible: pageVisible, search: search,
-                               identifier: { $0.id }, navigate: onNavigate) {
+                               identifier: { $0.id }, canNavigate: canNavigate, navigate: onNavigate) {
             searchFocused = false
         } else if text.isEmpty && pageVisible {
             searchFocused = true
@@ -79,6 +81,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                                 TrainerSectionButton(
                                     title: title(entry), detail: detail(entry), systemImage: icon(entry)
                                 ) { locate(entry) }
+                                .disabled(!canNavigate(entry))
                                 // The query owns Arrow/Return selection. A
                                 // result remains a native mouse/AX action,
                                 // without taking the active text editor's focus.

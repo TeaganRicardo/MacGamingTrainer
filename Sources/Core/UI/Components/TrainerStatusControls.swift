@@ -14,6 +14,7 @@ struct TrainerConnectionStatusCard: View {
     let onRestart: () -> Void
     let targetRunning: Bool
     let onLaunch: (@MainActor () -> Void)?
+    let blockedActionTitleKey: String?
 
     init(
         connected: Bool,
@@ -24,7 +25,8 @@ struct TrainerConnectionStatusCard: View {
         onPrimary: @escaping () -> Void,
         onRestart: @escaping () -> Void,
         targetRunning: Bool = true,
-        onLaunch: (@MainActor () -> Void)? = nil
+        onLaunch: (@MainActor () -> Void)? = nil,
+        blockedActionTitleKey: String? = nil
     ) {
         self.connected = connected
         self.backendAvailable = backendAvailable
@@ -35,20 +37,25 @@ struct TrainerConnectionStatusCard: View {
         self.onRestart = onRestart
         self.targetRunning = targetRunning
         self.onLaunch = onLaunch
+        self.blockedActionTitleKey = blockedActionTitleKey
     }
 
     var primaryActionTitleKey: String {
         if !backendAvailable { return "host.restartBackend" }
+        if let blockedActionTitleKey { return blockedActionTitleKey }
         if connected { return "host.disconnectGame" }
         if !targetRunning && onLaunch != nil { return "host.launchGame" }
         return "host.connectGame"
     }
 
-    var primaryActionEnabled: Bool { backendAvailable ? actionsEnabled : restartEnabled }
+    var primaryActionEnabled: Bool {
+        backendAvailable ? actionsEnabled && blockedActionTitleKey == nil : restartEnabled
+    }
 
     func performPrimaryAction() {
-        if !backendAvailable { onRestart() }
-        else if !connected && !targetRunning, let onLaunch { onLaunch() }
+        if !backendAvailable { onRestart(); return }
+        guard blockedActionTitleKey == nil else { return }
+        if !connected && !targetRunning, let onLaunch { onLaunch() }
         else { onPrimary() }
     }
 

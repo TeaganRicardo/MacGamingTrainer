@@ -132,6 +132,8 @@ package struct TrainerWorkbenchSearchCatalog {
         package let detail: String
         package let icon: String
         package let sectionID: String
+        package let canNavigate: Bool
+        package let targetID: String?
         package let onNavigate: @MainActor () -> Void
 
         package init(
@@ -140,6 +142,8 @@ package struct TrainerWorkbenchSearchCatalog {
             detail: String,
             icon: String,
             sectionID: String,
+            canNavigate: Bool = true,
+            targetID: String? = nil,
             onNavigate: @escaping @MainActor () -> Void
         ) {
             self.id = id
@@ -147,6 +151,8 @@ package struct TrainerWorkbenchSearchCatalog {
             self.detail = detail
             self.icon = icon
             self.sectionID = sectionID
+            self.canNavigate = canNavigate
+            self.targetID = targetID
             self.onNavigate = onNavigate
         }
     }
@@ -181,6 +187,8 @@ package protocol TrainerHostModel: ObservableObject {
     var statusTitle: TrainerTextToken { get }
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
+    /// A short label for an unavailable primary game action; the sidebar detail supplies the reason.
+    var blockedConnectionActionTitleKey: String? { get }
     var canAcceptManagementActionsFromHost: Bool { get }
     /// Module-owned unresolved current issues projected into the Host's
     /// persistent feedback center; Core appends active backend failures.
@@ -216,6 +224,7 @@ extension TrainerHostModel {
     package func beginTerminationFromHost() {}
     package func prepareForTermination(completion: @escaping () -> Void) { completion() }
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
+    package var blockedConnectionActionTitleKey: String? { nil }
     package var canAcceptManagementActionsFromHost: Bool { true }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}

@@ -23,7 +23,7 @@ struct DeadCellsGameModule: TrainerGameModule {
     static func workbenchSections(model: DeadCellsTrainerModel) -> [TrainerWorkbenchSectionItem] {
         DeadCellsWorkbenchSection.allCases.map { section in
             TrainerWorkbenchSectionItem(id: section.id, titleKey: section.titleKey, icon: section.icon,
-                                        separatedFromPrevious: section == .management)
+                                        separatedFromPrevious: section == .management) { model.showWorkbenchSection(section) }
         }
     }
 
@@ -36,9 +36,12 @@ struct DeadCellsGameModule: TrainerGameModule {
                 DeadCellsWorkbenchCatalog.matches(query) { key in
                     TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                 }.map { entry in
-                    TrainerWorkbenchSearchCatalog.Result(
+                    let reason = model.searchBlockReason(for: entry.titleKey)
+                    return TrainerWorkbenchSearchCatalog.Result(
                         id: entry.id, title: localization.string(entry.titleKey),
-                        detail: localization.string(entry.section.titleKey), icon: entry.icon, sectionID: entry.section.id,
+                        detail: localization.string(reason ?? entry.section.titleKey),
+                        icon: entry.icon, sectionID: entry.section.id, canNavigate: reason == nil,
+                        targetID: entry.searchAnchor,
                         onNavigate: { model.showWorkbenchSection(entry.section) }
                     )
                 }

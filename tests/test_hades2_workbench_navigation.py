@@ -86,6 +86,13 @@ presentation.dismiss()
 precondition(!presentation.resultsPresented && presentation.selectedID == nil)
 select(0, query: "ether")
 precondition(destinations == [2], "a queued row action must not outlive its popover")
+show("ether")
+precondition(!presentation.select(2, query: "ether", pageVisible: true, search: genericMatches,
+                                  identifier: { $0 }, canNavigate: { $0 != 2 }) { destinations.append($0) })
+precondition(!presentation.submit(query: "ether", pageVisible: true, search: genericMatches,
+                                  identifier: { $0 }, canNavigate: { $0 != 2 }) { destinations.append($0) })
+precondition(destinations == [2] && presentation.resultsPresented, "an unavailable match must keep its explanation visible")
+presentation.dismiss()
 
 // Keyboard selection follows stable identities through filtering and catalog
 // refreshes, stops at either edge, and resolves today's result on Return.

@@ -253,12 +253,13 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             onPrimary: performConnectionAction,
             onRestart: restartBackend,
             targetRunning: services.targetObservation.isRunning,
-            onLaunch: onLaunch
+            onLaunch: onLaunch,
+            blockedActionTitleKey: model.blockedConnectionActionTitleKey
         )
     }
 
     func performConnectionAction() {
-        guard !terminationRequested else { return }
+        guard !terminationRequested, model.blockedConnectionActionTitleKey == nil else { return }
         if model.connected {
             connectionPolicy.userWillDisconnect()
             model.disconnectFromHost()

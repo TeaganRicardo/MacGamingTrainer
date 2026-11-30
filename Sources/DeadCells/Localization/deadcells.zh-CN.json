@@ -1,4 +1,12 @@
 {
+    "deadcells.mutation.equipped": "当前变异",
+    "deadcells.affix.catalog": "词缀目录",
+    "deadcells.encounter.currentBiome": "当前区域",
+    "deadcells.live.noObservation": "等待读取本局数据",
+    "deadcells.mod.exported": "模组文件夹已导出",
+    "deadcells.mod.description": "导出只会生成文件夹。请在《死亡细胞》中启用导出的模组，再开始一局模组游戏。",
+    "deadcells.save.staleDraft": "来源、目标或字段已变更。请取消并重新打开该字段，编辑当前文件。",
+    "deadcells.encounter.unavailableHere": "当前区域不可用。",
   "entries": {
     "deadcells.live.title": "局内实时修改",
     "deadcells.live.description": "保持 Steam 运行，从这里启动游戏，然后继续原有存档。",
@@ -171,6 +179,7 @@
     "deadcells.status.disconnected": "已断开",
     "deadcells.status.restartRequired": "需要重启游戏",
     "deadcells.status.process": "已连接进程 {0}",
+    "deadcells.status.exitBeforeLaunch": "退出后重新启动",
     "deadcells.status.externalGame": "请退出 Dead Cells，再从这里启动游戏，即可对原有 Steam 存档进行实时修改。",
     "deadcells.status.reconnect": "重新连接即可继续实时修改。",
     "deadcells.catalog.load": "读取装备目录",

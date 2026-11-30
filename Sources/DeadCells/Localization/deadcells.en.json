@@ -1,4 +1,12 @@
 {
+    "deadcells.mutation.equipped": "Active Mutations",
+    "deadcells.affix.catalog": "Affix Catalog",
+    "deadcells.encounter.currentBiome": "Current Biome",
+    "deadcells.live.noObservation": "Awaiting run data",
+    "deadcells.mod.exported": "Mod folder exported",
+    "deadcells.mod.description": "Export creates a folder. Enable the exported mod in Dead Cells, then start a modded run.",
+    "deadcells.save.staleDraft": "The source, target, or field has changed. Cancel and reopen the field to edit the current file.",
+    "deadcells.encounter.unavailableHere": "Unavailable in the current area.",
   "entries": {
     "deadcells.live.title": "Live Run",
     "deadcells.live.description": "Keep Steam running. Launch the game here and continue your usual save.",
@@ -171,6 +179,7 @@
     "deadcells.status.disconnected": "Disconnected",
     "deadcells.status.restartRequired": "Game restart required",
     "deadcells.status.process": "Connected to process {0}",
+    "deadcells.status.exitBeforeLaunch": "Quit Game to Relaunch",
     "deadcells.status.externalGame": "Quit Dead Cells and use Launch Game here to enable live controls on your Steam save.",
     "deadcells.status.reconnect": "Connect again to resume live controls.",
     "deadcells.catalog.load": "Read equipment catalog",

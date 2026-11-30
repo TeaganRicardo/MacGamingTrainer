@@ -7,6 +7,7 @@ import Combine
 final class TrainerSectionNavigation: ObservableObject {
     struct Request: Equatable {
         let destination: String
+        let section: String
         let generation: UInt
     }
 
@@ -16,15 +17,17 @@ final class TrainerSectionNavigation: ObservableObject {
     private var generation: UInt = 0
     private var activeScroll: (request: Request, finish: () -> Void)?
 
-    func navigate(to destination: String) {
+    func navigate(to destination: String) { navigate(to: destination, selecting: destination) }
+
+    func navigate(to destination: String, selecting section: String) {
         guard isVisible else { return }
         generation &+= 1
-        request = Request(destination: destination, generation: generation)
+        request = Request(destination: destination, section: section, generation: generation)
     }
 
     func consume(_ candidate: Request, finishScroll: (() -> Void)? = nil) -> Bool {
         guard isVisible, candidate == request else { return false }
-        selection = candidate.destination
+        selection = candidate.section
         request = nil
         activeScroll = finishScroll.map { (candidate, $0) }
         return true

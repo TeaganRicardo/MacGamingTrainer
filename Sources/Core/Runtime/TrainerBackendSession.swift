@@ -53,6 +53,7 @@ package final class TrainerBackendSession {
     private var activeRequestTargetLifetimeID: UUID?
     private var targetObservationID = UUID()
     private var activeRequestTargetObservationID: UUID?
+    private var activeRequestIsBackgroundObservation = false
     private var activeRequestRequiresTrustedTarget = true
     private var uncertainFailure: BackendFailure?
     private var untrustedTargetLifetimeID: UUID?
@@ -131,6 +132,8 @@ package final class TrainerBackendSession {
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
         requiresTrustedTarget: Bool = true,
+        backgroundObservation: Bool = false,
+        validAtDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
@@ -148,6 +151,17 @@ package final class TrainerBackendSession {
         // before it can cross a target boundary.
         let admittedTargetLifetimeID = targetLifetimeID
         let admittedTargetObservationID = targetObservationID
+        // An observation shares the same serial transport. Reserve a foreground
+        // operation queued behind it so the UI admits only one player action.
+        let reservesForeground = !backgroundObservation && !currentStatus.busy
+            && activeRequestIsBackgroundObservation && client.hasInFlightRequest
+        var didStart = false
+        if reservesForeground {
+            updateStatus {
+                $0.busy = true
+                $0.operation = TrainerTextToken(key: operation, arguments: operationArguments)
+            }
+        }
         client.send(
             command,
             params: params,
@@ -157,6 +171,7 @@ package final class TrainerBackendSession {
             announceSuccess: announceSuccess,
             timeout: timeout,
             canDispatch: { [weak self] in
+                guard validAtDispatch?() != false else { return false }
                 guard requiresTrustedTarget else { return true }
                 guard let self else { return false }
                 return admittedTargetObservationID == self.targetObservationID
@@ -166,11 +181,23 @@ package final class TrainerBackendSession {
                 self?.activeRequestTargetLifetimeID = admittedTargetLifetimeID
                 self?.activeRequestTargetObservationID = admittedTargetObservationID
                 self?.activeRequestRequiresTrustedTarget = requiresTrustedTarget
+                self?.activeRequestIsBackgroundObservation = backgroundObservation
+                didStart = true
                 started?()
             },
             reply: reply,
             failed: failed,
-            completion: completion
+            completion: { [weak self] ok in
+                if reservesForeground, !didStart, let self, self.activeRequestIsBackgroundObservation,
+                   self.currentStatus.backendAvailable,
+                   self.currentStatus.operation.key == operation {
+                    self.updateStatus {
+                        $0.busy = false
+                        $0.operation = TrainerTextToken(key: "")
+                    }
+                }
+                completion?(ok)
+            }
         )
     }
 
@@ -316,7 +343,8 @@ package final class TrainerBackendSession {
                 moduleProtocolVersion: configuration.descriptor.expectedModuleProtocolVersion
             ),
             onRequestStarted: { [weak self] title, announceSuccess in
-                self?.updateStatus {
+                guard let self, !self.activeRequestIsBackgroundObservation else { return }
+                self.updateStatus {
                     $0.busy = true
                     $0.operation = title
                     $0.errorCode = nil
@@ -328,11 +356,12 @@ package final class TrainerBackendSession {
             onReply: { [weak self] reply in
                 guard let self else { return }
                 if reply.success { self.automaticRecoveryAttempts = 0 }
+                let backgroundObservation = self.activeRequestIsBackgroundObservation
                 self.updateStatus {
                     $0.backendProtocolVersion = reply.hostProtocolVersion
                     $0.backendModuleProtocolVersion = reply.moduleProtocolVersion
                     $0.protocolCompatible = true
-                    $0.busy = false
+                    if !backgroundObservation { $0.busy = false }
                 }
                 if let failure = reply.failure { self.preserveUnknownOutcome(failure) }
                 func apply(_ payload: [String: Any]) {
@@ -344,7 +373,9 @@ package final class TrainerBackendSession {
                 let coreOwned = reply.command.hasPrefix("core.")
                 if reply.success {
                     if !coreOwned, let result = reply.result { apply(result) }
-                    if reply.announceSuccess { self.updateStatus { $0.notice = "host.backend.notice.completed" } }
+                    if reply.announceSuccess && !backgroundObservation {
+                        self.updateStatus { $0.notice = "host.backend.notice.completed" }
+                    }
                 } else {
                     if !coreOwned, let state = reply.state { apply(state) }
                     let failure = reply.failure ?? BackendFailure(
@@ -354,7 +385,7 @@ package final class TrainerBackendSession {
                         recoveryPath: nil,
                         presentationArguments: []
                     )
-                    if self.activeRequestBelongsToCurrentTarget {
+                    if (!backgroundObservation || failure.outcomeUnknown) && self.activeRequestBelongsToCurrentTarget {
                         self.updateStatus {
                             $0.errorCode = failure.code
                             $0.error = coreOwned ? "host.backend.error.operationFailed" : failure.presentation

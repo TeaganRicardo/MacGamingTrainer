@@ -91,6 +91,7 @@ package struct TrainerHostSidebarSections: View {
 package struct TrainerHostWorkbenchSearch: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerNavigateToSection) private var navigate
+    @Environment(\.trainerNavigateToTarget) private var navigateToTarget
     let catalog: TrainerWorkbenchSearchCatalog
 
     package init(catalog: TrainerWorkbenchSearchCatalog) {
@@ -107,9 +108,14 @@ package struct TrainerHostWorkbenchSearch: View {
             title: { $0.title },
             detail: { $0.detail },
             icon: { $0.icon },
+            canNavigate: { $0.canNavigate },
             onNavigate: { result in
                 result.onNavigate()
-                navigate(result.sectionID)
+                if let targetID = result.targetID, let navigateToTarget {
+                    navigateToTarget(targetID, result.sectionID)
+                } else {
+                    navigate(result.sectionID)
+                }
             }
         )
     }

@@ -59,6 +59,8 @@ A PR that changes only Markdown skips the work in both jobs. A manual run of `Bu
 
 ## Add a game
 
+For new modules or workbench/tool interaction changes, follow the [module UX acceptance guide](docs/development/module-ux-guideline.md).
+
 1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase ID.
 2. Fill in `Backend/games/<id>/module.json`. Add an optional block only when you need it:
 

@@ -21,6 +21,7 @@ from games.deadcells.pak import workshop_pak  # noqa: E402
 WORKER = r"""
 from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, BACKEND_ROOT)
 from core import server
@@ -55,6 +56,13 @@ class Run:
             return {"phase": "stopped", "rows": []}
         if not (self.home / "enter-run").exists():
             return {"phase": "waiting", "pid": self.pid, "rows": []}
+        hold = self.home / "hold-observation"
+        if hold.exists():
+            (self.home / "observation-held").touch()
+            deadline = time.monotonic() + 8
+            while hold.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not hold.exists()
         rows = [
             {**field.row(field.name, self.values.get(field.name, 0)), "editable": field.name in EDITABLE}
             for field in FIELDS if field.name != "heroInfection"
@@ -181,7 +189,9 @@ curse.onNavigate()
 precondition(model.numericControlsExpanded)
 precondition(search.search("curse", localization).map(\.id) == [curse.id])
 precondition(search.search("词缀", localization).first?.sectionID == DeadCellsWorkbenchSection.equipment.id)
-precondition(search.search("spawn enemy", localization).first?.sectionID == DeadCellsWorkbenchSection.encounters.id)
+let offlineEnemy = search.search("spawn enemy", localization).first!
+precondition(offlineEnemy.sectionID == DeadCellsWorkbenchSection.encounters.id)
+precondition(!offlineEnemy.canNavigate)
 precondition(localization.string("deadcells.status.process", arguments: ["4141"], language: .en) == "Connected to process 4141")
 let management = context.resolvedManagementCatalog(localization: localization)!
 precondition(management.saveEditor != nil && management.saveManagement != nil
@@ -228,6 +238,18 @@ backup.close()
 editor.close()
 wait("close the two workspaces") { model.hostActionsEnabled }
 
+target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 9000)
+monitor.refresh()
+let externalCard = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+precondition(externalCard.primaryActionTitleKey == "deadcells.status.exitBeforeLaunch")
+precondition(!externalCard.primaryActionEnabled)
+externalCard.performPrimaryAction()
+precondition(!model.connected && model.hostActionsEnabled)
+target = TrainerTargetObservation(isRunning: false, launchGeneration: 1)
+monitor.refresh()
+wait("exit leaves a usable launch action") {
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).primaryActionEnabled
+}
 let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
 precondition(card.primaryActionTitleKey == "host.launchGame")
 card.performPrimaryAction()
@@ -235,7 +257,7 @@ wait("sidebar launched the runtime, which is waiting for a run") {
     model.connected && model.live?.phase == .waiting
 }
 precondition(!model.canMutate && model.field(.money) == nil)
-target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 4141)
+target = TrainerTargetObservation(isRunning: true, launchGeneration: 2, processIdentifier: 4141)
 monitor.refresh()
 write("enter-run")
 wait("automatically observed an active run without a manual refresh") { model.canMutate && model.field(.money)?.value == .integer(75) }
@@ -254,6 +276,8 @@ precondition(model.compatibleAffixes(for: sword) == nil)
 model.editAffix(.remove, id: "FixtureAffix", on: model.equipment(in: .weapon1)!)
 wait("native equipment readback confirms removal") { model.canEditEncounter && model.equipment(in: .weapon1)?.affixes == [] }
 
+precondition(search.search("spawn enemy", localization).first?.canNavigate == true)
+precondition(search.search("malaise", localization).first?.canNavigate == false)
 let startingBiome = model.live!.encounter!
 model.revealMap(in: startingBiome)
 wait("map is revealed") { model.canEditEncounter && model.live?.encounter?.mapRevealed == true }
@@ -267,6 +291,7 @@ precondition(!model.canEditEncounter && model.live?.encounter?.levelId == "Priso
 write("enter-passage")
 wait("periodic read observes arrival") { model.canEditEncounter && model.live?.encounter?.levelId == "T_Courtyard" }
 precondition(model.travelDestination == nil && model.lastClearedEnemies == nil)
+precondition(search.search("spawn enemy", localization).first?.canNavigate == false)
 
 let oldScope = model.targetScope
 precondition(model.spawnableEquipment.contains("OwnedEquipment") && !model.spawnableEquipment.contains("UnownedEquipment"))
@@ -275,6 +300,19 @@ wait("game confirmed health lock") { model.canMutate && model.enabled(.lifeLock)
 model.spawnEquipment("FixtureSword", level: 3)
 wait("known action rejection") { session.currentStatus.errorCode == "spawn_unavailable" }
 precondition(model.connected && model.enabled(.lifeLock))
+write("hold-observation")
+wait("a periodic observation is held") {
+    FileManager.default.fileExists(atPath: home.appendingPathComponent("observation-held").path)
+}
+precondition(model.canMutate && session.currentStatus.errorCode == "spawn_unavailable")
+precondition(model.change(.money, value: .integer(76)))
+precondition(!model.change(.cells, value: .integer(9)))
+try FileManager.default.removeItem(at: home.appendingPathComponent("hold-observation"))
+wait("queued foreground edit sends once after read") {
+    model.canMutate && model.field(.money)?.value == .integer(76)
+}
+precondition(model.change(.money, value: .integer(75)))
+wait("restore fixture money for later tests") { model.canMutate && model.field(.money)?.value == .integer(75) }
 
 context.performConnectionAction()
 wait("disconnect disabled active effects") { !model.connected && model.detachedByUser && model.hostActionsEnabled }
@@ -284,18 +322,29 @@ wait("manual connect reacquired the same process") { model.canMutate && !model.e
 precondition(!model.change(.money, value: .integer(200), scope: oldScope))
 precondition(model.field(.money)?.value == .integer(75))
 
-write("new-run")
 let staleRunScope = model.targetScope
-model.change(.money, value: .integer(200), scope: staleRunScope)
-wait("a new run invalidates an edit in the same process") {
+let heldMarker = home.appendingPathComponent("observation-held")
+try FileManager.default.removeItem(at: heldMarker)
+write("hold-observation")
+wait("a new periodic read is held before changing runs") {
+    FileManager.default.fileExists(atPath: heldMarker.path)
+}
+precondition(model.change(.money, value: .integer(200), scope: staleRunScope))
+write("new-run")
+try FileManager.default.removeItem(at: home.appendingPathComponent("hold-observation"))
+wait("a queued edit does not cross into a new run in the same process") {
     model.live?.runId == 2 && model.targetScope != staleRunScope && model.canMutate
 }
+precondition(!FileManager.default.fileExists(atPath: home.appendingPathComponent("reported").path))
 precondition(model.field(.money)?.value == .integer(75))
 
 write("lose-reply")
 model.spawnEquipment("FixtureSword", level: 3)
 wait("lost action results block the existing target lifetime") { session.currentStatus.requiresTargetRestart }
 precondition(!model.canMutate && !model.connected)
+let restartCard = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+precondition(restartCard.primaryActionTitleKey == "deadcells.status.restartRequired")
+precondition(!restartCard.primaryActionEnabled)
 
 var stopped = false
 context.beginTermination()

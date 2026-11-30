@@ -4,6 +4,10 @@ private struct TrainerSectionNavigationKey: EnvironmentKey {
     static let defaultValue: (String) -> Void = { _ in }
 }
 
+private struct TrainerTargetNavigationKey: EnvironmentKey {
+    static let defaultValue: ((String, String) -> Void)? = nil
+}
+
 private struct TrainerSelectedSectionKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -12,6 +16,11 @@ extension EnvironmentValues {
     package var trainerNavigateToSection: (String) -> Void {
         get { self[TrainerSectionNavigationKey.self] }
         set { self[TrainerSectionNavigationKey.self] = newValue }
+    }
+
+    var trainerNavigateToTarget: ((String, String) -> Void)? {
+        get { self[TrainerTargetNavigationKey.self] }
+        set { self[TrainerTargetNavigationKey.self] = newValue }
     }
 
     package var trainerSelectedSection: String? {
@@ -49,6 +58,7 @@ struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
             }
         }
         .environment(\.trainerNavigateToSection, navigation.navigate)
+        .environment(\.trainerNavigateToTarget, navigation.navigate(to:selecting:))
         .environment(\.trainerSelectedSection, navigation.selection)
         .trainerSurface(.canvas)
         .trainerDismissTextEditingOnClickAway()
@@ -99,6 +109,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
         .onDisappear { sectionScroll.cancel() }
         .environment(\.trainerSectionScroll, sectionScroll)
         .environment(\.trainerNavigateToSection, navigation.navigate)
+        .environment(\.trainerNavigateToTarget, navigation.navigate(to:selecting:))
         .environment(\.trainerSelectedSection, navigation.selection)
     }
 }

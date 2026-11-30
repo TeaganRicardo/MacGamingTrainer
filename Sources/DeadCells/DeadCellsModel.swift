@@ -29,6 +29,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     private var subscriptions: Set<AnyCancellable> = []
     private var runtimeProbe: Task<Void, Never>?
     private var terminating = false
+    private var ownedPID: Int32?
     private var diagnosticsReport: [String: Any]?
     private var workshopModel: DeadCellsWorkshopModel?
     private var shortcuts: TrainerShortcutStore<DeadCellsShortcut>
@@ -62,6 +63,12 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     var canMutate: Bool { hostActionsEnabled && connected && live?.phase == .ready }
     var canEditEncounter: Bool { canMutate && travelDestination == nil && live?.encounter != nil }
 
+    var blockedConnectionActionTitleKey: String? {
+        if backendStatus.requiresTargetRestart { return "deadcells.status.restartRequired" }
+        if gameRunning && !connected && ownedPID == nil { return "deadcells.status.exitBeforeLaunch" }
+        return nil
+    }
+
     var spawnableEquipment: [String] {
         guard let catalog else { return [] }
         let owned = live?.ownedDlc ?? []
@@ -88,7 +95,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
                 ? TrainerTextToken(key: "deadcells.status.process", arguments: [String(pid)])
                 : TrainerTextToken(key: "deadcells.live.waitingForRun")
         }
-        if gameRunning && !detachedByUser { return TrainerTextToken(key: "deadcells.status.externalGame") }
+        if gameRunning && ownedPID == nil { return TrainerTextToken(key: "deadcells.status.externalGame") }
         return TrainerTextToken(key: detachedByUser ? "deadcells.status.reconnect" : "deadcells.live.description")
     }
 
@@ -106,11 +113,18 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
 
     func backendDidStart() { loadCatalog() }
-    func backendWillRestart() { clearRuntime() }
-    func backendDidStop() { clearRuntime() }
+    func backendWillRestart() { releaseOwnedRuntime() }
+    func backendDidStop() { releaseOwnedRuntime() }
+
+    private func releaseOwnedRuntime() {
+        ownedPID = nil
+        detachedByUser = false
+        clearRuntime()
+    }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard hostActionsEnabled, !connected, !backendStatus.requiresTargetRestart else { return }
+        guard hostActionsEnabled, !connected, ownedPID != nil,
+              blockedConnectionActionTitleKey == nil else { return }
         if reason == .manual { detachedByUser = false }
         guard !detachedByUser, gameRunning else { return }
         readRuntime()
@@ -134,7 +148,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     func refreshFromHost() {
         guard hostActionsEnabled else { return }
-        if gameRunning && !detachedByUser && !backendStatus.requiresTargetRestart {
+        if ownedPID != nil && gameRunning && !detachedByUser && !backendStatus.requiresTargetRestart {
             readRuntime()
         } else {
             loadCatalog()
@@ -142,18 +156,17 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func hostDidBecomeActive() {
-        guard hostActionsEnabled, gameRunning, !detachedByUser, !backendStatus.requiresTargetRestart else { return }
+        guard hostActionsEnabled, ownedPID != nil, gameRunning,
+              !detachedByUser, !backendStatus.requiresTargetRestart else { return }
         readRuntime()
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         if !observation.isRunning {
-            if !launching { clearRuntime() }
-            if detachedByUser { detachedByUser = false }
+            if !launching { releaseOwnedRuntime() }
             liveIssue = nil
-        } else if let observedPID = observation.processIdentifier, let ownedPID = live?.pid, observedPID != ownedPID {
-            clearRuntime()
-            detachedByUser = false
+        } else if let observedPID = observation.processIdentifier, let ownedPID, observedPID != ownedPID {
+            releaseOwnedRuntime()
             liveIssue = nil
         }
         objectWillChange.send()
@@ -170,6 +183,43 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             return
         }
         install(observed)
+    }
+
+    var currentEncounterLevel: DeadCellsLevelOption? {
+        guard let levelID = live?.encounter?.levelId else { return nil }
+        return catalog?.levels?.first { $0.id == levelID }
+    }
+
+    var currentEncounterRoutes: [DeadCellsLevelOption] {
+        guard let level = currentEncounterLevel, let levels = catalog?.levels else { return [] }
+        return level.exits.compactMap { id in
+            levels.first { $0.id == id }
+        }.filter { route in
+            route.dlc.map { live?.ownedDlc?.contains($0) == true } ?? true
+        }
+    }
+
+    var encounterOffersCombat: Bool { currentEncounterLevel?.hasCombat == true }
+
+    func searchBlockReason(for key: String) -> String? {
+        let needsEncounter = [
+            "deadcells.encounter.reveal", "deadcells.encounter.spawn",
+            "deadcells.encounter.clear", "deadcells.encounter.travel",
+        ].contains(key)
+        let isMalaise = key == DeadCellsRunField.heroInfection.titleKey
+        guard needsEncounter || isMalaise else { return nil }
+        guard connected, live?.phase == .ready else { return connectionDetailText.key }
+        if isMalaise {
+            return field(.heroInfection) == nil ? "deadcells.live.malaiseUnavailable" : nil
+        }
+        guard live?.encounter != nil else { return "deadcells.encounter.unavailableHere" }
+        if key == "deadcells.encounter.spawn" || key == "deadcells.encounter.clear" {
+            return encounterOffersCombat ? nil : "deadcells.encounter.unavailableHere"
+        }
+        if key == "deadcells.encounter.travel" {
+            return !currentEncounterRoutes.isEmpty && travelDestination == nil ? nil : "deadcells.encounter.unavailableHere"
+        }
+        return nil
     }
 
     func showWorkbenchSection(_ section: DeadCellsWorkbenchSection) {
@@ -276,7 +326,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             guard let self else { return }
             self.launching = false
             if let state = DeadCellsReply.decode(DeadCellsLiveState.self, from: reply.result) {
-                self.install(state)
+                self.setLaunchedRuntime(state)
             } else {
                 self.liveIssue = DeadCellsReply.error(reply.failure)
             }
@@ -286,9 +336,16 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
         })
     }
 
-    private func readRuntime() {
-        guard hostActionsEnabled, !detachedByUser else { return }
-        sendLive(.liveState, operation: "host.refreshStatus", announceSuccess: false) { [weak self] _ in
+    private func setLaunchedRuntime(_ observed: DeadCellsLiveState) {
+        if let runningPID = services.targetObservation.processIdentifier, observed.pid != runningPID { return }
+        ownedPID = observed.pid
+        install(observed)
+    }
+
+    private func readRuntime(backgroundObservation: Bool = false) {
+        guard hostActionsEnabled, ownedPID != nil, !detachedByUser else { return }
+        sendLive(.liveState, operation: "host.refreshStatus", announceSuccess: false,
+                 backgroundObservation: backgroundObservation) { [weak self] _ in
             self?.scheduleRuntimeProbe()
         }
     }
@@ -327,6 +384,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
         }
         if let destination = observed.travelTo, observed.encounter?.levelId != destination { travelDestination = destination }
         if observed.pid == nil { travelDestination = nil }
+        if observed.pid == nil { ownedPID = nil }
         live = observed.pid == nil ? nil : observed
         liveIssue = nil
         scheduleRuntimeProbe()
@@ -341,7 +399,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.runtimeProbe = nil
-            if self.hostActionsEnabled { self.readRuntime() }
+            if self.hostActionsEnabled { self.readRuntime(backgroundObservation: true) }
             else { self.scheduleRuntimeProbe() }
         }
     }
@@ -378,11 +436,14 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     private func sendLive(
         _ command: DeadCellsCommand, params: [String: Any] = [:], operation: String,
-        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
+        announceSuccess: Bool = true, backgroundObservation: Bool = false, completion: ((Bool) -> Void)? = nil
     ) {
         let scope = targetScope
+        let requiresTrustedTarget = command.requiresTrustedTarget(connected: connected)
         session.send(command.rawValue, params: params, operation: operation, announceSuccess: announceSuccess,
-                     timeout: command.timeout, requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
+                     timeout: command.timeout, requiresTrustedTarget: requiresTrustedTarget,
+                     backgroundObservation: backgroundObservation,
+                     validAtDispatch: { [weak self] in !requiresTrustedTarget || self?.targetScope == scope },
                      reply: { [weak self] reply in
             guard let self, self.targetScope == scope, let failure = reply.failure else { return }
             if failure.outcomeUnknown || command == .liveState {

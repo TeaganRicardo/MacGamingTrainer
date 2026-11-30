@@ -64,14 +64,14 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     @discardableResult
     mutating func select<Entry>(
         _ id: ID, query: String, pageVisible: Bool, search: (String) -> [Entry],
-        identifier: (Entry) -> ID, navigate: (Entry) -> Void
+        identifier: (Entry) -> ID, canNavigate: (Entry) -> Bool = { _ in true }, navigate: (Entry) -> Void
     ) -> Bool {
         // A removed row can still have a queued native action. Resolve its
         // identity against today's query and current page before navigating.
         guard resultsPresented, canSearch(query, pageVisible: pageVisible) else {
             dismiss(); return false
         }
-        guard let entry = search(query).first(where: { identifier($0) == id }) else { return false }
+        guard let entry = search(query).first(where: { identifier($0) == id }), canNavigate(entry) else { return false }
         dismiss()
         navigate(entry)
         return true
@@ -80,7 +80,7 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     @discardableResult
     mutating func submit<Entry>(
         query: String, pageVisible: Bool, search: (String) -> [Entry],
-        identifier: (Entry) -> ID, navigate: (Entry) -> Void
+        identifier: (Entry) -> ID, canNavigate: (Entry) -> Bool = { _ in true }, navigate: (Entry) -> Void
     ) -> Bool {
         // Re-read the current input. The clear button submits before SwiftUI
         // recomputes its body, so a captured result array could navigate stale input.
@@ -88,8 +88,9 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
         let results = search(query)
         let selected = resultsPresented ? selectedID : nil
         let entry = selected.flatMap { id in results.first { identifier($0) == id } } ?? results.first
+        guard let entry else { dismiss(); return false }
+        guard canNavigate(entry) else { return false }
         dismiss()
-        guard let entry else { return false }
         navigate(entry)
         return true
     }
