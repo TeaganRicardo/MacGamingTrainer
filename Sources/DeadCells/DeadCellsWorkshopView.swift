@@ -34,6 +34,17 @@ struct DeadCellsWorkshopView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
+            if let folder = model.exportFolder {
+                TrainerSaveEditorReceiptPanel(title: text("deadcells.mod.exported"), maintenanceWarning: nil, namingWarning: nil) {
+                    HStack {
+                        Text(folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        Spacer()
+                        TrainerSecondaryActionButton(title: text("deadcells.mod.reveal"), widthRole: .sheet) {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        }
+                    }
+                }
+            }
             footer
         }
         .trainerSaveEditorWindow()
@@ -73,7 +84,6 @@ struct DeadCellsWorkshopView: View {
                             Divider()
                         }
                     }
-                    .padding(.horizontal, theme.controlPadding)
                 }
             }
         }
@@ -81,22 +91,18 @@ struct DeadCellsWorkshopView: View {
 
     private var footer: some View {
         HStack {
-            Text(text("deadcells.mod.description")).font(.caption).foregroundStyle(.secondary)
+            Text(text("deadcells.mod.description")).fixedSize(horizontal: false, vertical: true)
             Spacer()
             TrainerSecondaryActionButton(title: text("deadcells.mod.reset"),
                                          enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
                                          action: model.reset)
-            if let folder = model.exportFolder {
-                TrainerSecondaryActionButton(title: text("deadcells.mod.reveal"), enabled: true, widthRole: .sheet) {
-                    NSWorkspace.shared.activateFileViewerSelecting([folder])
-                }
-            }
             TrainerPrimaryActionButton(title: text("deadcells.mod.export"),
                                        enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
                                        action: chooseFolder)
                 .accessibilityIdentifier("deadcells.workshop.export")
         }
-        .padding(theme.controlPadding)
+        .padding(.horizontal, theme.rowHorizontalPadding)
+        .padding(.vertical, theme.inlineRowVerticalPadding)
     }
 
     private func chooseArchive() {

@@ -1,12 +1,4 @@
 {
-    "deadcells.mutation.equipped": "当前变异",
-    "deadcells.affix.catalog": "词缀目录",
-    "deadcells.encounter.currentBiome": "当前区域",
-    "deadcells.live.noObservation": "等待读取本局数据",
-    "deadcells.mod.exported": "模组文件夹已导出",
-    "deadcells.mod.description": "导出只会生成文件夹。请在《死亡细胞》中启用导出的模组，再开始一局模组游戏。",
-    "deadcells.save.staleDraft": "来源、目标或字段已变更。请取消并重新打开该字段，编辑当前文件。",
-    "deadcells.encounter.unavailableHere": "当前区域不可用。",
   "entries": {
     "deadcells.live.title": "局内实时修改",
     "deadcells.live.description": "保持 Steam 运行，从这里启动游戏，然后继续原有存档。",
@@ -28,7 +20,7 @@
     "deadcells.live.spawnUnavailable": "游戏未在当前区域生成掉落物。",
     "deadcells.live.unknownOutcome": "游戏未确认改动是否生效。请重启 Dead Cells 后再修改。",
     "deadcells.mod.title": "创意工坊模组",
-    "deadcells.mod.description": "为模组游戏配置效果。导出会生成 Dead Cells 的 Steam 创意工坊模组目录。",
+    "deadcells.mod.description": "导出只会生成文件夹。请在《死亡细胞》中启用导出的模组，再开始一局模组游戏。",
     "deadcells.mod.select": "选择游戏资源包…",
     "deadcells.mod.selectPrompt": "请选择 Dead Cells 安装目录中的 res.pak。",
     "deadcells.mod.reset": "重置改动",
@@ -278,6 +270,13 @@
     "deadcells.encounter.currentRoom": "当前房间",
     "deadcells.encounter.clear": "清除普通敌人",
     "deadcells.encounter.noTargets": "当前房间没有可清除的普通敌人。",
-    "deadcells.encounter.cleared": "已清除当前房间的 {0} 个敌人。"
+    "deadcells.encounter.cleared": "已清除当前房间的 {0} 个敌人。",
+    "deadcells.mutation.equipped": "当前变异",
+    "deadcells.affix.catalog": "词缀目录",
+    "deadcells.encounter.currentBiome": "当前区域",
+    "deadcells.live.noObservation": "等待读取本局数据",
+    "deadcells.mod.exported": "模组文件夹已导出",
+    "deadcells.save.staleDraft": "来源、目标或字段已变更。请取消并重新打开该字段，编辑当前文件。",
+    "deadcells.encounter.unavailableHere": "当前区域不可用。"
   }
 }

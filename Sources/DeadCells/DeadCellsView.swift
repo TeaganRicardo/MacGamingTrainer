@@ -106,6 +106,7 @@ struct DeadCellsTrainerView: View {
                         maximumField: .maxLife, locked: model.enabled(.lifeLock), editable: model.canMutate,
                         maximumEditable: false, onLock: { model.toggle(.lifeLock) }
                     )
+                    .trainerSectionTarget("deadcells-control-life")
                     metric(.money)
                     metric(.cells)
                     metric(.gameTimeS)
@@ -113,9 +114,7 @@ struct DeadCellsTrainerView: View {
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(DeadCellsRunField.details) { field in
-                            if field != .heroInfection || model.live?.phase != .ready || model.field(field) != nil {
-                                metric(field)
-                            }
+                            metric(field)
                         }
                     }
                     .padding(.top, theme.compactControlSpacing)
@@ -129,6 +128,9 @@ struct DeadCellsTrainerView: View {
                                  text: $drafts.binding(field), focus: $focusedField, focusValue: field,
                                  detail: nil, onCommit: completing(field),
                                  editable: model.canMutate && model.field(field)?.editable == true)
+            .help(field == .heroInfection && model.live?.phase == .ready && model.field(field) == nil
+                  ? text("deadcells.live.malaiseUnavailable") : "")
+            .trainerSectionTarget("deadcells-control-\(field.rawValue)")
     }
 
     private func completing(_ key: DeadCellsRunField) -> (TrainerTextField.Completion) -> String {
@@ -150,10 +152,13 @@ struct DeadCellsTrainerView: View {
         return TrainerSection(title: text(section.titleKey), icon: section.icon) {
             VStack(spacing: 0) {
                 toggle(.lifeLock, shortcut: .lifeLock)
+                    .trainerSectionTarget("deadcells-control-lifeLock")
                 Divider()
                 toggle(.stopGameTime, shortcut: .stopGameTime)
+                    .trainerSectionTarget("deadcells-control-stopGameTime")
                 Divider()
                 speedControl
+                    .trainerSectionTarget("deadcells-control-gameSpeed")
             }
             .trainerGroupedRows()
         }
@@ -218,7 +223,8 @@ private struct DeadCellsEquipmentPanel: View {
     private var choices: [Item] {
         guard let catalog = model.catalog else { return [] }
         let matches = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return model.spawnableEquipment.filter { id in
+        let ids = model.connected && model.live?.ownedDlc != nil ? model.spawnableEquipment : catalog.equipment
+        return ids.filter { id in
             matches.isEmpty || id.localizedStandardContains(matches) || TrainerPresentationLanguage.allCases.contains {
                 catalog.itemName(id, language: $0).localizedStandardContains(matches)
             }
@@ -230,11 +236,14 @@ private struct DeadCellsEquipmentPanel: View {
 
     var body: some View {
         let items = choices
+        let scope = model.targetScope
+        let permitted = model.canMutate && model.spawnableEquipment.contains(selection)
+        let validLevel = Int(level).map { (1...50).contains($0) } == true
         TrainerAcquisitionPanel(title: text("deadcells.live.equipment"), icon: TrainerSemanticIcon.Action.generate,
                                 search: $query, searchPlaceholder: text("deadcells.live.searchEquipment"),
                                 clearLabel: text("host.search.clear")) {
             HStack(spacing: theme.compactControlSpacing) {
-                Text(text("deadcells.live.level")).font(.caption).foregroundStyle(.secondary)
+                Text(text("deadcells.live.level")).fixedSize()
                 TrainerNumberField(text: $level, placeholder: "1", accessibilityLabel: text("deadcells.field.itemLevel"),
                                    width: theme.inlineFieldWidth, onCommit: { completed in
                     guard let parsed = Int(completed.text), (1...50).contains(parsed) else {
@@ -248,22 +257,25 @@ private struct DeadCellsEquipmentPanel: View {
                 TrainerGroupedOptionPicker(
                     title: nil, icon: nil, pickerLabel: text("deadcells.live.equipment"), selection: $selection,
                     sections: [.init(id: 0, title: text("deadcells.live.equipment"), items: items)],
-                    enabled: !items.isEmpty, actionEnabled: model.canMutate,
-                    emptyLabel: text("deadcells.live.selectEquipment"), actionTitle: text("deadcells.live.spawnEquipment"),
+                    enabled: !items.isEmpty, actionEnabled: permitted && validLevel,
+                    emptyLabel: text(query.isEmpty ? "deadcells.live.selectEquipment" : "host.resource.noMatches"),
+                    actionTitle: text("deadcells.live.spawnEquipment"),
                     shortcutText: nil, itemLabel: { name($0.id) }
                 ) { id in
-                    if let parsed = Int(level), (1...50).contains(parsed) { model.spawnEquipment(id, level: parsed) }
+                    if model.targetScope == scope, let parsed = Int(level), (1...50).contains(parsed) {
+                        model.spawnEquipment(id, level: parsed)
+                    }
                 }
                 if model.connected, let drop = model.lastEquipmentDrop {
-                    Label(localization.string("deadcells.live.spawned", arguments: [name(drop.id), String(drop.level)]),
-                          systemImage: TrainerSemanticIcon.Feedback.success)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    TrainerInlineNotice(color: theme.accent) {
+                        Label(localization.string("deadcells.live.spawned", arguments: [name(drop.id), String(drop.level)]),
+                              systemImage: TrainerSemanticIcon.Feedback.success)
+                    }
                 }
             }
         }
-        .onChange(of: items.map(\.id)) { _, ids in
-            if !ids.contains(selection) { selection = "" }
+        .onChange(of: items.map(\.id), initial: true) { _, ids in
+            if !ids.contains(selection) { selection = ids.first ?? "" }
         }
     }
 }

@@ -36,17 +36,23 @@ final class DeadCellsWorkshopModel: ObservableObject {
 
     func change(_ field: DeadCellsField, value: DeadCellsValue) {
         guard !busy, let original = catalog?.rules.first(where: { $0.id == field.id }) else { return }
+        guard !value.matches(draft[field.id] ?? original.value) else { return }
+        exportFolder = nil
         draft[field.id] = value.matches(original.value) ? nil : value
     }
 
-    func reset() { if !busy { draft = [:] } }
+    func reset() {
+        guard !busy else { return }
+        draft = [:]
+        exportFolder = nil
+    }
 
     func export(to destination: URL) {
         guard let catalog, !draft.isEmpty else { return }
         send(.workshopExport, params: ["sourcePath": catalog.sourcePath, "destination": destination.path,
                                       "changes": draft.mapValues(\.payload)],
              operation: "deadcells.mod.export", announceSuccess: true) { [weak self] payload in
-            guard let folder = payload?["folder"] as? String else { return false }
+            guard let folder = payload?["folder"] as? String, !folder.isEmpty else { return false }
             self?.exportFolder = URL(fileURLWithPath: folder, isDirectory: true)
             return true
         }
@@ -59,7 +65,7 @@ final class DeadCellsWorkshopModel: ObservableObject {
         busy = true
         session.send(command.rawValue, params: params, operation: operation, announceSuccess: announceSuccess,
                      timeout: command.timeout, requiresTrustedTarget: false, reply: { [weak self] reply in
-            self?.error = accept(reply.result) ? nil : DeadCellsReply.error(reply.failure)
+            self?.error = reply.success && accept(reply.result) ? nil : DeadCellsReply.error(reply.failure)
         }, failed: { [weak self] failure in
             self?.error = DeadCellsReply.error(failure)
         }, completion: { [weak self] _ in self?.busy = false })

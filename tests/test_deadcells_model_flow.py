@@ -185,6 +185,7 @@ precondition(DeadCellsGameModule.workbenchSections(model: model).map(\.id) == [
 let search = DeadCellsGameModule.workbenchSearch(model: model)!
 let curse = search.search("诅咒", localization).first!
 precondition(curse.id == "deadcells.field.curseCounter" && curse.sectionID == DeadCellsWorkbenchSection.values.id)
+precondition(curse.targetID == "deadcells-control-curseCounter")
 curse.onNavigate()
 precondition(model.numericControlsExpanded)
 precondition(search.search("curse", localization).map(\.id) == [curse.id])
@@ -193,6 +194,8 @@ let offlineEnemy = search.search("spawn enemy", localization).first!
 precondition(offlineEnemy.sectionID == DeadCellsWorkbenchSection.encounters.id)
 precondition(!offlineEnemy.canNavigate)
 precondition(localization.string("deadcells.status.process", arguments: ["4141"], language: .en) == "Connected to process 4141")
+precondition(localization.string("deadcells.live.noObservation", language: .en) == "Awaiting run data")
+precondition(localization.string("deadcells.live.noObservation", language: .zhCN) == "等待读取本局数据")
 let management = context.resolvedManagementCatalog(localization: localization)!
 precondition(management.saveEditor != nil && management.saveManagement != nil
              && management.shortcuts != nil && management.diagnostics != nil)

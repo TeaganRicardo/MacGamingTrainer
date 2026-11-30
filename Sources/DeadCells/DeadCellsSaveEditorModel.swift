@@ -114,12 +114,72 @@ final class DeadCellsSaveEditorModel: ObservableObject {
         send(.saveEditorTarget, params: ["target": target.identity], operation: "deadcells.save.target")
     }
 
+    struct FieldEdit: Identifiable {
+        let id = UUID()
+        let field: DeadCellsField
+        fileprivate let workspaceID: String
+        fileprivate let baseline: String
+        fileprivate let sourceID: String
+        fileprivate let targetID: String?
+        fileprivate let ticket: TrainerSaveEditorReplyCoordinator.Ticket
+    }
+
+    func editField(_ id: String) -> FieldEdit? {
+        guard canEdit, let workspace, let source,
+              let field = workspace.rows.first(where: { $0.id == id }), field.editable != false else { return nil }
+        return FieldEdit(field: field, workspaceID: workspace.workspaceId, baseline: workspace.baselineGeneration,
+                         sourceID: source.id, targetID: workspace.target?.id, ticket: editor.requests.capture())
+    }
+
+    func owns(_ edit: FieldEdit) -> Bool {
+        editor.requests.accepts(edit.ticket) && source?.id == edit.sourceID && workspace?.target?.id == edit.targetID
+    }
+
+    // Convenience for synchronous callers; the sheet always uses the ticket from the moment it opened.
     func stage(_ value: DeadCellsValue, fieldID: String, baseline: String?) {
-        guard canEdit, let workspace, workspace.baselineGeneration == baseline,
-              let field = workspace.rows.first(where: { $0.id == fieldID }),
-              !field.value.matches(value) else { return }
-        send(.saveEditorStage, params: ["entryId": fieldID, "operation": "set", "value": value.payload],
-             operation: "deadcells.save.stage")
+        guard let edit = editField(fieldID), edit.baseline == baseline else { return }
+        stage(value, edit: edit) { _ in }
+    }
+
+    func stage(_ value: DeadCellsValue, edit: FieldEdit, completion: @escaping (TrainerTextToken?) -> Void) {
+        let stale = TrainerTextToken(key: "deadcells.save.staleDraft")
+        guard owns(edit) else { completion(stale); return }
+        guard canEdit, !edit.field.value.matches(value) else {
+            completion(.init(key: "host.backend.error.notSent")); return
+        }
+        let command = DeadCellsCommand.saveEditorStage
+        var outcome: TrainerTextToken? = stale
+        error = nil
+        editor.send(command.rawValue,
+                    params: ["entryId": edit.field.id, "operation": "set", "value": value.payload],
+                    operation: "deadcells.save.stage", timeout: command.timeout,
+                    explicitWorkspaceID: edit.workspaceID, sendBaseline: true, explicitBaseline: edit.baseline,
+                    onReply: { [weak self] reply in
+            guard let self, self.owns(edit) else { return }
+            guard reply.success,
+                  let result = DeadCellsReply.decode(DeadCellsSaveWorkspace.self, from: reply.result),
+                  let source = reply.result?["source"] as? [String: String],
+                  source == self.source?.identity,
+                  result.workspaceId == edit.workspaceID, result.baselineGeneration == edit.baseline,
+                  result.target?.id == edit.targetID,
+                  let field = result.rows.first(where: { $0.id == edit.field.id }),
+                  let original = edit.field.original, field.original?.matches(original) == true,
+                  field.value.matches(value), field.staged == !original.matches(value),
+                  result.pendingCount == result.rows.filter({ $0.staged == true }).count else {
+                outcome = DeadCellsReply.error(reply.failure)
+                self.error = outcome
+                return
+            }
+            self.install(result)
+            outcome = nil
+        }, onTransportFailure: { [weak self] failure in
+            outcome = failure.token
+            self?.error = outcome
+        }, onCompletion: { _ in
+            // Core's completion flag signals *ticket lifetime*, not success (bind retires the ticket).
+            // Only the checked reply above can acknowledge this particular draft.
+            completion(outcome)
+        })
     }
 
     func discard() {

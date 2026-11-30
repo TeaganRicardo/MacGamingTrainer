@@ -1,12 +1,4 @@
 {
-    "deadcells.mutation.equipped": "Active Mutations",
-    "deadcells.affix.catalog": "Affix Catalog",
-    "deadcells.encounter.currentBiome": "Current Biome",
-    "deadcells.live.noObservation": "Awaiting run data",
-    "deadcells.mod.exported": "Mod folder exported",
-    "deadcells.mod.description": "Export creates a folder. Enable the exported mod in Dead Cells, then start a modded run.",
-    "deadcells.save.staleDraft": "The source, target, or field has changed. Cancel and reopen the field to edit the current file.",
-    "deadcells.encounter.unavailableHere": "Unavailable in the current area.",
   "entries": {
     "deadcells.live.title": "Live Run",
     "deadcells.live.description": "Keep Steam running. Launch the game here and continue your usual save.",
@@ -26,7 +18,7 @@
     "deadcells.live.spawnUnavailable": "The game did not create the pickup in the current area.",
     "deadcells.live.unknownOutcome": "The game did not confirm the change. Restart Dead Cells before making another live change.",
     "deadcells.mod.title": "Workshop Mod",
-    "deadcells.mod.description": "Configure effects for a modded run. Export creates a Steam Workshop mod folder for Dead Cells.",
+    "deadcells.mod.description": "Export creates a folder. Enable the exported mod in Dead Cells, then start a modded run.",
     "deadcells.mod.select": "Choose game archive…",
     "deadcells.mod.selectPrompt": "Choose res.pak from your Dead Cells installation.",
     "deadcells.mod.reset": "Reset changes",
@@ -243,7 +235,7 @@
     "deadcells.affix.item": "{0} · {1} · Level {2}",
     "deadcells.affix.emptySlot": "This slot is empty.",
     "deadcells.affix.compatible": "Compatible Affixes",
-    "deadcells.affix.check": "Load Compatible Affixes",
+    "deadcells.affix.check": "Check Affixes",
     "deadcells.affix.noCompatible": "The game offers no additional affixes for this item.",
     "deadcells.affix.select": "Choose an affix",
     "deadcells.affix.add": "Add Affix",
@@ -278,6 +270,13 @@
     "deadcells.encounter.currentRoom": "Current Room",
     "deadcells.encounter.clear": "Clear Regular Enemies",
     "deadcells.encounter.noTargets": "No regular enemies remain in this room.",
-    "deadcells.encounter.cleared": "Cleared {0} enemies in this room."
+    "deadcells.encounter.cleared": "Cleared {0} enemies in this room.",
+    "deadcells.mutation.equipped": "Active Mutations",
+    "deadcells.affix.catalog": "Affix Catalog",
+    "deadcells.encounter.currentBiome": "Current Biome",
+    "deadcells.live.noObservation": "Awaiting run data",
+    "deadcells.mod.exported": "Mod folder exported",
+    "deadcells.save.staleDraft": "The source, target, or field has changed. Cancel and reopen the field to edit the current file.",
+    "deadcells.encounter.unavailableHere": "Unavailable in the current area."
   }
 }

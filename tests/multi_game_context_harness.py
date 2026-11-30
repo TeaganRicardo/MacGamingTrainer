@@ -121,6 +121,10 @@ func navigationTrace(_ message: String) {
         navigation.navigate(to: "second")
         precondition(!navigation.consume(superseded), "obsolete navigation was applied")
         precondition(navigation.consume(navigation.request!) && navigation.selection == "second")
+        navigation.navigate(to: "second-detail", selecting: "second")
+        let nested = navigation.request!
+        precondition(nested.destination == "second-detail" && navigation.consume(nested)
+                     && navigation.selection == "second", "scrolling to a control changed the sidebar section")
         navigation.navigate(to: "second")
         precondition(navigation.request != nil, "repeated section selection cannot return to its destination")
         navigation.setVisible(false)

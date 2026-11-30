@@ -102,8 +102,8 @@ enum DeadCellsWorkbenchCatalog {
         let icon: String
         var id: String { titleKey }
         var searchAnchor: String? {
-            if titleKey == DeadCellsRunField.heroInfection.titleKey {
-                return "deadcells-control-\(DeadCellsRunField.heroInfection.rawValue)"
+            if let field = DeadCellsRunField.allCases.first(where: { $0.titleKey == titleKey }) {
+                return "deadcells-control-\(field == .maxLife ? DeadCellsRunField.life.rawValue : field.rawValue)"
             }
             let prefix = "deadcells.encounter."
             let key = String(titleKey.dropFirst(prefix.count))

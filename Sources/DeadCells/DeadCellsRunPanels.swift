@@ -10,15 +10,20 @@ struct DeadCellsMutationPanel: View {
 
     var body: some View {
         let scope = model.targetScope
-        let active = model.live?.mutations ?? []
+        let observed = model.connected && model.live?.phase == .ready ? model.live?.mutations : nil
         let catalog = model.catalog?.mutations ?? []
         let choices = catalog.filter { mutation in
-            mutation.canAdd && !active.contains(mutation.id) && matches(query, in: [
+            mutation.canAdd && !(observed ?? []).contains(mutation.id) && matches(query, in: [
                 mutation.id, name(mutation.id), mutation.detail["en"] ?? "", mutation.detail["zh-CN"] ?? "",
                 model.catalog?.itemName(mutation.id, language: .en) ?? "",
                 model.catalog?.itemName(mutation.id, language: .zhCN) ?? "",
             ])
         }
+        let sections = grouped(choices, by: ["brutality", "tactic", "survival", "general"],
+                               category: \.category, title: { text("deadcells.mutation.\($0)") },
+                               name: { name($0.id) })
+        let activeTitle = observed.map { localization.string("deadcells.mutation.active", arguments: [String($0.count)]) }
+            ?? text("deadcells.mutation.equipped")
         TrainerAcquisitionPanel(title: text("deadcells.mutation.catalog"), icon: TrainerSemanticIcon.Section.effects,
                                 search: $query, searchPlaceholder: text("deadcells.mutation.search"),
                                 clearLabel: text("host.search.clear")) {
@@ -27,46 +32,31 @@ struct DeadCellsMutationPanel: View {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerGroupedOptionPicker(
                     title: nil, icon: nil, pickerLabel: text("deadcells.mutation.catalog"), selection: $selection,
-                    sections: grouped(choices, by: ["brutality", "tactic", "survival", "general"],
-                                      category: \.category, title: { text("deadcells.mutation.\($0)") },
-                                      name: { name($0.id) }),
-                    enabled: !choices.isEmpty, actionEnabled: model.canMutate,
-                    emptyLabel: text("deadcells.mutation.select"), actionTitle: text("deadcells.mutation.add"),
-                    shortcutText: nil, itemLabel: { name($0.id) }
+                    sections: sections, enabled: !choices.isEmpty, actionEnabled: model.canMutate && observed != nil,
+                    emptyLabel: text(query.isEmpty ? "deadcells.mutation.select" : "host.resource.noMatches"),
+                    actionTitle: text("deadcells.mutation.add"), shortcutText: nil, itemLabel: { name($0.id) }
                 ) { model.editMutation(.add, id: $0, scope: scope) }
-                if let selected = choices.first(where: { $0.id == selection }), !selected.detail.isEmpty {
-                    Text(localized(selected.detail, fallback: "", using: localization))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Divider()
-                Text(localization.string("deadcells.mutation.active", arguments: [String(active.count)]))
-                    .font(.subheadline.weight(.semibold))
-                if active.isEmpty {
-                    Text(text(model.live?.phase == .ready ? "deadcells.mutation.none" : "deadcells.live.runRequired"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                ForEach(active, id: \.self) { id in
-                    TrainerRow {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(name(id))
-                            if let option = catalog.first(where: { $0.id == id }), !option.detail.isEmpty {
-                                Text(localized(option.detail, fallback: "", using: localization))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                .help(localized(choices.first { $0.id == selection }?.detail, fallback: "", using: localization))
+                TrainerIconLabel(title: activeTitle, icon: TrainerSemanticIcon.Section.effects,
+                                 tint: observed == nil ? theme.inactive : theme.accent, emphasized: observed != nil)
+                if let observed, !observed.isEmpty {
+                    ForEach(observed, id: \.self) { id in
+                        observedRemovalRow(remove: text("deadcells.live.remove"), label: name(id), enabled: model.canMutate,
+                                           accessibilityLabel: text("deadcells.mutation.remove") + " " + name(id)) {
+                            model.editMutation(.remove, id: id, scope: scope)
                         }
-                        Spacer()
-                        TrainerSecondaryActionButton(
-                            title: text("deadcells.live.remove"), enabled: model.canMutate,
-                            widthRole: .compactRow, accessibilityLabel: text("deadcells.mutation.remove") + " " + name(id)
-                        ) { model.editMutation(.remove, id: id, scope: scope) }
+                        .help(localized(catalog.first { $0.id == id }?.detail, fallback: "", using: localization))
                     }
+                } else {
+                    let empty = text(observed == nil ? "deadcells.live.noObservation" : "deadcells.mutation.none")
+                    observedRemovalRow(remove: text("deadcells.live.remove"), label: empty, enabled: false,
+                                       accessibilityLabel: text("deadcells.mutation.remove")) {}
                 }
             }
         }
-        .onChange(of: choices.map(\.id)) { _, ids in
-            if !ids.contains(selection) { selection = "" }
+        .onChange(of: sections.flatMap(\.items).map(\.id), initial: true) { _, ids in
+            if !ids.contains(selection) { selection = ids.first ?? "" }
         }
-        .onChange(of: scope) { selection = "" }
     }
 
     private func text(_ key: String) -> String { localization.string(key) }
@@ -80,10 +70,18 @@ struct DeadCellsAffixPanel: View {
     @State private var slot: DeadCellsEquipmentSlot = .weapon1
     @State private var query = ""
     @State private var selection = ""
-    @State private var requestedItem: DeadCellsEquippedItem?
+    @State private var requestedTarget: Target?
+
+    private struct Target: Equatable {
+        let scope: UUID
+        let item: DeadCellsEquippedItem?
+    }
 
     var body: some View {
-        let item = model.equipment(in: slot)
+        let observed = model.connected && model.live?.phase == .ready ? model.live?.loadout : nil
+        let item = observed?.first { $0.slot == slot }
+        let target = Target(scope: model.targetScope, item: item)
+        let options = item.flatMap(model.compatibleAffixes)
         TrainerAcquisitionPanel(title: text("deadcells.affix.title"), icon: TrainerSemanticIcon.Action.edit,
                                 search: $query, searchPlaceholder: text("deadcells.affix.search"),
                                 clearLabel: text("host.search.clear")) {
@@ -91,86 +89,92 @@ struct DeadCellsAffixPanel: View {
         } rows: {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerLabeledControlRow(title: text("deadcells.affix.slot"), icon: TrainerSemanticIcon.Concept.item,
-                                         tint: theme.accent, emphasized: item != nil) {
+                                         tint: item == nil ? theme.inactive : theme.accent,
+                                         emphasized: item != nil, layout: .pickerAction) {
                     Picker(text("deadcells.affix.slot"), selection: $slot) {
                         ForEach(DeadCellsEquipmentSlot.allCases) { candidate in
                             Text(slotLabel(candidate)).tag(candidate)
                         }
                     }
                     .labelsHidden()
-                    .trainerPicker(.expanding, state: model.live?.phase == .ready ? .interactive : .unavailable)
+                    .trainerPicker(.rowAction)
+                    TrainerShortcutBadgeSlot(text: nil)
+                    TrainerSecondaryActionButton(title: text("deadcells.affix.check"),
+                                                 enabled: item != nil && options == nil && model.canMutate
+                                                     && model.catalog?.affixes != nil,
+                                                 widthRole: .compactRow) {
+                        if model.targetScope == target.scope, let item { model.requestAffixChoices(for: item) }
+                    }
                 }
-                if let item {
-                    editor(item)
-                } else {
-                    Text(text(model.live?.phase == .ready ? "deadcells.affix.emptySlot" : "deadcells.live.runRequired"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                catalogRow(target, options: options)
+                currentRow(target, hasLoadout: observed != nil)
             }
         }
-        .onChange(of: item, initial: true) { _, current in
-            selection = ""
-            requestedItem = nil
+        .onChange(of: target, initial: true) { _, current in
+            requestedTarget = nil
             loadChoices(current)
         }
-        .onChange(of: model.canMutate) {
-            if model.canMutate { loadChoices(item) }
+        .onChange(of: model.canMutate) { loadChoices(target) }
+        .onChange(of: model.catalog?.affixes != nil) { loadChoices(target) }
+    }
+
+    private func catalogRow(_ target: Target, options: [String]?) -> some View {
+        let catalog = model.catalog?.affixes ?? []
+        // Unknown compatibility permits catalog browsing, not applying it to this slot.
+        let choices = catalog.filter { entry in
+            entry.editable && (options?.contains(entry.id) ?? true) && matches(query, in: [entry.id] + Array(entry.names.values))
+        }
+        let sections = grouped(choices, by: ["stats", "common", "rare", "legendary"], category: \.category,
+                               title: { text("deadcells.affix.\($0)") }, name: { name($0) })
+        let title = text(options == nil ? "deadcells.affix.catalog" : "deadcells.affix.compatible")
+        let empty = options?.isEmpty == true ? "deadcells.affix.noCompatible" :
+            (query.isEmpty ? "deadcells.affix.select" : "host.resource.noMatches")
+        return TrainerGroupedOptionPicker(
+            title: title, icon: TrainerSemanticIcon.Action.acquire, pickerLabel: title, selection: $selection,
+            sections: sections, enabled: !choices.isEmpty,
+            actionEnabled: model.canMutate && options?.contains(selection) == true, inline: true,
+            emptyLabel: text(empty), actionTitle: text("deadcells.affix.add"),
+            shortcutText: nil, itemLabel: { name($0) }
+        ) { id in
+            guard model.targetScope == target.scope, let item = target.item,
+                  model.compatibleAffixes(for: item)?.contains(id) == true else { return }
+            model.editAffix(.add, id: id, on: item)
+        }
+        .onChange(of: sections.flatMap(\.items).map(\.id), initial: true) { _, ids in
+            if !ids.contains(selection) { selection = ids.first ?? "" }
         }
     }
 
-    @ViewBuilder
-    private func editor(_ item: DeadCellsEquippedItem) -> some View {
-        let options = model.compatibleAffixes(for: item)
+    private func currentRow(_ target: Target, hasLoadout: Bool) -> some View {
+        let item = target.item
+        let all = (item?.affixes ?? []) + (item?.inactiveAffixes ?? [])
         let catalog = model.catalog?.affixes ?? []
-        let choices = catalog.filter { entry in
-            options?.contains(entry.id) == true && matches(query, in: [entry.id] + Array(entry.names.values))
-        }
-        if let options, options.isEmpty {
-            Text(text("deadcells.affix.noCompatible")).font(.caption).foregroundStyle(.secondary)
-        } else if options != nil {
-            TrainerGroupedOptionPicker(
-                title: nil, icon: nil, pickerLabel: text("deadcells.affix.compatible"), selection: $selection,
-                sections: grouped(choices, by: ["stats", "common", "rare", "legendary"], category: \.category,
-                                  title: { text("deadcells.affix.\($0)") }, name: { name($0) }),
-                enabled: !choices.isEmpty, actionEnabled: model.canMutate,
-                emptyLabel: text("deadcells.affix.select"), actionTitle: text("deadcells.affix.add"),
-                shortcutText: nil, itemLabel: { name($0) }
-            ) { model.editAffix(.add, id: $0, on: item) }
-            .onChange(of: choices.map(\.id)) { _, ids in
-                if !ids.contains(selection) { selection = "" }
-            }
-        } else {
-            TrainerSecondaryActionButton(title: text("deadcells.affix.check"), enabled: model.canMutate) {
-                model.requestAffixChoices(for: item)
+        let entries = all.reduce(into: [DeadCellsAffixOption]()) { entries, id in
+            if !entries.contains(where: { $0.id == id }),
+               let entry = catalog.first(where: { $0.id == id && ($0.editable || !$0.names.isEmpty) }) {
+                entries.append(entry)
             }
         }
-        Divider()
-        Text(text("deadcells.affix.current")).font(.subheadline.weight(.semibold))
-        let observed = (item.affixes + item.inactiveAffixes).reduce(into: [String]()) { ids, id in
-            if !ids.contains(id) { ids.append(id) }
-        }
-        let entries = observed.compactMap { id in
-            catalog.first { $0.id == id && ($0.editable || !$0.names.isEmpty) }
-        }
-        if entries.isEmpty {
-            Text(text("deadcells.affix.none")).font(.caption).foregroundStyle(.secondary)
-        }
-        ForEach(entries) { entry in
-            let count = (item.affixes + item.inactiveAffixes).filter { $0 == entry.id }.count
-            TrainerRow {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(count > 1 ? "\(name(entry)) ×\(count)" : name(entry))
-                    if !item.affixes.contains(entry.id) {
-                        Text(text("deadcells.affix.inactive")).font(.caption).foregroundStyle(.secondary)
+        let empty = !hasLoadout ? "deadcells.live.noObservation" :
+            (item == nil ? "deadcells.affix.emptySlot" : "deadcells.affix.none")
+        let title = text("deadcells.affix.current")
+        return VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+            TrainerIconLabel(title: title, icon: TrainerSemanticIcon.Concept.item,
+                             tint: item == nil ? theme.inactive : theme.accent, emphasized: item != nil)
+            if let item, !entries.isEmpty {
+                ForEach(entries) { entry in
+                    let count = all.filter { $0 == entry.id }.count
+                    let label = count > 1 ? "\(name(entry)) ×\(count)" : name(entry)
+                    let display = item.affixes.contains(entry.id) ? label : "\(label) · \(text("deadcells.affix.inactive"))"
+                    observedRemovalRow(remove: text("deadcells.live.remove"), label: display,
+                                       enabled: model.canMutate && entry.editable,
+                                       accessibilityLabel: text("deadcells.affix.remove") + " " + name(entry)) {
+                        if model.targetScope == target.scope { model.editAffix(.remove, id: entry.id, on: item) }
                     }
                 }
-                Spacer()
-                if entry.editable {
-                    TrainerSecondaryActionButton(
-                        title: text("deadcells.live.remove"), enabled: model.canMutate, widthRole: .compactRow,
-                        accessibilityLabel: text("deadcells.affix.remove") + " " + name(entry)
-                    ) { model.editAffix(.remove, id: entry.id, on: item) }
-                }
+            } else {
+                observedRemovalRow(remove: text("deadcells.live.remove"), label: text(empty),
+                                   enabled: false, accessibilityLabel: text("deadcells.affix.remove")) {}
             }
         }
     }
@@ -179,14 +183,14 @@ struct DeadCellsAffixPanel: View {
     private func name(_ option: DeadCellsAffixOption) -> String { localized(option.names, fallback: option.id, using: localization) }
 
     private func slotLabel(_ slot: DeadCellsEquipmentSlot) -> String {
-        guard let item = model.equipment(in: slot) else { return text(slot.titleKey) }
+        guard model.connected, let item = model.equipment(in: slot) else { return text(slot.titleKey) }
         let name = model.catalog?.itemName(item.itemId, language: localization.language) ?? item.itemId
         return localization.string("deadcells.affix.item", arguments: [text(slot.titleKey), name, String(item.level)])
     }
 
-    private func loadChoices(_ item: DeadCellsEquippedItem?) {
-        guard let item, requestedItem != item, model.compatibleAffixes(for: item) == nil else { return }
-        if model.requestAffixChoices(for: item) { requestedItem = item }
+    private func loadChoices(_ target: Target) {
+        guard let item = target.item, requestedTarget != target, model.compatibleAffixes(for: item) == nil else { return }
+        if model.requestAffixChoices(for: item) { requestedTarget = target }
     }
 }
 
@@ -200,64 +204,74 @@ struct DeadCellsEncounterPanel: View {
     @State private var elite = false
 
     var body: some View {
+        let encounter = model.connected && model.live?.phase == .ready ? model.live?.encounter : nil
         VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-            if let encounter = model.live?.encounter {
-                world(encounter)
-                if level(encounter.levelId)?.hasCombat == true { enemies(encounter) }
-            } else if let destination = model.travelDestination {
-                Text(localization.string("deadcells.encounter.travelling", arguments: [levelName(destination)]))
-                    .trainerPanel()
-            } else {
-                Text(text("deadcells.live.runRequired")).foregroundStyle(.secondary).trainerPanel()
-            }
+            world(encounter)
+            enemies(encounter)
         }
-        .onChange(of: model.live?.encounter?.sceneId) {
+        .onChange(of: encounter?.sceneId) {
+            // Taking an exit is a one-shot transition, always chosen for this exact scene.
             exit = ""
-            enemy = ""
             elite = false
         }
     }
 
-    private func world(_ encounter: DeadCellsEncounter) -> some View {
-        let routes = (level(encounter.levelId)?.exits ?? []).compactMap { level($0) }.filter { owns($0.dlc) }
+    private func world(_ encounter: DeadCellsEncounter?) -> some View {
+        let scope = model.targetScope
+        let routes = encounter == nil ? [] : model.currentEncounterRoutes
+        let title = encounter.map { levelName($0.levelId) } ?? text("deadcells.encounter.currentBiome")
         return VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
-            TrainerLabeledControlRow(title: levelName(encounter.levelId), icon: TrainerSemanticIcon.Section.navigation,
-                                     tint: theme.accent, emphasized: true) {
-                if encounter.totalEnemies > 0 {
+            TrainerLabeledControlRow(title: title, icon: TrainerSemanticIcon.Section.navigation,
+                                     tint: encounter == nil ? theme.inactive : theme.accent, emphasized: encounter != nil) {
+                if let encounter, encounter.totalEnemies > 0 {
                     Text(localization.string("deadcells.encounter.remaining", arguments: [
                         String(encounter.remainingEnemies), String(encounter.totalEnemies),
-                    ]))
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    ])).monospacedDigit()
                 }
                 TrainerSecondaryActionButton(
-                    title: text(encounter.mapRevealed ? "deadcells.encounter.revealed" : "deadcells.encounter.reveal"),
-                    enabled: model.canEditEncounter && !encounter.mapRevealed
-                ) { model.revealMap(in: encounter) }
+                    title: text(encounter?.mapRevealed == true ? "deadcells.encounter.revealed" : "deadcells.encounter.reveal"),
+                    enabled: model.canEditEncounter && encounter?.mapRevealed == false
+                ) { if model.targetScope == scope, let encounter { model.revealMap(in: encounter) } }
+            }
+            .trainerSectionTarget("deadcells-control-reveal")
+
+            let sections = grouped(routes, by: [true, false], category: \.passage,
+                                   title: { text($0 ? "deadcells.encounter.passages" : "deadcells.encounter.biomes") },
+                                   name: { levelName($0.id) })
+            TrainerGroupedOptionPicker(
+                title: text("deadcells.encounter.exits"), icon: TrainerSemanticIcon.Section.navigation,
+                pickerLabel: text("deadcells.encounter.exits"), selection: $exit, sections: sections,
+                enabled: !routes.isEmpty && model.travelDestination == nil, actionEnabled: model.canEditEncounter, inline: true,
+                emptyLabel: text("deadcells.encounter.selectExit"), actionTitle: text("deadcells.encounter.travel"),
+                shortcutText: nil, itemLabel: { levelName($0.id) }
+            ) { id in
+                if model.targetScope == scope, let encounter { model.takeExit(id, from: encounter) }
+            }
+            .trainerSectionTarget("deadcells-control-travel")
+            .onChange(of: routes.map(\.id)) { _, ids in
+                if !ids.contains(exit) { exit = "" }
             }
             if let destination = model.travelDestination {
-                Text(localization.string("deadcells.encounter.travelling", arguments: [levelName(destination)]))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if !routes.isEmpty {
-                TrainerGroupedOptionPicker(
-                    title: text("deadcells.encounter.exits"), icon: TrainerSemanticIcon.Section.navigation,
-                    pickerLabel: text("deadcells.encounter.exits"), selection: $exit,
-                    sections: grouped(routes, by: [true, false], category: \.passage,
-                                      title: { text($0 ? "deadcells.encounter.passages" : "deadcells.encounter.biomes") },
-                                      name: { levelName($0.id) }),
-                    enabled: true, actionEnabled: model.canEditEncounter, inline: true,
-                    emptyLabel: text("deadcells.encounter.selectExit"), actionTitle: text("deadcells.encounter.travel"),
-                    shortcutText: nil, itemLabel: { levelName($0.id) }
-                ) { model.takeExit($0, from: encounter) }
+                TrainerInlineNotice(color: theme.accent) {
+                    Text(localization.string("deadcells.encounter.travelling", arguments: [levelName(destination)]))
+                }
             }
         }
         .trainerPanel()
     }
 
-    private func enemies(_ encounter: DeadCellsEncounter) -> some View {
+    private func enemies(_ encounter: DeadCellsEncounter?) -> some View {
+        let scope = model.targetScope
+        let owned = model.connected ? model.live?.ownedDlc : nil
         let options = (model.catalog?.enemies ?? []).filter { entry in
-            owns(entry.dlc) && matches(query, in: [entry.id] + Array(entry.names.values))
+            (entry.dlc.map { owned?.contains($0) ?? true } ?? true) && matches(query, in: [entry.id] + Array(entry.names.values))
         }
-        let canElite = options.first { $0.id == enemy }?.elite == true
+        let sections = grouped(options, by: ["melee", "ranged", "flying", "support"], category: \.category,
+                               title: { text("deadcells.encounter.\($0)") }, name: { enemyName($0.id) })
+        let chosen = options.first { $0.id == enemy }
+        let canElite = chosen?.elite == true
+        let ownedSelection = chosen.map { entry in entry.dlc.map { owned?.contains($0) == true } ?? true } ?? false
+        let canEdit = model.canEditEncounter && model.encounterOffersCombat
         return TrainerAcquisitionPanel(title: text("deadcells.encounter.enemies"), icon: TrainerSemanticIcon.Concept.impact,
                                        search: $query, searchPlaceholder: text("deadcells.encounter.search"),
                                        clearLabel: text("host.search.clear")) {
@@ -266,50 +280,64 @@ struct DeadCellsEncounterPanel: View {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 TrainerGroupedOptionPicker(
                     title: nil, icon: nil, pickerLabel: text("deadcells.encounter.enemies"), selection: $enemy,
-                    sections: grouped(options, by: ["melee", "ranged", "flying", "support"], category: \.category,
-                                      title: { text("deadcells.encounter.\($0)") }, name: { enemyName($0.id) }),
-                    enabled: !options.isEmpty, actionEnabled: model.canEditEncounter,
-                    emptyLabel: text("deadcells.encounter.selectEnemy"), actionTitle: text("deadcells.encounter.spawn"),
-                    shortcutText: nil, itemLabel: { enemyName($0.id) }
-                ) { model.spawnEnemy($0, elite: elite && canElite, in: encounter) }
-                TrainerLabeledControlRow(title: text("deadcells.encounter.currentRoom"),
-                                         icon: TrainerSemanticIcon.Concept.impact, tint: theme.accent,
-                                         emphasized: model.canEditEncounter) {
-                    TrainerSecondaryActionButton(
-                        title: text("deadcells.encounter.clear"), enabled: model.canEditEncounter
-                    ) { model.clearEncounterRoom(encounter) }
+                    sections: sections, enabled: !options.isEmpty, actionEnabled: canEdit && ownedSelection,
+                    emptyLabel: text(query.isEmpty ? "deadcells.encounter.selectEnemy" : "host.resource.noMatches"),
+                    actionTitle: text("deadcells.encounter.spawn"), shortcutText: nil, itemLabel: { enemyName($0.id) }
+                ) { id in
+                    if model.targetScope == scope, let encounter { model.spawnEnemy(id, elite: elite && canElite, in: encounter) }
                 }
-                if let spawned = model.lastSpawnedEnemy {
-                    let key = spawned.elite ? "deadcells.encounter.spawnedElite" : "deadcells.encounter.spawned"
-                    Label(localization.string(key, arguments: [enemyName(spawned.id)]),
-                          systemImage: TrainerSemanticIcon.Feedback.success)
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if let cleared = model.lastClearedEnemies {
-                    Text(localization.string(
-                        cleared == 0 ? "deadcells.encounter.noTargets" : "deadcells.encounter.cleared",
-                        arguments: [String(cleared)]
-                    ))
-                    .font(.caption).foregroundStyle(.secondary)
+                .trainerSectionTarget("deadcells-control-spawn")
+                TrainerLabeledControlRow(title: text("deadcells.encounter.currentRoom"),
+                                         icon: TrainerSemanticIcon.Concept.impact, tint: canEdit ? theme.accent : theme.inactive,
+                                         emphasized: canEdit) {
+                    TrainerSecondaryActionButton(title: text("deadcells.encounter.clear"), enabled: canEdit) {
+                        if model.targetScope == scope, let encounter { model.clearEncounterRoom(encounter) }
+                    }
+                }
+                .trainerSectionTarget("deadcells-control-clear")
+                if encounter != nil, let result = encounterReceipt {
+                    TrainerInlineNotice(color: theme.accent) { Label(result, systemImage: TrainerSemanticIcon.Feedback.success) }
                 }
             }
         }
-        .onChange(of: options.map(\.id)) { _, ids in
-            if !ids.contains(enemy) { enemy = "" }
+        .onChange(of: sections.flatMap(\.items).map(\.id), initial: true) { _, ids in
+            if !ids.contains(enemy) { enemy = ids.first ?? "" }
         }
-        .onChange(of: canElite) {
-            if !canElite { elite = false }
+        .onChange(of: canElite) { if !canElite { elite = false } }
+    }
+
+    private var encounterReceipt: String? {
+        if let spawned = model.lastSpawnedEnemy {
+            return localization.string(spawned.elite ? "deadcells.encounter.spawnedElite" : "deadcells.encounter.spawned",
+                                       arguments: [enemyName(spawned.id)])
         }
+        if let cleared = model.lastClearedEnemies {
+            return localization.string(cleared == 0 ? "deadcells.encounter.noTargets" : "deadcells.encounter.cleared",
+                                       arguments: [String(cleared)])
+        }
+        return nil
     }
 
     private func text(_ key: String) -> String { localization.string(key) }
-    private func level(_ id: String) -> DeadCellsLevelOption? { model.catalog?.levels?.first { $0.id == id } }
-    private func levelName(_ id: String) -> String { localized(level(id)?.names, fallback: id, using: localization) }
+    private func levelName(_ id: String) -> String {
+        localized(model.catalog?.levels?.first { $0.id == id }?.names, fallback: id, using: localization)
+    }
     private func enemyName(_ id: String) -> String {
         localized(model.catalog?.enemies?.first { $0.id == id }?.names, fallback: id, using: localization)
     }
-    private func owns(_ dlc: String?) -> Bool {
-        guard let dlc else { return true }
-        return model.live?.ownedDlc?.contains(dlc) == true
+}
+
+// One observed entry per shared row: the loadout is readable without opening a menu.
+@MainActor
+private func observedRemovalRow(remove: String, label: String, enabled: Bool,
+                                accessibilityLabel: String, action: @escaping () -> Void) -> some View {
+    TrainerRow {
+        HStack {
+            Text(label)
+            Spacer()
+            TrainerSecondaryActionButton(title: remove, enabled: enabled, widthRole: .compactRow,
+                                         accessibilityLabel: accessibilityLabel, action: action)
+        }
     }
 }
 

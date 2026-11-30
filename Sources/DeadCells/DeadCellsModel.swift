@@ -158,7 +158,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     func hostDidBecomeActive() {
         guard hostActionsEnabled, ownedPID != nil, gameRunning,
               !detachedByUser, !backendStatus.requiresTargetRestart else { return }
-        readRuntime()
+        readRuntime(backgroundObservation: true)
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
@@ -451,7 +451,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
                 self.clearRuntime()
             } else if ["deadcells.live.staleRun", "deadcells.live.staleItem", "deadcells.live.staleScene"]
                 .contains(failure.presentation) {
-                self.readRuntime()
+                self.readRuntime(backgroundObservation: true)
             }
         }, failed: { [weak self] failure in
             guard let self, self.targetScope == scope, failure.outcomeUnknown else { return }

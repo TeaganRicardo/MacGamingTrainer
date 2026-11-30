@@ -2,12 +2,6 @@ import SwiftUI
 import TrainerCore
 
 struct DeadCellsSaveEditorView: View {
-    private struct Edit: Identifiable {
-        let field: DeadCellsField
-        let baseline: String
-        var id: String { field.id }
-    }
-
     @StateObject private var model: DeadCellsSaveEditorModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -18,7 +12,7 @@ struct DeadCellsSaveEditorView: View {
     @State private var requestedSource: DeadCellsSaveSource?
     @State private var confirmRead = false
     @State private var confirmApply = false
-    @State private var edit: Edit?
+    @State private var edit: DeadCellsSaveEditorModel.FieldEdit?
 
     private let pageSize = 40
 
@@ -59,7 +53,7 @@ struct DeadCellsSaveEditorView: View {
             if let receipt = model.workspace?.receipt {
                 Divider()
                 TrainerSaveEditorReceiptPanel(title: text("deadcells.save.applied"), maintenanceWarning: nil, namingWarning: nil) {
-                    Text(receipt.relativePath).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(receipt.relativePath).textSelection(.enabled)
                 }
             }
         }
@@ -87,8 +81,8 @@ struct DeadCellsSaveEditorView: View {
             Text(text("deadcells.save.applyMessage", [model.workspace?.target?.relativePath ?? ""]))
         }
         .sheet(item: $edit) { selection in
-            DeadCellsSaveFieldEditor(field: selection.field, catalog: model.catalog) { value in
-                model.stage(value, fieldID: selection.field.id, baseline: selection.baseline)
+            DeadCellsSaveFieldEditor(model: model, edit: selection) {
+                if edit?.id == selection.id { edit = nil }
             }
         }
     }
@@ -124,20 +118,9 @@ struct DeadCellsSaveEditorView: View {
 
     @ViewBuilder
     private var messages: some View {
-        TrainerSaveEditorFailureBanner(failures: [model.error].compactMap { $0 })
+        let warnings = (model.workspace?.warnings ?? []) + (model.gameRunning ? ["deadcells.save.quitFirst"] : [])
+        TrainerSaveEditorFailureBanner(failures: [model.error].compactMap { $0 } + warnings.map { TrainerTextToken(key: $0) })
         TrainerSaveEditorRecoveryBanner(message: text("deadcells.save.recovery"), recoveryPath: model.recoveryPath)
-        let warnings = model.workspace?.warnings ?? []
-        if !warnings.isEmpty || model.gameRunning {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(warnings, id: \.self) { key in Text(text(key)) }
-                if model.gameRunning { Text(text("deadcells.save.quitFirst")) }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, theme.rowHorizontalPadding)
-            .padding(.bottom, theme.inlineRowVerticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     private var searchBar: some View {
@@ -170,25 +153,22 @@ struct DeadCellsSaveEditorView: View {
                         Divider()
                     }
                 }
-                .padding(.horizontal, theme.rowHorizontalPadding)
             }
         }
     }
 
     private func resultRow(_ field: DeadCellsField) -> some View {
-        HStack(spacing: theme.sectionSpacing) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(field.title(using: localization, catalog: model.catalog))
-                Text(text("deadcells.category.\(field.category)"))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+        TrainerLabeledControlRow(title: field.title(using: localization, catalog: model.catalog),
+                                 icon: TrainerSemanticIcon.Action.edit, tint: theme.inactive, emphasized: false) {
             Text(field.value.display(using: localization)).monospacedDigit()
-            TrainerSecondaryActionButton(title: text("deadcells.save.edit"), enabled: model.canEdit, widthRole: .sheet) {
-                if let baseline = model.workspace?.baselineGeneration { edit = Edit(field: field, baseline: baseline) }
-            }
+            editButton(field)
         }
-        .padding(.vertical, theme.inlineRowVerticalPadding)
+    }
+
+    private func editButton(_ field: DeadCellsField) -> some View {
+        TrainerSecondaryActionButton(title: text("deadcells.save.edit"), enabled: model.canEdit && field.editable != false,
+                                     widthRole: .sheet) { edit = model.editField(field.id) }
+            .accessibilityIdentifier("deadcells.save.edit." + field.id)
     }
 
     private var paging: some View {
@@ -209,22 +189,25 @@ struct DeadCellsSaveEditorView: View {
                                           applyTitle: text("deadcells.save.apply"), applyEnabled: model.canApply,
                                           onDiscard: model.discard, onApply: { confirmApply = true })
             ScrollView {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: theme.compactControlSpacing) {
                     ForEach(staged) { field in
-                        HStack {
-                            Text(field.title(using: localization, catalog: model.catalog))
-                            Spacer()
-                            Text(field.original?.display(using: localization) ?? "—").foregroundStyle(.secondary)
-                            Image(systemName: "arrow.right").accessibilityHidden(true)
-                            Text(field.value.display(using: localization)).monospacedDigit()
+                        TrainerListCard {
+                            HStack(spacing: theme.compactControlSpacing) {
+                                Text(field.title(using: localization, catalog: model.catalog))
+                                Spacer()
+                                Text(field.original?.display(using: localization) ?? "—").foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right").accessibilityHidden(true)
+                                Text(field.value.display(using: localization)).monospacedDigit()
+                                editButton(field)
+                            }
                         }
-                        .padding(.vertical, theme.inlineRowVerticalPadding)
-                        Divider()
                     }
                 }
             }
         }
-        .padding(theme.controlPadding)
+        .padding(.horizontal, theme.rowHorizontalPadding)
+        .padding(.vertical, theme.inlineRowVerticalPadding)
+        .trainerSurface(.panel)
     }
 
     private func requestRead(_ source: DeadCellsSaveSource?) {
@@ -238,51 +221,72 @@ struct DeadCellsSaveEditorView: View {
 }
 
 private struct DeadCellsSaveFieldEditor: View {
-    let field: DeadCellsField
-    let catalog: DeadCellsWorkshopCatalog?
-    let stage: (DeadCellsValue) -> Void
+    @ObservedObject var model: DeadCellsSaveEditorModel
+    let edit: DeadCellsSaveEditorModel.FieldEdit
+    let close: () -> Void
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.dismiss) private var dismiss
     @State private var draft: String
     @State private var selected: Bool
+    @State private var staging = false
+    @State private var rejection: TrainerTextToken?
 
-    init(field: DeadCellsField, catalog: DeadCellsWorkshopCatalog?, stage: @escaping (DeadCellsValue) -> Void) {
-        self.field = field
-        self.catalog = catalog
-        self.stage = stage
-        _draft = State(initialValue: field.value.display)
-        _selected = State(initialValue: field.value == .boolean(true))
+    init(model: DeadCellsSaveEditorModel, edit: DeadCellsSaveEditorModel.FieldEdit, close: @escaping () -> Void) {
+        self.model = model
+        self.edit = edit
+        self.close = close
+        _draft = State(initialValue: edit.field.value.display)
+        _selected = State(initialValue: edit.field.value == .boolean(true))
     }
 
     private var value: DeadCellsValue? {
-        field.kind == "boolean" ? .boolean(selected) : field.parse(draft)
+        edit.field.kind == "boolean" ? .boolean(selected) : edit.field.parse(draft)
+    }
+
+    private var correction: TrainerTextToken? {
+        if !model.owns(edit) { return .init(key: "deadcells.save.staleDraft") }
+        if value == nil { return .init(key: "deadcells.fields.invalid") }
+        return rejection
+    }
+
+    private var canSubmit: Bool {
+        !staging && model.canEdit && model.owns(edit) && value.map { !edit.field.value.matches($0) } == true
     }
 
     var body: some View {
-        let title = field.title(using: localization, catalog: catalog)
+        let title = edit.field.title(using: localization, catalog: model.catalog)
         TrainerSheetScaffold(title: title, icon: TrainerSemanticIcon.Action.edit, width: 470) {
-            EmptyView()
+            if staging { TrainerLoadingIndicator() }
         } content: {
-            if field.kind == "boolean" {
-                TrainerToggleControl(title: title, isOn: selected, onChange: { selected = $0 })
+            if edit.field.kind == "boolean" {
+                TrainerToggleControl(title: title, isOn: selected, enabled: !staging, onChange: { selected = $0 })
+                    .accessibilityIdentifier("deadcells.save.field.value")
             } else {
-                TrainerTextField(title: title, text: $draft, focusOnAppear: true)
-                if value == nil {
-                    Text(localization.string("deadcells.fields.invalid")).font(.caption).foregroundStyle(.secondary)
-                }
+                // Disabling a focused native field can end editing after the click. The submitted
+                // draft belongs to this sheet until the worker replies, not to that blur callback.
+                TrainerTextField(title: title, text: Binding(get: { draft }, set: { if !staging { draft = $0 } }),
+                                 accessibilityIdentifier: "deadcells.save.field.value", focusOnAppear: true)
+                    .disabled(staging)
             }
+            TrainerSaveEditorFailureBanner(failures: [correction].compactMap { $0 }, topPadding: 0)
         } footer: {
             HStack {
                 Spacer()
-                Button(localization.localized("host.cancel")) { dismiss() }
+                TrainerSecondaryActionButton(title: localization.string("host.cancel"), enabled: !staging, widthRole: .sheet, action: close)
                     .keyboardShortcut(.cancelAction)
-                TrainerPrimaryActionButton(title: localization.string("deadcells.save.stage"),
-                                           enabled: value != nil, widthRole: .sheet) {
-                    guard let value else { return }
-                    stage(value)
-                    dismiss()
+                TrainerPrimaryActionButton(title: localization.string("deadcells.save.stage"), enabled: canSubmit, widthRole: .sheet) {
+                    guard canSubmit, let value else { return }
+                    staging = true
+                    rejection = nil
+                    model.stage(value, edit: edit) { failure in
+                        staging = false
+                        rejection = failure
+                        if failure == nil { close() }
+                    }
                 }
+                .accessibilityIdentifier("deadcells.save.field.stage")
             }
         }
+        .interactiveDismissDisabled(staging)
+        .onChange(of: value) { rejection = nil }
     }
 }
