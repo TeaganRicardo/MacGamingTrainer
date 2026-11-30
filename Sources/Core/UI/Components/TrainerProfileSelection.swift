@@ -20,7 +20,11 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
         let decodedName = try container.decode(String.self, forKey: .name)
         let decodedID = try container.decodeIfPresent(String.self, forKey: .id)
         self.name = decodedName
-        self.id = (decodedID?.isEmpty == false ? decodedID! : decodedName)
+        if let decodedID, !decodedID.isEmpty {
+            self.id = decodedID
+        } else {
+            self.id = decodedName
+        }
         self.updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
     }
 

@@ -85,5 +85,8 @@ class DiagnosticReportBuilder:
             payload["protocolVersion"] = HOST_PROTOCOL_VERSION
             payload["moduleProtocolVersion"] = module_protocol_version
             payload["backendVersion"] = APP_BACKEND_VERSION
+        reserved = payload.keys() & extra.keys()
+        if reserved:
+            raise ValueError("Diagnostic metadata cannot override reserved report fields: " + ", ".join(sorted(reserved)))
         payload.update(extra)
         return payload

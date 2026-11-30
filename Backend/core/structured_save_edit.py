@@ -42,7 +42,10 @@ def _sha256_file(path: Path) -> str:
             digest.update(chunk)
         after = os.fstat(handle.fileno())
         if (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-            after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
         ):
             raise ValueError("Save Editor target changed while its version was being captured.")
         return digest.hexdigest()
@@ -252,10 +255,14 @@ class StructuredSaveEditSession(Generic[_Document]):
             snapshot_id,
         )
         document = codec.decode(raw)
-        effective_metadata = dict(source_metadata) if source_metadata is not None else {
-            "kind": "managedBackup" if snapshot_id is not None else "currentFile",
-            **identity,
-        }
+        effective_metadata = (
+            dict(source_metadata)
+            if source_metadata is not None
+            else {
+                "kind": "managedBackup" if snapshot_id is not None else "currentFile",
+                **identity,
+            }
+        )
         session = cls(
             save_service,
             codec,
@@ -462,10 +469,9 @@ class StructuredSaveEditSession(Generic[_Document]):
 
     def set_target(self, identity: object) -> Optional[dict[str, str]]:
         target = self._resolve_target(identity)
-        if (
-            self._source_metadata.get("kind") == "currentFile"
-            and (target.root_id, target.relative_path)
-            == (self._source_identity["rootId"], self._source_identity["relativePath"])
+        if self._source_metadata.get("kind") == "currentFile" and (target.root_id, target.relative_path) == (
+            self._source_identity["rootId"],
+            self._source_identity["relativePath"],
         ):
             target_sha256 = self._source_sha256
         else:
@@ -477,9 +483,7 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._recovery_unresolved = bool(recovery_paths)
         return self.target
 
-    def restore_target(
-        self, identity: Optional[Mapping[str, str]], target_sha256: Optional[str]
-    ) -> None:
+    def restore_target(self, identity: Optional[Mapping[str, str]], target_sha256: Optional[str]) -> None:
         """Restore the previously confirmed target and its original version pin."""
         if identity is None:
             self._target = None
@@ -542,9 +546,7 @@ class StructuredSaveEditSession(Generic[_Document]):
     def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
         target = self._require_apply_target(allow_running)
         prepared = self._prepare_candidate(candidate)
-        return self._install_candidate(
-            prepared.document, prepared.encoded, target, allow_running=allow_running
-        )
+        return self._install_candidate(prepared.document, prepared.encoded, target, allow_running=allow_running)
 
     def _apply_prepared_candidate(
         self, candidate: _PreparedSaveCandidate[_Document], *, allow_running: bool

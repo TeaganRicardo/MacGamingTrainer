@@ -250,8 +250,14 @@ def load_manifest(game_id: str) -> BuildManifest:
         if lua_rel in seen_lua_scripts:
             raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
         seen_lua_scripts.add(lua_rel)
-        lua_path = (module_dir / lua_rel).resolve()
-        if lua_path.is_symlink() or not lua_path.is_file() or module_dir not in lua_path.parents:
+        lua_candidate = module_dir / lua_rel
+        cursor = module_dir
+        for part in Path(lua_rel).parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise ManifestError(f'buildRequirements.luaScripts file must not use symlinks: {lua_rel!r}.')
+        lua_path = lua_candidate.resolve()
+        if not lua_path.is_file() or module_dir not in lua_path.parents:
             raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
         lua_scripts.append(lua_rel)
     requirements = BuildRequirements(

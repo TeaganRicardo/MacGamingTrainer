@@ -370,10 +370,12 @@ class SaveRestoreTransaction:
         for unresolved_path, recovery_root in self._unresolved_recovery_targets():
             if requested is not None and unresolved_path is not None and unresolved_path not in requested:
                 continue
-            records.append({
-                'targetPath': None if unresolved_path is None else str(unresolved_path),
-                'recoveryPath': str(recovery_root),
-            })
+            records.append(
+                {
+                    'targetPath': None if unresolved_path is None else str(unresolved_path),
+                    'recoveryPath': str(recovery_root),
+                }
+            )
         return tuple(records)
 
     def has_unresolved_recovery(self):

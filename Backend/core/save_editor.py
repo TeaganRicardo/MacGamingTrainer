@@ -471,6 +471,9 @@ class CoreSaveWorkspace(Generic[_Document]):
         if getattr(self.session, "target_sha256", None) is not None:
             receipt["installedSHA256"] = self.session.target_sha256
         if extra:
+            reserved = receipt.keys() & extra.keys()
+            if reserved:
+                raise ValueError("Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved)))
             receipt.update(extra)
         return receipt
 

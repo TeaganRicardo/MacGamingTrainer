@@ -1,9 +1,6 @@
 import SwiftUI
 import TrainerCore
 
-import SwiftUI
-import TrainerCore
-
 struct HadesGatheringPanel: View {
     @ObservedObject var model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
