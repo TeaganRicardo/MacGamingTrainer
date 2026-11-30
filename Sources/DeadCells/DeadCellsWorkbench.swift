@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 enum DeadCellsWorkbenchSection: String, CaseIterable, Identifiable {
-    case values, common, equipment, management
+    case values, common, mutations, equipment, encounters, management
 
     var id: String { "deadcells-workbench-\(rawValue)" }
     var titleKey: String { "deadcells.section.\(rawValue)" }
@@ -11,7 +11,9 @@ enum DeadCellsWorkbenchSection: String, CaseIterable, Identifiable {
         switch self {
         case .values: TrainerSemanticIcon.Section.metrics
         case .common: TrainerSemanticIcon.Section.general
+        case .mutations: TrainerSemanticIcon.Section.effects
         case .equipment: TrainerSemanticIcon.Section.inventory
+        case .encounters: TrainerSemanticIcon.Section.navigation
         case .management: TrainerSemanticIcon.Section.settings
         }
     }
@@ -106,6 +108,13 @@ enum DeadCellsWorkbenchCatalog {
         + DeadCellsRunField.allCases.map { Entry(section: $0.section, titleKey: $0.titleKey, icon: $0.icon) }
         + [
             Entry(section: .equipment, titleKey: "deadcells.live.spawnEquipment", icon: TrainerSemanticIcon.Action.generate),
+            Entry(section: .equipment, titleKey: "deadcells.affix.title", icon: TrainerSemanticIcon.Action.edit),
+            Entry(section: .mutations, titleKey: "deadcells.mutation.add", icon: TrainerSemanticIcon.Action.acquire),
+            Entry(section: .mutations, titleKey: "deadcells.mutation.remove", icon: TrainerSemanticIcon.Action.remove),
+            Entry(section: .encounters, titleKey: "deadcells.encounter.reveal", icon: TrainerSemanticIcon.Section.navigation),
+            Entry(section: .encounters, titleKey: "deadcells.encounter.spawn", icon: TrainerSemanticIcon.Concept.impact),
+            Entry(section: .encounters, titleKey: "deadcells.encounter.clear", icon: TrainerSemanticIcon.Action.remove),
+            Entry(section: .encounters, titleKey: "deadcells.encounter.travel", icon: TrainerSemanticIcon.Section.navigation),
             Entry(section: .management, titleKey: "deadcells.save.title", icon: TrainerSemanticIcon.Tool.saveEditor),
             Entry(section: .management, titleKey: "deadcells.mod.title", icon: TrainerSemanticIcon.Concept.controls),
             Entry(section: .management, titleKey: "host.saveManagement", icon: TrainerSemanticIcon.Tool.saveManagement),

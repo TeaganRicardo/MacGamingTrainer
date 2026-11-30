@@ -19,11 +19,22 @@ struct DeadCellsTrainerView: View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             valuesSection.trainerSectionTarget(DeadCellsWorkbenchSection.values.id)
             commonSection.trainerSectionTarget(DeadCellsWorkbenchSection.common.id)
+            TrainerSection(title: text(DeadCellsWorkbenchSection.mutations.titleKey),
+                           icon: DeadCellsWorkbenchSection.mutations.icon) {
+                DeadCellsMutationPanel(model: model)
+            }
+            .trainerSectionTarget(DeadCellsWorkbenchSection.mutations.id)
             TrainerSection(title: text(DeadCellsWorkbenchSection.equipment.titleKey),
                            icon: DeadCellsWorkbenchSection.equipment.icon) {
                 DeadCellsEquipmentPanel(model: model)
+                DeadCellsAffixPanel(model: model)
             }
             .trainerSectionTarget(DeadCellsWorkbenchSection.equipment.id)
+            TrainerSection(title: text(DeadCellsWorkbenchSection.encounters.titleKey),
+                           icon: DeadCellsWorkbenchSection.encounters.icon) {
+                DeadCellsEncounterPanel(model: model)
+            }
+            .trainerSectionTarget(DeadCellsWorkbenchSection.encounters.id)
             TrainerSection(title: text(DeadCellsWorkbenchSection.management.titleKey),
                            icon: DeadCellsWorkbenchSection.management.icon) {
                 TrainerManagementGroups(groups: managementGroups).trainerPanel()
@@ -207,7 +218,7 @@ private struct DeadCellsEquipmentPanel: View {
     private var choices: [Item] {
         guard let catalog = model.catalog else { return [] }
         let matches = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return catalog.equipment.filter { id in
+        return model.spawnableEquipment.filter { id in
             matches.isEmpty || id.localizedStandardContains(matches) || TrainerPresentationLanguage.allCases.contains {
                 catalog.itemName(id, language: $0).localizedStandardContains(matches)
             }
@@ -243,8 +254,8 @@ private struct DeadCellsEquipmentPanel: View {
                 ) { id in
                     if let parsed = Int(level), (1...50).contains(parsed) { model.spawnEquipment(id, level: parsed) }
                 }
-                if model.connected, let id = model.live?.spawnedItem, let level = model.live?.spawnedLevel {
-                    Label(localization.string("deadcells.live.spawned", arguments: [name(id), String(level)]),
+                if model.connected, let drop = model.lastEquipmentDrop {
+                    Label(localization.string("deadcells.live.spawned", arguments: [name(drop.id), String(drop.level)]),
                           systemImage: TrainerSemanticIcon.Feedback.success)
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -4,13 +4,17 @@ The macOS trainer uses the Steam installation's CastleDB and the PC save format.
 
 ## Live run
 
-With Steam running, use **Launch Game** in the sidebar and continue a Steam save as usual. The trainer connects to the launched process and fills in **Run Values** when the game enters a run. Expand the values to edit flask charges, the three base attribute tiers, bank debt and status effects. **Common Cheats** contains health restoration, the run timer lock and the simulation speed slider. **Equipment and Drops** searches base-game equipment by name and spawns a pickup of the chosen level next to the player.
+With Steam running, use **Launch Game** in the sidebar and continue a Steam save as usual. The trainer connects to the launched process and fills in **Run Values** when the game enters a run. Expand the values to edit flask charges, the three base attribute tiers, bank debt and status effects. **Common Cheats** contains health restoration, the run timer lock and the simulation speed slider.
+
+- **Mutations** shows the current loadout and 56 selectable mutations grouped by scaling stat. Add or remove them anywhere in a run, including beyond the usual three slots. The active list reflects the game's inventory, including mutations whose effects have been consumed. [Mutations](https://deadcells.wiki.gg/wiki/Mutations)
+- **Equipment and Drops** spawns a pickup of the chosen level from the base game and the installed DLC that the game reports. Edit affixes on both weapons, both skills, the amulet and the backpack item. The game checks additions against the selected item and its active affixes. Legendary additions use the item's own legendary pool. [Affixes](https://deadcells.wiki.gg/wiki/Affixes)
+- **Biomes and Encounters** shows the current biome or passage and the game's enemy count. Reveal the map, spawn a regular or eligible elite enemy, or clear regular enemies in the current room. Travel uses the stage's configured exit routes and preserves intervening passages. The panel updates to the destination when the game loads it. [Biomes](https://deadcells.wiki.gg/wiki/Biomes), [Enemies](https://deadcells.wiki.gg/wiki/Enemies)
 
 Set **Curse counter** to zero to clear accumulated curse or change the count for practice. The game's mutations can affect curse added during a run. **Malaise buildup** appears when the game enables that mechanic and uses its 0–500 point scale. [Curse](https://deadcells.wiki.gg/wiki/Curse), [Malaise](https://deadcells.wiki.gg/wiki/Malaise)
 
 The live controls use the exact build declared in the module manifest. The app passes a separate gameplay asset to the installed game executable and uses its usual save paths. Workshop export and Save Editor support remain available independently of the live session.
 
-The backend posts one request at a time to the game's file mailbox. The game update loop consumes each request sequence at most once and checks that edits still belong to the observed run. Replies identify the run and return its observed values. A change without a receipt requires a game restart before the next live change. Continuous effects run in the game update loop.
+The backend posts one request at a time to the game's file mailbox. The game update loop consumes each request sequence at most once and checks the observed run, equipment instance or level before executing the relevant action. Replies return observed state. A change without a receipt requires a game restart before the next live change. Continuous effects run in the game update loop.
 
 **Management** opens the Save Editor, backup manager, Workshop export, shortcuts and diagnostics using the Host's shared actions. **Disable All** resets health restoration, the run timer lock and simulation speed in one game request.
 
@@ -31,9 +35,10 @@ The Save Editor discovers standard Steam local and cloud paths and accepts manag
 
 ## Verification
 
-- The macOS model test covers sidebar startup, automatic run readiness, observed controls, disconnect and reconnect, bilingual search, Workshop export, current and managed-backup edits, and shutdown using disposable fixtures.
+- The macOS model test covers sidebar startup, automatic run readiness, mutation and affix readback, encounter actions, arrival after travel, disconnect and reconnect, bilingual search, Workshop export, current and managed-backup edits, and shutdown using disposable fixtures.
 - A licensed game session generated a disposable slot and options file with Steam Cloud off. The Save Editor verified changes to gold, cells, starting equipment level and Assist Mode settings, with recoverable copies of each original file.
 - A diagnostic game copy used the native save reader to verify the edited slot. It read back 4,321 gold, 21 cells, a level 7 starting weapon and the Assist Mode map setting.
 - Export verification covered 35 controls against a read-only copy of the Steam resource archive. The native mod loader in the diagnostic copy read 180 starting health and half the usual dodge cooldown from an exported pack. Opening the pack through the Steam Workshop menu and checking effects during play remain gameplay acceptance steps.
 - A disposable gameplay session verified every editable live value, health restoration, a stationary run timer, and roughly twice the elapsed game time at 2× speed. The game initialized a weapon, a deployable skill and a shield as native world pickups with their requested equipment levels. A fresh read after each drop confirmed that the run continued normally.
 - Disposable sessions at zero and five Boss Stem Cells verified curse increases, decreases and clearing. The native game reported Malaise only in the five-cell run and read back 126.75, 500 and 0 points when set through the trainer.
+- Isolated Steam runs read back the addition and removal of all 56 selectable mutations, including a run with four active at the same time, and all 31 affixes the starting sword accepted. They verified map reveal, regular and elite Zombie spawns, seven regular enemies cleared in the current room, a licensed DLC pickup, and arrival in the passage to Promenade of the Condemned.

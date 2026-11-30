@@ -8,6 +8,11 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var catalog: DeadCellsWorkshopCatalog?
     @Published private(set) var liveIssue: TrainerTextToken?
     @Published private(set) var catalogIssue: TrainerTextToken?
+    @Published private(set) var lastEquipmentDrop: (id: String, level: Int)?
+    @Published private(set) var lastSpawnedEnemy: DeadCellsSpawnedEnemy?
+    @Published private(set) var lastClearedEnemies: Int?
+    @Published private(set) var travelDestination: String?
+    @Published private var affixChoices: [DeadCellsEquipmentSlot: [String]] = [:]
     @Published private(set) var targetScope = UUID()
     @Published private(set) var launching = false
     @Published private(set) var detachedByUser = false
@@ -22,7 +27,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     private let services: TrainerModuleServices
     private var subscriptions: Set<AnyCancellable> = []
-    private var readinessProbe: Task<Void, Never>?
+    private var runtimeProbe: Task<Void, Never>?
     private var terminating = false
     private var diagnosticsReport: [String: Any]?
     private var workshopModel: DeadCellsWorkshopModel?
@@ -55,6 +60,16 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     var hostActionsEnabled: Bool { backendReady && !backendStatus.busy && !launching && !terminating }
     var canAcceptManagementActionsFromHost: Bool { !terminating }
     var canMutate: Bool { hostActionsEnabled && connected && live?.phase == .ready }
+    var canEditEncounter: Bool { canMutate && travelDestination == nil && live?.encounter != nil }
+
+    var spawnableEquipment: [String] {
+        guard let catalog else { return [] }
+        let owned = live?.ownedDlc ?? []
+        return catalog.equipment.filter { id in
+            guard let dlc = catalog.equipmentDlc?[id] else { return true }
+            return owned.contains(dlc)
+        }
+    }
 
     var statusTitle: TrainerTextToken {
         let key: String
@@ -182,8 +197,67 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func spawnEquipment(_ id: String, level: Int) {
-        guard canMutate, catalog?.equipment.contains(id) == true, (1...50).contains(level) else { return }
-        sendLive(.liveSpawn, params: ["itemId": id, "level": level], operation: "deadcells.live.spawnEquipment")
+        guard canMutate, let runId = live?.runId, spawnableEquipment.contains(id), (1...50).contains(level) else { return }
+        sendLive(.liveSpawn, params: ["runId": runId, "itemId": id, "level": level],
+                 operation: "deadcells.live.spawnEquipment")
+    }
+
+    func editMutation(_ action: DeadCellsEditAction, id: String, scope: UUID? = nil) {
+        guard canMutate, let runId = live?.runId, scope == nil || scope == targetScope else { return }
+        sendLive(.liveMutation, params: ["runId": runId, "action": action.rawValue, "mutationId": id],
+                 operation: "deadcells.mutation.\(action.rawValue)")
+    }
+
+    func equipment(in slot: DeadCellsEquipmentSlot) -> DeadCellsEquippedItem? {
+        live?.loadout?.first { $0.slot == slot }
+    }
+
+    func compatibleAffixes(for item: DeadCellsEquippedItem) -> [String]? {
+        guard equipment(in: item.slot) == item else { return nil }
+        return affixChoices[item.slot]
+    }
+
+    @discardableResult
+    func requestAffixChoices(for item: DeadCellsEquippedItem) -> Bool {
+        guard canMutate, catalog?.affixes != nil, let runId = live?.runId, equipment(in: item.slot) == item else {
+            return false
+        }
+        sendLive(.liveAffix, params: ["runId": runId, "action": "options", "slot": item.slot.rawValue, "token": item.token],
+                 operation: "deadcells.affix.compatible", announceSuccess: false)
+        return true
+    }
+
+    func editAffix(_ action: DeadCellsEditAction, id: String, on item: DeadCellsEquippedItem) {
+        guard canMutate, let runId = live?.runId, equipment(in: item.slot) == item else { return }
+        sendLive(.liveAffix, params: [
+            "runId": runId, "action": action.rawValue, "slot": item.slot.rawValue, "token": item.token, "affixId": id
+        ], operation: "deadcells.affix.\(action.rawValue)")
+    }
+
+    func revealMap(in encounter: DeadCellsEncounter) {
+        editEncounter("reveal", in: encounter, operation: "deadcells.encounter.reveal")
+    }
+
+    func spawnEnemy(_ id: String, elite: Bool, in encounter: DeadCellsEncounter) {
+        editEncounter("spawn", in: encounter, options: ["id": id, "elite": elite], operation: "deadcells.encounter.spawn")
+    }
+
+    func clearEncounterRoom(_ encounter: DeadCellsEncounter) {
+        editEncounter("clear", in: encounter, operation: "deadcells.encounter.clear")
+    }
+
+    func takeExit(_ id: String, from encounter: DeadCellsEncounter) {
+        editEncounter("exit", in: encounter, options: ["id": id], operation: "deadcells.encounter.travel", announce: false)
+    }
+
+    private func editEncounter(_ action: String, in encounter: DeadCellsEncounter, options: [String: Any] = [:],
+                               operation: String, announce: Bool = true) {
+        guard canEditEncounter, let runId = live?.runId, live?.encounter?.sceneId == encounter.sceneId else { return }
+        var params = options
+        params["runId"] = runId
+        params["sceneId"] = encounter.sceneId
+        params["action"] = action
+        sendLive(.liveEncounter, params: params, operation: operation, announceSuccess: announce)
     }
 
     func disableAll() {
@@ -215,7 +289,7 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     private func readRuntime() {
         guard hostActionsEnabled, !detachedByUser else { return }
         sendLive(.liveState, operation: "host.refreshStatus", announceSuccess: false) { [weak self] _ in
-            self?.scheduleReadinessProbe()
+            self?.scheduleRuntimeProbe()
         }
     }
 
@@ -223,32 +297,67 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
         if let pid = observed.pid, let runningPID = services.targetObservation.processIdentifier, pid != runningPID { return }
         if live?.pid != observed.pid || live?.runId != observed.runId || live?.phase != observed.phase {
             targetScope = UUID()
+            affixChoices = [:]
+            lastEquipmentDrop = nil
+        } else if live?.loadout != observed.loadout {
+            let changed = DeadCellsEquipmentSlot.allCases.filter { slot in
+                equipment(in: slot) != observed.loadout?.first { $0.slot == slot }
+            }
+            for slot in changed { affixChoices.removeValue(forKey: slot) }
         }
+        if live?.encounter?.sceneId != observed.encounter?.sceneId {
+            lastSpawnedEnemy = nil
+            lastClearedEnemies = nil
+            if observed.encounter != nil { travelDestination = nil }
+        }
+        if let choices = observed.affixOptions,
+           observed.loadout?.contains(where: { $0.slot == choices.slot && $0.token == choices.token }) == true {
+            affixChoices[choices.slot] = choices.ids
+        }
+        if let id = observed.spawnedItem, let level = observed.spawnedLevel {
+            lastEquipmentDrop = (id, level)
+        }
+        if let enemy = observed.spawnedEnemy {
+            lastSpawnedEnemy = enemy
+            lastClearedEnemies = nil
+        }
+        if let count = observed.clearedEnemies {
+            lastClearedEnemies = count
+            lastSpawnedEnemy = nil
+        }
+        if let destination = observed.travelTo, observed.encounter?.levelId != destination { travelDestination = destination }
+        if observed.pid == nil { travelDestination = nil }
         live = observed.pid == nil ? nil : observed
         liveIssue = nil
-        scheduleReadinessProbe()
+        scheduleRuntimeProbe()
     }
 
-    private func scheduleReadinessProbe() {
-        readinessProbe?.cancel()
-        readinessProbe = nil
-        guard live?.phase == .waiting, !detachedByUser, !terminating, !backendStatus.requiresTargetRestart else { return }
-        readinessProbe = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+    private func scheduleRuntimeProbe() {
+        runtimeProbe?.cancel()
+        runtimeProbe = nil
+        guard let live, !detachedByUser, !terminating, !backendStatus.requiresTargetRestart else { return }
+        let delay: Duration = live.phase == .waiting ? .seconds(1) : .milliseconds(1500)
+        runtimeProbe = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
-            self.readinessProbe = nil
+            self.runtimeProbe = nil
             if self.hostActionsEnabled { self.readRuntime() }
-            else { self.scheduleReadinessProbe() }
+            else { self.scheduleRuntimeProbe() }
         }
     }
 
     private func clearRuntime() {
-        readinessProbe?.cancel()
-        readinessProbe = nil
+        runtimeProbe?.cancel()
+        runtimeProbe = nil
         if live != nil {
             live = nil
             targetScope = UUID()
         }
+        affixChoices = [:]
+        lastEquipmentDrop = nil
+        lastSpawnedEnemy = nil
+        lastClearedEnemies = nil
+        travelDestination = nil
     }
 
     private func loadCatalog() {
@@ -279,7 +388,8 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
             if failure.outcomeUnknown || command == .liveState {
                 self.liveIssue = DeadCellsReply.error(failure)
                 self.clearRuntime()
-            } else if failure.presentation == "deadcells.live.staleRun" {
+            } else if ["deadcells.live.staleRun", "deadcells.live.staleItem", "deadcells.live.staleScene"]
+                .contains(failure.presentation) {
                 self.readRuntime()
             }
         }, failed: { [weak self] failure in
@@ -356,8 +466,8 @@ final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
 
     func beginTerminationFromHost() {
         terminating = true
-        readinessProbe?.cancel()
-        readinessProbe = nil
+        runtimeProbe?.cancel()
+        runtimeProbe = nil
         _ = hotkeys.register([])
     }
 

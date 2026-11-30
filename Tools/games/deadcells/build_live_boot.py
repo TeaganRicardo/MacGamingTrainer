@@ -13,13 +13,16 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from crashlink import Bytecode
-from crashlink.core import Obj, Opcode, Reg, opcodes, tIndex
+from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.live_fields import (  # noqa: E402
-    DECIMAL_SCALE, DISABLE_EFFECTS, EDITABLE, FIELDS, REQUEST_HEADER, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT,
+    ADD_AFFIX, ADD_MUTATION, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    EQUIPMENT_SLOTS, FIELDS,
+    REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
+    TAKE_EXIT,
 )
 
 
@@ -33,12 +36,14 @@ class LiveUpdate:
         }
         self.instructions = []
         self.return_jumps = []
-        self.code.global_types.append(tIndex(3))
-        self.last_sequence = len(self.code.global_types) - 1
-        self.code.global_types.append(tIndex(7))
-        self.health_lock = len(self.code.global_types) - 1
-        self.code.global_types.append(tIndex(3))
-        self.speed_percent = len(self.code.global_types) - 1
+        self.last_sequence = self.new_global(3)
+        self.health_lock = self.new_global(7)
+        self.speed_percent = self.new_global(3)
+        self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
+
+    def new_global(self, kind):
+        self.code.global_types.append(tIndex(kind))
+        return len(self.code.global_types) - 1
 
     @staticmethod
     def encode(instruction, operands):
@@ -97,14 +102,18 @@ class LiveUpdate:
 
     def field(self, parent, name):
         owner = self.function.regs[parent].resolve(self.code).definition
-        (field,) = (i for i, item in enumerate(owner.resolve_fields(self.code)) if item.name.resolve(self.code) == name)
-        return field, owner.resolve_fields(self.code)[field].type.value
+        fields = owner.fields if isinstance(owner, Virtual) else owner.resolve_fields(self.code)
+        (field,) = (i for i, item in enumerate(fields) if item.name.resolve(self.code) == name)
+        return field, fields[field].type.value
 
     def get(self, parent, name):
         field, kind = self.field(parent, name)
         result = self.register(kind)
         self.emit("Field", dst=result, obj=parent, field=field)
         return result
+
+    def set(self, parent, name, value):
+        self.emit("SetField", obj=parent, field=self.field(parent, name)[0], src=value)
 
     def as_string(self, value):
         boxed = self.register(9)
@@ -147,17 +156,17 @@ class LiveUpdate:
         self.jump_to(chosen, len(self.instructions))
         return self.decimal(raw)
 
-    def spawn(self, hero, packet, length, operation, level):
+    def packet_string(self, packet, length):
+        start = self.constant(REQUEST_HEADER.size)
+        text_length = self.register(3)
+        self.emit("Sub", dst=text_length, a=length, b=start)
+        return self.call(316, packet, start, text_length, self.none(316, 3))  # Bytes.getString
+
+    def spawn(self, hero, stage, identifier, operation, level):
         observed = self.literal("-")
         observed_level = self.constant(0)
-        header = self.constant(REQUEST_HEADER.size)
         jumps = [self.emit("JNotEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0),
-                 self.emit("JSGte", a=header, b=length, offset=0)]
-        stage = self.get(hero, "_level")
-        jumps.append(self.emit("JNull", reg=stage, offset=0))
-        text_length = self.register(3)
-        self.emit("Sub", dst=text_length, a=length, b=header)
-        identifier = self.call(316, packet, header, text_length, self.none(316, 3))  # Bytes.getString
+                 self.emit("JNull", reg=identifier, offset=0)]
         item = self.call(552, identifier, self.none(552, 1))  # InventItem.fromItem
         jumps.append(self.emit("JNull", reg=item, offset=0))
         self.call(474, item, level)
@@ -176,6 +185,243 @@ class LiveUpdate:
         for jump in jumps:
             self.jump_to(jump, len(self.instructions))
         return observed, observed_level
+
+    def join_identifiers(self, owner, array_field=None, item_kind=False):
+        text = self.literal("-")
+        comma = self.literal(",")
+        missing = self.emit("JNull", reg=owner, offset=0)
+        array = self.get(owner, array_field) if array_field is not None else owner
+        no_array = self.emit("JNull", reg=array, offset=0)
+        index, length, storage = self.constant(0), self.get(array, "length"), self.get(array, "array")
+        start = self.emit("Label")
+        finished = self.emit("JSGte", a=index, b=length, offset=0)
+        element, value = self.register(9), self.register("tool.InventItem" if item_kind else "String")
+        self.emit("GetArray", dst=element, array=storage, index=index)
+        self.emit("UnsafeCast", dst=value, src=element)
+        if item_kind:
+            value = self.call(531, value)  # InventItem.getItemKind
+        self.emit("Mov", dst=text, src=self.call(20, self.call(20, text, comma), value))
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in (missing, no_array, finished):
+            self.jump_to(jump, len(self.instructions))
+        return text
+
+    def refresh_inventory(self, game, hero, is_mutation=False):
+        self.call(1961, hero)  # Hero.computeTiers
+        hud = self.get(game, "hud")
+        no_hud = self.emit("JNull", reg=hud, offset=0)
+        if is_mutation:
+            self.call(2173, hero)  # Hero.hudUpdatePerkStock
+        else:
+            self.call(5332, hud, hero)  # HUD.initItems
+        self.jump_to(no_hud, len(self.instructions))
+
+    def edit_mutations(self, operation, identifier, game, hero, inventory, outcome):
+        skip = [self.emit("JNull", reg=identifier, offset=0)]
+        remove = self.emit("JNotEq", a=operation, b=self.constant(ADD_MUTATION), offset=0)
+        skip.append(self.emit("JTrue", cond=self.call(460, inventory, identifier), offset=0))  # Inventory.hasItem
+        item = self.call(552, identifier, self.none(552, 1))
+        skip.append(self.emit("JNull", reg=item, offset=0))
+        self.call(422, inventory, item)  # Inventory.add
+        applied = self.emit("JAlways", offset=0)
+        self.jump_to(remove, len(self.instructions))
+        skip.append(self.emit("JNotEq", a=operation, b=self.constant(REMOVE_MUTATION), offset=0))
+        skip.append(self.emit("JFalse", cond=self.call(434, inventory, identifier), offset=0))  # Inventory.removeOne
+        self.jump_to(applied, len(self.instructions))
+        self.refresh_inventory(game, hero, is_mutation=True)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in skip:
+            self.jump_to(jump, len(self.instructions))
+
+    def observe_equipment(self, inventory, sequence):
+        slots = (
+            (436, (self.constant(0),)), (436, (self.constant(1),)),
+            (462, (self.constant(0),)), (462, (self.constant(1),)),
+            (425, ()), (440, ()),
+        )
+        items = []
+        for (method, args), (item_global, token_global) in zip(slots, self.equipment, strict=True):
+            current = self.call(method, inventory, *args)
+            previous, token = self.read_global(item_global, "tool.InventItem"), self.read_global(token_global, 3)
+            unchanged = self.emit("JEq", a=previous, b=current, offset=0)
+            self.emit("SetGlobal", **{"global": item_global, "src": current})
+            self.emit("SetGlobal", **{"global": token_global, "src": sequence})
+            self.emit("Mov", dst=token, src=sequence)
+            self.jump_to(unchanged, len(self.instructions))
+            items.append((current, token))
+        return items
+
+    def affix_options(self, packet, length, item, detail):
+        # Concatenated length-prefixed IDs let the runtime test the original eligibility rule.
+        cursor, size_of_length = self.constant(REQUEST_HEADER.size), self.constant(4)
+        start = self.emit("Label")
+        finished = self.emit("JSGte", a=cursor, b=length, offset=0)
+        size = self.call(313, packet, cursor)
+        self.emit("Add", dst=cursor, a=cursor, b=size_of_length)
+        identifier = self.call(316, packet, cursor, size, self.none(316, 3))
+        self.emit("Add", dst=cursor, a=cursor, b=size)
+        denied = self.emit("JFalse", cond=self.call(499, item, identifier), offset=0)  # InventItem.canReceiveAffix
+        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, detail, self.literal(",")), identifier))
+        self.jump_to(denied, len(self.instructions))
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        self.jump_to(finished, len(self.instructions))
+
+    def edit_affixes(self, operation, identifier, packet, length, game, hero, slots, slot, expected, outcome, detail):
+        jumps = []
+        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS):
+            jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
+        unhandled = self.emit("JAlways", offset=0)
+        for jump in jumps:
+            self.jump_to(jump, len(self.instructions))
+        item, token = self.register("tool.InventItem"), self.constant(0)
+        self.emit("Null", dst=item)
+        selected = []
+        for index, (current, generation) in enumerate(slots):
+            other = self.emit("JNotEq", a=slot, b=self.constant(index), offset=0)
+            self.emit("Mov", dst=item, src=current)
+            self.emit("Mov", dst=token, src=generation)
+            selected.append(self.emit("JAlways", offset=0))
+            self.jump_to(other, len(self.instructions))
+        for jump in selected:
+            self.jump_to(jump, len(self.instructions))
+        self.emit("Mov", dst=outcome, src=self.literal("stale_item"))
+        end = [unhandled, self.emit("JNull", reg=item, offset=0),
+               self.emit("JNotEq", a=token, b=expected, offset=0)]
+        self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        edit = self.emit("JNotEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0)
+        self.affix_options(packet, length, item, detail)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        end.append(self.emit("JAlways", offset=0))
+        self.jump_to(edit, len(self.instructions))
+        end.append(self.emit("JNull", reg=identifier, offset=0))
+        remove = self.emit("JNotEq", a=operation, b=self.constant(ADD_AFFIX), offset=0)
+        end.append(self.emit("JFalse", cond=self.call(499, item, identifier), offset=0))
+        self.call(503, item, identifier, self.none(503, 2))  # InventItem.addAffix
+        changed = self.emit("JAlways", offset=0)
+        self.jump_to(remove, len(self.instructions))
+        self.call(502, item, identifier)  # InventItem.removeOneAffix, including inactive affixes
+        self.jump_to(changed, len(self.instructions))
+        self.refresh_inventory(game, hero)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
+    def clear_room(self, hero, stage):
+        count = self.constant(0)
+        room = self.get(hero, "lastRoomId")
+        entities = self.get(stage, "entities")
+        end = [
+            self.emit("JSLt", a=room, b=self.constant(0), offset=0),
+            self.emit("JNull", reg=entities, offset=0),
+        ]
+        snapshot = self.call(65, entities)  # ArrayObj.copy
+        index, length, storage = self.constant(0), self.get(snapshot, "length"), self.get(snapshot, "array")
+        mob_class = self.read_global(397, "en.$Mob")
+        team = self.get(stage, "teamMob")
+        start = self.emit("Label")
+        end.append(self.emit("JSGte", a=index, b=length, offset=0))
+        element, mob = self.register(9), self.register("en.Mob")
+        self.emit("GetArray", dst=element, array=storage, index=index)
+        advance = [self.emit("JFalse", cond=self.call(6007, element, mob_class), offset=0)]  # Std.is
+        self.emit("UnsafeCast", dst=mob, src=element)
+        advance.extend((
+            self.emit("JTrue", cond=self.get(mob, "destroyed"), offset=0),
+            self.emit("JNotEq", a=self.get(mob, "lastRoomId"), b=room, offset=0),
+            self.emit("JNotEq", a=self.get(mob, "_team"), b=team, offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(mob, "life"), offset=0),
+        ))
+        data = self.get(mob, "_infos")
+        advance.append(self.emit("JNull", reg=data, offset=0))
+        advance.append(self.emit("JSGte", a=self.get(data, "group"), b=self.constant(4), offset=0))
+        self.call(846, mob)  # Entity.kill uses the mob's native death callback.
+        advance.append(self.emit("JSLt", a=self.constant(0), b=self.get(mob, "life"), offset=0))
+        self.emit("Incr", dst=count)
+        for jump in advance:
+            self.jump_to(jump, len(self.instructions))
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+        return self.as_string(count)
+
+    def edit_encounter(self, operation, identifier, game, hero, stage, map_data, argument, expected, outcome, detail):
+        scene = self.get(stage, "uniqId")
+        cinematic = self.call(664, game)  # Game.hasCinematic
+        end = []
+        for action in (REVEAL_MAP, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT):
+            other = self.emit("JNotEq", a=operation, b=self.constant(action), offset=0)
+            self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
+            end.append(self.emit("JNotEq", a=scene, b=expected, offset=0))
+            self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+            end.append(self.emit("JTrue", cond=cinematic, offset=0))
+            end.append(self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0))
+            if action == REVEAL_MAP:
+                hud = self.get(game, "hud")
+                end.append(self.emit("JNull", reg=hud, offset=0))
+                minimap = self.get(hud, "minimap")
+                end.append(self.emit("JNull", reg=minimap, offset=0))
+                end.append(self.emit("JNull", reg=self.get(minimap, "fow"), offset=0))
+                self.call(3317, minimap)
+                self.set(hero, "assistMapRevealed", self.boolean_from(self.constant(1)))
+            elif action == SPAWN_ENEMY:
+                end.append(self.emit("JNull", reg=identifier, offset=0))
+                life_tier = self.get(map_data, "mobLifeTier")
+                life_ref = self.register(self.code.fn(5077).resolve_fun(self.code).args[5].value)
+                self.emit("Ref", dst=life_ref, src=life_tier)
+                mob = self.call(5077, identifier, stage, self.get(hero, "cx"), self.get(hero, "cy"),
+                                self.get(map_data, "mobDmgTier"), life_ref)
+                end.append(self.emit("JNull", reg=mob, offset=0))
+                normal = self.emit("JEq", a=argument, b=self.constant(0), offset=0)
+                ineligible = self.emit("JFalse", cond=self.call(1000, mob), offset=0)
+                self.call(1001, mob, self.boolean_from(self.constant(1)))
+                for jump in (normal, ineligible):
+                    self.jump_to(jump, len(self.instructions))
+                self.emit("Mov", dst=detail, src=self.call(20, self.call(20, self.get(mob, "type"), self.literal(",")),
+                                                          self.as_string(self.get(mob, "elite"))))
+            elif action == CLEAR_ROOM:
+                self.emit("Mov", dst=detail, src=self.clear_room(hero, stage))
+            else:
+                end.append(self.emit("JNull", reg=identifier, offset=0))
+                end.append(self.emit("JNotNull", reg=self.get(game, "training"), offset=0))
+                end.append(self.emit("JNotNull", reg=self.get(game, "bossRush"), offset=0))
+                end.append(self.emit("JTrue", cond=self.get(stage, "isSubLevel"), offset=0))
+                transition = self.call(9907, identifier)  # LevelTransition.goto
+                end.append(self.emit("JNull", reg=transition, offset=0))
+                self.emit("Mov", dst=detail, src=self.get(transition, "mainId"))
+            self.emit("Mov", dst=outcome, src=self.literal("ok"))
+            end.append(self.emit("JAlways", offset=0))
+            self.jump_to(other, len(self.instructions))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+        return scene
+
+    def equipment_record(self, item, token):
+        record = self.literal("-")
+        missing = self.emit("JNull", reg=item, offset=0)
+        separator = self.literal(":")
+        values = (
+            self.as_string(token),
+            self.call(531, item),
+            self.as_string(self.call(472, item)),
+            self.join_identifiers(item, "affixes"),
+            self.join_identifiers(item, "inactiveAffixes"),
+        )
+        value = values[0]
+        for next_value in values[1:]:
+            value = self.call(20, self.call(20, value, separator), next_value)
+        self.emit("Mov", dst=record, src=value)
+        self.jump_to(missing, len(self.instructions))
+        return record
+
+    def owned_dlc(self):
+        owned, comma = self.literal("-"), self.literal(",")
+        for identifier in DLC_IDS:
+            dlc = self.literal(identifier)
+            unavailable = self.emit("JFalse", cond=self.call(36078, dlc), offset=0)  # Meta.hasDlc
+            self.emit("Mov", dst=owned, src=self.call(20, self.call(20, owned, comma), dlc))
+            self.jump_to(unavailable, len(self.instructions))
+        return owned
 
     def change_curse(self, hero, value):
         current = self.get(hero, "curseCounter")
@@ -255,11 +501,17 @@ class LiveUpdate:
         packet = self.call(8336, request)  # File.getBytes
         length = self.get(packet, "length")
         self.skip("JSLt", a=length, b=self.constant(REQUEST_HEADER.size))
-        sequence, operation, argument, expected_run = (
+        sequence, operation, argument, expected_run, expected_target = (
             self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4)
         )
         previous = self.read_global(self.last_sequence, 3)
         self.skip("JSGte", a=previous, b=sequence)
+        stage = self.get(hero, "_level")
+        self.skip("JNull", reg=stage)
+        map_data = self.get(stage, "map")
+        self.skip("JNull", reg=map_data)
+        inventory = self.get(hero, "inventory")
+        self.skip("JNull", reg=inventory)
         self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
         has_infection = self.call(233, self.get(game, "user"))  # User.br_hasInfection
         run = self.get(data, "curRunId")
@@ -272,8 +524,26 @@ class LiveUpdate:
             self.apply_field(name, argument, hero, data, has_infection)
             self.jump_to(next_action, len(self.instructions))
 
+        identifier = self.register("String")
+        self.emit("Null", dst=identifier)
+        payload_end = [
+            self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
+            self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(0), offset=0),
+        ]
+        self.emit("Mov", dst=identifier, src=self.packet_string(packet, length))
+        for jump in payload_end:
+            self.jump_to(jump, len(self.instructions))
+
         self.disable_effects(operation, data)
-        spawned, spawned_level = self.spawn(hero, packet, length, operation, argument)
+        spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
+        outcome, detail = self.literal("blocked"), self.literal("-")
+        slots = self.observe_equipment(inventory, sequence)
+        self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
+        self.edit_affixes(operation, identifier, packet, length, game, hero, slots, argument, expected_target,
+                          outcome, detail)
+        scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
+                                    outcome, detail)
 
         separator = self.literal(" ")
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
@@ -291,8 +561,17 @@ class LiveUpdate:
                 owner = hero if field.name in ("cells", "life", "maxLife", "curseCounter") else data
                 observed = self.as_string(self.get(owner, field.name))
             text = self.call(20, self.call(20, text, separator), observed)
-        text = self.call(20, self.call(20, text, separator), spawned)
-        text = self.call(20, self.call(20, text, separator), self.as_string(spawned_level))
+        observations = (
+            spawned, self.as_string(spawned_level), outcome, detail,
+            self.get(map_data, "id"), self.as_string(scene),
+            self.as_string(self.get(stage, "nbMobsLeft")), self.as_string(self.get(stage, "nbTotalMobs")),
+            self.as_string(self.get(hero, "assistMapRevealed")),
+            self.owned_dlc(),
+            self.join_identifiers(self.call(431, inventory), item_kind=True),
+            *(self.equipment_record(item, token) for item, token in slots),
+        )
+        for observed in observations:
+            text = self.call(20, self.call(20, text, separator), observed)
         self.call(34723, self.literal(SESSION_PLACEHOLDER + "/response"), text)
 
         function = self.function

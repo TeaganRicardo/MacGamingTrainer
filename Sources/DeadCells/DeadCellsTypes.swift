@@ -161,6 +161,53 @@ struct DeadCellsLiveState: Decodable {
     let rows: [DeadCellsField]
     let spawnedItem: String?
     let spawnedLevel: Int?
+    let mutations: [String]?
+    let loadout: [DeadCellsEquippedItem]?
+    let encounter: DeadCellsEncounter?
+    let ownedDlc: [String]?
+    let affixOptions: DeadCellsAffixChoices?
+    let spawnedEnemy: DeadCellsSpawnedEnemy?
+    let clearedEnemies: Int?
+    let travelTo: String?
+}
+
+enum DeadCellsEquipmentSlot: String, CaseIterable, Decodable, Identifiable {
+    case weapon1, weapon2, skill1, skill2, amulet, backpack
+
+    var id: String { rawValue }
+    var titleKey: String { "deadcells.slot.\(rawValue)" }
+}
+
+struct DeadCellsEquippedItem: Decodable, Equatable {
+    let slot: DeadCellsEquipmentSlot
+    let token: Int
+    let itemId: String
+    let level: Int
+    let affixes: [String]
+    let inactiveAffixes: [String]
+}
+
+struct DeadCellsAffixChoices: Decodable {
+    let slot: DeadCellsEquipmentSlot
+    let token: Int
+    let ids: [String]
+}
+
+struct DeadCellsEncounter: Decodable {
+    let sceneId: Int
+    let levelId: String
+    let remainingEnemies: Int
+    let totalEnemies: Int
+    let mapRevealed: Bool
+}
+
+struct DeadCellsSpawnedEnemy: Decodable {
+    let id: String
+    let elite: Bool
+}
+
+enum DeadCellsEditAction: String {
+    case add, remove
 }
 
 struct DeadCellsInventory: Decodable {
@@ -173,10 +220,47 @@ struct DeadCellsWorkshopCatalog: Decodable {
     let rules: [DeadCellsField]
     let itemNames: [String: [String: String]]
     let equipment: [String]
+    let equipmentDlc: [String: String]?
+    let mutations: [DeadCellsMutationOption]?
+    let affixes: [DeadCellsAffixOption]?
+    let enemies: [DeadCellsEnemyOption]?
+    let levels: [DeadCellsLevelOption]?
 
     func itemName(_ id: String, language: TrainerPresentationLanguage) -> String {
         itemNames[id]?[language.rawValue] ?? itemNames[id]?["en"] ?? id
     }
+}
+
+struct DeadCellsMutationOption: Decodable, Identifiable {
+    let id: String
+    let category: String
+    let detail: [String: String]
+    let canAdd: Bool
+}
+
+struct DeadCellsAffixOption: Decodable, Identifiable {
+    let id: String
+    let category: String
+    let names: [String: String]
+
+    var editable: Bool { category != "traits" }
+}
+
+struct DeadCellsEnemyOption: Decodable, Identifiable {
+    let id: String
+    let names: [String: String]
+    let dlc: String?
+    let category: String
+    let elite: Bool
+}
+
+struct DeadCellsLevelOption: Decodable, Identifiable {
+    let id: String
+    let names: [String: String]
+    let dlc: String?
+    let passage: Bool
+    let hasCombat: Bool
+    let exits: [String]
 }
 
 enum DeadCellsReply {

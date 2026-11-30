@@ -13,18 +13,70 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from struct import Struct
 
 from core.adapter import AdapterError
 from core.target_probe import target_process_running
 
 from .live_fields import (
-    DECIMAL_SCALE, DISABLE_EFFECTS, EDITABLE, FIELDS, REPLY_SECONDS, REQUEST_HEADER, SESSION_PLACEHOLDER,
-    SPAWN_EQUIPMENT, STATE_REPLY_SECONDS,
+    ADD_AFFIX, ADD_MUTATION, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, EDITABLE, EQUIPMENT_SLOTS, FIELDS,
+    REMOVE_AFFIX, REMOVE_MUTATION, REPLY_SECONDS, REQUEST_HEADER, REVEAL_MAP, SESSION_PLACEHOLDER, SPAWN_ENEMY,
+    SPAWN_EQUIPMENT, STATE_REPLY_SECONDS, TAKE_EXIT,
 )
+
+_LENGTH = Struct("<i")
+_ATTEMPT_ERRORS = {
+    "stale_item": "staleItem",
+    "stale_scene": "staleScene",
+    "blocked": "actionUnavailable",
+}
 
 
 def _error(code, key, detail=None):
     return AdapterError(code, "deadcells.live." + key, diagnostic=detail)
+
+
+def _identifiers(raw: str) -> list[str]:
+    return [value for value in raw.split(",") if value and value != "-"]
+
+
+def _observation(numbers: list[str]) -> tuple[dict, str]:
+    rows = []
+    for field, raw in zip(FIELDS, numbers[2:]):
+        if field.name == "heroInfection" and raw == "-":
+            continue
+        if field.kind == "boolean":
+            value = {"true": True, "false": False}[raw]
+        elif field.kind == "number":
+            value = float(raw)
+            if not math.isfinite(value):
+                raise ValueError("Non-finite observation")
+        else:
+            value = int(raw)
+        rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
+
+    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment = (
+        numbers[2 + len(FIELDS):]
+    )
+    loadout = []
+    for slot, raw in zip(EQUIPMENT_SLOTS, equipment, strict=True):
+        if raw == "-":
+            continue
+        token, identifier, gear_level, active, inactive = raw.split(":")
+        loadout.append({
+            "slot": slot, "token": int(token), "itemId": identifier, "level": int(gear_level),
+            "affixes": _identifiers(active), "inactiveAffixes": _identifiers(inactive),
+        })
+    return {
+        "runId": int(numbers[1]), "rows": rows, "loadout": loadout, "mutations": _identifiers(mutations),
+        "ownedDlc": _identifiers(dlc),
+        "encounter": {
+            "sceneId": int(scene), "levelId": biome, "remainingEnemies": int(remaining), "totalEnemies": int(total),
+            "mapRevealed": {"true": True, "false": False}[revealed],
+        },
+        "spawnedItem": None if item == "-" else item,
+        "spawnedLevel": int(level) if item != "-" else None,
+    }, outcome, detail
 
 
 def assemble_live_asset(original: bytes, patch: dict, session: Path) -> bytes:
@@ -56,6 +108,7 @@ class DeadCellsLiveSession:
         self.sequence = 0
         self.run_id: int | None = None
         self.uncertain = False
+        self.observed: dict = {}
 
     def _installation(self):
         executable = self.game_directory / self.context.process_name
@@ -110,6 +163,7 @@ class DeadCellsLiveSession:
         self.sequence = 0
         self.run_id = None
         self.uncertain = False
+        self.observed = {}
         return self._waiting()
 
     def state(self):
@@ -148,59 +202,104 @@ class DeadCellsLiveSession:
         self._require_ready()
         return self._request(DISABLE_EFFECTS, 0)
 
+    def require_observed_run(self, run_id):
+        self._require_ready()
+        if type(run_id) is not int or self.run_id != run_id:
+            raise _error("stale_run", "staleRun")
+        return self.observed
+
+    def mutation(self, action, identifier):
+        operation = ADD_MUTATION if action == "add" else REMOVE_MUTATION
+        state, _ = self._attempt(operation, 0, identifier.encode("ascii"))
+        if (identifier in state["mutations"]) != (action == "add"):
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def affix(self, action, slot, token, identifier=None, choices=()):
+        slot_index = EQUIPMENT_SLOTS.index(slot)
+        if action == "options":
+            payload = b"".join(_LENGTH.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
+            state, detail = self._attempt(AFFIX_OPTIONS, slot_index, payload, token)
+            state["affixOptions"] = {"slot": slot, "token": token, "ids": _identifiers(detail)}
+            return state
+        operation = ADD_AFFIX if action == "add" else REMOVE_AFFIX
+        previous = next(item for item in self.observed["loadout"] if item["slot"] == slot)
+        previous_count = (previous["affixes"] + previous["inactiveAffixes"]).count(identifier)
+        state, _ = self._attempt(operation, slot_index, identifier.encode("ascii"), token)
+        observed = next((item for item in state["loadout"] if item["slot"] == slot and item["token"] == token), None)
+        if observed is None:
+            raise _error("stale_item", "staleItem")
+        count = (observed["affixes"] + observed["inactiveAffixes"]).count(identifier)
+        if (action == "add" and count <= previous_count) or (action == "remove" and count >= previous_count):
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def encounter(self, action, scene, identifier=None, elite=False):
+        operation = {"reveal": REVEAL_MAP, "spawn": SPAWN_ENEMY, "clear": CLEAR_ROOM, "exit": TAKE_EXIT}[action]
+        state, detail = self._attempt(operation, int(elite), identifier.encode("ascii") if identifier else b"", scene)
+        if action == "spawn":
+            enemy, observed_elite = detail.split(",")
+            state["spawnedEnemy"] = {"id": enemy, "elite": observed_elite == "true"}
+        elif action == "exit":
+            state["travelTo"] = detail
+        elif action == "clear":
+            state["clearedEnemies"] = int(detail)
+        elif not state["encounter"]["mapRevealed"]:
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def _attempt(self, operation, value, payload, target=0):
+        reply = self._request(operation, value, payload, target, include_result=True)
+        outcome, detail = reply.pop("result")
+        if outcome != "ok":
+            raise _error(outcome, _ATTEMPT_ERRORS[outcome])
+        return reply, detail
+
     def _require_ready(self):
         if self.uncertain:
             raise _error("outcome_unknown", "unknownOutcome")
         if self.process is None or self.process.poll() is not None or self.run_id is None:
             raise _error("runtime_unavailable", "waitingForRun")
 
-    def _request(self, operation: int, value: int, payload: bytes = b""):
+    def _request(self, operation: int, value: int, payload: bytes = b"", target: int = 0, include_result=False):
         if self.directory is None or self.process is None:
             raise _error("runtime_unavailable", "waitingForRun")
         self.sequence += 1
         request = self.directory / "request"
         pending = self.directory / "pending"
         issued_run = self.run_id
-        pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0) + payload)
+        pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
+        changes_game = operation not in (0, AFFIX_OPTIONS)
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 numbers = response.read_text(encoding="ascii").split()
-                if len(numbers) == len(FIELDS) + 4 and int(numbers[0]) == self.sequence:
-                    observed_run = int(numbers[1])
-                    rows = []
-                    for field, raw in zip(FIELDS, numbers[2:]):
-                        if field.name == "heroInfection" and raw == "-":
-                            continue
-                        if field.kind == "boolean":
-                            value = {"true": True, "false": False}[raw]
-                        elif field.kind == "number":
-                            value = float(raw)
-                            if not math.isfinite(value):
-                                raise ValueError("Non-finite observation")
-                        else:
-                            value = int(raw)
-                        rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
-                    item, level = numbers[-2], int(numbers[-1])
-                    self.run_id = observed_run
-                    if operation and issued_run != observed_run:
+                if len(numbers) == 2 + len(FIELDS) + 11 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
+                    observation, outcome, detail = _observation(numbers)
+                    if include_result and outcome != "ok" and outcome not in _ATTEMPT_ERRORS:
+                        raise ValueError("Unrecognized action receipt")
+                    self.run_id = observation["runId"]
+                    self.observed = observation
+                    if operation and issued_run != self.run_id:
                         raise _error("stale_run", "staleRun")
-                    return {
-                        "phase": "ready", "pid": self.process.pid, "runId": observed_run, "rows": rows,
-                        "spawnedItem": None if item == "-" else item,
-                        "spawnedLevel": level if item != "-" else None,
-                    }
+                    reply = {"phase": "ready", "pid": self.process.pid, **observation}
+                    if include_result:
+                        reply["result"] = (outcome, detail)
+                    return reply
             except (FileNotFoundError, UnicodeError, ValueError, KeyError):
                 pass
             except OSError:
-                if not operation:
+                if not changes_game:
                     raise
                 break
             time.sleep(0.025)
+        if operation == AFFIX_OPTIONS:
+            raise _error("runtime_unavailable", "waitingForRun")
         self.run_id = None
-        if operation:
+        self.observed = {}
+        if changes_game:
             self.uncertain = True
             raise _error("outcome_unknown", "unknownOutcome")
         return self._waiting() if self.process.poll() is None else {"phase": "stopped", "rows": []}
@@ -211,3 +310,4 @@ class DeadCellsLiveSession:
         self.directory = None
         self.process = None
         self.run_id = None
+        self.observed = {}

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import struct
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from .pak import Pak, PakFormatError, workshop_pak
@@ -230,14 +232,18 @@ def _translation_table(data: bytes) -> dict[str, str]:
     return {record(sources, index): record(translations, index) for index in range(count)}
 
 
-def _localized_items(pak: Pak, data: dict) -> dict:
+def _localization(pak: Pak) -> dict[str, dict[str, str]]:
     catalogs = {}
     for language, locale in (("en", "en"), ("zh-CN", "zh")):
         asset = f"lang/main.{locale}.mo"
         if asset in pak.entries:
             catalogs[language] = _translation_table(pak.read(asset))
+    return catalogs
+
+
+def _localized_items(rows: dict, catalogs: dict) -> dict:
     results = {}
-    for row in _sheet_rows(data).get("item", []):
+    for row in rows.get("item", []):
         identifier, name = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(name, str) or not name.strip():
             continue
@@ -248,31 +254,106 @@ def _localized_items(pak: Pak, data: dict) -> dict:
     return results
 
 
+def _identified(row: dict) -> bool:
+    identifier = row.get("id")
+    return isinstance(identifier, str) and identifier.isascii() and identifier.isidentifier()
+
+
+def _plain_text(text: str, row: dict) -> str:
+    props = {**row.get("commonProps", {}), **row.get("props", {})}
+
+    def parameter(match: re.Match) -> str:
+        key = match[1]
+        if key.startswith("*"):
+            return "…" + (match[2] or "")
+        value = props.get(key.lstrip("+"))
+        if isinstance(value, list) and value and all(type(number) in (int, float) for number in value):
+            value = value[0] if len(value) == 1 else "–".join(f"{number:g}" for number in value)
+        if type(value) in (int, float):
+            value = value * 100 if match[2] else value
+            return f"{value:g}" + (match[2] or "")
+        return (value if isinstance(value, str) else "…") + (match[2] or "")
+
+    text = re.sub(r"::([+*\w]+)::([%％])?", parameter, text)
+    text = re.sub(r"\{([^{}@]+)@[^{}]+\}", r"\1", text)
+    return " ".join(text.split())
+
+
+def _names(row: dict, catalogs: dict, field: str = "name") -> dict[str, str]:
+    source = row.get(field)
+    if not source:
+        return {}
+    english = catalogs.get("en", {}).get(source, source)
+    names = {"en": _plain_text(english, row)}
+    chinese = catalogs.get("zh-CN", {}).get(source)
+    if chinese:
+        names["zh-CN"] = _plain_text(chinese, row)
+    return names
+
+
+def _live_catalog(rows: dict, catalogs: dict) -> dict:
+    items = [row for row in rows.get("item", ()) if _identified(row)]
+    mutations = [
+        {"id": row["id"], "category": (row.get("tier1") or "General").lower(),
+         "detail": _names(row, catalogs, "gameplayDesc"),
+         "canAdd": not row["id"].endswith("Depleted")
+         and not any(tag["tag"] == "Deprecated" for tag in row.get("tags", ()))}
+        for row in items if row.get("group") == 12
+    ]
+    affixes = [
+        {"id": row["id"], "category": ("stats", "traits", "common", "rare", "legendary")[row["group"]],
+         "names": _names(row, catalogs, "desc")}
+        for row in rows.get("affix", ()) if _identified(row) and row.get("group") in range(5)
+    ]
+    levels = [
+        {"id": row["id"], "names": _names(row, catalogs), "dlc": row.get("dlc"),
+         "passage": row.get("group") == 1, "hasCombat": row.get("group") == 0 and bool(row.get("mobs")),
+         "exits": [link["level"] for link in row.get("nextLevels", ())]}
+        for row in rows.get("level", ()) if _identified(row)
+    ]
+    # Exclude scripted actors and creatures the game excludes from its own training catalog.
+    excluded_enemy_flags = (1 << 2) | (1 << 6) | (1 << 10)
+    enemies = [
+        {"id": row["id"], "names": _names(row, catalogs), "dlc": row.get("dlc"),
+         "category": ("melee", "ranged", "flying", "support")[row["group"]], "elite": row.get("canBeElite") is True}
+        for row in rows.get("mob", ()) if _identified(row) and row.get("active") is True
+        and row.get("group") in range(4) and not row.get("genTags", 0) & excluded_enemy_flags
+    ]
+    return {
+        "mutations": mutations, "affixes": affixes, "levels": levels, "enemies": enemies,
+        "legendaryAffixes": {
+            row["id"]: [affix["affix"] for affix in row["legendAffixes"]]
+            for row in items if row.get("legendAffixes")
+        },
+    }
+
+
 def catalog(path: Path) -> dict:
+    stat = path.stat()
+    return _catalog(path, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=2)
+def _catalog(path: Path, _mtime: int, _size: int) -> dict:
     pak = Pak(path)
     data = read_json_object(pak.read("data.cdb"))
     rows = _sheet_rows(data)
+    catalogs = _localization(pak)
+    equipment = [
+        row for row in rows.get("item", ()) if row.get("group") in range(8)
+        and row.get("droppable") is True and _identified(row)
+    ]
     available = [
         rule.row()
         for rule in RULES
         if _has_effect(rows, rule)
     ]
     return {
-        "sourcePath": str(path), "rules": available, "itemNames": _localized_items(pak, data),
-        "equipment": _equipment_ids(rows),
+        "sourcePath": str(path), "rules": available, "itemNames": _localized_items(rows, catalogs),
+        "equipment": [row["id"] for row in equipment],
+        "equipmentDlc": {row["id"]: row["dlc"] for row in equipment if row.get("dlc")},
+        **_live_catalog(rows, catalogs),
     }
-
-
-def _equipment_ids(rows) -> list[str]:
-    return [
-        row["id"] for row in rows.get("item", ())
-        if row.get("group") in range(8) and row.get("droppable") is True and not row.get("dlc")
-        and isinstance(row.get("id"), str) and row["id"].isascii() and row["id"].isidentifier()
-    ]
-
-
-def equipment_ids(path: Path) -> list[str]:
-    return _equipment_ids(_sheet_rows(read_json_object(Pak(path).read("data.cdb"))))
 
 
 def export(path: Path, destination: Path, changes: dict) -> dict:

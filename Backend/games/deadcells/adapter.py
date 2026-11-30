@@ -11,6 +11,7 @@ from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from . import workshop
 from .command_contract import COMMAND_TIMEOUTS
 from .live import DeadCellsLiveSession
+from .live_fields import EQUIPMENT_SLOTS
 from .save_workspace import inventory, open_workspace, present_save_error
 
 _SAVE_PREFIX = "save_editor_"
@@ -63,10 +64,15 @@ class DeadCellsAdapter(GameAdapter):
     def _live_command(self, command: str, params: dict) -> dict:
         if command == "live_set" and params.keys() == {"field", "value"}:
             return self.live.change(params["field"], params["value"])
-        if command == "live_spawn" and params.keys() == {"itemId", "level"}:
+        if command == "live_spawn" and params.keys() == {"runId", "itemId", "level"}:
+            observed = self.live.require_observed_run(params["runId"])
             item_id = params["itemId"]
-            if not isinstance(item_id, str) or item_id not in workshop.equipment_ids(self.default_archive):
+            catalog = workshop.catalog(self.default_archive)
+            if not isinstance(item_id, str) or item_id not in catalog["equipment"]:
                 raise ValueError("Choose an item from the Dead Cells equipment catalog.")
+            dlc = catalog["equipmentDlc"].get(item_id)
+            if dlc and dlc not in observed["ownedDlc"]:
+                raise AdapterError("spawn_unavailable", "deadcells.live.spawnUnavailable")
             return self.live.spawn(item_id, params["level"])
         if command == "live_launch" and not params:
             return self.live.launch()
@@ -74,7 +80,91 @@ class DeadCellsAdapter(GameAdapter):
             return self.live.state()
         if command == "live_disable_effects" and not params:
             return self.live.disable_effects()
+        if command == "live_mutation" and params.keys() == {"runId", "action", "mutationId"}:
+            self.live.require_observed_run(params["runId"])
+            action, identifier = params["action"], params["mutationId"]
+            catalog = workshop.catalog(self.default_archive)["mutations"]
+            if action not in ("add", "remove") or not any(
+                row["id"] == identifier and (action == "remove" or row["canAdd"]) for row in catalog
+            ):
+                raise ValueError("Choose a current Dead Cells mutation.")
+            return self.live.mutation(action, identifier)
+        if command == "live_affix":
+            return self._affix_command(params)
+        if command == "live_encounter":
+            return self._encounter_command(params)
         raise ValueError("Unexpected Dead Cells live parameters.")
+
+    def _affix_command(self, params: dict) -> dict:
+        action = params.get("action")
+        keys = {"runId", "action", "slot", "token"}
+        if action in ("add", "remove"):
+            keys.add("affixId")
+        if action not in ("options", "add", "remove") or params.keys() != keys:
+            raise ValueError("Unexpected Dead Cells affix parameters.")
+        observed = self.live.require_observed_run(params["runId"])
+        slot, token = params["slot"], params["token"]
+        if slot not in EQUIPMENT_SLOTS or type(token) is not int:
+            raise ValueError("Choose an observed Dead Cells equipment slot.")
+        item = next((item for item in observed["loadout"] if item["slot"] == slot and item["token"] == token), None)
+        if item is None:
+            raise AdapterError("stale_item", "deadcells.live.staleItem")
+
+        catalog = workshop.catalog(self.default_archive)
+        current = item["affixes"] + item["inactiveAffixes"]
+        legendary = catalog["legendaryAffixes"].get(item["itemId"], ()) if "Legendary" in item["affixes"] else ()
+        choices = [
+            row["id"] for row in catalog["affixes"]
+            if row["category"] in ("common", "rare") or (row["category"] == "stats" and slot == "amulet")
+            or (row["category"] == "legendary" and row["id"] in legendary)
+        ]
+        identifier = params.get("affixId")
+        if action == "add" and identifier not in choices:
+            raise AdapterError("affix_unavailable", "deadcells.live.affixUnavailable")
+        if action == "remove" and (identifier not in current or not any(
+            row["id"] == identifier and row["category"] != "traits" for row in catalog["affixes"]
+        )):
+            raise AdapterError("affix_unavailable", "deadcells.live.affixUnavailable")
+        return self.live.affix(action, slot, token, identifier, choices)
+
+    def _encounter_command(self, params: dict) -> dict:
+        action = params.get("action")
+        keys = {"runId", "action", "sceneId"}
+        if action == "spawn":
+            keys.update({"id", "elite"})
+        elif action == "exit":
+            keys.add("id")
+        if action not in ("reveal", "spawn", "clear", "exit") or params.keys() != keys:
+            raise ValueError("Unexpected Dead Cells encounter parameters.")
+        observed = self.live.require_observed_run(params["runId"])
+        scene = params["sceneId"]
+        if type(scene) is not int or observed["encounter"]["sceneId"] != scene:
+            raise AdapterError("stale_scene", "deadcells.live.staleScene")
+        if action == "reveal":
+            return self.live.encounter(action, scene)
+        catalog = workshop.catalog(self.default_archive)
+        owned = observed["ownedDlc"]
+        levels = {row["id"]: row for row in catalog["levels"]}
+        level = levels.get(observed["encounter"]["levelId"], {})
+        if action == "clear":
+            if not level.get("hasCombat"):
+                raise AdapterError("action_unavailable", "deadcells.live.actionUnavailable")
+            return self.live.encounter(action, scene)
+        identifier = params["id"]
+        if action == "exit":
+            exit_level = levels.get(identifier, {}) if isinstance(identifier, str) else {}
+            if identifier not in level.get("exits", ()) or not exit_level or (
+                exit_level["dlc"] and exit_level["dlc"] not in owned
+            ):
+                raise AdapterError("exit_unavailable", "deadcells.live.exitUnavailable")
+            return self.live.encounter(action, scene, identifier)
+        elite = params["elite"]
+        enemy = next((row for row in catalog["enemies"] if row["id"] == identifier), None)
+        if type(elite) is not bool or not level.get("hasCombat") or not enemy or (
+            elite and not enemy["elite"]
+        ) or (enemy["dlc"] and enemy["dlc"] not in owned):
+            raise AdapterError("enemy_unavailable", "deadcells.live.enemyUnavailable")
+        return self.live.encounter(action, scene, identifier, elite)
 
     def dispatch(self, command, params, request_id):
         if command not in COMMAND_TIMEOUTS:

@@ -37,6 +37,9 @@ class Run:
     def __init__(self, home):
         self.home = home
         self.started = False
+        self.mutations = []
+        self.affixes = []
+        self.revealed = False
         self.values = {
             "life": 65, "maxLife": 100, "money": 75, "cells": 1,
             "lifeLock": False, "stopGameTime": False, "gameSpeed": 1.0,
@@ -57,7 +60,43 @@ class Run:
             for field in FIELDS if field.name != "heroInfection"
         ]
         run_id = 2 if (self.home / "new-run").exists() else 1
-        return {"phase": "ready", "pid": self.pid, "runId": run_id, "rows": rows}
+        passage = (self.home / "enter-passage").exists()
+        return {
+            "phase": "ready", "pid": self.pid, "runId": run_id, "rows": rows,
+            "mutations": self.mutations, "ownedDlc": ["TheBadSeed"],
+            "loadout": [{"slot": "weapon1", "token": 1, "itemId": "FixtureSword", "level": 3,
+                         "affixes": self.affixes, "inactiveAffixes": []}],
+            "encounter": {"sceneId": 3 if passage else 2, "levelId": "T_Courtyard" if passage else "PrisonStart",
+                          "remainingEnemies": 0 if passage else 25, "totalEnemies": 40, "mapRevealed": self.revealed},
+        }
+
+    def require_observed_run(self, run_id):
+        state = self.state()
+        assert state["runId"] == run_id
+        return state
+
+    def mutation(self, action, identifier):
+        (self.mutations.append if action == "add" else self.mutations.remove)(identifier)
+        return self.state()
+
+    def affix(self, action, slot, token, identifier, choices):
+        if action == "options":
+            assert "FixtureAffix" in choices
+            return {**self.state(), "affixOptions": {"slot": slot, "token": token, "ids": ["FixtureAffix"]}}
+        (self.affixes.append if action == "add" else self.affixes.remove)(identifier)
+        return self.state()
+
+    def encounter(self, action, scene, identifier=None, elite=False):
+        assert scene == self.state()["encounter"]["sceneId"]
+        if action == "reveal":
+            self.revealed = True
+        elif action == "spawn":
+            return {**self.state(), "spawnedEnemy": {"id": identifier, "elite": elite}}
+        elif action == "clear":
+            return {**self.state(), "clearedEnemies": 2}
+        elif action == "exit":
+            return {**self.state(), "travelTo": identifier}
+        return self.state()
 
     def change(self, field, value):
         if (self.home / "new-run").exists() and not (self.home / "reported").exists():
@@ -132,8 +171,8 @@ func write(_ name: String) {
 wait("backend startup") { model.backendReady && model.catalog != nil && model.hostActionsEnabled }
 precondition(!model.connected)
 precondition(DeadCellsGameModule.workbenchSections(model: model).map(\.id) == [
-    "deadcells-workbench-values", "deadcells-workbench-common",
-    "deadcells-workbench-equipment", "deadcells-workbench-management"
+    "deadcells-workbench-values", "deadcells-workbench-common", "deadcells-workbench-mutations",
+    "deadcells-workbench-equipment", "deadcells-workbench-encounters", "deadcells-workbench-management"
 ])
 let search = DeadCellsGameModule.workbenchSearch(model: model)!
 let curse = search.search("诅咒", localization).first!
@@ -141,6 +180,8 @@ precondition(curse.id == "deadcells.field.curseCounter" && curse.sectionID == De
 curse.onNavigate()
 precondition(model.numericControlsExpanded)
 precondition(search.search("curse", localization).map(\.id) == [curse.id])
+precondition(search.search("词缀", localization).first?.sectionID == DeadCellsWorkbenchSection.equipment.id)
+precondition(search.search("spawn enemy", localization).first?.sectionID == DeadCellsWorkbenchSection.encounters.id)
 precondition(localization.string("deadcells.status.process", arguments: ["4141"], language: .en) == "Connected to process 4141")
 let management = context.resolvedManagementCatalog(localization: localization)!
 precondition(management.saveEditor != nil && management.saveManagement != nil
@@ -198,7 +239,37 @@ target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processI
 monitor.refresh()
 write("enter-run")
 wait("automatically observed an active run without a manual refresh") { model.canMutate && model.field(.money)?.value == .integer(75) }
+model.editMutation(.add, id: "FixtureMutation")
+wait("native inventory confirms mutation addition") { model.canMutate && model.live?.mutations == ["FixtureMutation"] }
+model.editMutation(.remove, id: "FixtureMutation")
+wait("native inventory confirms mutation removal") { model.canMutate && model.live?.mutations == [] }
+let sword = model.equipment(in: .weapon1)!
+precondition(model.requestAffixChoices(for: sword))
+wait("observed equipment has compatible affixes") { model.canMutate && model.compatibleAffixes(for: sword) == ["FixtureAffix"] }
+model.editAffix(.add, id: "FixtureAffix", on: sword)
+wait("native equipment readback confirms the edit") {
+    model.canMutate && model.equipment(in: .weapon1)?.affixes == ["FixtureAffix"]
+}
+precondition(model.compatibleAffixes(for: sword) == nil)
+model.editAffix(.remove, id: "FixtureAffix", on: model.equipment(in: .weapon1)!)
+wait("native equipment readback confirms removal") { model.canEditEncounter && model.equipment(in: .weapon1)?.affixes == [] }
+
+let startingBiome = model.live!.encounter!
+model.revealMap(in: startingBiome)
+wait("map is revealed") { model.canEditEncounter && model.live?.encounter?.mapRevealed == true }
+model.spawnEnemy("FixtureEnemy", elite: true, in: startingBiome)
+wait("observed elite enemy") { model.canEditEncounter && model.lastSpawnedEnemy?.elite == true }
+model.clearEncounterRoom(startingBiome)
+wait("observed room clear") { model.canEditEncounter && model.lastClearedEnemies == 2 && model.lastSpawnedEnemy == nil }
+model.takeExit("T_Courtyard", from: startingBiome)
+wait("travel request acknowledged while still in initial biome") { model.travelDestination == "T_Courtyard" }
+precondition(!model.canEditEncounter && model.live?.encounter?.levelId == "PrisonStart")
+write("enter-passage")
+wait("periodic read observes arrival") { model.canEditEncounter && model.live?.encounter?.levelId == "T_Courtyard" }
+precondition(model.travelDestination == nil && model.lastClearedEnemies == nil)
+
 let oldScope = model.targetScope
+precondition(model.spawnableEquipment.contains("OwnedEquipment") && !model.spawnableEquipment.contains("UnownedEquipment"))
 model.toggle(.lifeLock)
 wait("game confirmed health lock") { model.canMutate && model.enabled(.lifeLock) }
 model.spawnEquipment("FixtureSword", level: 3)
@@ -256,7 +327,21 @@ def main():
                     "sheets": [
                         {"name": "hero", "lines": [{"id": "fixture", "props": {"heroLife": 100}}]},
                         {"name": "item", "lines": [{"id": "FixtureSword", "name": "Fixture Sword",
-                                                   "group": 4, "droppable": True}]},
+                                                   "group": 4, "droppable": True},
+                                                  {"id": "FixtureMutation", "name": "Fixture Mutation", "group": 12},
+                                                  {"id": "OwnedEquipment", "group": 6, "droppable": True,
+                                                   "dlc": "TheBadSeed"},
+                                                  {"id": "UnownedEquipment", "group": 6, "droppable": True,
+                                                   "dlc": "Purple"}]},
+                        {"name": "affix", "lines": [{"id": "FixtureAffix", "group": 2, "desc": "Fixture effect"}]},
+                        {"name": "level", "lines": [
+                            {"id": "PrisonStart", "group": 0, "mobs": ["FixtureEnemy"],
+                             "nextLevels": [{"level": "T_Courtyard"}]},
+                            {"id": "T_Courtyard", "group": 1},
+                        ]},
+                        {"name": "mob", "lines": [
+                            {"id": "FixtureEnemy", "group": 0, "active": True, "canBeElite": True},
+                        ]},
                     ]
                 }).encode(),
             )

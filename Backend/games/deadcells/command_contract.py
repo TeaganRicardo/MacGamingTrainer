@@ -8,6 +8,9 @@ COMMAND_TIMEOUTS = {
     "live_state": 6.0,
     "live_set": 6.0,
     "live_spawn": 6.0,
+    "live_mutation": 6.0,
+    "live_affix": 6.0,
+    "live_encounter": 6.0,
     "live_disable_effects": 6.0,
     "save_editor_inventory": 10.0,
     "save_editor_open": 15.0,
@@ -26,7 +29,9 @@ def command_metadata():
         {
             "name": name,
             "timeoutSeconds": timeout,
-            "requiresTrustedTarget": name in {"live_set", "live_spawn", "live_disable_effects"},
+            "requiresTrustedTarget": name in {
+                "live_set", "live_spawn", "live_disable_effects", "live_mutation", "live_affix", "live_encounter",
+            },
             "supportsOfflineIntent": False,
         }
         for name, timeout in COMMAND_TIMEOUTS.items()
