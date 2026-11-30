@@ -3,6 +3,10 @@ import Foundation
 
 enum DeadCellsCommand: String {
     case status = "status"
+    case liveLaunch = "live_launch"
+    case liveState = "live_state"
+    case liveSet = "live_set"
+    case liveSpawn = "live_spawn"
     case saveEditorInventory = "save_editor_inventory"
     case saveEditorOpen = "save_editor_open"
     case saveEditorStage = "save_editor_stage"
@@ -14,6 +18,7 @@ enum DeadCellsCommand: String {
 
     var timeout: TimeInterval {
         switch self {
+        case .liveLaunch: return 15.0
         case .saveEditorInventory: return 10.0
         case .saveEditorOpen: return 15.0
         case .saveEditorStage: return 10.0
@@ -32,7 +37,7 @@ enum DeadCellsCommand: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .saveEditorInventory, .saveEditorOpen, .saveEditorStage, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .workshopCatalog, .workshopExport: return false
+        case .status, .liveLaunch, .liveState, .liveSet, .liveSpawn, .saveEditorInventory, .saveEditorOpen, .saveEditorStage, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .workshopCatalog, .workshopExport: return false
         }
     }
 

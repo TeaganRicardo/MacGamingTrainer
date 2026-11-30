@@ -2,6 +2,12 @@
 
 The macOS trainer uses the Steam installation's CastleDB and the PC save format. Run `./build.sh deadcells` for the single-game app.
 
+## Live run
+
+With Steam running, use **Launch with live controls** and continue a Steam save as usual. In the run, use **Read the current run** to see the game's values. The live panel covers gold, cells, bank debt, health, flask charges, the three base attribute tiers, the run timer and simulation speed. **Keep health full while alive** restores lost health during active gameplay. The equipment picker searches base-game drops by name and spawns a pickup of the chosen level next to the player.
+
+The live controls use the exact build declared in the module manifest. The app passes a separate gameplay asset to the installed game executable and uses its usual save paths. Workshop export and Save Editor support remain available independently of the live session.
+
 ## Gameplay and progression
 
 | Area | Controls | When changes take effect |
@@ -23,4 +29,4 @@ The Save Editor discovers standard Steam local and cloud paths. It verifies the 
 - A licensed game session generated a disposable slot and options file with Steam Cloud off. The Save Editor verified changes to gold, cells, starting equipment level and Assist Mode settings, with recoverable copies of each original file.
 - A diagnostic game copy used the native save reader to verify the edited slot. It read back 4,321 gold, 21 cells, a level 7 starting weapon and the Assist Mode map setting.
 - Export verification covered 35 controls against a read-only copy of the Steam resource archive. The native mod loader in the diagnostic copy read 180 starting health and half the usual dodge cooldown from an exported pack. Opening the pack through the Steam Workshop menu and checking effects during play remain gameplay acceptance steps.
-- In a disposable gameplay probe, the game accepted a separate launch asset while retaining its usual save lookup. A call to the game's gold action during the resumed run changed the observed balance from 4,321 to 4,474. The App still needs a runtime connection and controls for these operations.
+- A disposable gameplay session verified every editable live value, health restoration, a stationary run timer, and roughly twice the elapsed game time at 2× speed. The native game created a weapon, a deployable skill and a shield with their requested equipment levels.

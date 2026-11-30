@@ -60,6 +60,7 @@ struct DeadCellsField: Decodable, Identifiable {
     let value: DeadCellsValue
     let original: DeadCellsValue?
     let staged: Bool?
+    let editable: Bool?
 
     func parse(_ text: String) -> DeadCellsValue? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,6 +104,13 @@ struct DeadCellsSaveWorkspace: Decodable {
     let receipt: DeadCellsSaveReceipt?
 }
 
+struct DeadCellsLiveState: Decodable {
+    let phase: String
+    let rows: [DeadCellsField]
+    let spawnedItem: String?
+    let spawnedLevel: Int?
+}
+
 private struct DeadCellsInventory: Decodable {
     let sources: [DeadCellsSaveSource]
 }
@@ -111,6 +119,7 @@ struct DeadCellsWorkshopCatalog: Decodable {
     let sourcePath: String
     let rules: [DeadCellsField]
     let itemNames: [String: [String: String]]
+    let equipment: [String]
 }
 
 private struct DeadCellsExportReceipt: Decodable {
@@ -127,6 +136,8 @@ final class DeadCellsModel: ObservableObject, TrainerHostModel {
     @Published private(set) var workspace: DeadCellsSaveWorkspace?
     @Published private(set) var saveError: TrainerTextToken?
     @Published private(set) var workshopError: TrainerTextToken?
+    @Published private(set) var live: DeadCellsLiveState?
+    @Published private(set) var liveError: TrainerTextToken?
 
     private let services: TrainerModuleServices
     private let editor: TrainerStructuredSaveEditorClient
@@ -156,8 +167,8 @@ final class DeadCellsModel: ObservableObject, TrainerHostModel {
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
-    var connected: Bool { false }
-    var statusTitle: TrainerTextToken { TrainerTextToken(key: "deadcells.status.files") }
+    var connected: Bool { live?.phase == "ready" }
+    var statusTitle: TrainerTextToken { TrainerTextToken(key: connected ? "deadcells.live.ready" : "deadcells.status.files") }
     var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "deadcells.status.detail") }
     var backendReady: Bool {
         services.backendStatus.backendAvailable && services.backendStatus.protocolCompatible
@@ -177,20 +188,60 @@ final class DeadCellsModel: ObservableObject, TrainerHostModel {
 
     func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
     func connectFromHost(reason: TrainerHostConnectReason) {
-        if reason == .manual { refreshFromHost() }
+        if reason == .manual { gameRunning ? refreshLive() : refreshFromHost() }
     }
-    func disconnectFromHost() {}
+    func disconnectFromHost() {
+        live = nil
+        liveError = nil
+    }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        if !observation.isRunning {
+            live = nil
+            liveError = nil
+        }
         objectWillChange.send()
     }
 
     func backendDidStart() { refreshFromHost() }
+    func backendWillRestart() { disconnectFromHost() }
 
     func refreshFromHost() {
         guard backendReady else { return }
+        if gameRunning, live != nil {
+            refreshLive()
+            return
+        }
         refreshSources()
         loadWorkshop()
+    }
+
+    func launchLive() { sendLive(.liveLaunch) }
+
+    func refreshLive() { sendLive(.liveState) }
+
+    func changeLive(_ field: DeadCellsField, value: DeadCellsValue) {
+        guard connected, !field.value.matches(value) else { return }
+        sendLive(.liveSet, params: ["field": field.id, "value": value.payload])
+    }
+
+    func spawnEquipment(_ itemID: String, level: Int) {
+        guard connected else { return }
+        sendLive(.liveSpawn, params: ["itemId": itemID, "level": level])
+    }
+
+    private func sendLive(_ command: DeadCellsCommand, params: [String: Any] = [:]) {
+        guard hostActionsEnabled else { return }
+        send(command, params: params, operation: "deadcells.live.title") { [weak self] reply in
+            guard let self else { return }
+            if let state = Self.decode(DeadCellsLiveState.self, reply) {
+                self.live = state
+                self.liveError = nil
+            } else {
+                self.live = nil
+                self.liveError = self.errorToken(reply)
+            }
+        }
     }
 
     func refreshSources() {

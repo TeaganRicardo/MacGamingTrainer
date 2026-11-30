@@ -1,7 +1,13 @@
-"""Commands for the Dead Cells file and Workshop workflows."""
+"""Commands for Dead Cells live controls, save editing and Workshop export."""
+
+from .live_fields import REPLY_SECONDS
 
 COMMAND_TIMEOUTS = {
     "status": 6.0,
+    "live_launch": 15.0,
+    "live_state": 6.0,
+    "live_set": 6.0,
+    "live_spawn": 6.0,
     "save_editor_inventory": 10.0,
     "save_editor_open": 15.0,
     "save_editor_stage": 10.0,
@@ -27,6 +33,10 @@ def command_metadata():
 
 def command_budget_audit():
     return tuple(
-        {"name": name, "timeoutSeconds": timeout, "worstCaseInnerSeconds": 0.0}
+        {
+            "name": name,
+            "timeoutSeconds": timeout,
+            "worstCaseInnerSeconds": REPLY_SECONDS if name in {"live_state", "live_set", "live_spawn"} else 0.0,
+        }
         for name, timeout in COMMAND_TIMEOUTS.items()
     )

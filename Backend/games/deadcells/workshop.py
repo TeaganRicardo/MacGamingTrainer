@@ -257,7 +257,22 @@ def catalog(path: Path) -> dict:
         for rule in RULES
         if _has_effect(rows, rule)
     ]
-    return {"sourcePath": str(path), "rules": available, "itemNames": _localized_items(pak, data)}
+    return {
+        "sourcePath": str(path), "rules": available, "itemNames": _localized_items(pak, data),
+        "equipment": _equipment_ids(rows),
+    }
+
+
+def _equipment_ids(rows) -> list[str]:
+    return [
+        row["id"] for row in rows.get("item", ())
+        if row.get("group") in range(8) and row.get("droppable") is True and not row.get("dlc")
+        and isinstance(row.get("id"), str) and row["id"].isascii() and row["id"].isidentifier()
+    ]
+
+
+def equipment_ids(path: Path) -> list[str]:
+    return _equipment_ids(_sheet_rows(read_json_object(Pak(path).read("data.cdb"))))
 
 
 def export(path: Path, destination: Path, changes: dict) -> dict:

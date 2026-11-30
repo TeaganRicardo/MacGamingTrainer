@@ -13,8 +13,46 @@ struct DeadCellsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
+            liveControls.trainerSectionTarget("deadcells.live")
             workshop.trainerSectionTarget("deadcells.workshop")
             saveEditor.trainerSectionTarget("deadcells.save")
+        }
+    }
+
+    private var liveControls: some View {
+        TrainerSection(title: text("deadcells.live.title"), icon: TrainerSemanticIcon.Section.effects) {
+            if model.gameRunning || model.live?.phase == "waiting" {
+                Button(text("deadcells.live.refresh"), action: model.refreshLive)
+                    .disabled(!model.hostActionsEnabled)
+            } else {
+                Button(text("deadcells.live.launch"), action: model.launchLive)
+                    .disabled(!model.hostActionsEnabled)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                if let error = model.liveError {
+                    Text(localization.string(error)).foregroundStyle(.red)
+                } else if let live = model.live, live.phase == "ready" {
+                    ForEach(live.rows.filter { $0.editable == false }) { field in
+                        Text("\(text(field.titleKey)) \(field.value.display)")
+                            .foregroundStyle(.secondary)
+                    }
+                    DeadCellsFieldsView(fields: live.rows.filter { $0.editable == true }, disabled: model.busy,
+                                        value: { $0.value }, commit: model.changeLive)
+                    if let catalog = model.catalog, !catalog.equipment.isEmpty {
+                        Divider()
+                        DeadCellsEquipmentSpawn(catalog: catalog, spawned: live.spawnedItem,
+                                                spawnedLevel: live.spawnedLevel, disabled: model.busy,
+                                                action: model.spawnEquipment)
+                    }
+                } else {
+                    let message = model.gameRunning || model.live?.phase == "waiting"
+                        ? "deadcells.live.waitingForRun" : "deadcells.live.description"
+                    Text(text(message)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -88,6 +126,51 @@ struct DeadCellsView: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { model.export(to: url) }
+    }
+}
+
+private struct DeadCellsEquipmentSpawn: View {
+    let catalog: DeadCellsWorkshopCatalog
+    let spawned: String?
+    let spawnedLevel: Int?
+    let disabled: Bool
+    let action: (String, Int) -> Void
+
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @State private var search = ""
+    @State private var selection = ""
+    @State private var level = 1
+
+    private func name(_ id: String) -> String {
+        catalog.itemNames[id]?[localization.language.rawValue] ?? catalog.itemNames[id]?["en"] ?? id
+    }
+
+    var body: some View {
+        let visible = catalog.equipment.filter {
+            search.isEmpty || name($0).localizedStandardContains(search) || $0.localizedStandardContains(search)
+        }.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(localization.string("deadcells.live.searchEquipment"), text: $search)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Picker(localization.string("deadcells.live.equipment"), selection: $selection) {
+                    Text(localization.string("deadcells.live.selectEquipment")).tag("")
+                    ForEach(visible, id: \.self) { id in Text(name(id)).tag(id) }
+                }
+                Stepper(localization.string("deadcells.live.equipmentLevel", arguments: [String(level)]),
+                        value: $level, in: 1...50)
+                Button(localization.string("deadcells.live.spawnEquipment")) { action(selection, level) }
+                    .disabled(disabled || !visible.contains(selection))
+            }
+            if let spawned, let spawnedLevel {
+                Label(localization.string("deadcells.live.spawned", arguments: [name(spawned), String(spawnedLevel)]),
+                      systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .onChange(of: visible) { _, ids in
+            if !ids.contains(selection) { selection = "" }
+        }
     }
 }
 

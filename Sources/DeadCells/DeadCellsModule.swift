@@ -22,6 +22,7 @@ struct DeadCellsGameModule: TrainerGameModule {
 
     static func workbenchSections(model: DeadCellsModel) -> [TrainerWorkbenchSectionItem] {
         [
+            .init(id: "deadcells.live", titleKey: "deadcells.live.title", icon: TrainerSemanticIcon.Section.effects),
             .init(id: "deadcells.workshop", titleKey: "deadcells.mod.title", icon: TrainerSemanticIcon.Section.effects),
             .init(id: "deadcells.save", titleKey: "deadcells.save.title", icon: TrainerSemanticIcon.Tool.saveEditor),
         ]

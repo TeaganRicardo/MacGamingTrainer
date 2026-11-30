@@ -20,7 +20,7 @@ chmod +x build.sh
 
 If Lua 5.2 is missing, run `bash Tools/ci_prerequisites/lua52.sh` and set `MGT_LUA52` to the resulting `src/lua` executable under `/tmp/ci-prerequisites`.
 
-The bundled module list lives in `app.json`. `Info.plist` owns the product version and build identity. `./build.sh <game-id>` produces an isolated diagnostic App for module verification. Hades includes live combat, resource, trait, effect, and room controls, Profiles, diagnostics, and an offline Save Editor. Dead Cells includes a Workshop gameplay mod exporter and a Save Editor for the Steam edition. [Dead Cells controls and supported workflows](docs/reference/deadcells/README.md)
+The bundled module list lives in `app.json`. `Info.plist` owns the product version and build identity. `./build.sh <game-id>` produces an isolated diagnostic App for module verification. Hades includes live combat, resource, trait, effect, and room controls, Profiles, diagnostics, and an offline Save Editor. Dead Cells includes live run controls, a Workshop gameplay mod exporter and a Save Editor for the Steam edition. [Dead Cells controls and supported workflows](docs/reference/deadcells/README.md)
 
 The packaged app is written under `dist/`; the exact path is printed by the build script. For a repository in a cloud-synced directory, use `MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh` to keep the signed App on a local filesystem.
 

@@ -1,4 +1,4 @@
-"""Dead Cells' offline game-save and Workshop commands."""
+"""Dead Cells live, save and Workshop commands."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from core.structured_save_edit import SaveEditorWorkspaceRegistry
 
 from . import workshop
 from .command_contract import COMMAND_TIMEOUTS
+from .live import DeadCellsLiveSession
 from .save_workspace import inventory, open_workspace, present_save_error
 
 _SAVE_PREFIX = "save_editor_"
@@ -26,6 +27,7 @@ _SAVE_KEYS = {
 class DeadCellsAdapter(GameAdapter):
     def __init__(self, context):
         super().__init__(context)
+        self.live = DeadCellsLiveSession(context, self.default_archive.parent)
         self.save_workspaces = SaveEditorWorkspaceRegistry(
             lambda: self.save_service,
             inventory=inventory,
@@ -53,9 +55,28 @@ class DeadCellsAdapter(GameAdapter):
             raise ValueError("Dead Cells field must be named.")
         return self.dispatch_save_editor(command, params)
 
+    def _live_command(self, command: str, params: dict) -> dict:
+        if command == "live_set" and params.keys() == {"field", "value"}:
+            return self.live.change(params["field"], params["value"])
+        if command == "live_spawn" and params.keys() == {"itemId", "level"}:
+            item_id = params["itemId"]
+            if not isinstance(item_id, str) or item_id not in workshop.equipment_ids(self.default_archive):
+                raise ValueError("Choose an item from the Dead Cells equipment catalog.")
+            return self.live.spawn(item_id, params["level"])
+        if command == "live_launch" and not params:
+            return self.live.launch()
+        if command == "live_state" and not params:
+            return self.live.state()
+        raise ValueError("Unexpected Dead Cells live parameters.")
+
     def dispatch(self, command, params, request_id):
         if command not in COMMAND_TIMEOUTS:
             raise ValueError("Unknown Dead Cells command.")
+        if command.startswith("live_"):
+            try:
+                return self._live_command(command, params)
+            except OSError as error:
+                raise AdapterError("live_io_error", "deadcells.live.ioError", diagnostic=str(error)) from error
         if command.startswith(_SAVE_PREFIX):
             try:
                 return self._save_command(command, params)
@@ -87,3 +108,4 @@ class DeadCellsAdapter(GameAdapter):
 
     def close(self):
         self.save_workspaces.clear()
+        self.live.close()

@@ -20,6 +20,14 @@
     "minimumMacOS": "14.0"
   },
   "steamAppId": "588650",
+  "supportedBuild": {
+    "architecture": "x86_64",
+    "contentBuildInfo": "20260616",
+    "steamBuildID": "23762174",
+    "uuid": "69A2D36C-E89D-3670-865A-5BF8FB158DA9",
+    "originalExecutableSHA256": "438709fd5f8614507d0b6f9f6512b990e0c0f182ece280491fa04fe331448de3",
+    "referenceDirectory": "docs/reference/deadcells"
+  },
   "targetApplication": {
     "processName": "deadcells",
     "executablePathSuffix": "Dead Cells/deadcells"

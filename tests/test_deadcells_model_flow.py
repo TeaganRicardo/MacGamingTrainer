@@ -45,6 +45,9 @@ func wait(_ label: String, until predicate: () -> Bool) {
 
 wait("backend startup") { model.backendReady && model.sources.count == 1 && model.catalog != nil && !model.busy }
 precondition(!model.connected)
+model.launchLive()
+wait("live launch without a fixture install") { model.liveError != nil && !model.busy }
+precondition(!model.connected)
 let workshopRule = model.catalog!.rules.first(where: { $0.id == "health" })!
 precondition(workshopRule.parse("NaN") == nil)
 model.changeWorkshop(workshopRule, value: .number(1))
