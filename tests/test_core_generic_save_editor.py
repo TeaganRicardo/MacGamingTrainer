@@ -370,6 +370,20 @@ def main() -> None:
         assert target_editor.session.target_sha256 == sha256(changed_target_bytes).hexdigest()
         target_editor.cancel(baseline_generation=target_generation)
 
+        deleted_target_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=target_identity
+        )
+        deleted_generation = deleted_target_editor.baseline_generation
+        deleted_target_editor.stage("inventory.gold", "set", 78, baseline_generation=deleted_generation)
+        (target_saves / "Slot2.json").unlink()
+        try:
+            deleted_target_editor.apply(baseline_generation=deleted_generation)
+        except SaveTargetChangedError:
+            pass
+        else:
+            raise AssertionError("Save Editor did not classify a deleted target as stale")
+        assert not (target_saves / "Slot2.json").exists()
+
         # Recovery truth is target-scoped and survives a backend restart. A
         # resolved marker with leftover cleanup residue does not lock the editor.
         recovery_saves = root / "recovery/saves"

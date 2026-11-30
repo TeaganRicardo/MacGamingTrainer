@@ -807,7 +807,7 @@ class SaveRestoreTransaction:
     def _verify_target_paths(self, expected_paths):
         for (root_id, relative), expected in (expected_paths or {}).items():
             if self._destination(root_id, relative).resolve() != expected:
-                raise SaveRestoreError('Save replacement physical target changed.')
+                raise SaveTargetChangedError('Selected save target physical path changed after it was chosen.')
 
     def replace_files(
         self,
@@ -843,7 +843,7 @@ class SaveRestoreTransaction:
         try:
             for key in replacement_keys:
                 if key not in baseline_hashes:
-                    raise SaveRestoreError('Save replacement target is not part of the current save set.')
+                    raise SaveTargetChangedError('Selected save target is no longer present in the current save set.')
                 if expected_hashes is not None and expected_hashes[key] != baseline_hashes[key]:
                     raise SaveTargetChangedError('Save target changed after it was selected for editing.')
             target_hashes = dict(baseline_hashes)

@@ -511,16 +511,22 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._recovery_unresolved = True
 
     def _capture_recovery_after_failure(self, error: BaseException) -> None:
+        inspected = False
         try:
             paths = self._read_recovery_paths(self._target)
             self._recovery_paths = paths
             self._recovery_unresolved = bool(paths)
+            inspected = True
         except BaseException:
             # If terminal evidence cannot be inspected after a transaction
             # interruption, the session must not permit another Apply.
             self._record_recovery(())
-        if isinstance(error, PresentableError) and error.recovery_path is not None:
-            self._record_recovery((*self._recovery_paths, error.recovery_path))
+        if (
+            not inspected
+            and isinstance(error, PresentableError)
+            and error.recovery_path is not None
+        ):
+            self._record_recovery((error.recovery_path,))
 
     def _require_resolved(self) -> None:
         if self._recovery_unresolved:
