@@ -24,11 +24,14 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       MGT_MACOS_RUNNER_LABEL: macos-26
-      MGT_SWIFT_TEST_CACHE_DIR: ${{ runner.temp }}/deadcells-swift-cache
-      MGT_PYTHON_RUNTIME_CACHE_DIR: ${{ runner.temp }}/deadcells-python-runtime
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configure cache directories
+        run: |
+          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/deadcells-swift-cache" >> "$GITHUB_ENV"
+          echo "MGT_PYTHON_RUNTIME_CACHE_DIR=$RUNNER_TEMP/deadcells-python-runtime" >> "$GITHUB_ENV"
 
       - name: Read declared Python version
         id: python-runtime
@@ -40,12 +43,12 @@ jobs:
 
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.6.0
         with:
-          path: ${{ env.MGT_PYTHON_RUNTIME_CACHE_DIR }}
+          path: ${{ runner.temp }}/deadcells-python-runtime
           key: deadcells-python-${{ runner.arch }}-${{ hashFiles('Tools/python_runtime.json') }}
 
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.6.0
         with:
-          path: ${{ env.MGT_SWIFT_TEST_CACHE_DIR }}
+          path: ${{ runner.temp }}/deadcells-swift-cache
           key: deadcells-swift-macos26-xcode26.6-${{ runner.arch }}-${{ hashFiles('Sources/Core/**', 'Sources/DeadCells/**', 'ContractFixtures/reference_module/**', 'tests/swift_test_compiler.py') }}
           restore-keys: deadcells-swift-macos26-xcode26.6-${{ runner.arch }}-
 
