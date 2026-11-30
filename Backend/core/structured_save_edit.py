@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import stat
 import tempfile
 import uuid
 from collections import OrderedDict
@@ -28,6 +29,23 @@ if TYPE_CHECKING:
 
 _Document = TypeVar("_Document")
 _Workspace = TypeVar("_Workspace", bound="SaveEditorWorkspaceProtocol")
+
+
+def _sha256_file(path: Path) -> str:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("Save Editor target is not a regular file.")
+        digest = sha256()
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+        after = os.fstat(handle.fileno())
+        if (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+            after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+        ):
+            raise ValueError("Save Editor target changed while its version was being captured.")
+        return digest.hexdigest()
 
 
 class StructuredSaveEligibilityProtocol(Protocol):
@@ -181,11 +199,10 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_source_file",
         "_source_identity",
         "_target",
-        "_version_pinned",
         "_eligibility",
         "_source_metadata",
         "_source_sha256",
-        "_original_sha256",
+        "_target_sha256",
         "_document",
         "_recovery_paths",
         "_recovery_unresolved",
@@ -197,11 +214,9 @@ class StructuredSaveEditSession(Generic[_Document]):
         codec: StructuredSaveCodec[_Document],
         source_file: ResolvedSaveFile,
         source_identity: dict[str, str],
-        target: Optional[ResolvedSaveFile],
-        original_sha256: str,
+        source_sha256: str,
         document: _Document,
         *,
-        version_pinned: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> None:
@@ -209,12 +224,11 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._codec = codec
         self._source_file = source_file
         self._source_identity = dict(source_identity)
-        self._target = target
-        self._version_pinned = bool(version_pinned)
+        self._target: Optional[ResolvedSaveFile] = None
+        self._target_sha256: Optional[str] = None
         self._eligibility = eligibility
         self._source_metadata = dict(source_metadata) if source_metadata is not None else dict(source_identity)
-        self._source_sha256 = original_sha256
-        self._original_sha256 = original_sha256
+        self._source_sha256 = source_sha256
         self._document = document
         self._recovery_paths: tuple[str, ...] = ()
         self._recovery_unresolved = False
@@ -228,7 +242,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         *,
         snapshot_id: Optional[str] = None,
         target: object = None,
-        version_pinned: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> StructuredSaveEditSession[_Document]:
@@ -239,17 +252,19 @@ class StructuredSaveEditSession(Generic[_Document]):
             snapshot_id,
         )
         document = codec.decode(raw)
+        effective_metadata = dict(source_metadata) if source_metadata is not None else {
+            "kind": "managedBackup" if snapshot_id is not None else "currentFile",
+            **identity,
+        }
         session = cls(
             save_service,
             codec,
             selected,
             identity,
-            None,
             sha256(raw).hexdigest(),
             document,
-            version_pinned=version_pinned,
             eligibility=eligibility,
-            source_metadata=source_metadata,
+            source_metadata=effective_metadata,
         )
         if target is not None:
             session.set_target(target)
@@ -281,7 +296,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         snapshot_id: Optional[str] = None,
         target: Optional[Mapping[str, Any]] = None,
         default_target: bool = False,
-        version_pinned: bool = False,
     ) -> StructuredSaveEditSession[_Document]:
         is_source_fn = getattr(eligibility, "is_source", None)
         if not callable(is_source_fn):
@@ -351,7 +365,6 @@ class StructuredSaveEditSession(Generic[_Document]):
             codec,
             snapshot_id=snapshot_id,
             target=selected_target,
-            version_pinned=version_pinned,
             eligibility=eligibility,
             source_metadata=source_metadata,
         )
@@ -405,8 +418,8 @@ class StructuredSaveEditSession(Generic[_Document]):
         return self._source_sha256
 
     @property
-    def original_sha256(self) -> str:
-        return self._original_sha256
+    def target_sha256(self) -> Optional[str]:
+        return self._target_sha256
 
     @property
     def target(self) -> Optional[dict[str, str]]:
@@ -433,13 +446,55 @@ class StructuredSaveEditSession(Generic[_Document]):
     def recovery_unresolved(self) -> bool:
         return self._recovery_unresolved
 
+    def _read_recovery_paths(self, target: Optional[ResolvedSaveFile]) -> tuple[str, ...]:
+        records = self._save_service.recovery_targets(target)
+        if not isinstance(records, (list, tuple)):
+            raise RuntimeError("Core Save returned invalid recovery evidence.")
+        paths: set[str] = set()
+        for record in records:
+            if not isinstance(record, Mapping):
+                raise RuntimeError("Core Save returned invalid recovery evidence.")
+            path = record.get("recoveryPath")
+            if not isinstance(path, str) or not path:
+                raise RuntimeError("Core Save returned invalid recovery evidence.")
+            paths.add(path)
+        return tuple(sorted(paths))
+
     def set_target(self, identity: object) -> Optional[dict[str, str]]:
-        self._target = self._resolve_target(identity)
+        target = self._resolve_target(identity)
+        if (
+            self._source_metadata.get("kind") == "currentFile"
+            and (target.root_id, target.relative_path)
+            == (self._source_identity["rootId"], self._source_identity["relativePath"])
+        ):
+            target_sha256 = self._source_sha256
+        else:
+            target_sha256 = _sha256_file(target.source_path)
+        recovery_paths = self._read_recovery_paths(target)
+        self._target = target
+        self._target_sha256 = target_sha256
+        self._recovery_paths = recovery_paths
+        self._recovery_unresolved = bool(recovery_paths)
         return self.target
 
-    def restore_target(self, identity: Optional[Mapping[str, str]]) -> None:
-        """Restore a previously confirmed target after a failed target projection."""
-        self._target = None if identity is None else self._resolve_target(identity)
+    def restore_target(
+        self, identity: Optional[Mapping[str, str]], target_sha256: Optional[str]
+    ) -> None:
+        """Restore the previously confirmed target and its original version pin."""
+        if identity is None:
+            self._target = None
+            self._target_sha256 = None
+            self._recovery_paths = ()
+            self._recovery_unresolved = False
+            return
+        target = self._resolve_target(identity)
+        if not isinstance(target_sha256, str) or len(target_sha256) != 64:
+            raise ValueError("Previous Save Editor target version is invalid.")
+        recovery_paths = self._read_recovery_paths(target)
+        self._target = target
+        self._target_sha256 = target_sha256
+        self._recovery_paths = recovery_paths
+        self._recovery_unresolved = bool(recovery_paths)
 
     def _encode(self, document: _Document) -> bytes:
         payload = self._codec.encode(document)
@@ -447,30 +502,21 @@ class StructuredSaveEditSession(Generic[_Document]):
             raise TypeError("Structured save codec must return bytes.")
         return payload
 
-    def _recovery_snapshot(self) -> frozenset[str]:
-        paths = self._save_service.recovery_paths()
-        if not isinstance(paths, (list, tuple)) or any(not isinstance(path, str) for path in paths):
-            raise RuntimeError("Core Save returned invalid recovery evidence.")
-        return frozenset(paths)
-
     def _record_recovery(self, paths: Iterable[str]) -> None:
         self._recovery_paths = tuple(sorted(set(paths)))
         self._recovery_unresolved = True
 
-    def _capture_recovery_after_failure(self, error: BaseException, before: frozenset[str]) -> None:
-        if isinstance(error, PresentableError) and error.recovery_path is not None:
-            self._record_recovery((error.recovery_path,))
-            return
+    def _capture_recovery_after_failure(self, error: BaseException) -> None:
         try:
-            after = self._recovery_snapshot()
+            paths = self._read_recovery_paths(self._target)
+            self._recovery_paths = paths
+            self._recovery_unresolved = bool(paths)
         except BaseException:
             # If terminal evidence cannot be inspected after a transaction
             # interruption, the session must not permit another Apply.
             self._record_recovery(())
-            return
-        added = after - before
-        if added:
-            self._record_recovery(added)
+        if isinstance(error, PresentableError) and error.recovery_path is not None:
+            self._record_recovery((*self._recovery_paths, error.recovery_path))
 
     def _require_resolved(self) -> None:
         if self._recovery_unresolved:
@@ -480,7 +526,7 @@ class StructuredSaveEditSession(Generic[_Document]):
         if type(allow_running) is not bool:
             raise ValueError("allow_running must be boolean.")
         self._require_resolved()
-        if self._target is None:
+        if self._target is None or self._target_sha256 is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
         return self._target
 
@@ -495,11 +541,10 @@ class StructuredSaveEditSession(Generic[_Document]):
 
     def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
         target = self._require_apply_target(allow_running)
-        encoded = self._encode(candidate)
-        # The game codec validates the entire candidate before Core begins a
-        # filesystem transaction. No caller-supplied raw-byte write is exposed.
-        self._codec.decode(encoded)
-        return self._install_candidate(candidate, encoded, target, allow_running=allow_running)
+        prepared = self._prepare_candidate(candidate)
+        return self._install_candidate(
+            prepared.document, prepared.encoded, target, allow_running=allow_running
+        )
 
     def _apply_prepared_candidate(
         self, candidate: _PreparedSaveCandidate[_Document], *, allow_running: bool
@@ -511,13 +556,14 @@ class StructuredSaveEditSession(Generic[_Document]):
         self, candidate: _Document, encoded: bytes, target: ResolvedSaveFile, *, allow_running: bool
     ) -> dict[str, object]:
         encoded_sha256 = sha256(encoded).hexdigest()
-        if encoded_sha256 == self._original_sha256:
+        target_sha256 = self._target_sha256
+        if target_sha256 is None:
+            raise ValueError("Save Editor requires an explicitly selected physical write target.")
+        if encoded_sha256 == target_sha256:
             raise ValueError("Save Editor document has no changes to apply.")
 
         target_path = Path(target.source_path)
         key = (target.root_id, target.relative_path)
-        recovery_before = self._recovery_snapshot()
-
         temporary = tempfile.TemporaryDirectory(prefix="mgt-structured-save-edit-")
         try:
             staged = Path(temporary.name) / target_path.name
@@ -539,7 +585,7 @@ class StructuredSaveEditSession(Generic[_Document]):
                         "Installed structured save did not round-trip to the edited document."
                     )
 
-            expected_hashes = None if self._version_pinned else {key: self._original_sha256}
+            expected_hashes = {key: target_sha256}
             try:
                 result = self._save_service.replace_files(
                     (replacement,),
@@ -549,9 +595,9 @@ class StructuredSaveEditSession(Generic[_Document]):
                     allow_running=allow_running,
                 )
             except BaseException as error:
-                self._capture_recovery_after_failure(error, recovery_before)
+                self._capture_recovery_after_failure(error)
                 raise
-            self._original_sha256 = encoded_sha256
+            self._target_sha256 = encoded_sha256
             self._document = candidate
         except BaseException:
             try:

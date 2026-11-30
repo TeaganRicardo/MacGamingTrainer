@@ -31,7 +31,8 @@ from core.save_editor import (  # noqa: E402
     SaveFieldSpec,
     discover_mapping_fields,
 )
-from core.save_restore import SaveBusyError, SaveRestoreTransaction  # noqa: E402
+from core.save_restore import SaveBusyError, SaveRestoreTransaction, SaveTargetChangedError  # noqa: E402
+from core.save_resolution import ResolvedSaveFile  # noqa: E402
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEligibility  # noqa: E402
@@ -315,6 +316,123 @@ def main() -> None:
             save_management=sample_spec,
             home=root / "sample/home",
         )
+
+        # Source and target are independent version pins. A cross-slot edit pins
+        # the selected target, and a later target change is rejected before mutation.
+        target_saves = root / "target-baseline/saves"
+        _write_sample_saves(target_saves)
+        target_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(target_saves)),))
+        target_service = CoreSaveService("target_baseline", target_mgmt, root / "target-baseline/data", lambda: False)
+        source_identity = {"rootId": "main", "relativePath": "Slot1.json"}
+        target_identity = {"rootId": "main", "relativePath": "Slot2.json"}
+        target_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=target_identity
+        )
+        source_digest = sha256((target_saves / "Slot1.json").read_bytes()).hexdigest()
+        target_digest = sha256((target_saves / "Slot2.json").read_bytes()).hexdigest()
+        assert target_editor.session.source_sha256 == source_digest
+        assert target_editor.session.target_sha256 == target_digest
+        assert target_editor.session.source_sha256 != target_editor.session.target_sha256
+
+        same_file_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=source_identity
+        )
+        assert same_file_editor.session.target_sha256 == same_file_editor.session.source_sha256
+
+        changed_target = json.loads((target_saves / "Slot2.json").read_text(encoding="utf-8"))
+        changed_target["inventory"]["gold"] = 6
+        (target_saves / "Slot2.json").write_text(json.dumps(changed_target, sort_keys=True), encoding="utf-8")
+        changed_target_bytes = (target_saves / "Slot2.json").read_bytes()
+        target_generation = target_editor.baseline_generation
+        target_editor.stage("inventory.gold", "set", 77, baseline_generation=target_generation)
+        try:
+            target_editor.apply(baseline_generation=target_generation)
+        except SaveTargetChangedError:
+            pass
+        else:
+            raise AssertionError("Save Editor silently replaced a target changed after selection")
+        assert (target_saves / "Slot2.json").read_bytes() == changed_target_bytes
+        assert not target_editor.session.recovery_unresolved
+
+        # A failed target projection restores both the old identity and its old hash pin.
+        previous_target_digest = target_editor.session.target_sha256
+        with patch.object(target_editor, "summary", side_effect=RuntimeError("summary unavailable")):
+            try:
+                target_editor.set_target(source_identity, baseline_generation=target_generation)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("failed target projection unexpectedly succeeded")
+        assert target_editor.session.target == target_identity
+        assert target_editor.session.target_sha256 == previous_target_digest
+
+        target_editor.set_target(target_identity, baseline_generation=target_generation)
+        assert target_editor.session.target_sha256 == sha256(changed_target_bytes).hexdigest()
+        target_editor.cancel(baseline_generation=target_generation)
+
+        # Recovery truth is target-scoped and survives a backend restart. A
+        # resolved marker with leftover cleanup residue does not lock the editor.
+        recovery_saves = root / "recovery/saves"
+        _write_sample_saves(recovery_saves)
+        recovery_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(recovery_saves)),))
+        recovery_data = root / "recovery/data"
+        recovery_slot = recovery_saves / "Slot2.json"
+        recovery_baseline = recovery_slot.read_bytes()
+        recovery_digest = sha256(recovery_baseline).hexdigest()
+        changed_recovery = json.loads(recovery_baseline.decode("utf-8"))
+        changed_recovery["inventory"]["gold"] = 900
+        recovery_slot.write_text(json.dumps(changed_recovery, sort_keys=True), encoding="utf-8")
+        recovery_root = recovery_data / "transactions/.rollback-prior-session"
+        recovery_root.mkdir(parents=True)
+        (recovery_root / "unresolved-targets.json").write_text(
+            json.dumps({
+                "schemaVersion": 1,
+                "targets": [{
+                    "rootId": "main",
+                    "relativePath": "Slot2.json",
+                    "path": str(recovery_slot.resolve()),
+                    "sha256": recovery_digest,
+                    "resolved": False,
+                }],
+            }),
+            encoding="utf-8",
+        )
+        restarted_service = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        unrelated_editor = CatalogSaveWorkspace.open(
+            restarted_service, _sample_spec(), source=source_identity, target=source_identity
+        )
+        assert not unrelated_editor.session.recovery_unresolved, "another slot's recovery blocked this target"
+        resumed_editor = CatalogSaveWorkspace.open(
+            restarted_service, _sample_spec(),
+            source={"rootId": "main", "relativePath": "Slot2.json"},
+            target={"rootId": "main", "relativePath": "Slot2.json"},
+        )
+        assert resumed_editor.session.recovery_unresolved
+        assert resumed_editor.session.recovery_path == str(recovery_root.resolve())
+
+        # A new service instance sees the same unresolved record, then recognizes
+        # the restored baseline even when the rollback directory remains on disk.
+        restarted_again = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        assert restarted_again.recovery_targets(
+            ResolvedSaveFile("main", "Slot2.json", recovery_slot.resolve())
+        )
+        recovery_slot.write_bytes(recovery_baseline)
+        resolved_service = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        resolved_editor = CatalogSaveWorkspace.open(
+            resolved_service, _sample_spec(),
+            source={"rootId": "main", "relativePath": "Slot2.json"},
+            target={"rootId": "main", "relativePath": "Slot2.json"},
+        )
+        assert not resolved_editor.session.recovery_unresolved
+        assert resolved_editor.session.recovery_paths == ()
+        assert str(recovery_root.resolve()) in resolved_service.recovery_paths()
+
         # Generic editing is cold by default even if save backups/restores support hot mode.
         policy_saves = root / "policy/saves"
         _write_sample_saves(policy_saves)

@@ -315,7 +315,6 @@ class SaveEditorSpec(Generic[_Document]):
     codec: StructuredSaveCodec[_Document]
     eligibility: StructuredSaveEligibility
     catalog: SaveFieldCatalog
-    version_pinned: bool = True
     default_target: bool = False
     clone_document: Optional[Callable[[_Document], _Document]] = None
     finalize_candidate: Optional[Callable[[_Document], _Document]] = None
@@ -407,6 +406,7 @@ class CoreSaveWorkspace(Generic[_Document]):
     ) -> dict[str, Any]:
         self.require_baseline(baseline_generation)
         previous_target = self.session.target
+        previous_target_sha256 = self.session.target_sha256
         self.session.set_target(target)
         summary_fn: Any = getattr(self, "summary")
         try:
@@ -419,11 +419,11 @@ class CoreSaveWorkspace(Generic[_Document]):
             return result
         except Exception:
             try:
-                self.session.restore_target(previous_target)
+                self.session.restore_target(previous_target, previous_target_sha256)
             except Exception:
                 # A previous target that disappeared during confirmation must
                 # never leave the newly selected destination writable.
-                self.session.restore_target(None)
+                self.session.restore_target(None, None)
             raise
 
     def _mutate_pending(
@@ -468,8 +468,8 @@ class CoreSaveWorkspace(Generic[_Document]):
             receipt["target"] = self.session.target
         if hasattr(self.session, "source_sha256"):
             receipt["sourceSHA256"] = self.session.source_sha256
-        if hasattr(self.session, "original_sha256"):
-            receipt["installedSHA256"] = self.session.original_sha256
+        if getattr(self.session, "target_sha256", None) is not None:
+            receipt["installedSHA256"] = self.session.target_sha256
         if extra:
             receipt.update(extra)
         return receipt
@@ -552,7 +552,6 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
             snapshot_id=snapshot_id,
             target=target,
             default_target=spec.default_target,
-            version_pinned=spec.version_pinned,
         )
         return cls(session, spec)
 

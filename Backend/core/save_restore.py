@@ -69,6 +69,11 @@ class SaveRestoreError(CoreSaveError):
     presentation_key = 'host.save.error.restoreFailed'
 
 
+class SaveTargetChangedError(SaveRestoreError):
+    code = 'save_target_changed'
+    presentation_key = 'host.saveEditor.targetChanged'
+
+
 class SaveRollbackError(SaveRestoreError):
     code = 'rollback_failed'
     presentation_key = 'host.save.error.rollbackFailed'
@@ -358,8 +363,21 @@ class SaveRestoreTransaction:
                 unresolved.append((None, recovery_root))
         return unresolved
 
+    def unresolved_recovery_targets(self, keys=None):
+        """Return authoritative unresolved recovery records, optionally scoped to physical targets."""
+        requested = None if keys is None else {self._physical_target_path(key) for key in keys}
+        records = []
+        for unresolved_path, recovery_root in self._unresolved_recovery_targets():
+            if requested is not None and unresolved_path is not None and unresolved_path not in requested:
+                continue
+            records.append({
+                'targetPath': None if unresolved_path is None else str(unresolved_path),
+                'recoveryPath': str(recovery_root),
+            })
+        return tuple(records)
+
     def has_unresolved_recovery(self):
-        return bool(self._unresolved_recovery_targets())
+        return bool(self.unresolved_recovery_targets())
 
     def _require_targets_recovered(self, keys, *, exclude_root=None):
         requested = {self._physical_target_path(key) for key in keys}
@@ -825,7 +843,7 @@ class SaveRestoreTransaction:
                 if key not in baseline_hashes:
                     raise SaveRestoreError('Save replacement target is not part of the current save set.')
                 if expected_hashes is not None and expected_hashes[key] != baseline_hashes[key]:
-                    raise SaveRestoreError('Save changed since the edit was prepared.')
+                    raise SaveTargetChangedError('Save target changed after it was selected for editing.')
             target_hashes = dict(baseline_hashes)
             for key, _source, digest in entries:
                 target_hashes[key] = digest
