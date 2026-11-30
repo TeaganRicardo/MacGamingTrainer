@@ -166,6 +166,54 @@ if Array(events.suffix(2)) != [.roomTransitionStarted, .roomLoaded] {
     fatalError("Log truncation recovery mismatch: \(events)")
 }
 
+
+// A same-inode truncate followed by rapid regrowth beyond the old offset must
+// restart parsing from byte zero instead of silently skipping the new prefix.
+let rapidDirectory = directory.appendingPathComponent("rapid-regrowth", isDirectory: true)
+try fileManager.createDirectory(at: rapidDirectory, withIntermediateDirectories: true)
+let rapidLog = rapidDirectory.appendingPathComponent("Hades.log")
+try Data(String(repeating: "p", count: 1024).utf8).write(to: rapidLog)
+var rapidEvents: [HadesRunLogEvent] = []
+let rapidWatcher = HadesRunLogWatcher(directoryURL: rapidDirectory) { rapidEvents.append($0) }
+rapidWatcher.start()
+pump(0.3)
+let rapidReplacement = "World::Begin()\nend of postLoadTask\n" + String(repeating: "r", count: 2048)
+let rapidHandle = try FileHandle(forWritingTo: rapidLog)
+try rapidHandle.truncate(atOffset: 0)
+try rapidHandle.seekToEnd()
+try rapidHandle.write(contentsOf: Data(rapidReplacement.utf8))
+try rapidHandle.synchronize()
+try rapidHandle.close()
+let rapidDeadline = Date().addingTimeInterval(2)
+while rapidEvents.count < 2 && Date() < rapidDeadline { pump(0.01) }
+if rapidEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Same-inode rapid regrowth skipped the rewritten prefix: \(rapidEvents)")
+}
+rapidWatcher.stop()
+
+// The same rewrite can happen while the watcher is waiting for the next target
+// lifetime. Catch-up must validate the idle cursor before resuming at its offset.
+let idleRewriteDirectory = directory.appendingPathComponent("idle-rapid-regrowth", isDirectory: true)
+try fileManager.createDirectory(at: idleRewriteDirectory, withIntermediateDirectories: true)
+let idleRewriteLog = idleRewriteDirectory.appendingPathComponent("Hades.log")
+try Data(String(repeating: "i", count: 1024).utf8).write(to: idleRewriteLog)
+var idleRewriteEvents: [HadesRunLogEvent] = []
+let idleRewriteWatcher = HadesRunLogWatcher(directoryURL: idleRewriteDirectory) { idleRewriteEvents.append($0) }
+idleRewriteWatcher.targetLifetimeChanged(running: false)
+let idleReplacement = "World::Begin()\nend of postLoadTask\n" + String(repeating: "n", count: 2048)
+let idleHandle = try FileHandle(forWritingTo: idleRewriteLog)
+try idleHandle.truncate(atOffset: 0)
+try idleHandle.seekToEnd()
+try idleHandle.write(contentsOf: Data(idleReplacement.utf8))
+try idleHandle.synchronize()
+try idleHandle.close()
+idleRewriteWatcher.targetLifetimeChanged(running: true)
+pump(0.3)
+if idleRewriteEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Idle cursor accepted a same-inode rapid rewrite: \(idleRewriteEvents)")
+}
+idleRewriteWatcher.stop()
+
 // Epoch cancellation across targetLifetimeChanged.
 let raceDirectory = directory.appendingPathComponent("delivery-race", isDirectory: true)
 try fileManager.createDirectory(at: raceDirectory, withIntermediateDirectories: true)

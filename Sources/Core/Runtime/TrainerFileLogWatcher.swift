@@ -4,9 +4,21 @@ import Foundation
 /// Shared event-driven `O_EVTONLY` directory/file log tailer for observing
 /// target lifecycle events without process polling.
 package final class TrainerFileLogWatcher<Event: Sendable> {
+    private struct FileMetadata {
+        let identity: UInt64?
+        let size: UInt64
+    }
+
+    private struct Fingerprint: Equatable {
+        let prefix: Data
+        let middle: Data
+        let suffix: Data
+    }
+
     private struct Cursor {
         let identity: UInt64?
         let size: UInt64
+        let fingerprint: Fingerprint
     }
 
     private let queue: DispatchQueue
@@ -29,6 +41,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private var idleCursor: Cursor?
     private var fileIdentity: UInt64?
     private var offset: UInt64 = 0
+    private var cursorFingerprint: Fingerprint?
     private var lineBuffer = Data()
 
     package init(
@@ -94,7 +107,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 idleCursor = nil
             } else if catchUpOnTargetStart {
                 waitingForTarget = true
-                idleCursor = metadata()
+                idleCursor = cursorAtEnd()
             }
         }
     }
@@ -104,11 +117,21 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
               FileManager.default.fileExists(atPath: directoryURL.path) else { return }
 
         if catchUp, let current = metadata() {
-            // Read bytes written after the last observed exit or absence.
-            // A replaced or truncated log starts at byte zero.
+            // Resume only when the bytes already consumed before exit are still
+            // present. Same-inode truncation followed by rapid regrowth can
+            // leave a larger file and therefore needs a content continuity check.
             fileIdentity = current.identity
-            if let idleCursor, current.identity == idleCursor.identity, current.size >= idleCursor.size {
+            if let idleCursor,
+               current.identity == idleCursor.identity,
+               current.size >= idleCursor.size,
+               fingerprint(at: idleCursor.size) == idleCursor.fingerprint {
                 offset = idleCursor.size
+                cursorFingerprint = idleCursor.fingerprint
+            } else {
+                offset = 0
+                cursorFingerprint = fingerprint(at: 0)
+                lineBuffer.removeAll(keepingCapacity: false)
+                resetParser()
             }
         } else {
             primeCursorToEnd()
@@ -146,6 +169,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 self.fileSource = nil
                 self.fileIdentity = metadata.identity
                 self.offset = 0
+                self.cursorFingerprint = nil
                 self.lineBuffer.removeAll(keepingCapacity: false)
                 self.resetParser()
                 self.installFileSourceLocked(readExisting: true)
@@ -162,7 +186,11 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         if fileIdentity != metadata.identity {
             fileIdentity = metadata.identity
             offset = readExisting ? 0 : metadata.size
+            cursorFingerprint = fingerprint(at: offset)
             lineBuffer.removeAll(keepingCapacity: false)
+            resetParser()
+        } else if cursorFingerprint == nil {
+            cursorFingerprint = fingerprint(at: offset)
         }
 
         let fd = open(logURL.path, O_EVTONLY)
@@ -185,6 +213,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 self.fileSource = nil
                 self.fileIdentity = nil
                 self.offset = 0
+                self.cursorFingerprint = nil
                 self.lineBuffer.removeAll(keepingCapacity: false)
                 self.resetParser()
 
@@ -213,26 +242,66 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         directorySource = nil
         fileIdentity = nil
         offset = 0
+        cursorFingerprint = nil
         lineBuffer.removeAll(keepingCapacity: false)
         resetParser()
     }
 
-    private func metadata() -> Cursor? {
+    private func metadata() -> FileMetadata? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: logURL.path),
               let size = (attributes[.size] as? NSNumber)?.uint64Value else { return nil }
         let identity = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
-        return Cursor(identity: identity, size: size)
+        return FileMetadata(identity: identity, size: size)
+    }
+
+    /// Samples fixed-size windows from the consumed prefix. Appends leave these
+    /// bytes unchanged; a truncate-and-regrow at the same inode changes one or
+    /// more anchors even when the new file has already grown past the old offset.
+    private func fingerprint(at position: UInt64) -> Fingerprint? {
+        guard let metadata = metadata(), metadata.size >= position,
+              let handle = try? FileHandle(forReadingFrom: logURL) else { return nil }
+        defer { try? handle.close() }
+
+        func sample(_ start: UInt64, _ length: UInt64) throws -> Data {
+            guard length > 0 else { return Data() }
+            try handle.seek(toOffset: start)
+            let data = try handle.read(upToCount: Int(length)) ?? Data()
+            guard data.count == Int(length) else { throw CocoaError(.fileReadUnknown) }
+            return data
+        }
+
+        do {
+            let prefixLength = min(position, 64)
+            let middleStart = position > 32 ? position / 2 - 16 : 0
+            let middleLength = min(32, position - middleStart)
+            let suffixStart = position > 64 ? position - 64 : 0
+            let suffixLength = position - suffixStart
+            return Fingerprint(
+                prefix: try sample(0, prefixLength),
+                middle: try sample(middleStart, middleLength),
+                suffix: try sample(suffixStart, suffixLength)
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func cursorAtEnd() -> Cursor? {
+        guard let metadata = metadata(), let fingerprint = fingerprint(at: metadata.size) else { return nil }
+        return Cursor(identity: metadata.identity, size: metadata.size, fingerprint: fingerprint)
     }
 
     private func primeCursorToEnd() {
         lineBuffer.removeAll(keepingCapacity: false)
-        guard let metadata = metadata() else {
+        guard let cursor = cursorAtEnd() else {
             fileIdentity = nil
             offset = 0
+            cursorFingerprint = nil
             return
         }
-        fileIdentity = metadata.identity
-        offset = metadata.size
+        fileIdentity = cursor.identity
+        offset = cursor.size
+        cursorFingerprint = cursor.fingerprint
     }
 
     private func readNewContentLocked() {
@@ -240,8 +309,17 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         if fileIdentity != metadata.identity || metadata.size < offset {
             fileIdentity = metadata.identity
             offset = 0
+            cursorFingerprint = fingerprint(at: 0)
             lineBuffer.removeAll(keepingCapacity: false)
             resetParser()
+        } else {
+            guard let currentFingerprint = fingerprint(at: offset) else { return }
+            if currentFingerprint != cursorFingerprint {
+                offset = 0
+                cursorFingerprint = fingerprint(at: 0)
+                lineBuffer.removeAll(keepingCapacity: false)
+                resetParser()
+            }
         }
         guard metadata.size > offset,
               let handle = try? FileHandle(forReadingFrom: logURL) else { return }
@@ -252,6 +330,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             let count = Int(min(metadata.size - offset, UInt64(Int.max)))
             guard count > 0, let data = try handle.read(upToCount: count), !data.isEmpty else { return }
             offset += UInt64(data.count)
+            cursorFingerprint = fingerprint(at: offset)
             consumeLines(data)
         } catch {
             return
