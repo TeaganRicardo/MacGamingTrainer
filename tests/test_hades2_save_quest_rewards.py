@@ -3,8 +3,8 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-from core.save_restore import SaveTargetChangedError
 from test_hades2_save_relationship_transactions import SaveTransactionFixture, table
+from core.save_restore import SaveTargetChangedError
 from games.hades2.save_document import Hades2SaveDocument
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import QUEST_IDS
