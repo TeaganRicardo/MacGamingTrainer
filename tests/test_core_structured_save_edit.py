@@ -63,13 +63,12 @@ def identity(path):
     return {"rootId": "main", "relativePath": path}
 
 
-def open_session(service, *, target="Profile1.sav", version_pinned=False):
+def open_session(service, *, target="Profile1.sav"):
     return StructuredSaveEditSession.open(
         service,
         identity("Profile1.sav"),
         CODEC,
         target=identity(target) if target else None,
-        version_pinned=version_pinned,
     )
 
 
@@ -99,7 +98,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         # Source identity and source digest stay pinned while the rolling
         # baseline advances after each verified edit to an explicitly chosen target.
         saves, service, original = environment(base / "repeat", two_files=True)
-        session = open_session(service, target="Profile2.sav", version_pinned=True)
+        session = open_session(service, target="Profile2.sav", )
         assert session.source_identity == identity("Profile1.sav")
         assert session.source_sha256 == hashlib.sha256(original).hexdigest()
         assert session.target == identity("Profile2.sav")
@@ -109,7 +108,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         assert (saves / "Profile2.sav").read_bytes() == first
         assert (saves / "Profile1.sav").read_bytes() == original
         assert session.source_sha256 == hashlib.sha256(original).hexdigest()
-        assert session.original_sha256 == hashlib.sha256(first).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(first).hexdigest()
         assert session.document.value == 21
         previous = service.store.load_verified_snapshot(first_result["previousSnapshotId"])
         assert (previous["root"] / "files/main/Profile2.sav").read_bytes() == CODEC.encode(FixtureDocument(20))
@@ -117,7 +116,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         second = CODEC.encode(FixtureDocument(22))
         second_result = session.apply(FixtureDocument(22))
         assert (saves / "Profile2.sav").read_bytes() == second
-        assert session.original_sha256 == hashlib.sha256(second).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(second).hexdigest()
         snapshots = len(service.list_state()["snapshots"])
         rejects(ValueError, lambda: session.apply(FixtureDocument(22)))
         assert len(service.list_state()["snapshots"]) == snapshots
@@ -126,7 +125,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(ValueError, lambda: session.set_target(identity("../outside.sav")))
         assert session.target == identity("Profile2.sav")
 
-        # An unchanged edit, malformed structured candidate, or stale original
+        # An unchanged edit, malformed structured candidate, or stale target
         # digest is rejected before any destructive transaction or backup.
         saves, service, original = environment(base / "unchanged")
         session = open_session(service)
@@ -146,7 +145,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(SaveRestoreError, lambda: session.apply(FixtureDocument(11)))
         assert (saves / "Profile1.sav").read_bytes() == external
         assert service.list_state()["snapshots"] == []
-        assert session.original_sha256 == hashlib.sha256(original).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(original).hexdigest()
         assert session.document.value == 10
 
         # A failed install with a verified rollback remains retryable; the
@@ -168,7 +167,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         assert len(calls) == 2
         assert (saves / "Profile1.sav").read_bytes() == original
         assert session.recovery_path is None
-        assert session.original_sha256 == hashlib.sha256(original).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(original).hexdigest()
         assert session.document.value == 10
         session.apply(FixtureDocument(13))
         assert CODEC.decode((saves / "Profile1.sav").read_bytes()).value == 13

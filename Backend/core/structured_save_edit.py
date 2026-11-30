@@ -274,7 +274,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             source_metadata=effective_metadata,
         )
         if target is not None:
-            session.set_target(target)
+            session.set_target(target, use_source_version=True)
         return session
 
     @staticmethod
@@ -467,11 +467,17 @@ class StructuredSaveEditSession(Generic[_Document]):
             paths.add(path)
         return tuple(sorted(paths))
 
-    def set_target(self, identity: object) -> Optional[dict[str, str]]:
+    def set_target(
+        self, identity: object, *, use_source_version: bool = False
+    ) -> Optional[dict[str, str]]:
         target = self._resolve_target(identity)
-        if self._source_metadata.get("kind") == "currentFile" and (target.root_id, target.relative_path) == (
-            self._source_identity["rootId"],
-            self._source_identity["relativePath"],
+        if (
+            use_source_version
+            and self._source_metadata.get("kind") == "currentFile"
+            and (target.root_id, target.relative_path) == (
+                self._source_identity["rootId"],
+                self._source_identity["relativePath"],
+            )
         ):
             target_sha256 = self._source_sha256
         else:

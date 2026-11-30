@@ -169,7 +169,7 @@ def clone_doc(session, meta_points=None):
 # valid Hades document before reporting success.
 service, save_path, original, state, spec, data_root = make_environment("success")
 session = open_hades2_session(service)
-assert session.original_sha256
+assert session.target_sha256
 assert session.document.lua_state["GameState"]["MetaPoints"] == 123.0
 result = session.apply(clone_doc(session, 999.0))
 assert result["applied"] is True

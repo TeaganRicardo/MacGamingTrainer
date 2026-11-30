@@ -111,12 +111,14 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     assert 'overlap' in str(bad_header) or 'conflict' in str(bad_header)
     assert not any(action['id'] == 'h:completed_runs' for action in workspace.review()['actions'])
 
-    # Source slot switching and newer external target bytes cannot redirect or
-    # rebase this already-read document.
+    # Source slot switching cannot redirect this already-read document. A
+    # newer target version requires explicit re-selection before Apply.
     (saves / 'activeProfile').write_bytes(b'SGB1' + sized('Profile2'))
     external_target = build_save(999, 'external-newer-target')
     (saves / 'Profile2.sav').write_bytes(external_target)
     (saves / 'Profile2.sav').chmod(0o600)
+    rejects(PresentableError, lambda: apply(workspace, allow_running=True))
+    set_target(workspace, target)
     receipt = apply(workspace, allow_running=True)
     assert receipt['applied'] and receipt['verified'] and receipt['hot']
     assert not receipt['runtimeReloaded'] and receipt['target'] == target

@@ -77,7 +77,6 @@ class Session(StructuredSaveEditSession):
             _CODEC,
             ResolvedSaveFile("fixture", "Profile1.sav", Path("Profile1.sav")),
             identity,
-            None,
             hashlib.sha256(original.to_bytes()).hexdigest(),
             original,
             source_metadata={"kind": "currentFile", **identity},

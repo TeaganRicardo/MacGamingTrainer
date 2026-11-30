@@ -396,7 +396,7 @@ def main() -> None:
         changed_recovery = json.loads(recovery_baseline.decode("utf-8"))
         changed_recovery["inventory"]["gold"] = 900
         recovery_slot.write_text(json.dumps(changed_recovery, sort_keys=True), encoding="utf-8")
-        recovery_root = recovery_data / "transactions/.rollback-prior-session"
+        recovery_root = recovery_data / "recovery_json/saves/transactions/.rollback-prior-session"
         recovery_root.mkdir(parents=True)
         (recovery_root / "unresolved-targets.json").write_text(
             json.dumps({

@@ -2,6 +2,8 @@
 import hashlib
 import unittest
 from unittest.mock import patch
+
+from core.save_restore import SaveTargetChangedError
 from test_hades2_save_relationship_transactions import SaveTransactionFixture, table
 from games.hades2.save_document import Hades2SaveDocument
 from games.hades2.save_investigation import NativeDialogueInvestigation
@@ -210,6 +212,10 @@ class QuestRewardTests(SaveTransactionFixture):
         self.assertIn("linked:giftTotal:GiftPoints", effects)
         self.assertIn("linked:arcanaCache:MetaUpgradeCardLayout", effects)
         self.assertEqual(target.read_bytes(), previous_target)
+        with self.assertRaises(SaveTargetChangedError):
+            self.work.apply()
+        self.assertEqual(target.read_bytes(), previous_target)
+        self.work.set_target({"rootId": "main", "relativePath": target.name})
         result = self.work.apply()
         installed = Hades2SaveDocument.load(target)
         self.assertEqual(installed.header.timestamp, 101)

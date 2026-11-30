@@ -106,10 +106,11 @@ assert source_state["Resources"]["MetaCurrency"] == 20.0
 assert source_state["UnknownFutureField"]["Marker"] == "managed-backup-source"
 workspace.stage("resource:MetaCurrency", "set", 77)
 
-# Neither an active-profile switch nor a still-newer target version rebases the
-# already-open static edit session.
+# An active-profile switch does not rebase the source. A changed target must
+# be explicitly re-selected before the static edit can be applied.
 (saves / "activeProfile").write_bytes(_active_profile("Profile3"))
 (saves / "Profile2.sav").write_bytes(_save_bytes(500, 500, "newer-after-open"))
+workspace.set_target({"rootId": "main", "relativePath": "Profile2.sav"})
 result = workspace.apply()
 assert result["previousSnapshotId"]
 
