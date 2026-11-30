@@ -18,7 +18,9 @@ from crashlink.core import Obj, Opcode, Reg, opcodes, tIndex
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from games.deadcells.live_fields import DECIMAL_SCALE, EDITABLE, FIELDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT  # noqa: E402
+from games.deadcells.live_fields import (  # noqa: E402
+    DECIMAL_SCALE, DISABLE_EFFECTS, EDITABLE, FIELDS, REQUEST_HEADER, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT,
+)
 
 
 class LiveUpdate:
@@ -148,7 +150,7 @@ class LiveUpdate:
     def spawn(self, hero, packet, length, operation, level):
         observed = self.literal("-")
         observed_level = self.constant(0)
-        header = self.constant(12)
+        header = self.constant(REQUEST_HEADER.size)
         jumps = [self.emit("JNotEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0),
                  self.emit("JSGte", a=header, b=length, offset=0)]
         stage = self.get(hero, "_level")
@@ -166,6 +168,8 @@ class LiveUpdate:
         self.emit("Bool", dst=is_new, value=False)
         self.call(10015, drop, stage, self.get(hero, "cx"), self.get(hero, "cy"), item,
                   is_new, self.none(10015, 6))
+        self.call(9982, drop)  # ItemDrop.init sets up the entity for the level update.
+        self.call(9999, drop)  # ItemDrop.onDropAsLoot
         created = self.get(drop, "item")
         self.emit("Mov", dst=observed, src=self.call(531, created))  # InventItem.getItemKind
         self.emit("Mov", dst=observed_level, src=self.call(472, created))  # InventItem.getRawItemLevel
@@ -222,6 +226,14 @@ class LiveUpdate:
         else:
             raise ValueError(f"No Dead Cells live action for {name}")
 
+    def disable_effects(self, operation, data):
+        other_action = self.emit("JNotEq", a=operation, b=self.constant(DISABLE_EFFECTS), offset=0)
+        off = self.boolean_from(self.constant(0))
+        self.emit("SetGlobal", **{"global": self.health_lock, "src": off})
+        self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
+        self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
+        self.jump_to(other_action, len(self.instructions))
+
     def install(self):
         multiplier = self.speed_multiplier()
         speed_op = self.function.ops[68]
@@ -242,22 +254,29 @@ class LiveUpdate:
 
         packet = self.call(8336, request)  # File.getBytes
         length = self.get(packet, "length")
-        self.skip("JSLt", a=length, b=self.constant(12))
-        sequence, operation, argument = (self.call(313, packet, self.constant(offset)) for offset in (0, 4, 8))
+        self.skip("JSLt", a=length, b=self.constant(REQUEST_HEADER.size))
+        sequence, operation, argument, expected_run = (
+            self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4)
+        )
         previous = self.read_global(self.last_sequence, 3)
         self.skip("JSGte", a=previous, b=sequence)
         self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
         has_infection = self.call(233, self.get(game, "user"))  # User.br_hasInfection
+        run = self.get(data, "curRunId")
+        same_run = self.emit("JEq", a=run, b=expected_run, offset=0)
+        self.emit("Mov", dst=operation, src=self.constant(0))
+        self.jump_to(same_run, len(self.instructions))
 
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
             self.apply_field(name, argument, hero, data, has_infection)
             self.jump_to(next_action, len(self.instructions))
 
+        self.disable_effects(operation, data)
         spawned, spawned_level = self.spawn(hero, packet, length, operation, argument)
 
-        text = self.as_string(sequence)
         separator = self.literal(" ")
+        text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
         for field in FIELDS:
             if field.name == "heroInfection":
                 observed = self.literal("-")

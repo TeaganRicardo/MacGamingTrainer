@@ -7,9 +7,11 @@ enum DeadCellsCommand: String {
     case liveState = "live_state"
     case liveSet = "live_set"
     case liveSpawn = "live_spawn"
+    case liveDisableEffects = "live_disable_effects"
     case saveEditorInventory = "save_editor_inventory"
     case saveEditorOpen = "save_editor_open"
     case saveEditorStage = "save_editor_stage"
+    case saveEditorTarget = "save_editor_target"
     case saveEditorCancel = "save_editor_cancel"
     case saveEditorApply = "save_editor_apply"
     case saveEditorClose = "save_editor_close"
@@ -22,6 +24,7 @@ enum DeadCellsCommand: String {
         case .saveEditorInventory: return 10.0
         case .saveEditorOpen: return 15.0
         case .saveEditorStage: return 10.0
+        case .saveEditorTarget: return 10.0
         case .saveEditorApply: return 30.0
         case .workshopCatalog: return 15.0
         case .workshopExport: return 25.0
@@ -37,7 +40,8 @@ enum DeadCellsCommand: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .liveLaunch, .liveState, .liveSet, .liveSpawn, .saveEditorInventory, .saveEditorOpen, .saveEditorStage, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .workshopCatalog, .workshopExport: return false
+        case .status, .liveLaunch, .liveState, .saveEditorInventory, .saveEditorOpen, .saveEditorStage, .saveEditorTarget, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .workshopCatalog, .workshopExport: return false
+        default: return true
         }
     }
 

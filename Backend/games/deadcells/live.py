@@ -8,7 +8,6 @@ import json
 import math
 import os
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,10 @@ from pathlib import Path
 from core.adapter import AdapterError
 from core.target_probe import target_process_running
 
-from .live_fields import DECIMAL_SCALE, EDITABLE, FIELDS, REPLY_SECONDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT
+from .live_fields import (
+    DECIMAL_SCALE, DISABLE_EFFECTS, EDITABLE, FIELDS, REPLY_SECONDS, REQUEST_HEADER, SESSION_PLACEHOLDER,
+    SPAWN_EQUIPMENT, STATE_REPLY_SECONDS,
+)
 
 
 def _error(code, key, detail=None):
@@ -52,15 +54,10 @@ class DeadCellsLiveSession:
         self.process: subprocess.Popen | None = None
         self.directory: Path | None = None
         self.sequence = 0
-        self.observed = False
+        self.run_id: int | None = None
         self.uncertain = False
 
-    def launch(self):
-        if sys.platform != "darwin":
-            raise _error("unsupported_platform", "unsupportedPlatform")
-        if target_process_running(self.context.process_name, self.context.executable_path_suffix):
-            raise _error("game_running", "alreadyRunning")
-        self.close()
+    def _installation(self):
         executable = self.game_directory / self.context.process_name
         boot = self.game_directory / "hlboot.dat"
         try:
@@ -72,6 +69,27 @@ class DeadCellsLiveSession:
             original = boot.read_bytes()
         except FileNotFoundError as error:
             raise _error("live_install_missing", "installMissing", str(error)) from error
+        return executable, manifest, patch, original
+
+    def build_check(self):
+        try:
+            _, manifest, patch, original = self._installation()
+            if hashlib.sha256(original).hexdigest() != patch["sourceSHA256"]:
+                raise _error("unsupported_build", "unsupportedBuild")
+        except AdapterError as error:
+            return False, error.presentation, []
+        except OSError:
+            return False, "deadcells.live.ioError", []
+        return True, "deadcells.diagnostics.buildID", [manifest["supportedBuild"]["steamBuildID"]]
+
+    def launch(self):
+        if sys.platform != "darwin":
+            raise _error("unsupported_platform", "unsupportedPlatform")
+        if target_process_running(self.context.process_name, self.context.executable_path_suffix):
+            raise _error("game_running", "alreadyRunning")
+        self.close()
+        executable, manifest, patch, original = self._installation()
+        supported = manifest["supportedBuild"]
 
         directory = Path(tempfile.mkdtemp(prefix="mgt-dc-", dir="/private/tmp"))
         try:
@@ -90,17 +108,20 @@ class DeadCellsLiveSession:
             raise
         self.directory = directory
         self.sequence = 0
-        self.observed = False
+        self.run_id = None
         self.uncertain = False
-        return {"phase": "waiting", "rows": []}
+        return self._waiting()
 
     def state(self):
         if self.process is None or self.process.poll() is not None:
             self.close()
             return {"phase": "stopped", "rows": []}
         if self.uncertain:
-            raise _error("unknown_outcome", "unknownOutcome")
+            raise _error("outcome_unknown", "unknownOutcome")
         return self._request(0, 0)
+
+    def _waiting(self):
+        return {"phase": "waiting", "pid": self.process.pid, "rows": []}
 
     def change(self, identifier, value):
         if not isinstance(identifier, str) or identifier not in EDITABLE:
@@ -123,10 +144,14 @@ class DeadCellsLiveSession:
             raise _error("spawn_unavailable", "spawnUnavailable")
         return receipt
 
+    def disable_effects(self):
+        self._require_ready()
+        return self._request(DISABLE_EFFECTS, 0)
+
     def _require_ready(self):
         if self.uncertain:
-            raise _error("unknown_outcome", "unknownOutcome")
-        if self.process is None or self.process.poll() is not None or not self.observed:
+            raise _error("outcome_unknown", "unknownOutcome")
+        if self.process is None or self.process.poll() is not None or self.run_id is None:
             raise _error("runtime_unavailable", "waitingForRun")
 
     def _request(self, operation: int, value: int, payload: bytes = b""):
@@ -135,16 +160,18 @@ class DeadCellsLiveSession:
         self.sequence += 1
         request = self.directory / "request"
         pending = self.directory / "pending"
-        pending.write_bytes(struct.pack("<iii", self.sequence, operation, value) + payload)
+        issued_run = self.run_id
+        pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        deadline = time.monotonic() + REPLY_SECONDS
+        deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 numbers = response.read_text(encoding="ascii").split()
-                if len(numbers) == len(FIELDS) + 3 and int(numbers[0]) == self.sequence:
+                if len(numbers) == len(FIELDS) + 4 and int(numbers[0]) == self.sequence:
+                    observed_run = int(numbers[1])
                     rows = []
-                    for field, raw in zip(FIELDS, numbers[1:]):
+                    for field, raw in zip(FIELDS, numbers[2:]):
                         if field.name == "heroInfection" and raw == "-":
                             continue
                         if field.kind == "boolean":
@@ -157,24 +184,30 @@ class DeadCellsLiveSession:
                             value = int(raw)
                         rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
                     item, level = numbers[-2], int(numbers[-1])
-                    self.observed = True
+                    self.run_id = observed_run
+                    if operation and issued_run != observed_run:
+                        raise _error("stale_run", "staleRun")
                     return {
-                        "phase": "ready", "rows": rows,
+                        "phase": "ready", "pid": self.process.pid, "runId": observed_run, "rows": rows,
                         "spawnedItem": None if item == "-" else item,
                         "spawnedLevel": level if item != "-" else None,
                     }
             except (FileNotFoundError, UnicodeError, ValueError, KeyError):
                 pass
+            except OSError:
+                if not operation:
+                    raise
+                break
             time.sleep(0.025)
-        self.observed = False
+        self.run_id = None
         if operation:
             self.uncertain = True
-            raise _error("unknown_outcome", "unknownOutcome")
-        return {"phase": "waiting" if self.process.poll() is None else "stopped", "rows": []}
+            raise _error("outcome_unknown", "unknownOutcome")
+        return self._waiting() if self.process.poll() is None else {"phase": "stopped", "rows": []}
 
     def close(self):
         if self.directory is not None and (self.process is None or self.process.poll() is not None):
             shutil.rmtree(self.directory, ignore_errors=True)
         self.directory = None
         self.process = None
-        self.observed = False
+        self.run_id = None

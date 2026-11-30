@@ -15,9 +15,8 @@ from .save_workspace import inventory, open_workspace, present_save_error
 
 _SAVE_PREFIX = "save_editor_"
 _SAVE_KEYS = {
-    "inventory": frozenset(),
-    "open": frozenset({"source"}),
     "stage": frozenset({"workspaceId", "baselineGeneration", "entryId", "operation", "value"}),
+    "target": frozenset({"workspaceId", "baselineGeneration", "target"}),
     "cancel": frozenset({"workspaceId", "baselineGeneration"}),
     "apply": frozenset({"workspaceId", "baselineGeneration"}),
     "close": frozenset({"workspaceId"}),
@@ -49,7 +48,13 @@ class DeadCellsAdapter(GameAdapter):
 
     def _save_command(self, command: str, params: dict) -> dict:
         name = command[len(_SAVE_PREFIX):]
-        if params.keys() != _SAVE_KEYS[name]:
+        if name == "inventory":
+            valid = params.keys() <= {"snapshotId"}
+        elif name == "open":
+            valid = {"source"} <= params.keys() <= {"source", "snapshotId"}
+        else:
+            valid = params.keys() == _SAVE_KEYS[name]
+        if not valid:
             raise ValueError("Unexpected Dead Cells Save Editor parameters.")
         if name == "stage" and not isinstance(params["entryId"], str):
             raise ValueError("Dead Cells field must be named.")
@@ -67,6 +72,8 @@ class DeadCellsAdapter(GameAdapter):
             return self.live.launch()
         if command == "live_state" and not params:
             return self.live.state()
+        if command == "live_disable_effects" and not params:
+            return self.live.disable_effects()
         raise ValueError("Unexpected Dead Cells live parameters.")
 
     def dispatch(self, command, params, request_id):
@@ -87,7 +94,17 @@ class DeadCellsAdapter(GameAdapter):
         if command == "status":
             if params:
                 raise ValueError("Status does not accept parameters.")
-            return {"archiveAvailable": self.default_archive.is_file()}
+            archive_present = self.default_archive.is_file()
+            build_ok, build_detail, build_arguments = self.live.build_check()
+            return {
+                "archiveAvailable": archive_present,
+                "checks": [
+                    {"name": "deadcells.diagnostics.archive", "ok": archive_present,
+                     "detail": "deadcells.diagnostics.archiveOK" if archive_present else "deadcells.error.archiveMissing"},
+                    {"name": "deadcells.diagnostics.build", "ok": build_ok,
+                     "detail": build_detail, "detailArguments": build_arguments},
+                ],
+            }
         try:
             archive = self._archive(params.get("sourcePath"))
             if command == "workshop_catalog" and params.keys() <= {"sourcePath"}:

@@ -1,0 +1,152 @@
+import AppKit
+import SwiftUI
+import TrainerCore
+
+struct DeadCellsWorkshopView: View {
+    @StateObject private var model: DeadCellsWorkshopModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerCloseToolWindow) private var closeWindow
+    @State private var search = ""
+    @State private var category = ""
+
+    init(model: DeadCellsWorkshopModel) { _model = StateObject(wrappedValue: model) }
+
+    private func text(_ key: String) -> String { localization.string(key) }
+    private var rules: [DeadCellsField] { model.catalog?.rules ?? [] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TrainerSaveEditorWindowHeader(
+                title: text("deadcells.mod.title"), subtitle: model.catalog?.sourcePath,
+                busy: model.busy, refreshTitle: text("deadcells.mod.select"), refreshEnabled: !model.busy,
+                doneTitle: text("host.done"), doneEnabled: !model.busy,
+                onRefresh: chooseArchive, onDone: { closeWindow?() }
+            )
+            TrainerSaveEditorFailureBanner(failures: [model.error].compactMap { $0 })
+            Divider()
+            if model.catalog != nil {
+                controls
+            } else if model.busy {
+                TrainerLoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                TrainerEmptyState(text: text("deadcells.mod.selectPrompt"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Divider()
+            footer
+        }
+        .trainerSaveEditorWindow()
+        .onAppear {
+            if model.catalog == nil { model.load() }
+        }
+        .onChange(of: model.catalog?.sourcePath) { category = ""; search = "" }
+    }
+
+    private var controls: some View {
+        let categories = Array(Set(rules.map(\.category))).sorted()
+        let visible = rules.filter { (category.isEmpty || $0.category == category) && $0.matches(search, using: localization) }
+        return VStack(spacing: 0) {
+            TrainerSaveEditorWorkbenchBar(
+                search: $search, searchPlaceholder: text("deadcells.fields.search"),
+                clearLabel: text("host.search.clear"), searchEnabled: true, loading: false, onSubmit: {}
+            ) {
+                Picker(text("deadcells.fields.category"), selection: $category) {
+                    Text(text("deadcells.fields.all")).tag("")
+                    ForEach(categories, id: \.self) { key in Text(text("deadcells.category.\(key)")).tag(key) }
+                }
+                .labelsHidden()
+                .trainerPicker(.form, state: .interactive)
+            } trailing: {
+                EmptyView()
+            }
+            Divider()
+            if visible.isEmpty {
+                TrainerEmptyState(text: text("deadcells.fields.empty"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visible) { field in
+                            DeadCellsWorkshopField(field: field, value: model.draft[field.id] ?? field.value,
+                                                   enabled: !model.busy) { model.change(field, value: $0) }
+                            Divider()
+                        }
+                    }
+                    .padding(.horizontal, theme.controlPadding)
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            Text(text("deadcells.mod.description")).font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            TrainerSecondaryActionButton(title: text("deadcells.mod.reset"),
+                                         enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
+                                         action: model.reset)
+            if let folder = model.exportFolder {
+                TrainerSecondaryActionButton(title: text("deadcells.mod.reveal"), enabled: true, widthRole: .sheet) {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder])
+                }
+            }
+            TrainerPrimaryActionButton(title: text("deadcells.mod.export"),
+                                       enabled: !model.draft.isEmpty && !model.busy, widthRole: .sheet,
+                                       action: chooseFolder)
+                .accessibilityIdentifier("deadcells.workshop.export")
+        }
+        .padding(theme.controlPadding)
+    }
+
+    private func chooseArchive() {
+        let panel = NSOpenPanel()
+        panel.title = text("deadcells.mod.select")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { model.load(from: url) }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = text("deadcells.mod.export")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { model.export(to: url) }
+    }
+}
+
+private struct DeadCellsWorkshopField: View {
+    let field: DeadCellsField
+    let value: DeadCellsValue
+    let enabled: Bool
+    let change: (DeadCellsValue) -> Void
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft = ""
+    @State private var editing = false
+
+    var body: some View {
+        let title = localization.string(field.titleKey)
+        TrainerLabeledControlRow(title: title, icon: TrainerSemanticIcon.Concept.controls,
+                                 tint: value.matches(field.value) ? theme.inactive : theme.accent, emphasized: false) {
+            if case .boolean(let on) = value {
+                TrainerToggleControl(title: title, isOn: on, enabled: enabled, onChange: { change(.boolean($0)) })
+            } else {
+                TrainerNumberField(text: $draft, placeholder: value.display, accessibilityLabel: title,
+                                   width: theme.inlineFieldWidth, enabled: enabled, onEditingChanged: { editing = $0 },
+                                   onCommit: { completion in
+                    guard let parsed = field.parse(completion.text) else {
+                        return completion.rejected(message: localization.string("deadcells.fields.invalid"), restoring: value.display)
+                    }
+                    change(parsed)
+                    return parsed.display
+                })
+            }
+        }
+        .onChange(of: value, initial: true) { _, next in
+            if !editing { draft = next.display }
+        }
+    }
+}

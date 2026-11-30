@@ -1,416 +1,283 @@
-import AppKit
+import Foundation
 import SwiftUI
 import TrainerCore
 
-struct DeadCellsView: View {
-    @ObservedObject var model: DeadCellsModel
+struct DeadCellsTrainerView: View {
+    @ObservedObject var model: DeadCellsTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerManagementGroups) private var managementGroups
+    @State private var focusedField: DeadCellsRunField?
+    @State private var drafts = TrainerObservedDrafts<DeadCellsRunField>()
+    @State private var speedPreview: Double?
 
-    private func text(_ key: String, _ arguments: [String] = []) -> String {
-        localization.string(key, arguments: arguments)
-    }
+    private static let speedMapping = TrainerSliderMapping.anchoredLogarithmic(
+        values: [0.25, 0.5, 1, 2, 3], step: 0.05, detents: [0.5, 1, 2]
+    )
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
-            liveControls.trainerSectionTarget("deadcells.live")
-            workshop.trainerSectionTarget("deadcells.workshop")
-            saveEditor.trainerSectionTarget("deadcells.save")
+            valuesSection.trainerSectionTarget(DeadCellsWorkbenchSection.values.id)
+            commonSection.trainerSectionTarget(DeadCellsWorkbenchSection.common.id)
+            TrainerSection(title: text(DeadCellsWorkbenchSection.equipment.titleKey),
+                           icon: DeadCellsWorkbenchSection.equipment.icon) {
+                DeadCellsEquipmentPanel(model: model)
+            }
+            .trainerSectionTarget(DeadCellsWorkbenchSection.equipment.id)
+            TrainerSection(title: text(DeadCellsWorkbenchSection.management.titleKey),
+                           icon: DeadCellsWorkbenchSection.management.icon) {
+                TrainerManagementGroups(groups: managementGroups).trainerPanel()
+            }
+            .trainerSectionTarget(DeadCellsWorkbenchSection.management.id)
+        }
+        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
+        .onChange(of: model.targetScope) {
+            focusedField = nil
+            speedPreview = nil
+            drafts.reset(to: observedDrafts)
+        }
+        .sheet(isPresented: $model.shortcutSettingsPresented) { DeadCellsShortcutSettings(model: model) }
+        .sheet(isPresented: $model.diagnosticsPresented) {
+            TrainerDiagnosticsView(
+                labels: .init(title: text("deadcells.diagnostics.title"), explanation: text("deadcells.diagnostics.explanation"),
+                              refresh: text("host.refreshStatus"), export: text("deadcells.diagnostics.export")),
+                checks: model.diagnostics.map { .init(check: $0, localization: localization) },
+                busy: !model.hostActionsEnabled && model.backendReady, canRefresh: model.hostActionsEnabled,
+                canExport: model.canExportDiagnostics,
+                error: model.diagnosticIssue.map { localization.string($0) } ?? "",
+                actions: .init(refresh: model.runDiagnostics, export: model.exportDiagnostics,
+                               dismiss: { model.diagnosticsPresented = false })
+            )
+            .onAppear(perform: model.runDiagnostics)
+        }
+        .background {
+            TrainerGamePageVisibilityObserver { visible in
+                if !visible {
+                    model.shortcutSettingsPresented = false
+                    model.diagnosticsPresented = false
+                }
+            }
         }
     }
 
-    private var liveControls: some View {
-        TrainerSection(title: text("deadcells.live.title"), icon: TrainerSemanticIcon.Section.effects) {
-            if model.gameRunning || model.live?.phase == "waiting" {
-                Button(text("deadcells.live.refresh"), action: model.refreshLive)
-                    .disabled(!model.hostActionsEnabled)
-            } else {
-                Button(text("deadcells.live.launch"), action: model.launchLive)
-                    .disabled(!model.hostActionsEnabled)
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                if let error = model.liveError {
-                    Text(localization.string(error)).foregroundStyle(.red)
-                } else if let live = model.live, live.phase == "ready" {
-                    ForEach(live.rows.filter { $0.editable == false }) { field in
-                        Text("\(text(field.titleKey)) \(field.value.display)")
-                            .foregroundStyle(.secondary)
-                    }
-                    DeadCellsFieldsView(fields: live.rows.filter { $0.editable == true }, disabled: model.busy,
-                                        value: { $0.value }, commit: model.changeLive)
-                    if let catalog = model.catalog, !catalog.equipment.isEmpty {
-                        Divider()
-                        DeadCellsEquipmentSpawn(catalog: catalog, spawned: live.spawnedItem,
-                                                spawnedLevel: live.spawnedLevel, disabled: model.busy,
-                                                action: model.spawnEquipment)
-                    }
-                } else {
-                    let message = model.gameRunning || model.live?.phase == "waiting"
-                        ? "deadcells.live.waitingForRun" : "deadcells.live.description"
-                    Text(text(message)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(14)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-        }
+    private func text(_ key: String) -> String { localization.string(key) }
+
+    private var observedDrafts: [DeadCellsRunField: String] {
+        Dictionary(uniqueKeysWithValues: DeadCellsRunField.allCases.map { field in
+            (field, displayValue(field))
+        })
     }
 
-    private var workshop: some View {
-        TrainerSection(title: text("deadcells.mod.title"), icon: TrainerSemanticIcon.Section.effects) {
-            Button(text("deadcells.mod.select"), action: chooseArchive)
-                .disabled(!model.hostActionsEnabled)
+    private func displayValue(_ field: DeadCellsRunField) -> String {
+        guard let value = model.field(field)?.value else { return "" }
+        if field == .gameTimeS, let seconds = Double(value.display), seconds.isFinite {
+            return Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+        }
+        if case .number(let number) = value { return String(format: "%g", number) }
+        return value.display
+    }
+
+    private var valuesSection: some View {
+        let section = DeadCellsWorkbenchSection.values
+        return TrainerSection(title: text(section.titleKey), icon: section.icon) {
+            TrainerDisclosureButton(isExpanded: $model.numericControlsExpanded,
+                                    expandTitle: text("deadcells.section.expand"),
+                                    collapseTitle: text("deadcells.section.collapse"))
+                .accessibilityIdentifier("deadcells.numericDisclosure")
         } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(text("deadcells.mod.description"))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let error = model.workshopError {
-                    Text(localization.string(error)).foregroundStyle(.red)
-                }
-                if let catalog = model.catalog {
-                    DeadCellsFieldsView(
-                        fields: catalog.rules, disabled: model.busy,
-                        value: { model.workshopDraft[$0.id] ?? $0.value },
-                        commit: model.changeWorkshop
+            VStack(spacing: 0) {
+                TrainerMetricGrid {
+                    let life = DeadCellsRunField.life
+                    TrainerVitalMetricCard(
+                        title: text("deadcells.field.health"), icon: life.icon, tint: life.tint,
+                        current: $drafts.binding(.life), maximum: $drafts.binding(.maxLife),
+                        focus: $focusedField, currentField: .life, onCurrentCommit: completing(.life),
+                        maximumField: .maxLife, locked: model.enabled(.lifeLock), editable: model.canMutate,
+                        maximumEditable: false, onLock: { model.toggle(.lifeLock) }
                     )
-                    HStack {
-                        Button(text("deadcells.mod.reset"), action: model.resetWorkshop)
-                            .disabled(model.workshopDraft.isEmpty || model.busy)
-                        Spacer()
-                        if let folder = model.exportFolder {
-                            Button(text("deadcells.mod.reveal")) {
-                                NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    metric(.money)
+                    metric(.cells)
+                    metric(.gameTimeS)
+                }
+                TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+                    TrainerMetricGrid {
+                        ForEach(DeadCellsRunField.details) { field in
+                            if field != .heroInfection || model.live?.phase != .ready || model.field(field) != nil {
+                                metric(field)
                             }
                         }
-                        Button(text("deadcells.mod.export"), action: chooseExportFolder)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.workshopDraft.isEmpty || !model.hostActionsEnabled)
-                            .accessibilityIdentifier("deadcells.workshop.export")
                     }
-                } else if model.workshopError == nil {
-                    TrainerEmptyState(text: text("deadcells.mod.selectPrompt"))
+                    .padding(.top, theme.compactControlSpacing)
                 }
             }
-            .padding(14)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
-    private var saveEditor: some View {
-        TrainerSection(title: text("deadcells.save.title"), icon: TrainerSemanticIcon.Tool.saveEditor) {
-            Button(text("deadcells.save.refresh"), action: model.refreshSources)
-                .disabled(!model.hostActionsEnabled)
-        } content: {
-            DeadCellsSavePanel(model: model)
-                .padding(14)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+    private func metric(_ field: DeadCellsRunField) -> some View {
+        TrainerCounterMetricCard(title: text(field.titleKey), icon: field.icon, tint: field.tint,
+                                 text: $drafts.binding(field), focus: $focusedField, focusValue: field,
+                                 detail: nil, onCommit: completing(field),
+                                 editable: model.canMutate && model.field(field)?.editable == true)
+    }
+
+    private func completing(_ key: DeadCellsRunField) -> (TrainerTextField.Completion) -> String {
+        let scope = model.targetScope
+        return { completion in
+            let observed = model.field(key)
+            let display = displayValue(key)
+            guard completion.changed, let observed, scope == model.targetScope else { return display }
+            guard let next = observed.parse(completion.text) else {
+                return completion.rejected(message: text("deadcells.fields.invalid"), restoring: display)
+            }
+            model.change(key, value: next, scope: scope)
+            return display
         }
     }
 
-    private func chooseArchive() {
-        let panel = NSOpenPanel()
-        panel.title = text("deadcells.mod.select")
-        panel.message = text("deadcells.mod.selectPrompt")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.loadWorkshop(from: url) }
+    private var commonSection: some View {
+        let section = DeadCellsWorkbenchSection.common
+        return TrainerSection(title: text(section.titleKey), icon: section.icon) {
+            VStack(spacing: 0) {
+                toggle(.lifeLock, shortcut: .lifeLock)
+                Divider()
+                toggle(.stopGameTime, shortcut: .stopGameTime)
+                Divider()
+                speedControl
+            }
+            .trainerGroupedRows()
+        }
     }
 
-    private func chooseExportFolder() {
-        let panel = NSOpenPanel()
-        panel.title = text("deadcells.mod.export")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.export(to: url) }
+    private func toggle(_ field: DeadCellsRunField, shortcut: DeadCellsShortcut) -> some View {
+        let enabled = model.enabled(field)
+        let state = TrainerFeaturePresentation(
+            enabled: enabled, supported: true, connected: model.connected, active: enabled,
+            dormant: false, activationPending: false, canActivate: model.canMutate, canEditDesired: model.canMutate
+        )
+        return TrainerCheatToggleRow(definition: field.cheat, state: state.trainerControlState(using: theme, localization: localization),
+                                     shortcutText: model.shortcutText(shortcut)) { model.toggle(field) }
+    }
+
+    private var speedControl: some View {
+        let field = DeadCellsRunField.gameSpeed
+        let title = text(field.titleKey)
+        let scope = model.targetScope
+        let preview = Binding(
+            get: { speedPreview.map { String(format: "%g", $0) } ?? drafts[field] },
+            set: { drafts[field] = $0 }
+        )
+        let speed = Binding(
+            get: { Double(model.field(field)?.value.display ?? "") ?? 1 },
+            set: { model.change(field, value: .number($0), scope: scope) }
+        )
+        return TrainerLabeledControlRow(title: title, icon: field.icon,
+                                         tint: model.canMutate ? theme.accent : theme.inactive,
+                                         emphasized: model.canMutate) {
+            TrainerNumberField(text: preview, placeholder: "1.0", accessibilityLabel: title,
+                               width: theme.inlineFieldWidth, enabled: model.canMutate,
+                               onEditingChanged: TrainerTextField.editingTracker($focusedField, equals: field),
+                               onCommit: completing(field))
+            Text("×").foregroundStyle(.secondary)
+            TrainerGamePageVisibilityGate { visible in
+                TrainerMappedSlider(value: speed, mapping: Self.speedMapping, accessibilityLabel: title,
+                                    accessibilityHint: text("host.timeWarp.hint"),
+                                    enabled: visible && model.canMutate, onPreviewValue: { speedPreview = $0 })
+                    .frame(width: 200)
+            }
+        }
     }
 }
 
-private struct DeadCellsEquipmentSpawn: View {
-    let catalog: DeadCellsWorkshopCatalog
-    let spawned: String?
-    let spawnedLevel: Int?
-    let disabled: Bool
-    let action: (String, Int) -> Void
+private struct DeadCellsEquipmentPanel: View {
+    private struct Item: Identifiable { let id: String }
 
+    @ObservedObject var model: DeadCellsTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var search = ""
+    @Environment(\.trainerTheme) private var theme
+    @State private var query = ""
     @State private var selection = ""
-    @State private var level = 1
+    @State private var level = "1"
+
+    private func text(_ key: String) -> String { localization.string(key) }
 
     private func name(_ id: String) -> String {
-        catalog.itemNames[id]?[localization.language.rawValue] ?? catalog.itemNames[id]?["en"] ?? id
+        model.catalog?.itemName(id, language: localization.language) ?? id
+    }
+
+    private var choices: [Item] {
+        guard let catalog = model.catalog else { return [] }
+        let matches = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return catalog.equipment.filter { id in
+            matches.isEmpty || id.localizedStandardContains(matches) || TrainerPresentationLanguage.allCases.contains {
+                catalog.itemName(id, language: $0).localizedStandardContains(matches)
+            }
+        }.sorted {
+            let order = name($0).localizedStandardCompare(name($1))
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }.map { Item(id: $0) }
     }
 
     var body: some View {
-        let visible = catalog.equipment.filter {
-            search.isEmpty || name($0).localizedStandardContains(search) || $0.localizedStandardContains(search)
-        }.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
-        VStack(alignment: .leading, spacing: 8) {
-            TextField(localization.string("deadcells.live.searchEquipment"), text: $search)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Picker(localization.string("deadcells.live.equipment"), selection: $selection) {
-                    Text(localization.string("deadcells.live.selectEquipment")).tag("")
-                    ForEach(visible, id: \.self) { id in Text(name(id)).tag(id) }
-                }
-                Stepper(localization.string("deadcells.live.equipmentLevel", arguments: [String(level)]),
-                        value: $level, in: 1...50)
-                Button(localization.string("deadcells.live.spawnEquipment")) { action(selection, level) }
-                    .disabled(disabled || !visible.contains(selection))
+        let items = choices
+        TrainerAcquisitionPanel(title: text("deadcells.live.equipment"), icon: TrainerSemanticIcon.Action.generate,
+                                search: $query, searchPlaceholder: text("deadcells.live.searchEquipment"),
+                                clearLabel: text("host.search.clear")) {
+            HStack(spacing: theme.compactControlSpacing) {
+                Text(text("deadcells.live.level")).font(.caption).foregroundStyle(.secondary)
+                TrainerNumberField(text: $level, placeholder: "1", accessibilityLabel: text("deadcells.field.itemLevel"),
+                                   width: theme.inlineFieldWidth, onCommit: { completed in
+                    guard let parsed = Int(completed.text), (1...50).contains(parsed) else {
+                        return completed.rejected(message: text("deadcells.fields.invalid"), restoring: "1")
+                    }
+                    return String(parsed)
+                })
             }
-            if let spawned, let spawnedLevel {
-                Label(localization.string("deadcells.live.spawned", arguments: [name(spawned), String(spawnedLevel)]),
-                      systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+        } rows: {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                TrainerGroupedOptionPicker(
+                    title: nil, icon: nil, pickerLabel: text("deadcells.live.equipment"), selection: $selection,
+                    sections: [.init(id: 0, title: text("deadcells.live.equipment"), items: items)],
+                    enabled: !items.isEmpty, actionEnabled: model.canMutate,
+                    emptyLabel: text("deadcells.live.selectEquipment"), actionTitle: text("deadcells.live.spawnEquipment"),
+                    shortcutText: nil, itemLabel: { name($0.id) }
+                ) { id in
+                    if let parsed = Int(level), (1...50).contains(parsed) { model.spawnEquipment(id, level: parsed) }
+                }
+                if model.connected, let id = model.live?.spawnedItem, let level = model.live?.spawnedLevel {
+                    Label(localization.string("deadcells.live.spawned", arguments: [name(id), String(level)]),
+                          systemImage: TrainerSemanticIcon.Feedback.success)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
-        .onChange(of: visible) { _, ids in
+        .onChange(of: items.map(\.id)) { _, ids in
             if !ids.contains(selection) { selection = "" }
         }
     }
 }
 
-private struct DeadCellsSavePanel: View {
-    @ObservedObject var model: DeadCellsModel
+private struct DeadCellsShortcutSettings: View {
+    @ObservedObject var model: DeadCellsTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var sourceID = ""
-    @State private var confirmingApply = false
-
-    func text(_ key: String, _ arguments: [String] = []) -> String {
-        localization.string(key, arguments: arguments)
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(text("deadcells.save.description"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.sources.isEmpty {
-                TrainerEmptyState(text: text("deadcells.save.empty"))
-            } else {
-                HStack {
-                    Picker(text("deadcells.save.source"), selection: $sourceID) {
-                        Text(text("deadcells.save.select")).tag("")
-                        ForEach(model.sources) { source in
-                            Text(sourceLabel(source)).tag(source.id)
-                        }
-                    }
-                    .disabled(!model.hostActionsEnabled || (model.workspace?.pendingCount ?? 0) > 0)
-                    Button(text("deadcells.save.open")) {
-                        guard let source = model.sources.first(where: { $0.id == sourceID }) else { return }
-                        model.open(source)
-                    }
-                    .disabled(sourceID.isEmpty || !model.hostActionsEnabled || (model.workspace?.pendingCount ?? 0) > 0)
+        TrainerShortcutSettingsView(
+            isPresented: $model.shortcutSettingsPresented,
+            entries: DeadCellsShortcut.allCases.map { action in
+                TrainerShortcutSettingsEntry(id: action.rawValue, title: localization.string(action.titleKey),
+                                             icon: action.icon, chordText: model.shortcutText(action),
+                                             isEditable: action != .disableAll)
+            },
+            registrationFailure: model.shortcutRegistrationFailure,
+            resetTitle: localization.localized("host.hotkeys.resetDefaults"),
+            onReset: model.resetShortcuts,
+            onAssign: { id, chord in
+                guard let action = DeadCellsShortcut(rawValue: id) else {
+                    return .rejected(messageKey: "host.hotkeys.unrecognized")
                 }
+                return model.setShortcut(action, chord: chord)
             }
-            if let error = model.saveError {
-                Text(localization.string(error)).foregroundStyle(.red)
-            }
-            if let recovery = model.recoveryPath {
-                Button(text("deadcells.save.recovery")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: recovery)])
-                }
-            }
-            if let workspace = model.workspace {
-                loaded(workspace)
-            }
-        }
-        .onChange(of: model.sources) { _, sources in
-            if !sources.contains(where: { $0.id == sourceID }) {
-                sourceID = sources.count == 1 ? sources[0].id : ""
-            }
-        }
-        .confirmationDialog(text("deadcells.save.confirm"), isPresented: $confirmingApply, titleVisibility: .visible) {
-            Button(text("deadcells.save.apply"), action: model.apply)
-        } message: {
-            Text(text("deadcells.save.applyMessage", [model.selectedSource?.fileName ?? ""]))
-        }
-    }
-
-    private func sourceLabel(_ source: DeadCellsSaveSource) -> String {
-        if source.rootId == "steam" {
-            let account = source.relativePath.split(separator: "/").first.map(String.init) ?? ""
-            return text("deadcells.save.cloudSource", [source.fileName, account])
-        }
-        return text("deadcells.save.localSource", [source.fileName])
-    }
-
-    private func loaded(_ workspace: DeadCellsSaveWorkspace) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let source = model.selectedSource {
-                Text(sourceLabel(source)).font(.headline)
-            }
-            ForEach(workspace.warnings, id: \.self) { warning in
-                Text(text(warning)).foregroundStyle(.secondary)
-            }
-            if model.gameRunning {
-                Label(text("deadcells.save.quitFirst"), systemImage: "lock")
-                    .foregroundStyle(.secondary)
-            }
-            DeadCellsFieldsView(
-                fields: workspace.rows, disabled: !model.canWriteSave,
-                nativeNames: model.catalog?.itemNames ?? [:],
-                value: \.value, commit: model.stage
-            )
-            HStack {
-                Text(text("deadcells.save.staged", [String(workspace.pendingCount)]))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(text("deadcells.save.discard"), action: model.discard)
-                    .disabled(model.busy || workspace.pendingCount == 0)
-                Button(text("deadcells.save.apply")) { confirmingApply = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canWriteSave || workspace.pendingCount == 0)
-                    .accessibilityIdentifier("deadcells.save.apply")
-            }
-            if let receipt = workspace.receipt {
-                Label(text("deadcells.save.applied"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .help(receipt.previousSnapshotId)
-            }
-        }
-    }
-}
-
-private struct DeadCellsFieldsView: View {
-    let fields: [DeadCellsField]
-    let disabled: Bool
-    var nativeNames: [String: [String: String]] = [:]
-    let value: (DeadCellsField) -> DeadCellsValue
-    let commit: (DeadCellsField, DeadCellsValue) -> Void
-
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var page = 0
-    @State private var category = ""
-    @State private var query = ""
-    private let pageSize = 20
-
-    private func title(_ field: DeadCellsField) -> String {
-        let title = localization.string(field.titleKey)
-        guard let id = field.nativeName else { return title }
-        let name = nativeNames[id]?[localization.language.rawValue] ?? id
-        return "\(name) · \(title)"
-    }
-
-    private var categories: [String] {
-        var seen: Set<String> = []
-        return fields.map(\.category).filter { seen.insert($0).inserted }
-    }
-
-    var body: some View {
-        let filtered = fields.filter { field in
-            (category.isEmpty || category == field.category) &&
-                (query.isEmpty || title(field).localizedStandardContains(query)
-                    || (field.nativeName?.localizedStandardContains(query) ?? false))
-        }
-        let lastPage = max(0, (filtered.count - 1) / pageSize)
-        let currentPage = min(page, lastPage)
-        let visible = filtered.dropFirst(currentPage * pageSize).prefix(pageSize)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker(localization.string("deadcells.fields.category"), selection: $category) {
-                    Text(localization.string("deadcells.fields.all")).tag("")
-                    ForEach(categories, id: \.self) { key in
-                        Text(localization.string("deadcells.category.\(key)")).tag(key)
-                    }
-                }
-                TextField(localization.string("deadcells.fields.search"), text: $query)
-                    .textFieldStyle(.roundedBorder)
-            }
-            if filtered.isEmpty {
-                TrainerEmptyState(text: localization.string("deadcells.fields.empty"))
-            }
-            ForEach(visible) { field in
-                DeadCellsFieldRow(field: field, label: title(field), value: value(field), disabled: disabled) {
-                    commit(field, $0)
-                }
-                if field.id != visible.last?.id { Divider() }
-            }
-            if lastPage > 0 {
-                HStack {
-                    Text(localization.string("deadcells.fields.page", arguments: [String(currentPage + 1), String(lastPage + 1)]))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(localization.string("deadcells.fields.previous")) { page = currentPage - 1 }
-                        .disabled(currentPage == 0)
-                    Button(localization.string("deadcells.fields.next")) { page = currentPage + 1 }
-                        .disabled(currentPage == lastPage)
-                }
-            }
-        }
-        .onChange(of: category) { _, _ in page = 0 }
-        .onChange(of: query) { _, _ in page = 0 }
-        .onChange(of: categories) { _, available in
-            if !available.contains(category) { category = "" }
-        }
-    }
-}
-
-private struct DeadCellsFieldRow: View {
-    let field: DeadCellsField
-    let label: String
-    let value: DeadCellsValue
-    let disabled: Bool
-    let commit: (DeadCellsValue) -> Void
-
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var draft = ""
-    @State private var invalid = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label)
-                if invalid {
-                    Text(localization.string("deadcells.fields.invalid"))
-                        .font(.caption).foregroundStyle(.red)
-                }
-            }
-            Spacer()
-            if field.staged == true {
-                Image(systemName: "circle.fill")
-                    .imageScale(.small)
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel(localization.string("deadcells.save.stagedLabel"))
-            }
-            if case .boolean(let enabled) = value {
-                Toggle(label, isOn: Binding(get: { enabled }, set: { commit(.boolean($0)) }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .disabled(disabled)
-                    .accessibilityLabel(label)
-            } else {
-                TextField(label, text: $draft)
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 92)
-                    .onSubmit(commitDraft)
-                    .onChange(of: draft) { _, _ in invalid = false }
-                    .disabled(disabled)
-                Button(localization.string("deadcells.fields.set"), action: commitDraft)
-                    .disabled(disabled || value.display == draft)
-            }
-        }
-        .onAppear { draft = value.display }
-        .onChange(of: value) { _, updated in
-            draft = updated.display
-            invalid = false
-        }
-        .accessibilityIdentifier("deadcells.field." + field.id)
-    }
-
-    private func commitDraft() {
-        guard !disabled, let parsed = field.parse(draft) else {
-            invalid = true
-            return
-        }
-        invalid = false
-        commit(parsed)
+        )
     }
 }

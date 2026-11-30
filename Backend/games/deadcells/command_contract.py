@@ -8,9 +8,11 @@ COMMAND_TIMEOUTS = {
     "live_state": 6.0,
     "live_set": 6.0,
     "live_spawn": 6.0,
+    "live_disable_effects": 6.0,
     "save_editor_inventory": 10.0,
     "save_editor_open": 15.0,
     "save_editor_stage": 10.0,
+    "save_editor_target": 10.0,
     "save_editor_cancel": 6.0,
     "save_editor_apply": 30.0,
     "save_editor_close": 6.0,
@@ -24,7 +26,7 @@ def command_metadata():
         {
             "name": name,
             "timeoutSeconds": timeout,
-            "requiresTrustedTarget": False,
+            "requiresTrustedTarget": name in {"live_set", "live_spawn", "live_disable_effects"},
             "supportsOfflineIntent": False,
         }
         for name, timeout in COMMAND_TIMEOUTS.items()
@@ -36,7 +38,7 @@ def command_budget_audit():
         {
             "name": name,
             "timeoutSeconds": timeout,
-            "worstCaseInnerSeconds": REPLY_SECONDS if name in {"live_state", "live_set", "live_spawn"} else 0.0,
+            "worstCaseInnerSeconds": REPLY_SECONDS if name.startswith("live_") and name != "live_launch" else 0.0,
         }
         for name, timeout in COMMAND_TIMEOUTS.items()
     )

@@ -1,411 +1,368 @@
-import AppKit
+import Combine
 import Foundation
-import SwiftUI
 import TrainerCore
 
-enum DeadCellsValue: Decodable, Equatable {
-    case boolean(Bool)
-    case integer(Int)
-    case number(Double)
-    case text(String)
-
-    init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        if let boolean = try? value.decode(Bool.self) {
-            self = .boolean(boolean)
-        } else if let integer = try? value.decode(Int.self) {
-            self = .integer(integer)
-        } else if let number = try? value.decode(Double.self), number.isFinite {
-            self = .number(number)
-        } else {
-            self = .text(try value.decode(String.self))
-        }
-    }
-
-    var payload: Any {
-        switch self {
-        case .boolean(let value): value
-        case .integer(let value): value
-        case .number(let value): value
-        case .text(let value): value
-        }
-    }
-
-    func matches(_ other: DeadCellsValue) -> Bool {
-        switch (self, other) {
-        case (.integer(let integer), .number(let number)), (.number(let number), .integer(let integer)):
-            Double(integer) == number
-        default: self == other
-        }
-    }
-
-    var display: String {
-        switch self {
-        case .boolean: ""
-        case .integer(let value): String(value)
-        case .number(let value): String(value)
-        case .text(let value): value
-        }
-    }
-}
-
-struct DeadCellsField: Decodable, Identifiable {
-    let id: String
-    let category: String
-    let titleKey: String
-    let nativeName: String?
-    let kind: String
-    let minimum: Double?
-    let maximum: Double?
-    let value: DeadCellsValue
-    let original: DeadCellsValue?
-    let staged: Bool?
-    let editable: Bool?
-
-    func parse(_ text: String) -> DeadCellsValue? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch kind {
-        case "integer":
-            guard let parsed = Int(trimmed), contains(Double(parsed)) else { return nil }
-            return .integer(parsed)
-        case "number":
-            guard let parsed = Double(trimmed), contains(parsed) else { return nil }
-            return .number(parsed)
-        case "text": return .text(text)
-        default: return nil
-        }
-    }
-
-    private func contains(_ number: Double) -> Bool {
-        number.isFinite && number >= (minimum ?? -.infinity) && number <= (maximum ?? .infinity)
-    }
-}
-
-struct DeadCellsSaveSource: Decodable, Hashable, Identifiable {
-    let rootId: String
-    let relativePath: String
-    let fileName: String
-
-    var id: String { "\(rootId):\(relativePath)" }
-
-    var identity: [String: String] { ["rootId": rootId, "relativePath": relativePath] }
-}
-
-struct DeadCellsSaveReceipt: Decodable {
-    let previousSnapshotId: String
-}
-
-struct DeadCellsSaveWorkspace: Decodable {
-    let workspaceId: String
-    let baselineGeneration: String
-    let rows: [DeadCellsField]
-    let warnings: [String]
-    let pendingCount: Int
-    let receipt: DeadCellsSaveReceipt?
-}
-
-struct DeadCellsLiveState: Decodable {
-    let phase: String
-    let rows: [DeadCellsField]
-    let spawnedItem: String?
-    let spawnedLevel: Int?
-}
-
-private struct DeadCellsInventory: Decodable {
-    let sources: [DeadCellsSaveSource]
-}
-
-struct DeadCellsWorkshopCatalog: Decodable {
-    let sourcePath: String
-    let rules: [DeadCellsField]
-    let itemNames: [String: [String: String]]
-    let equipment: [String]
-}
-
-private struct DeadCellsExportReceipt: Decodable {
-    let folder: String
-}
-
 @MainActor
-final class DeadCellsModel: ObservableObject, TrainerHostModel {
-    @Published private(set) var catalog: DeadCellsWorkshopCatalog?
-    @Published private(set) var workshopDraft: [String: DeadCellsValue] = [:]
-    @Published private(set) var exportFolder: URL?
-    @Published private(set) var sources: [DeadCellsSaveSource] = []
-    @Published private(set) var selectedSource: DeadCellsSaveSource?
-    @Published private(set) var workspace: DeadCellsSaveWorkspace?
-    @Published private(set) var saveError: TrainerTextToken?
-    @Published private(set) var workshopError: TrainerTextToken?
+final class DeadCellsTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var live: DeadCellsLiveState?
-    @Published private(set) var liveError: TrainerTextToken?
+    @Published private(set) var catalog: DeadCellsWorkshopCatalog?
+    @Published private(set) var liveIssue: TrainerTextToken?
+    @Published private(set) var catalogIssue: TrainerTextToken?
+    @Published private(set) var targetScope = UUID()
+    @Published private(set) var launching = false
+    @Published private(set) var detachedByUser = false
+    @Published private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
+    @Published private(set) var shortcutRevision = 0
+    @Published private(set) var diagnostics: [TrainerDiagnosticCheck] = []
+    @Published private(set) var diagnosticIssue: TrainerTextToken?
+    @Published var diagnosticsPresented = false
+    @Published var shortcutSettingsPresented = false
+    @Published var numericControlsExpanded = false
+    @Published var workbenchSearch = ""
 
     private let services: TrainerModuleServices
-    private let editor: TrainerStructuredSaveEditorClient
-    private var statusObserver: UUID?
-    private var archiveURL: URL?
+    private var subscriptions: Set<AnyCancellable> = []
+    private var readinessProbe: Task<Void, Never>?
+    private var terminating = false
+    private var diagnosticsReport: [String: Any]?
+    private var workshopModel: DeadCellsWorkshopModel?
+    private var shortcuts: TrainerShortcutStore<DeadCellsShortcut>
+    private lazy var hotkeys = services.makeHotkeys { [weak self] actionID in
+        guard let self, let action = DeadCellsShortcut(rawValue: actionID) else { return }
+        self.performShortcut(action)
+    }
 
-    init(services: TrainerModuleServices) {
+    init(services: TrainerModuleServices, shortcutDefaults: UserDefaults = .standard) {
         self.services = services
-        editor = TrainerStructuredSaveEditorClient(
-            session: services.session,
-            closeCommand: DeadCellsCommand.saveEditorClose.rawValue,
-            closeTimeout: DeadCellsCommand.saveEditorClose.timeout
+        let locked: [DeadCellsShortcut: HotkeyChord] = [.disableAll: TrainerHotkeyLayout.disableAllChord]
+        shortcuts = TrainerShortcutStore(
+            orderedActions: DeadCellsShortcut.allCases,
+            defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: DeadCellsShortcut.allCases, dedicated: locked),
+            lockedActions: locked,
+            storage: TrainerShortcutStorage(moduleID: DeadCellsGameModule.descriptor.id, defaults: shortcutDefaults)
         )
-        statusObserver = services.session.observeStatus { [weak self] _, _ in
+        services.backendStatusTransitions.sink { [weak self] _, _ in
             self?.objectWillChange.send()
+        }.store(in: &subscriptions)
+        DispatchQueue.main.async { [weak self] in self?.installShortcuts() }
+    }
+
+    private var session: TrainerBackendSession { services.session }
+    private var backendStatus: TrainerBackendStatus { services.backendStatus }
+    var backendReady: Bool { backendStatus.backendAvailable && backendStatus.protocolCompatible }
+    var gameRunning: Bool { services.targetObservation.isRunning || live?.pid != nil }
+    var connected: Bool { live?.pid != nil && !backendStatus.requiresTargetRestart }
+    var hostActionsEnabled: Bool { backendReady && !backendStatus.busy && !launching && !terminating }
+    var canAcceptManagementActionsFromHost: Bool { !terminating }
+    var canMutate: Bool { hostActionsEnabled && connected && live?.phase == .ready }
+
+    var statusTitle: TrainerTextToken {
+        let key: String
+        if backendStatus.requiresTargetRestart { key = "deadcells.status.restartRequired" }
+        else if launching { key = "deadcells.status.launching" }
+        else if connected { key = live?.phase == .ready ? "deadcells.live.ready" : "deadcells.status.waiting" }
+        else if gameRunning { key = "deadcells.status.disconnected" }
+        else { key = "deadcells.status.notRunning" }
+        return TrainerTextToken(key: key)
+    }
+
+    var connectionDetailText: TrainerTextToken {
+        if backendStatus.requiresTargetRestart { return TrainerTextToken(key: "deadcells.live.unknownOutcome") }
+        if let pid = live?.pid {
+            return live?.phase == .ready
+                ? TrainerTextToken(key: "deadcells.status.process", arguments: [String(pid)])
+                : TrainerTextToken(key: "deadcells.live.waitingForRun")
         }
-        editor.onLifecycleExpired = { [weak self] in
-            guard let self else { return }
-            if self.workspace != nil {
-                self.saveError = TrainerTextToken(key: "deadcells.error.workspaceClosed")
-            }
-            self.workspace = nil
+        if gameRunning && !detachedByUser { return TrainerTextToken(key: "deadcells.status.externalGame") }
+        return TrainerTextToken(key: detachedByUser ? "deadcells.status.reconnect" : "deadcells.live.description")
+    }
+
+    var hostCurrentIssues: [TrainerCurrentIssue] {
+        var issues: [TrainerCurrentIssue] = []
+        if let liveIssue {
+            issues.append(.init(id: "deadcells.runtime", text: liveIssue, title: .init(key: "deadcells.live.title")))
         }
-    }
-
-    isolated deinit {
-        if let statusObserver { services.session.removeStatusObserver(statusObserver) }
-    }
-
-    var connected: Bool { live?.phase == "ready" }
-    var statusTitle: TrainerTextToken { TrainerTextToken(key: connected ? "deadcells.live.ready" : "deadcells.status.files") }
-    var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "deadcells.status.detail") }
-    var backendReady: Bool {
-        services.backendStatus.backendAvailable && services.backendStatus.protocolCompatible
-    }
-    var busy: Bool { services.backendStatus.busy || editor.busy }
-    var hostActionsEnabled: Bool { backendReady && !busy }
-    var gameRunning: Bool { services.targetObservation.isRunning }
-    var canWriteSave: Bool { hostActionsEnabled && workspace != nil && editor.documentCurrent && !gameRunning }
-    var recoveryPath: String? { editor.recoveryPath }
-
-    var launchActionFromHost: (@MainActor () -> Void)? {
-        {
-            guard let url = URL(string: "steam://run/588650") else { return }
-            NSWorkspace.shared.open(url)
+        if let catalogIssue {
+            issues.append(.init(id: "deadcells.catalog", text: catalogIssue, title: .init(key: "deadcells.live.equipment")))
         }
+        return issues
     }
 
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
+    var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
+
+    func backendDidStart() { loadCatalog() }
+    func backendWillRestart() { clearRuntime() }
+    func backendDidStop() { clearRuntime() }
+
     func connectFromHost(reason: TrainerHostConnectReason) {
-        if reason == .manual { gameRunning ? refreshLive() : refreshFromHost() }
+        guard hostActionsEnabled, !connected, !backendStatus.requiresTargetRestart else { return }
+        if reason == .manual { detachedByUser = false }
+        guard !detachedByUser, gameRunning else { return }
+        readRuntime()
     }
+
     func disconnectFromHost() {
-        live = nil
-        liveError = nil
+        guard connected, hostActionsEnabled else { return }
+        if live?.phase == .ready {
+            sendLive(.liveDisableEffects, operation: "host.disconnectGame") { [weak self] success in
+                if success { self?.detach() }
+            }
+        } else {
+            detach()
+        }
+    }
+
+    private func detach() {
+        detachedByUser = true
+        clearRuntime()
+    }
+
+    func refreshFromHost() {
+        guard hostActionsEnabled else { return }
+        if gameRunning && !detachedByUser && !backendStatus.requiresTargetRestart {
+            readRuntime()
+        } else {
+            loadCatalog()
+        }
+    }
+
+    func hostDidBecomeActive() {
+        guard hostActionsEnabled, gameRunning, !detachedByUser, !backendStatus.requiresTargetRestart else { return }
+        readRuntime()
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         if !observation.isRunning {
-            live = nil
-            liveError = nil
+            if !launching { clearRuntime() }
+            if detachedByUser { detachedByUser = false }
+            liveIssue = nil
+        } else if let observedPID = observation.processIdentifier, let ownedPID = live?.pid, observedPID != ownedPID {
+            clearRuntime()
+            detachedByUser = false
+            liveIssue = nil
         }
         objectWillChange.send()
     }
 
-    func backendDidStart() { refreshFromHost() }
-    func backendWillRestart() { disconnectFromHost() }
+    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
+        payload["phase"] == nil ? .independent : .lifetime
+    }
 
-    func refreshFromHost() {
-        guard backendReady else { return }
-        if gameRunning, live != nil {
-            refreshLive()
+    func applyBackendPayload(_ payload: [String: Any]) {
+        guard !launching, !detachedByUser, !backendStatus.requiresTargetRestart, payload["phase"] != nil else { return }
+        guard let observed = DeadCellsReply.decode(DeadCellsLiveState.self, from: payload) else {
+            liveIssue = .init(key: "host.backend.error.protocolError")
             return
         }
-        refreshSources()
-        loadWorkshop()
+        install(observed)
     }
 
-    func launchLive() { sendLive(.liveLaunch) }
-
-    func refreshLive() { sendLive(.liveState) }
-
-    func changeLive(_ field: DeadCellsField, value: DeadCellsValue) {
-        guard connected, !field.value.matches(value) else { return }
-        sendLive(.liveSet, params: ["field": field.id, "value": value.payload])
+    func showWorkbenchSection(_ section: DeadCellsWorkbenchSection) {
+        if section == .values { numericControlsExpanded = true }
     }
 
-    func spawnEquipment(_ itemID: String, level: Int) {
-        guard connected else { return }
-        sendLive(.liveSpawn, params: ["itemId": itemID, "level": level])
+    func field(_ field: DeadCellsRunField) -> DeadCellsField? {
+        guard connected, live?.phase == .ready else { return nil }
+        return live?.rows.first { $0.id == field.rawValue }
     }
 
-    private func sendLive(_ command: DeadCellsCommand, params: [String: Any] = [:]) {
-        guard hostActionsEnabled else { return }
-        send(command, params: params, operation: "deadcells.live.title") { [weak self] reply in
+    func enabled(_ field: DeadCellsRunField) -> Bool { self.field(field)?.value == .boolean(true) }
+
+    @discardableResult
+    func change(_ field: DeadCellsRunField, value: DeadCellsValue, scope: UUID? = nil) -> Bool {
+        guard canMutate, scope == nil || scope == targetScope,
+              let observed = self.field(field), observed.editable == true,
+              !observed.value.matches(value) else { return false }
+        sendLive(.liveSet, params: ["field": field.rawValue, "value": value.payload], operation: field.titleKey)
+        return true
+    }
+
+    func toggle(_ field: DeadCellsRunField) {
+        change(field, value: .boolean(!enabled(field)))
+    }
+
+    func spawnEquipment(_ id: String, level: Int) {
+        guard canMutate, catalog?.equipment.contains(id) == true, (1...50).contains(level) else { return }
+        sendLive(.liveSpawn, params: ["itemId": id, "level": level], operation: "deadcells.live.spawnEquipment")
+    }
+
+    func disableAll() {
+        guard canMutate else { return }
+        sendLive(.liveDisableEffects, operation: "host.disableAll")
+    }
+
+    private func launchGame() {
+        guard hostActionsEnabled, !gameRunning else { return }
+        launching = true
+        detachedByUser = false
+        liveIssue = nil
+        session.send(DeadCellsCommand.liveLaunch.rawValue, operation: "host.launchGame", announceSuccess: false,
+                     timeout: DeadCellsCommand.liveLaunch.timeout, requiresTrustedTarget: false,
+                     reply: { [weak self] reply in
             guard let self else { return }
-            if let state = Self.decode(DeadCellsLiveState.self, reply) {
-                self.live = state
-                self.liveError = nil
+            self.launching = false
+            if let state = DeadCellsReply.decode(DeadCellsLiveState.self, from: reply.result) {
+                self.install(state)
             } else {
-                self.live = nil
-                self.liveError = self.errorToken(reply)
+                self.liveIssue = DeadCellsReply.error(reply.failure)
             }
+        }, failed: { [weak self] failure in
+            self?.launching = false
+            self?.liveIssue = DeadCellsReply.error(failure)
+        })
+    }
+
+    private func readRuntime() {
+        guard hostActionsEnabled, !detachedByUser else { return }
+        sendLive(.liveState, operation: "host.refreshStatus", announceSuccess: false) { [weak self] _ in
+            self?.scheduleReadinessProbe()
         }
     }
 
-    func refreshSources() {
-        guard backendReady else { return }
-        send(.saveEditorInventory, operation: "deadcells.save.refresh") { [weak self] reply in
-            guard let self else { return }
-            if let inventory = Self.decode(DeadCellsInventory.self, reply) {
-                self.sources = inventory.sources
-            } else if !reply.success {
-                self.saveError = self.errorToken(reply)
-            }
+    private func install(_ observed: DeadCellsLiveState) {
+        if let pid = observed.pid, let runningPID = services.targetObservation.processIdentifier, pid != runningPID { return }
+        if live?.pid != observed.pid || live?.runId != observed.runId || live?.phase != observed.phase {
+            targetScope = UUID()
+        }
+        live = observed.pid == nil ? nil : observed
+        liveIssue = nil
+        scheduleReadinessProbe()
+    }
+
+    private func scheduleReadinessProbe() {
+        readinessProbe?.cancel()
+        readinessProbe = nil
+        guard live?.phase == .waiting, !detachedByUser, !terminating, !backendStatus.requiresTargetRestart else { return }
+        readinessProbe = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            self.readinessProbe = nil
+            if self.hostActionsEnabled { self.readRuntime() }
+            else { self.scheduleReadinessProbe() }
         }
     }
 
-    func open(_ source: DeadCellsSaveSource) {
-        guard hostActionsEnabled, workspace?.pendingCount ?? 0 == 0 else { return }
-        let oldID = editor.workspaceID
-        let oldGeneration = editor.documentBackendGeneration
-        workspace = nil
-        editor.send(
-            DeadCellsCommand.saveEditorOpen.rawValue,
-            params: ["source": source.identity],
-            operation: "deadcells.save.open",
-            timeout: DeadCellsCommand.saveEditorOpen.timeout,
-            bindsWorkspace: false,
-            isOpenCommand: true,
-            onReply: { [weak self] reply in
-                guard let self else { return }
-                if let opened = Self.decode(DeadCellsSaveWorkspace.self, reply) {
-                    self.selectedSource = source
-                    self.install(opened)
-                    self.editor.releasePreviousWorkspace(oldID, capturedGeneration: oldGeneration)
-                } else {
-                    self.saveError = self.errorToken(reply)
-                }
-            },
-            onTransportFailure: { [weak self] failure in self?.saveError = failure.token },
-            onCompletion: { [weak self] _ in self?.objectWillChange.send() }
-        )
+    private func clearRuntime() {
+        readinessProbe?.cancel()
+        readinessProbe = nil
+        if live != nil {
+            live = nil
+            targetScope = UUID()
+        }
     }
 
-    func stage(_ field: DeadCellsField, value: DeadCellsValue) {
-        guard canWriteSave, !field.value.matches(value) else { return }
-        sendEditor(.saveEditorStage, params: ["entryId": field.id, "operation": "set", "value": value.payload],
-                   operation: "deadcells.save.stage")
-    }
-
-    func discard() {
-        guard hostActionsEnabled, editor.documentCurrent else { return }
-        sendEditor(.saveEditorCancel, operation: "deadcells.save.discard")
-    }
-
-    func apply() {
-        guard canWriteSave, (workspace?.pendingCount ?? 0) > 0 else { return }
-        sendEditor(.saveEditorApply, operation: "deadcells.save.apply")
-    }
-
-    func loadWorkshop(from archive: URL? = nil) {
-        guard backendReady else { return }
-        let selection = archive ?? archiveURL
-        let params = selection.map { ["sourcePath": $0.path] } ?? [:]
-        send(.workshopCatalog, params: params, operation: "deadcells.mod.read") { [weak self] reply in
+    private func loadCatalog() {
+        guard backendReady, !terminating else { return }
+        let command = DeadCellsCommand.workshopCatalog
+        session.send(command.rawValue, operation: "deadcells.catalog.load", coalesceKey: "deadcells.equipmentCatalog",
+                     announceSuccess: false, timeout: command.timeout, requiresTrustedTarget: false,
+                     reply: { [weak self] reply in
             guard let self else { return }
-            if let read = Self.decode(DeadCellsWorkshopCatalog.self, reply) {
-                if self.catalog?.sourcePath != read.sourcePath {
-                    self.workshopDraft = [:]
-                    self.exportFolder = nil
-                } else {
-                    let available = Set(read.rules.map(\.id))
-                    self.workshopDraft = self.workshopDraft.filter { available.contains($0.key) }
-                }
-                self.archiveURL = selection
+            if let read = DeadCellsReply.decode(DeadCellsWorkshopCatalog.self, from: reply.result) {
                 self.catalog = read
-                self.workshopError = nil
+                self.catalogIssue = nil
             } else {
-                self.workshopError = self.errorToken(reply)
+                self.catalogIssue = DeadCellsReply.error(reply.failure)
             }
-        }
+        }, failed: { [weak self] failure in self?.catalogIssue = DeadCellsReply.error(failure) })
     }
 
-    func changeWorkshop(_ field: DeadCellsField, value: DeadCellsValue) {
-        if value.matches(field.value) {
-            workshopDraft.removeValue(forKey: field.id)
-        } else {
-            workshopDraft[field.id] = value
-        }
-    }
-
-    func resetWorkshop() { workshopDraft = [:] }
-
-    func export(to destination: URL) {
-        guard hostActionsEnabled, let catalog, !workshopDraft.isEmpty else { return }
-        send(
-            .workshopExport,
-            params: ["sourcePath": catalog.sourcePath, "destination": destination.path,
-                     "changes": workshopDraft.mapValues(\.payload)],
-            operation: "deadcells.mod.export",
-            announceSuccess: true
-        ) { [weak self] reply in
-            guard let self else { return }
-            if let receipt = Self.decode(DeadCellsExportReceipt.self, reply) {
-                self.exportFolder = URL(fileURLWithPath: receipt.folder, isDirectory: true)
-                self.workshopError = nil
-            } else {
-                self.workshopError = self.errorToken(reply)
-            }
-        }
-    }
-
-    private func sendEditor(_ command: DeadCellsCommand, params: [String: Any] = [:], operation: String) {
-        let applying = command == .saveEditorApply
-        editor.send(
-            command.rawValue,
-            params: params,
-            operation: operation,
-            announceSuccess: applying,
-            timeout: command.timeout,
-            sendBaseline: true,
-            isApplyCommand: applying,
-            onReply: { [weak self] reply in
-                guard let self else { return }
-                if let updated = Self.decode(DeadCellsSaveWorkspace.self, reply) {
-                    self.install(updated)
-                } else {
-                    self.saveError = self.errorToken(reply)
-                }
-            },
-            onTransportFailure: { [weak self] failure in
-                guard let self else { return }
-                if applying && failure.outcomeUnknown { self.workspace = nil }
-                self.saveError = failure.token
-            },
-            onCompletion: { [weak self] _ in self?.objectWillChange.send() }
-        )
-    }
-
-    private func install(_ document: DeadCellsSaveWorkspace) {
-        editor.bind(workspaceID: document.workspaceId, baselineGeneration: document.baselineGeneration)
-        if document.receipt != nil { editor.clearRecoveryPath() }
-        workspace = document
-        saveError = nil
-    }
-
-    private func send(
-        _ command: DeadCellsCommand,
-        params: [String: Any] = [:],
-        operation: String,
-        announceSuccess: Bool = false,
-        reply: @escaping (BackendReply) -> Void
+    private func sendLive(
+        _ command: DeadCellsCommand, params: [String: Any] = [:], operation: String,
+        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
     ) {
-        services.session.send(
-            command.rawValue, params: params, operation: operation,
-            announceSuccess: announceSuccess, timeout: command.timeout,
-            requiresTrustedTarget: command.requiresTrustedTarget(connected: false), reply: reply
-        )
+        let scope = targetScope
+        session.send(command.rawValue, params: params, operation: operation, announceSuccess: announceSuccess,
+                     timeout: command.timeout, requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
+                     reply: { [weak self] reply in
+            guard let self, self.targetScope == scope, let failure = reply.failure else { return }
+            if failure.outcomeUnknown || command == .liveState {
+                self.liveIssue = DeadCellsReply.error(failure)
+                self.clearRuntime()
+            } else if failure.presentation == "deadcells.live.staleRun" {
+                self.readRuntime()
+            }
+        }, failed: { [weak self] failure in
+            guard let self, self.targetScope == scope, failure.outcomeUnknown else { return }
+            self.liveIssue = DeadCellsReply.error(failure)
+            self.clearRuntime()
+        }, completion: completion)
     }
 
-    private func errorToken(_ reply: BackendReply) -> TrainerTextToken {
-        guard let failure = reply.failure else { return TrainerTextToken(key: "deadcells.error.invalidReply") }
-        return TrainerTextToken(key: failure.presentation, arguments: failure.presentationArguments)
+    func makeSaveEditorModel(snapshotID: String? = nil) -> DeadCellsSaveEditorModel {
+        DeadCellsSaveEditorModel(services: services, snapshotID: snapshotID, catalog: catalog)
     }
 
-    private static func decode<T: Decodable>(_ type: T.Type, _ reply: BackendReply) -> T? {
-        guard reply.success, let result = reply.result else { return nil }
-        return TrainerStructuredSaveEditorClient.decode(type, from: result)
+    func makeWorkshopModel() -> DeadCellsWorkshopModel {
+        if let workshopModel { return workshopModel }
+        let workshop = DeadCellsWorkshopModel(session: session, catalog: catalog)
+        workshopModel = workshop
+        return workshop
+    }
+
+    var canExportDiagnostics: Bool { diagnosticsReport != nil && hostActionsEnabled }
+
+    func runDiagnostics() {
+        guard hostActionsEnabled else { return }
+        let command = DeadCellsCommand.status
+        session.send(command.rawValue, operation: "deadcells.diagnostics.title", announceSuccess: false,
+                     timeout: command.timeout, requiresTrustedTarget: false, reply: { [weak self] reply in
+            guard let self else { return }
+            guard let report = reply.result, let checks = report["checks"] as? [[String: Any]] else {
+                self.diagnosticIssue = DeadCellsReply.error(reply.failure)
+                return
+            }
+            self.diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+            self.diagnosticsReport = report
+            self.diagnosticIssue = nil
+        }, failed: { [weak self] failure in self?.diagnosticIssue = DeadCellsReply.error(failure) })
+    }
+
+    func exportDiagnostics() {
+        guard canExportDiagnostics, let diagnosticsReport else { return }
+        services.diagnostics.exportReport(diagnosticsReport)
+    }
+
+    func shortcutText(_ action: DeadCellsShortcut) -> String { shortcuts.chord(action).displayText }
+
+    func setShortcut(_ action: DeadCellsShortcut, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
+        if let conflict = shortcuts.set(action, chord: chord) { return .conflict(actionID: conflict.rawValue) }
+        shortcutRevision += 1
+        installShortcuts()
+        return .applied
+    }
+
+    func resetShortcuts() {
+        shortcuts.reset()
+        shortcutRevision += 1
+        installShortcuts()
+    }
+
+    private func installShortcuts() {
+        guard !terminating else { return }
+        shortcutRegistrationFailure = hotkeys.register(DeadCellsShortcut.allCases.map {
+            HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0))
+        })
+    }
+
+    private func performShortcut(_ action: DeadCellsShortcut) {
+        guard canMutate else { TrainerHotkeyFeedbackPlayer.play(.rejected); return }
+        switch action {
+        case .lifeLock: toggle(.lifeLock)
+        case .stopGameTime: toggle(.stopGameTime)
+        case .disableAll: disableAll()
+        }
+    }
+
+    func beginTerminationFromHost() {
+        terminating = true
+        readinessProbe?.cancel()
+        readinessProbe = nil
+        _ = hotkeys.register([])
+    }
+
+    func prepareForTermination(completion: @escaping () -> Void) {
+        guard backendReady, connected, live?.phase == .ready else { completion(); return }
+        sendLive(.liveDisableEffects, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
     }
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deadcells",
   "displayName": "Dead Cells",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "backend": {
     "adapter": "games.deadcells.adapter:DeadCellsAdapter"
   },

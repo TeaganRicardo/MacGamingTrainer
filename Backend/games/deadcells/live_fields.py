@@ -1,5 +1,7 @@
 """Fields shared by the Dead Cells game loop and the Trainer's live commands."""
 
+from struct import Struct
+
 from .save_fields import Field, RUN_FIELDS, integer
 
 # This order is the packet contract for the versioned gameplay asset.
@@ -20,6 +22,9 @@ FIELDS = (
 EDITABLE = {field.name: (index, field) for index, field in enumerate(FIELDS, 1)
             if field.name not in {"maxLife", "gameTimeS"}}
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
+REQUEST_HEADER = Struct("<iiii")
 REPLY_SECONDS = 2.5
+STATE_REPLY_SECONDS = 0.35
 SPAWN_EQUIPMENT = 100
+DISABLE_EFFECTS = 101
 DECIMAL_SCALE = 100

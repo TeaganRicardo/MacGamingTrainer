@@ -42,7 +42,15 @@ class DeadCellsSaveProvider(DefaultSaveProvider):
 
 
 def inventory(service, snapshot_id):
-    return {"sources": _editor_files(service.source_files(snapshot_id))}
+    return {
+        "sources": _editor_files(service.source_files(snapshot_id)),
+        "targets": _editor_files(service.resolved_files()) if snapshot_id is not None else [],
+    }
+
+
+def _file_kind(relative_path: str) -> str:
+    name = Path(relative_path).name
+    return "slot" if name.endswith(".dat") else ("options" if name == "dc_options.json" else "custom")
 
 
 class DeadCellsWorkspace:
@@ -58,13 +66,22 @@ class DeadCellsWorkspace:
             "workspaceId": self.identifier,
             "baselineGeneration": self.baseline_generation,
             "source": self.session.source_identity,
+            "target": self.session.target,
             "rows": document.rows(self.pending),
             "warnings": document.warnings,
             "pendingCount": len(self.pending),
         }
 
-    def set_target(self, _identity):
-        raise ValueError("Dead Cells edits are applied to the selected source file.")
+    def set_target(self, identity):
+        if self.session.source.get("kind") != "managedBackup":
+            raise SaveFormatError("Edits to a current file are applied to the selected source file.")
+        target = identity.get("relativePath") if isinstance(identity, dict) else None
+        if not isinstance(target, str) or not _is_source(target) or (
+            _file_kind(target) != _file_kind(self.session.relative_path)
+        ):
+            raise SaveFormatError("Select a target of the same Dead Cells save type.")
+        self.session.set_target(identity)
+        return self.summary()
 
     def stage(self, entry_id, operation, value, _language):
         entry = self.session.document.entries.get(entry_id)
@@ -104,13 +121,16 @@ class DeadCellsWorkspace:
 
 
 def open_workspace(service, *, snapshot_id=None, source=None, target=None):
-    if snapshot_id is not None or target is not None or not isinstance(source, dict):
-        raise SaveFormatError("Select one current Dead Cells file as the edit target.")
+    if target is not None or not isinstance(source, dict):
+        raise SaveFormatError("Select one Dead Cells source file.")
+    if snapshot_id is not None and (not isinstance(snapshot_id, str) or not snapshot_id):
+        raise SaveFormatError("Select a Dead Cells backup.")
     name = source.get("relativePath")
     if not isinstance(name, str) or not _is_source(name):
         raise SaveFormatError("Select a Dead Cells save or native settings file.")
     session = StructuredSaveEditSession.open_selected(
-        service, SlotCodec(Path(name).name), _ELIGIBILITY, source=source, default_target=True
+        service, SlotCodec(Path(name).name), _ELIGIBILITY, source=source, snapshot_id=snapshot_id,
+        default_target=snapshot_id is None, version_pinned=snapshot_id is not None,
     )
     return DeadCellsWorkspace(session)
 

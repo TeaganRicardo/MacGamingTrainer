@@ -1,3 +1,4 @@
+"""Exercise Dead Cells through the shared workbench and independent tools."""
 import json
 import os
 import sys
@@ -17,23 +18,105 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from games.deadcells.pak import workshop_pak  # noqa: E402
 
 
+WORKER = r"""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, BACKEND_ROOT)
+from core import server
+from core.adapter import AdapterError
+from games.deadcells.live_fields import EDITABLE, FIELDS
+
+make_adapter = server.create_adapter
+make_router = server.JsonlRequestRouter
+
+
+class Run:
+    pid = 4141
+
+    def __init__(self, home):
+        self.home = home
+        self.started = False
+        self.values = {
+            "life": 65, "maxLife": 100, "money": 75, "cells": 1,
+            "lifeLock": False, "stopGameTime": False, "gameSpeed": 1.0,
+        }
+
+    def launch(self):
+        assert self.home.resolve() == Path(__file__).resolve().parent / "home"
+        self.started = True
+        return self.state()
+
+    def state(self):
+        if not self.started:
+            return {"phase": "stopped", "rows": []}
+        if not (self.home / "enter-run").exists():
+            return {"phase": "waiting", "pid": self.pid, "rows": []}
+        rows = [
+            {**field.row(field.name, self.values.get(field.name, 0)), "editable": field.name in EDITABLE}
+            for field in FIELDS if field.name != "heroInfection"
+        ]
+        run_id = 2 if (self.home / "new-run").exists() else 1
+        return {"phase": "ready", "pid": self.pid, "runId": run_id, "rows": rows}
+
+    def change(self, field, value):
+        if (self.home / "new-run").exists() and not (self.home / "reported").exists():
+            (self.home / "reported").touch()
+            raise AdapterError("stale_run", "deadcells.live.staleRun")
+        self.values[field] = value
+        return self.state()
+
+    def spawn(self, item_id, level):
+        if (self.home / "lose-reply").exists():
+            raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
+        raise AdapterError("spawn_unavailable", "deadcells.live.spawnUnavailable")
+
+    def disable_effects(self):
+        self.values.update(lifeLock=False, stopGameTime=False, gameSpeed=1.0)
+        with (self.home / "disable-effects").open("a") as stream:
+            stream.write("reset\n")
+        return self.state()
+
+    def close(self):
+        pass
+
+    def build_check(self):
+        return False, "deadcells.live.installMissing", []
+
+
+def create_adapter(game_id):
+    adapter = make_adapter(game_id)
+    adapter.live = Run(Path.home())
+    return adapter
+
+
+server.create_adapter = create_adapter
+server.JsonlRequestRouter = lambda adapter: make_router(
+    adapter, target_running_probe=lambda: (Path.home() / "enter-run").exists()
+)
+server.main()
+"""
+
+
 JOURNEY = r"""
 let args = CommandLine.arguments
 let home = URL(fileURLWithPath: args[3], isDirectory: true)
 let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
     executableURL: URL(fileURLWithPath: args[2])
 )))
+var target = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+let monitor = TrainerTargetProcessMonitor(snapshot: { target })
+let localization = TrainerLocalizationStore()
 let context = TrainerGameContext<DeadCellsGameModule>(
     session: session,
     backendScriptURL: URL(fileURLWithPath: args[1]),
     logSink: TrainerLogSink(url: home.appendingPathComponent("test.log")),
-    targetMonitor: TrainerTargetProcessMonitor(snapshot: {
-        TrainerTargetObservation(isRunning: false, launchGeneration: 0)
-    })
+    targetMonitor: monitor,
+    localization: localization
 )
 let model = context.model
 func wait(_ label: String, until predicate: () -> Bool) {
-    let deadline = Date().addingTimeInterval(8)
+    let deadline = Date().addingTimeInterval(10)
     while !predicate() && Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
@@ -42,33 +125,106 @@ func wait(_ label: String, until predicate: () -> Bool) {
         fatalError(label + " " + (details ?? ""))
     }
 }
+func write(_ name: String) {
+    try! Data().write(to: home.appendingPathComponent(name))
+}
 
-wait("backend startup") { model.backendReady && model.sources.count == 1 && model.catalog != nil && !model.busy }
+wait("backend startup") { model.backendReady && model.catalog != nil && model.hostActionsEnabled }
 precondition(!model.connected)
-model.launchLive()
-wait("live launch without a fixture install") { model.liveError != nil && !model.busy }
-precondition(!model.connected)
-let workshopRule = model.catalog!.rules.first(where: { $0.id == "health" })!
+precondition(DeadCellsGameModule.workbenchSections(model: model).map(\.id) == [
+    "deadcells-workbench-values", "deadcells-workbench-common",
+    "deadcells-workbench-equipment", "deadcells-workbench-management"
+])
+let search = DeadCellsGameModule.workbenchSearch(model: model)!
+let curse = search.search("诅咒", localization).first!
+precondition(curse.id == "deadcells.field.curseCounter" && curse.sectionID == DeadCellsWorkbenchSection.values.id)
+curse.onNavigate()
+precondition(model.numericControlsExpanded)
+precondition(search.search("curse", localization).map(\.id) == [curse.id])
+precondition(localization.string("deadcells.status.process", arguments: ["4141"], language: .en) == "Connected to process 4141")
+let management = context.resolvedManagementCatalog(localization: localization)!
+precondition(management.saveEditor != nil && management.saveManagement != nil
+             && management.shortcuts != nil && management.diagnostics != nil)
+precondition(DeadCellsGameModule.managedBackupEditor != nil)
+model.runDiagnostics()
+wait("diagnostics separated available assets from the supported build") { model.diagnostics.count == 2 && model.canExportDiagnostics }
+precondition(model.diagnostics.map(\.ok) == [true, false])
+
+let workshop = model.makeWorkshopModel()
+let workshopRule = workshop.catalog!.rules.first(where: { $0.id == "health" })!
 precondition(workshopRule.parse("NaN") == nil)
-model.changeWorkshop(workshopRule, value: .number(1))
-precondition(model.workshopDraft.isEmpty)
-model.changeWorkshop(workshopRule, value: .number(2))
-model.export(to: home)
-wait("Workshop export") { model.exportFolder != nil && !model.busy }
-precondition(FileManager.default.fileExists(atPath: model.exportFolder!.appendingPathComponent("res.pak").path))
+workshop.change(workshopRule, value: .number(1))
+precondition(workshop.draft.isEmpty)
+workshop.change(workshopRule, value: .number(2))
+workshop.export(to: home)
+wait("Workshop export") { workshop.exportFolder != nil && !workshop.busy && model.hostActionsEnabled }
+precondition(FileManager.default.fileExists(atPath: workshop.exportFolder!.appendingPathComponent("res.pak").path))
 
-let source = model.sources[0]
-model.open(source)
-wait("open settings file") { model.workspace != nil && !model.busy }
-let field = model.workspace!.rows.first(where: { $0.id == "assist.revealMap" })!
-precondition(field.value == .boolean(false))
-model.stage(field, value: .boolean(true))
-wait("stage settings change") { model.workspace?.pendingCount == 1 && !model.busy }
-let beforeApply = model.workspace!.baselineGeneration
-model.apply()
-wait("apply settings change") { model.workspace?.receipt != nil && !model.busy }
-precondition(model.workspace?.baselineGeneration != beforeApply)
-precondition(model.workspace?.rows.first(where: { $0.id == field.id })?.value == .boolean(true))
+let editor = model.makeSaveEditorModel()
+editor.refreshInventory()
+wait("load the one current file in the Save Editor") { editor.workspace != nil && !editor.busy }
+let start = editor.workspace!.baselineGeneration
+editor.stage(.boolean(true), fieldID: "assist.revealMap", baseline: start)
+wait("stage settings change") { editor.workspace?.pendingCount == 1 && editor.canApply }
+editor.apply()
+wait("apply settings change") { editor.workspace?.receipt != nil && !editor.busy }
+precondition(editor.workspace?.baselineGeneration != start)
+precondition(editor.workspace?.rows.first(where: { $0.id == "assist.revealMap" })?.value == .boolean(true))
+
+let backup = model.makeSaveEditorModel(snapshotID: editor.workspace!.receipt!.previousSnapshotId)
+backup.refreshInventory()
+wait("load a managed backup") { backup.workspace != nil && !backup.busy }
+precondition(backup.workspace?.target == nil)
+precondition(backup.workspace?.rows.first(where: { $0.id == "assist.revealMap" })?.value == .boolean(false))
+backup.stage(.number(0.5), fieldID: "assist.enemyHealth", baseline: backup.workspace?.baselineGeneration)
+wait("stage a change in the backup") { backup.workspace?.pendingCount == 1 && !backup.busy }
+precondition(!backup.canApply)
+backup.selectTarget(backup.matchingTargets[0].id)
+wait("select a current target for the backup") { backup.canApply }
+backup.apply()
+wait("write the edited backup to its explicit target") { backup.workspace?.receipt != nil && !backup.busy }
+backup.close()
+editor.close()
+wait("close the two workspaces") { model.hostActionsEnabled }
+
+let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+precondition(card.primaryActionTitleKey == "host.launchGame")
+card.performPrimaryAction()
+wait("sidebar launched the runtime, which is waiting for a run") {
+    model.connected && model.live?.phase == .waiting
+}
+precondition(!model.canMutate && model.field(.money) == nil)
+target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 4141)
+monitor.refresh()
+write("enter-run")
+wait("automatically observed an active run without a manual refresh") { model.canMutate && model.field(.money)?.value == .integer(75) }
+let oldScope = model.targetScope
+model.toggle(.lifeLock)
+wait("game confirmed health lock") { model.canMutate && model.enabled(.lifeLock) }
+model.spawnEquipment("FixtureSword", level: 3)
+wait("known action rejection") { session.currentStatus.errorCode == "spawn_unavailable" }
+precondition(model.connected && model.enabled(.lifeLock))
+
+context.performConnectionAction()
+wait("disconnect disabled active effects") { !model.connected && model.detachedByUser && model.hostActionsEnabled }
+precondition(FileManager.default.fileExists(atPath: home.appendingPathComponent("disable-effects").path))
+context.performConnectionAction()
+wait("manual connect reacquired the same process") { model.canMutate && !model.enabled(.lifeLock) }
+precondition(!model.change(.money, value: .integer(200), scope: oldScope))
+precondition(model.field(.money)?.value == .integer(75))
+
+write("new-run")
+let staleRunScope = model.targetScope
+model.change(.money, value: .integer(200), scope: staleRunScope)
+wait("a new run invalidates an edit in the same process") {
+    model.live?.runId == 2 && model.targetScope != staleRunScope && model.canMutate
+}
+precondition(model.field(.money)?.value == .integer(75))
+
+write("lose-reply")
+model.spawnEquipment("FixtureSword", level: 3)
+wait("lost action results block the existing target lifetime") { session.currentStatus.requiresTargetRestart }
+precondition(!model.canMutate && !model.connected)
 
 var stopped = false
 context.beginTermination()
@@ -86,35 +242,35 @@ def main():
         binary = root / "model-flow"
         compile_swift_test(games=("deadcells",), harness_sources=[source], output=binary, cwd=ROOT)
 
+        worker = root / "worker.py"
+        worker.write_text(f"BACKEND_ROOT = {str(ROOT / 'Backend')!r}\n" + WORKER, encoding="utf-8")
         home = root / "home"
         game = home / "Library/Application Support/Steam/steamapps/common/Dead Cells"
         save = game / "save/dc_options.json"
         save.parent.mkdir(parents=True)
-        save.write_text('{"savedAssistMode":{"revealMap":false},"keyBindings":[17]}', encoding="utf-8")
+        save.write_text('{"savedAssistMode":{"revealMap":false,"enemyHealth":1},"keyBindings":[17]}', encoding="utf-8")
         (game / "res.pak").write_bytes(
             workshop_pak(
                 "data.cdb",
-                json.dumps(
-                    {
-                        "sheets": [{"name": "hero", "lines": [{"id": "fixture", "props": {"heroLife": 100}}]}],
-                    }
-                ).encode(),
+                json.dumps({
+                    "sheets": [
+                        {"name": "hero", "lines": [{"id": "fixture", "props": {"heroLife": 100}}]},
+                        {"name": "item", "lines": [{"id": "FixtureSword", "name": "Fixture Sword",
+                                                   "group": 4, "droppable": True}]},
+                    ]
+                }).encode(),
             )
         )
-        env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
+        env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "MGT_MODULE_RESOURCES_ROOT": str(root)}
         result = launch_fixture(
-            [str(binary), str(ROOT / "Backend/core/server.py"), sys.executable, str(home)],
-            journey="deadcells.model_flow",
-            budgets={"deadcells.model_flow": 45.0},
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
+            [str(binary), str(worker), sys.executable, str(home)], journey="deadcells.model_flow",
+            budgets={"deadcells.model_flow": 60.0}, cwd=ROOT, env=env, capture_output=True, text=True,
         )
         if result.returncode != 0:
             raise SystemExit(result.stdout + result.stderr)
         assert "deadcells_model_flow_ok" in result.stdout
-        assert json.loads(save.read_bytes()) == {"savedAssistMode": {"revealMap": True}, "keyBindings": [17]}
+        assert json.loads(save.read_bytes()) == {"savedAssistMode": {"revealMap": False, "enemyHealth": 0.5},
+                                                  "keyBindings": [17]}
     print("deadcells_model_flow_ok")
 
 
