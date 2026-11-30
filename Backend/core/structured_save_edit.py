@@ -467,14 +467,13 @@ class StructuredSaveEditSession(Generic[_Document]):
             paths.add(path)
         return tuple(sorted(paths))
 
-    def set_target(
-        self, identity: object, *, use_source_version: bool = False
-    ) -> Optional[dict[str, str]]:
+    def set_target(self, identity: object, *, use_source_version: bool = False) -> Optional[dict[str, str]]:
         target = self._resolve_target(identity)
         if (
             use_source_version
             and self._source_metadata.get("kind") == "currentFile"
-            and (target.root_id, target.relative_path) == (
+            and (target.root_id, target.relative_path)
+            == (
                 self._source_identity["rootId"],
                 self._source_identity["relativePath"],
             )
@@ -527,11 +526,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             # If terminal evidence cannot be inspected after a transaction
             # interruption, the session must not permit another Apply.
             self._record_recovery(())
-        if (
-            not inspected
-            and isinstance(error, PresentableError)
-            and error.recovery_path is not None
-        ):
+        if not inspected and isinstance(error, PresentableError) and error.recovery_path is not None:
             self._record_recovery((error.recovery_path,))
 
     def _require_resolved(self) -> None:
