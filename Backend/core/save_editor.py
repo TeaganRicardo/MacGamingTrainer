@@ -473,7 +473,9 @@ class CoreSaveWorkspace(Generic[_Document]):
         if extra:
             reserved = receipt.keys() & extra.keys()
             if reserved:
-                raise ValueError("Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved)))
+                raise ValueError(
+                    "Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+                )
             receipt.update(extra)
         return receipt
 
