@@ -89,6 +89,8 @@ ASSIST_FIELDS = (
     Field("assist", "slowerMobs", "boolean"),
 )
 
+OPTION_FIELDS = (Field("world", "showModsUI", "boolean"),)
+
 CUSTOM_FIELDS = (
     integer("custom", "numMaxPotions", 20),
     integer("custom", "cursedChestNumCurse", 99),

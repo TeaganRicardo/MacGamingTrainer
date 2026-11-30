@@ -13,7 +13,7 @@ from . import hxbit
 from .save_container import SaveContainer, SaveFormatError, read_file, read_json_object
 from .save_fields import (
     ASSIST_FIELDS, BOSS_CELLS, CUSTOM_FIELDS, FORGE_CELLS, GEAR_AMMO, GEAR_LEVEL, INVESTED, IS_NEW,
-    RUNE, RUN_FIELDS, UNLOCKED, USER_FIELDS, Field,
+    OPTION_FIELDS, RUNE, RUN_FIELDS, UNLOCKED, USER_FIELDS, Field,
 )
 
 _USER, _GAME, _RUN = 1, 2, 4
@@ -28,6 +28,7 @@ _TYPES = {
     hxbit.INT: "integer", hxbit.INT64: "integer", hxbit.BOOL: "boolean",
     hxbit.FLOAT: "number", hxbit.STRING: "text",
 }
+_GAME_PREFIX = (("data", hxbit.Property(hxbit.SERIALIZABLE, "tool.GameData")),)
 
 
 @lru_cache(maxsize=1)
@@ -155,42 +156,53 @@ def _items(entries: dict[str, Entry], meta: hxbit.Instance) -> None:
             _add_fields(entries, f"item.{index}", (UNLOCKED, INVESTED, IS_NEW), ((_USER, item),), name=name.data)
 
 
-def _inventory_items(run: hxbit.Instance) -> dict[int, tuple[str, hxbit.Instance]]:
+def _inventory_items(run: hxbit.Instance) -> dict[str, tuple[str, hxbit.Instance]]:
     inventory = _get_object(run, "inventory")
     collection = inventory.fields.get("items") if inventory else None
     if collection is None or collection.kind != hxbit.ARRAY:
         return {}
     result = {}
     duplicates = set()
-    for row in collection.data or ():
+    for slot, row in enumerate(collection.data or ()):
         node = row.data.get("i") if row.kind == hxbit.OBJECT and isinstance(row.data, dict) else row
         item = node.data if node is not None else None
         if not isinstance(item, hxbit.Instance) or item.class_name != "tool.InventItem":
             continue
         identity = item.fields.get("permanentId")
         kind = item.fields.get("kind")
-        if identity is None or identity.kind != hxbit.INT or identity.data <= 0:
+        if identity is None or identity.kind != hxbit.INT:
             continue
-        if kind is None or kind.kind != hxbit.ENUM or not kind.data or kind.data[0].kind != hxbit.STRING:
+        if (
+            kind is None or kind.kind != hxbit.ENUM or not kind.data
+            or kind.data[0].kind != hxbit.STRING or not kind.data[0].data
+        ):
             continue
-        if identity.data in result:
-            duplicates.add(identity.data)
-        result[identity.data] = kind.data[0].data, item
+        # Native starting gear can share permanentId = -1.
+        if identity.data == -1:
+            key = f"slot-{slot}"
+        elif identity.data > 0:
+            key = str(identity.data)
+        else:
+            continue
+        if key in result:
+            duplicates.add(key)
+        result[key] = kind.data[0].data, item
     return {identifier: item for identifier, item in result.items() if identifier not in duplicates}
 
 
 def _gear(entries: dict[str, Entry], copies: tuple[tuple[int, hxbit.Instance], ...]) -> None:
     inventories = [(bit, _inventory_items(run)) for bit, run in copies]
     for identifier, (name, item) in inventories[0][1].items():
-        records = [(bit, inventory.get(identifier)) for bit, inventory in inventories]
-        if any(record is None or record[0] != name for _, record in records):
-            continue
+        records = tuple(
+            (bit, record[1]) for bit, inventory in inventories
+            if (record := inventory.get(identifier)) is not None and record[0] == name
+        )
         fields = tuple(
             spec for spec in (GEAR_LEVEL, GEAR_AMMO)
             if (node := item.fields.get(spec.name)) is not None and node.kind == hxbit.INT
             and node.data >= spec.minimum
         )
-        _add_fields(entries, f"gear.{identifier}", fields, tuple((bit, record[1]) for bit, record in records), name=name)
+        _add_fields(entries, f"gear.{identifier}", fields, records, name=name)
 
 
 def _progression(document: SaveDocument, user: hxbit.Instance) -> None:
@@ -239,10 +251,12 @@ def _decode_slot(raw: bytes) -> SaveDocument:
         _, run = hxbit.Document(container.chunks[_RUN], ("User", "tool.GameData"), enums).roots
         copies = [(_RUN, run)]
         if _GAME in container.chunks:
-            game = hxbit.Document(container.chunks[_GAME], ("pr.Game",), enums).roots[0]
+            # GameData precedes the scene graph, which contains game-specific entity payloads.
+            game = hxbit.Document(container.chunks[_GAME], ("pr.Game",), enums, root_prefix=_GAME_PREFIX).roots[0]
             embedded = _get_object(game, "data")
-            if embedded is not None:
-                copies.append((_GAME, embedded))
+            if embedded is None:
+                raise SaveFormatError("The active Dead Cells checkpoint has no GameData.")
+            copies.insert(0, (_GAME, embedded))
     except SaveFormatError:
         document.warnings = ("deadcells.save.checkpointUnsupported",)
         return document
@@ -299,6 +313,7 @@ class SlotCodec:
                     _json_fields(document, current, "assistCurrent", ("assistMode",), current_specs)
                 else:
                     _json_fields(document, current, "assist", ("assistMode",), ASSIST_FIELDS)
+            _json_fields(document, settings, "options", (), OPTION_FIELDS)
         else:
             _json_fields(document, settings, "custom", (), CUSTOM_FIELDS)
         if not document.entries:

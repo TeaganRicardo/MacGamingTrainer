@@ -23,6 +23,7 @@ class Rule:
     minimum: int | float = 0
     maximum: int | float = 1
     additional_path: tuple[str, ...] = ()
+    hero_skills: tuple[str, ...] = ()
 
     def row(self) -> dict:
         return {
@@ -43,6 +44,8 @@ class Rule:
 RULES = (
     Rule("health", "combat", "hero", ("props", "heroLife"), "scale", 0.25, 20),
     Rule("weaponDamage", "combat", "weapon", ("strikeChain", "power"), "scale", 0.1, 20),
+    Rule("criticalDamage", "combat", "weapon", ("strikeChain", "critMul"), "scale", 0.1, 8),
+    Rule("weaponAnimation", "combat", "weapon", ("strikeChain", "animSpd"), "scale", 0.25, 4),
     Rule("attackRecovery", "combat", "weapon", ("strikeChain", "coolDown"), "scale", 0.1, 4),
     Rule("skillCooldown", "combat", "item", ("castCD",), "scale", 0.05, 4),
     Rule("enemyLife", "combat", "mob", ("life",), "scale", 0.05, 10),
@@ -52,7 +55,14 @@ RULES = (
          additional_path=("newSkill", "cooldown")),
     Rule("enemySpeed", "combat", "mob", ("props", "moveSpeedMul"), "scale", 0.1, 3),
     Rule("rally", "combat", "hero", ("props", "rallyPerHit"), "chance", 0, 8),
+    Rule("hitProtection", "combat", "hero", ("props", "onHitGlobalShield"), "scale", 1, 20),
+    Rule("flaskHealing", "combat", "hero", ("skills", "props", "power"), "chance", 0.1, 3,
+         hero_skills=("HealFlask", "CollectorFlask")),
     Rule("runSpeed", "movement", "hero", ("props", "runSpd"), "scale", 0.5, 2.5),
+    Rule("rollCooldown", "movement", "hero", ("skills", "cooldown"), "scale", 0.1, 3,
+         hero_skills=("DodgeRoll", "RichterDodge")),
+    Rule("jumpStrength", "movement", "hero", ("skills", "props", "power"), "scale", 0.5, 2,
+         hero_skills=("JumpBeheaded", "JumpCastlevania")),
     Rule("gravity", "movement", "hero", ("props", "gravityFactor"), "scale", 0.5, 1.5),
     Rule("gold", "resources", "difficulty", ("goldRatio",), "scale", 1, 10),
     Rule("cells", "resources", "difficulty", ("cellDropMultiplier",), "scale", 1, 10),
@@ -61,9 +71,12 @@ RULES = (
     Rule("blueprintDrops", "resources", "blueprintDrop", ("chance",), "chance", 0, 100),
     Rule("startingLootLevel", "equipment", "level", ("baseLootLevel",), "add", 0, 12),
     Rule("ammo", "equipment", "item", ("commonProps", "ammo"), "scale", 1, 10),
+    Rule("ammoRecovery", "equipment", "item", ("commonProps", "ammoRecoveryTick"), "scale", 0.1, 4,
+         additional_path=("commonProps", "ammoRecoveryStart")),
     Rule("normalScrolls", "world", "level", ("tripleUps",), "add", 0, 5),
     Rule("dualScrolls", "world", "level", ("doubleUps",), "add", 0, 5),
     Rule("mobDensity", "world", "level", ("mobDensity",), "scale", 0.25, 2),
+    Rule("eliteRoomChance", "world", "level", ("eliteRoomChance",), "chance", 0, 5),
     Rule("timedDoors", "world", "level", ("props", "timedDoor"), "scale", 1, 20),
     Rule("trapFrequency", "world", "level", ("props", "levelTrapFrequency"), "scale", 0.15, 3),
     Rule("runeGates", "world", "level", ("nextLevels", "gates"), "runeGates"),
@@ -112,7 +125,11 @@ def _usable_row(row: dict, rule: Rule) -> bool:
 
 def _placements(rows: dict[str, list[dict]], rule: Rule):
     for row in rows.get(rule.sheet, ()):
-        if _usable_row(row, rule):
+        if rule.hero_skills:
+            for skill in row.get("skills") or ():
+                if isinstance(skill, dict) and skill.get("skill") in rule.hero_skills:
+                    yield from _targets(skill, rule.path[1:])
+        elif _usable_row(row, rule):
             yield from _targets(row, rule.path)
             if rule.additional_path:
                 yield from _targets(row, rule.additional_path)

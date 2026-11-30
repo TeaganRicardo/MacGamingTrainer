@@ -188,6 +188,8 @@ class Document(Reader):
         raw: bytes,
         root_classes: tuple[str, ...],
         enums: dict[str, list[list[dict]]],
+        *,
+        root_prefix: tuple[tuple[str, Property], ...] = (),
     ) -> None:
         super().__init__(raw)
         self.enums = enums
@@ -217,6 +219,15 @@ class Document(Reader):
             self.schemas[name] = tuple(zip(field_names, field_types))
         if schema.pos != len(schema.data):
             raise SaveFormatError("Incomplete HXS schema.")
+        if root_prefix:
+            (root_class,) = root_classes
+            if self.schemas.get(root_class, ())[:len(root_prefix)] != root_prefix:
+                raise SaveFormatError(f"Unrecognized HXS root prefix for {root_class}.")
+            root = self._instance(self.integer(), root_class, 0, fields=root_prefix)
+            if root is None:
+                raise SaveFormatError(f"Missing HXS root object for {root_class}.")
+            self.roots = (root,)
+            return
         roots = []
         for root_class in root_classes:
             root = self._instance(self.integer(), root_class, 0)
@@ -227,7 +238,9 @@ class Document(Reader):
         if self.pos != len(raw) and any(raw[self.pos :]):
             raise SaveFormatError("Unrecognized bytes follow the HXS root.")
 
-    def _instance(self, uid: int, class_name: str, depth: int) -> Instance | None:
+    def _instance(
+        self, uid: int, class_name: str, depth: int, *, fields: tuple[tuple[str, Property], ...] | None = None
+    ) -> Instance | None:
         if uid == 0:
             return None
         if uid < 0 or class_name not in self.schemas:
@@ -239,7 +252,7 @@ class Document(Reader):
             return instance
         instance = Instance(class_name, {})
         self.instances[uid] = instance
-        for name, prop in self.schemas[class_name]:
+        for name, prop in self.schemas[class_name] if fields is None else fields:
             if prop.kind != NO_SAVE:
                 instance.fields[name] = self._value(prop, depth + 1)
         return instance

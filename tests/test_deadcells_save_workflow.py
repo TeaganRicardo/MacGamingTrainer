@@ -54,7 +54,7 @@ def _save(chunks: dict[int, bytes]) -> bytes:
     return raw[:5] + hashlib.sha1(raw).digest() + raw[25:]
 
 
-def slot(*, checkpoint: bool = True, opaque_game: bool = False) -> bytes:
+def slot(*, checkpoint: bool = True, opaque_game: bool = False, active_scene: bool = False) -> bytes:
     item = (
         "tool.ItemProgress",
         [("itemId", b"\x04"), ("investedCells", b"\x01"), ("isNew", b"\x03"), ("unlocked", b"\x03")],
@@ -103,7 +103,14 @@ def slot(*, checkpoint: bool = True, opaque_game: bool = False) -> bytes:
         values += _int(5) + _int(2) + _int(6) + _int(9) + b"\x01" + _string("FixtureSword")
         values += _int(3) + _int(12)
         chunks[4] = _hxs((user, meta, item, game_data, inventory, blade), user_data + values)
-        game = ("pr.Game", [("data", b"\x06" + _string(game_data[0]))])
+        game_fields = [("data", b"\x06" + _string(game_data[0]))]
+        if active_scene:
+            game_fields.append(("scene", b"\x12"))
+            values = _int(4) + _int(70) + _int(100) + _int(875) + _int(11) + struct.pack("<f", 150.0) + b"\0"
+            values += _int(5) + _int(3) + _int(6) + _int(-1) + b"\x01" + _string("StartSword") + _int(3) + _int(12)
+            values += _int(7) + _int(-1) + b"\x01" + _string("StartBow") + _int(2) + _int(8)
+            values += b"\0fixture scene entity data\xff"
+        game = ("pr.Game", game_fields)
         chunks[2] = (
             b"unrecognized checkpoint graph"
             if opaque_game
@@ -167,14 +174,31 @@ class DeadCellsSaveTests(unittest.TestCase):
         assert codec.decode(edited).entries["user.deathCells"].value == 37
         assert SaveContainer.decode(edited).chunks[2] == SaveContainer.decode(original).chunks[2]
 
+    def test_active_checkpoint_preserves_scene_and_exposes_equipment_without_a_permanent_id(self):
+        codec = SlotCodec("user_0.dat")
+        original = slot(active_scene=True)
+        opened = codec.decode(original)
+        assert opened.warnings == ()
+        assert opened.entries["run.money"].value == 875
+        assert "gear.9._itemLevel" not in opened.entries
+        assert opened.entries["gear.slot-0._itemLevel"].native_name == "StartSword"
+        assert opened.entries["gear.slot-1.ammo"].native_name == "StartBow"
+
+        edited = opened.changed({"run.money": 3000, "gear.slot-1.ammo": 20})
+        reloaded = codec.decode(edited)
+        assert [node.data for _, node in reloaded.entries["run.money"].binary] == [3000, 3000]
+        assert reloaded.entries["gear.slot-1.ammo"].value == 20
+        assert SaveContainer.decode(edited).chunks[2].endswith(b"\0fixture scene entity data\xff")
+
     def test_native_settings_preserve_unknown_fields(self):
         codec = SlotCodec("dc_options.json")
-        raw = b'{"assistMode":{"revealMap":false,"enemyHealth":1,"unknown":123},"keyBindings":[4,9]}'
+        raw = b'{"assistMode":{"revealMap":false,"enemyHealth":1,"unknown":123},"keyBindings":[4,9],"showModsUI":false}'
         doc = codec.decode(raw)
         assert codec.encode(doc) == raw
-        assert json.loads(doc.changed({"assist.revealMap": True, "assist.enemyHealth": 0.4})) == {
+        assert json.loads(doc.changed({"assist.revealMap": True, "assist.enemyHealth": 0.4, "options.showModsUI": True})) == {
             "assistMode": {"revealMap": True, "enemyHealth": 0.4, "unknown": 123},
             "keyBindings": [4, 9],
+            "showModsUI": True,
         }
         custom = SlotCodec("customGameData_0.json").decode(b'{"unlimitedAmmo":false,"startingMoney":0,"other":[42]}')
         assert json.loads(custom.changed({"custom.unlimitedAmmo": True, "custom.startingMoney": 999})) == {

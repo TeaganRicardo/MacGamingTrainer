@@ -60,16 +60,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-probe-") as temporary:
     subprocess.run(["/usr/bin/xcrun", "clang", str(source), "-o", str(executable)], check=True, timeout=60)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(executable)], check=True, timeout=30)
     assert len(str(executable)) > 120 and len(name.encode()) > 16
-    with subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as target:
-        try:
-            ready, _, _ = select.select([target.stdout], [], [], 5)
-            assert ready and os.read(target.stdout.fileno(), len(READY)) == READY and target.poll() is None, (
-                f"synthetic target did not become ready (exit status: {target.poll()})"
-            )
-            assert probe(name) == "True", "a running long-path target was reported stopped (executable name)"
-            assert probe(name, suffix) == "True", "a running long-path target was reported stopped (path suffix)"
-        finally:
-            target.kill()
-            target.wait(timeout=10)
+    for invocation in (str(executable), f"./{name}"):
+        with subprocess.Popen([invocation], cwd=executable.parent, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as target:
+            try:
+                ready, _, _ = select.select([target.stdout], [], [], 5)
+                assert ready and os.read(target.stdout.fileno(), len(READY)) == READY and target.poll() is None, (
+                    f"synthetic target did not become ready (exit status: {target.poll()})"
+                )
+                assert probe(name) == "True", "a running long-path target was reported stopped (executable name)"
+                assert probe(name, suffix) == "True", "a running long-path target was reported stopped (path suffix)"
+            finally:
+                target.kill()
+                target.wait(timeout=10)
     assert probe(name) == "False", "a stopped target was reported running"
 print("core_save_target_probe_macos_ok")

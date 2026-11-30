@@ -309,7 +309,7 @@ declared = identity_adapter.context.save_management
 identity_adapter.context = replace(identity_adapter.context, save_management=replace(
     declared, roots=(replace(declared.roots[0], path=str(identity_saves)),)))
 identity_router = JsonlRequestRouter(identity_adapter, save_data_root=base / 'identity-data')
-process_rows = SimpleNamespace(returncode=0, stdout='/tmp/AnotherGame/Game.macOS\n')
+process_rows = SimpleNamespace(returncode=0, stdout='123 /tmp/AnotherGame/Game.macOS\n')
 with patch.object(target_probe_module.subprocess, 'run', return_value=process_rows):
     snapshot = identity_router.save_service.backup()
     assert snapshot['hot'] is False, 'An unrelated generic-name process was treated as the target game'
@@ -317,7 +317,7 @@ with patch.object(target_probe_module.subprocess, 'run', return_value=process_ro
     restored = identity_router.save_service.restore(snapshot['id'], preserve_current=False)
     assert restored.get('staged') is not True
     assert identity_file.read_bytes() == b'identity-original'
-    process_rows.stdout = '/tmp/Steam/common/Hades/Game.macOS.app/Contents/MacOS/Game.macOS\n'
+    process_rows.stdout = '123 /tmp/Steam/common/Hades/Game.macOS.app/Contents/MacOS/Game.macOS\n'
     assert identity_router.save_service.backup()['hot'] is True
     identity_file.write_bytes(b'identity-running')
     assert identity_router.save_service.restore(snapshot['id'])['staged'] is True
@@ -331,18 +331,18 @@ with patch.object(target_probe_module.subprocess, 'run', return_value=process_ro
         raise AssertionError('A failed executable-path query was treated as a stopped target')
 identity_router.close()
 
-# The running-target probe answers from the macOS process table: `ps -o comm`
-# lists each executable path, while `pgrep -x` compares only the kernel p_comm,
+# The running-target probe uses `ps -o comm` for complete names, while
+# `pgrep -x` compares only the kernel p_comm,
 # truncated to MAXCOMLEN bytes.
 MACOS_MAXCOMLEN = 16
 
 
-# Piped `ps -axo comm=` lists each full executable path; the macOS inventory
-# test test_core_save_target_probe_macos.py proves that on a real host.
 def macos_process_table(*executables):
     def run(command, **kwargs):
         if command == ['/bin/ps', '-axo', 'comm=']:
             return SimpleNamespace(returncode=0, stdout=''.join(path + '\n' for path in executables))
+        if command == ['/bin/ps', '-axo', 'pid=,comm=']:
+            return SimpleNamespace(returncode=0, stdout=''.join(f'{i} {path}\n' for i, path in enumerate(executables, 1)))
         raise AssertionError(f'unexpected process query: {command}')
     return run
 

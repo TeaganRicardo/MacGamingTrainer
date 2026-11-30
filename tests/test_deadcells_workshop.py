@@ -24,7 +24,14 @@ class DeadCellsWorkshopTests(unittest.TestCase):
         archive = game / "res.pak"
         data = {
             "sheets": [
-                {"name": "hero", "lines": [{"id": "Beheaded", "props": {"heroLife": 100, "runSpd": 0.25}}]},
+                {"name": "hero", "lines": [{
+                    "id": "Beheaded", "props": {"heroLife": 100, "runSpd": 0.25},
+                    "skills": [
+                        {"skill": "DodgeRoll", "cooldown": 0.4, "props": {"power": 0.8}},
+                        {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 0.6}},
+                        {"skill": "JumpBeheaded", "props": {"power": 0.4}},
+                    ],
+                }]},
                 {
                     "name": "weapon",
                     "lines": [{"item": "TestBlade", "strikeChain": [{"power": [25, 35], "coolDown": 0.25}]}],
@@ -50,6 +57,9 @@ class DeadCellsWorkshopTests(unittest.TestCase):
 
         changes = {
             "health": 2.0,
+            "flaskHealing": 2,
+            "rollCooldown": 0.5,
+            "jumpStrength": 1.5,
             "weaponDamage": 3,
             "skillCooldown": 0.5,
             "cells": 4,
@@ -67,6 +77,10 @@ class DeadCellsWorkshopTests(unittest.TestCase):
             sheet["name"]: sheet["lines"] for sheet in json.loads(Pak(output / "res.pak").read("data.cdb"))["sheets"]
         }
         assert sheets["hero"][0]["props"] == {"heroLife": 200, "runSpd": 0.25}
+        dodge, flask, jump = sheets["hero"][0]["skills"]
+        assert dodge == {"skill": "DodgeRoll", "cooldown": 0.2, "props": {"power": 0.8}}
+        assert flask == {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 1.0}}
+        assert abs(jump["props"]["power"] - 0.6) < 1e-8
         assert sheets["weapon"][0]["strikeChain"][0]["power"] == [75, 105]
         assert [row["castCD"] for row in sheets["item"]] == [6, 12]
         assert sheets["difficulty"][0]["cellDropMultiplier"] == 8

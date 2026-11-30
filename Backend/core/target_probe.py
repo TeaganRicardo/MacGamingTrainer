@@ -229,11 +229,11 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
     """Return whether a target game executable is running on Darwin."""
     if not process_name:
         return False
-    # macOS `ps -o comm` prints each executable path; the kernel name that
-    # `pgrep` compares is truncated to MAXCOMLEN and cannot identify long names.
+    # `comm` preserves full names, but can be relative for direct launches.
+    columns = 'pid=,comm=' if executable_path_suffix else 'comm='
     try:
         result = bounded_run(
-            ['/bin/ps', '-axo', 'comm='],
+            ['/bin/ps', '-axo', columns],
             TARGET_QUERY_TIMEOUT_SECONDS,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -242,7 +242,21 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
         )
     except (OSError, subprocess.CalledProcessError, BoundedCommandTimeoutError) as error:
         raise SaveBusyError('无法确认目标游戏是否正在运行，请稍后重试。') from error
-    executables = [row.strip() for row in result.stdout.splitlines()]
-    if executable_path_suffix:
-        return any(executable.endswith('/' + executable_path_suffix) for executable in executables)
-    return any(executable.rsplit('/', 1)[-1] == process_name for executable in executables)
+    if not executable_path_suffix:
+        return any(row.strip().rsplit('/', 1)[-1] == process_name for row in result.stdout.splitlines())
+
+    suffix = '/' + executable_path_suffix
+    expected_name = Path(executable_path_suffix).name
+    for row in result.stdout.splitlines():
+        parts = row.split(None, 1)
+        if len(parts) != 2 or not parts[0].isdecimal():
+            continue
+        pid, command = parts
+        if command.startswith('/'):
+            if command.endswith(suffix):
+                return True
+        elif Path(command).name == expected_name:
+            resolved = process_executable_path(int(pid))
+            if resolved is not None and resolved.endswith(suffix):
+                return True
+    return False
