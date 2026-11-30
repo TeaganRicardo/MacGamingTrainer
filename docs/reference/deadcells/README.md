@@ -6,7 +6,11 @@ The macOS trainer uses the Steam installation's CastleDB and the PC save format.
 
 With Steam running, use **Launch with live controls** and continue a Steam save as usual. In the run, use **Read the current run** to see the game's values. The live panel covers gold, cells, bank debt, health, flask charges, the three base attribute tiers, the run timer and simulation speed. **Keep health full while alive** restores lost health during active gameplay. The equipment picker searches base-game drops by name and spawns a pickup of the chosen level next to the player.
 
+Set **Curse counter** to zero to clear accumulated curse or change the count for practice. The game's mutations can affect curse added during a run. **Malaise buildup** appears when the game enables that mechanic and uses its 0–500 point scale. [Curse](https://deadcells.wiki.gg/wiki/Curse), [Malaise](https://deadcells.wiki.gg/wiki/Malaise)
+
 The live controls use the exact build declared in the module manifest. The app passes a separate gameplay asset to the installed game executable and uses its usual save paths. Workshop export and Save Editor support remain available independently of the live session.
+
+The backend posts one request at a time to the game's file mailbox. The game update loop consumes each request sequence at most once and returns observed values with the same sequence. A change without a receipt requires a game restart before the next live change. Continuous effects run in the game update loop.
 
 ## Gameplay and progression
 
@@ -30,3 +34,4 @@ The Save Editor discovers standard Steam local and cloud paths. It verifies the 
 - A diagnostic game copy used the native save reader to verify the edited slot. It read back 4,321 gold, 21 cells, a level 7 starting weapon and the Assist Mode map setting.
 - Export verification covered 35 controls against a read-only copy of the Steam resource archive. The native mod loader in the diagnostic copy read 180 starting health and half the usual dodge cooldown from an exported pack. Opening the pack through the Steam Workshop menu and checking effects during play remain gameplay acceptance steps.
 - A disposable gameplay session verified every editable live value, health restoration, a stationary run timer, and roughly twice the elapsed game time at 2× speed. The native game created a weapon, a deployable skill and a shield with their requested equipment levels.
+- Disposable sessions at zero and five Boss Stem Cells verified curse increases, decreases and clearing. The native game reported Malaise only in the five-cell run and read back 126.75, 500 and 0 points when set through the trainer.

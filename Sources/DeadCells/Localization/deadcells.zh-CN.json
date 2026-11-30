@@ -15,6 +15,7 @@
     "deadcells.live.unsupportedBuild": "当前 Dead Cells 版本暂不支持实时修改。",
     "deadcells.live.unsupportedPlatform": "Dead Cells 实时修改需要 macOS。",
     "deadcells.live.ioError": "无法读取当前局。",
+    "deadcells.live.malaiseUnavailable": "本局未启用疫病。",
     "deadcells.live.equipment": "装备",
     "deadcells.live.searchEquipment": "搜索本体装备",
     "deadcells.live.selectEquipment": "选择装备",

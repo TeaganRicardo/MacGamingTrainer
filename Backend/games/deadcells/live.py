@@ -18,7 +18,7 @@ from pathlib import Path
 from core.adapter import AdapterError
 from core.target_probe import target_process_running
 
-from .live_fields import EDITABLE, FIELDS, REPLY_SECONDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT
+from .live_fields import DECIMAL_SCALE, EDITABLE, FIELDS, REPLY_SECONDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT
 
 
 def _error(code, key, detail=None):
@@ -108,7 +108,11 @@ class DeadCellsLiveSession:
         index, field = EDITABLE[identifier]
         field.validate(value)
         self._require_ready()
-        return self._request(index, round(value * 100) if identifier == "gameSpeed" else int(value))
+        argument = round(value * DECIMAL_SCALE) if field.kind == "number" else int(value)
+        result = self._request(index, argument)
+        if identifier == "heroInfection" and not any(row["id"] == identifier for row in result["rows"]):
+            raise _error("malaise_unavailable", "malaiseUnavailable")
+        return result
 
     def spawn(self, item_id: str, level: int):
         if type(level) is not int or not 1 <= level <= 50:
@@ -141,6 +145,8 @@ class DeadCellsLiveSession:
                 if len(numbers) == len(FIELDS) + 3 and int(numbers[0]) == self.sequence:
                     rows = []
                     for field, raw in zip(FIELDS, numbers[1:]):
+                        if field.name == "heroInfection" and raw == "-":
+                            continue
                         if field.kind == "boolean":
                             value = {"true": True, "false": False}[raw]
                         elif field.kind == "number":

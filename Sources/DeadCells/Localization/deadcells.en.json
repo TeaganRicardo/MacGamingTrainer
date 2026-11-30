@@ -13,6 +13,7 @@
     "deadcells.live.unsupportedBuild": "This Dead Cells build is unavailable for live controls.",
     "deadcells.live.unsupportedPlatform": "Dead Cells live controls require macOS.",
     "deadcells.live.ioError": "The live run could not be reached.",
+    "deadcells.live.malaiseUnavailable": "Malaise is disabled in this run.",
     "deadcells.live.equipment": "Equipment",
     "deadcells.live.searchEquipment": "Search base-game equipment",
     "deadcells.live.selectEquipment": "Choose equipment",

@@ -26,6 +26,7 @@ class GameFixture:
         self.accepting = True
         self.sequence = 0
         self.operations = []
+        self.malaise = "-"
 
     def poll(self):
         path = self.directory / "request"
@@ -34,7 +35,10 @@ class GameFixture:
             if sequence > self.sequence:
                 self.sequence = sequence
                 self.operations.append((operation, value))
-                observations = ["false" if field.kind == "boolean" else "7" for field in FIELDS]
+                observations = [
+                    self.malaise if field.name == "heroInfection" else ("false" if field.kind == "boolean" else "7")
+                    for field in FIELDS
+                ]
                 (self.directory / "response").write_text(" ".join([str(sequence), *observations, "-", "0"]), encoding="ascii")
         return None
 
@@ -73,6 +77,26 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 test.change("money", 123)
             assert (root / "request").read_bytes() == previous
+
+    def test_malaise_is_editable_only_when_the_game_reports_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test = live.DeadCellsLiveSession(None, root)
+            test.directory = root
+            game = GameFixture(root)
+            test.process = game
+
+            assert all(row["id"] != "heroInfection" for row in test.state()["rows"])
+            with self.assertRaises(AdapterError) as unavailable:
+                test.change("heroInfection", 126.75)
+            assert unavailable.exception.code == "malaise_unavailable"
+
+            game.malaise = "126.75"
+            receipt = test.change("heroInfection", 142.25)
+            assert game.operations[-1] == (EDITABLE["heroInfection"][0], 14225)
+            observed = next(row for row in receipt["rows"] if row["id"] == "heroInfection")
+            assert observed["value"] == 126.75
+            assert observed["editable"] is True
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from crashlink.core import Obj, Opcode, Reg, opcodes, tIndex
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from games.deadcells.live_fields import EDITABLE, FIELDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT  # noqa: E402
+from games.deadcells.live_fields import DECIMAL_SCALE, EDITABLE, FIELDS, SESSION_PLACEHOLDER, SPAWN_EQUIPMENT  # noqa: E402
 
 
 class LiveUpdate:
@@ -131,17 +131,19 @@ class LiveUpdate:
         for jump in (off, dead, full):
             self.jump_to(jump, len(self.instructions))
 
+    def decimal(self, value):
+        numerator, denominator, result = self.register(6), self.register(6), self.register(6)
+        self.emit("ToSFloat", dst=numerator, src=value)
+        self.emit("ToSFloat", dst=denominator, src=self.constant(DECIMAL_SCALE))
+        self.emit("SDiv", dst=result, a=numerator, b=denominator)
+        return result
+
     def speed_multiplier(self):
         raw = self.read_global(self.speed_percent, 3)
-        one_hundred = self.constant(100)
         chosen = self.emit("JNotEq", a=raw, b=self.constant(0), offset=0)
-        self.emit("Mov", dst=raw, src=one_hundred)
+        self.emit("Mov", dst=raw, src=self.constant(DECIMAL_SCALE))
         self.jump_to(chosen, len(self.instructions))
-        numerator, denominator, multiplier = self.register(6), self.register(6), self.register(6)
-        self.emit("ToSFloat", dst=numerator, src=raw)
-        self.emit("ToSFloat", dst=denominator, src=one_hundred)
-        self.emit("SDiv", dst=multiplier, a=numerator, b=denominator)
-        return multiplier
+        return self.decimal(raw)
 
     def spawn(self, hero, packet, length, operation, level):
         observed = self.literal("-")
@@ -171,7 +173,26 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return observed, observed_level
 
-    def apply_field(self, name, value, hero, data):
+    def change_curse(self, hero, value):
+        current = self.get(hero, "curseCounter")
+        unchanged = self.emit("JEq", a=current, b=value, offset=0)
+        decrease = self.emit("JSLt", a=value, b=current, offset=0)
+        added = self.register(3)
+        self.emit("Sub", dst=added, a=value, b=current)
+        hide_popup = self.register(7)
+        self.emit("Bool", dst=hide_popup, value=True)
+        popup_ref = self.register(self.code.fn(2029).resolve_fun(self.code).args[3].value)
+        self.emit("Ref", dst=popup_ref, src=hide_popup)
+        self.call(2029, hero, added, self.none(2029, 2), popup_ref, self.none(2029, 4))  # Hero.curse
+        increased = self.emit("JAlways", offset=0)
+        self.jump_to(decrease, len(self.instructions))
+        removed = self.register(3)
+        self.emit("Sub", dst=removed, a=current, b=value)
+        self.call(2028, hero, removed)  # Hero.reduceCurse
+        for jump in (unchanged, increased):
+            self.jump_to(jump, len(self.instructions))
+
+    def apply_field(self, name, value, hero, data, has_infection):
         if name in ("money", "cells", "debt"):
             method = {"money": 1976, "cells": 1982, "debt": 1979}[name]
             current = self.get(hero if name == "cells" else data, name)
@@ -182,6 +203,12 @@ class LiveUpdate:
             self.call(method, hero, delta, position)
         elif name == "life":
             self.call(1991, hero, value, self.constant(0))  # setLifeAndRally
+        elif name == "curseCounter":
+            self.change_curse(hero, value)
+        elif name == "heroInfection":
+            disabled = self.emit("JFalse", cond=has_infection, offset=0)
+            self.call(1944, hero, self.decimal(value), self.none(1944, 2))  # Hero.setInfection
+            self.jump_to(disabled, len(self.instructions))
         elif name in ("healings", "brutalityTier", "tacticTier", "survivalTier"):
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=value)
             if name != "healings":
@@ -220,10 +247,11 @@ class LiveUpdate:
         previous = self.read_global(self.last_sequence, 3)
         self.skip("JSGte", a=previous, b=sequence)
         self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
+        has_infection = self.call(233, self.get(game, "user"))  # User.br_hasInfection
 
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
-            self.apply_field(name, argument, hero, data)
+            self.apply_field(name, argument, hero, data, has_infection)
             self.jump_to(next_action, len(self.instructions))
 
         spawned, spawned_level = self.spawn(hero, packet, length, operation, argument)
@@ -231,14 +259,19 @@ class LiveUpdate:
         text = self.as_string(sequence)
         separator = self.literal(" ")
         for field in FIELDS:
-            if field.name == "lifeLock":
-                value = self.read_global(self.health_lock, 7)
+            if field.name == "heroInfection":
+                observed = self.literal("-")
+                disabled = self.emit("JFalse", cond=has_infection, offset=0)
+                self.emit("Mov", dst=observed, src=self.as_string(self.get(data, field.name)))
+                self.jump_to(disabled, len(self.instructions))
+            elif field.name == "lifeLock":
+                observed = self.as_string(self.read_global(self.health_lock, 7))
             elif field.name == "gameSpeed":
-                value = self.speed_multiplier()
+                observed = self.as_string(self.speed_multiplier())
             else:
-                owner = hero if field.name in ("cells", "life", "maxLife") else data
-                value = self.get(owner, field.name)
-            text = self.call(20, self.call(20, text, separator), self.as_string(value))
+                owner = hero if field.name in ("cells", "life", "maxLife", "curseCounter") else data
+                observed = self.as_string(self.get(owner, field.name))
+            text = self.call(20, self.call(20, text, separator), observed)
         text = self.call(20, self.call(20, text, separator), spawned)
         text = self.call(20, self.call(20, text, separator), self.as_string(spawned_level))
         self.call(34723, self.literal(SESSION_PLACEHOLDER + "/response"), text)

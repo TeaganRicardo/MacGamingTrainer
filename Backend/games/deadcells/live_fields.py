@@ -10,7 +10,8 @@ FIELDS = (
     integer("combat", "life", 99_999_999, 1),
     integer("combat", "maxLife", 99_999_999, 1),
     *(field for field in RUN_FIELDS if field.name in {
-        "healings", "tacticTier", "brutalityTier", "survivalTier", "gameTimeS", "stopGameTime",
+        "healings", "tacticTier", "brutalityTier", "survivalTier", "curseCounter", "heroInfection",
+        "gameTimeS", "stopGameTime",
     }),
     Field("combat", "lifeLock", "boolean"),
     Field("world", "gameSpeed", "number", 0.25, 3),
@@ -21,3 +22,4 @@ EDITABLE = {field.name: (index, field) for index, field in enumerate(FIELDS, 1)
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REPLY_SECONDS = 2.5
 SPAWN_EQUIPMENT = 100
+DECIMAL_SCALE = 100
