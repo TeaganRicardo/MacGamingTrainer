@@ -317,6 +317,20 @@ RecalculateStoreTraitDurations = function(trait)
   trait.RemainingUses = TraitData[trait.Name].RemainingUses + 1
 end
 GetEquippedWeapon = function() return "WeaponStaffSwing" end
+IsCombatEncounterActive = function(run)
+  local room = run.CurrentRoom
+  if room.AlwaysInCombat or room.Encounter and room.Encounter.InProgress then return true end
+  for _, encounter in ipairs(room.ActiveEncounters or {}) do
+    if encounter.InProgress then return true end
+  end
+  return false
+end
+KeepsakeScreenClose = function(screen)
+  if screen.LastTrait ~= GameState.LastAwardTrait then
+    RemoveWeaponTrait(screen.LastTrait)
+    EquipKeepsake(CurrentRun.Hero, GameState.LastAwardTrait, { FromLoot = true })
+  end
+end
 EquipWeaponUpgrade = function(hero)
   assert(hero == CurrentRun.Hero)
   if GameState.LastWeaponUpgradeName[GetEquippedWeapon()] then RemoveWeaponTrait("StaffBaseTrait") end
@@ -391,6 +405,8 @@ local function list(values) return table.concat(values or {}, ",") end
 -- Each case starts a fresh resident and checks the actual native write boundary.
 local scenario = arg[3] or "normal"
 if scenario == "forced-equipment" then
+  TraitData.BonusMoneyKeepsake = { Name = "BonusMoneyKeepsake" }
+  table.insert(ScreenData.KeepsakeRack.ItemOrder, "BonusMoneyKeepsake")
   local priorTraits = GameState.TraitsTaken
   priorTraits.Original = true
   GameState.LastPickedTraitName = "Original"
@@ -405,6 +421,36 @@ if scenario == "forced-equipment" then
   eq(#CurrentRun.KeepsakeCache, 0, "forced Keepsake entered native rank progression")
   eq(#CurrentRun.BlockedKeepsakes, 1, "forced Keepsake rewrote run eligibility")
   eq(keepsakeUnlocked, false, "forced Keepsake changed unlock")
+  KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
+  check(hasTrait("AthenaEncounterKeepsake"), "closing native menu without a choice removed the forced keepsake")
+  GameState.LastAwardTrait = "NativeSwapKeepsake"
+  KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
+  check(hasTrait("NativeSwapKeepsake") and not hasTrait("AthenaEncounterKeepsake"), "native swap kept stale forced effect")
+  local lastPickedAfterNativeSwap = GameState.LastPickedTraitName
+  local nativeTraitsTaken = ShallowCopyTable(priorTraits)
+
+  EquipKeepsake = function(hero, name, args)
+    AddTraitToHero({ TraitName = name, Rarity = args.ForceRarity }).BonusMoney = 25
+  end
+  UnequipKeepsake = function(_, name) RemoveWeaponTrait(name) end
+  GetHeroTrait = function(name)
+    for _, trait in ipairs(CurrentRun.Hero.Traits) do
+      if trait.Name == name then return trait end
+    end
+  end
+  GetTotalHeroTraitValue = function() return 1 end
+  round = function(value) return math.floor(value + 0.5) end
+  AddResource = function(name, amount, _, flags)
+    GameState.Resources[name] = (GameState.Resources[name] or 0) + amount
+    if not flags or not flags.NoLifetimeEffect then
+      GameState.LifetimeResourcesGained[name] = (GameState.LifetimeResourcesGained[name] or 0) + amount
+    end
+  end
+  local money = M.dispatch("spawn_reward", {
+    reward = "keepsake:BonusMoneyKeepsake", requestId = "force-keepsake-currency", force = true,
+  })
+  check(money.applied and GameState.Resources.Money == 25, "bonus obols did not reach the run")
+  eq(GameState.LifetimeResourcesGained.Money, nil, "forced keepsake updated lifetime obols")
 
   resetTraits({ Name = "StaffBaseTrait" })
   CurrentRun.CurrentRoom.Encounter = { InProgress = true }
@@ -413,6 +459,12 @@ if scenario == "forced-equipment" then
   end)
   check(hasTrait("StaffBaseTrait") and not hasTrait("StaffAspectTrait"), "combat refusal mutated weapon")
   CurrentRun.CurrentRoom.Encounter.InProgress = false
+  CurrentRun.CurrentRoom.ActiveEncounters = { { InProgress = true } }
+  expectError("Weapon state cannot be changed during combat", function()
+    M.dispatch("spawn_reward", { reward = "weapon:StaffAspectTrait", requestId = "side-combat", force = true })
+  end)
+  check(hasTrait("StaffBaseTrait") and not hasTrait("StaffAspectTrait"), "secondary combat refusal mutated weapon")
+  CurrentRun.CurrentRoom.ActiveEncounters = {}
   local aspect = M.dispatch("spawn_reward", {
     reward = "weapon:StaffAspectTrait", requestId = "force-aspect", force = true,
   })
@@ -423,15 +475,25 @@ if scenario == "forced-equipment" then
   GameState.MetaUpgradeState.DoorHealCard = nil
   GameState.FatedStatus = "Fated"
   FatedDisableMetaUpgrades = { DoorHealCard = true }
+  MetaUpgradeCardData.DoorHealCard.OnGrantedFunctionName = "GrantMetaUpgradeCurrency"
+  HasHeroTraitValue = function() return false end
+  local originalAdd = AddTraitToHero
+  AddTraitToHero = function(args)
+    local row = originalAdd(args)
+    row.BonusMoney = 100
+    return row
+  end
   local arcana = M.dispatch("spawn_reward", {
     reward = "arcana:DoorHealCard", requestId = "force-arcana", force = true,
   })
   check(arcana.applied and hasTrait("DoorHealMetaUpgrade"), "forced Arcana readback")
+  eq(GameState.Resources.Money, 125, "forced Arcana grant did not add current-run obols")
+  eq(GameState.LifetimeResourcesGained.Money, nil, "forced Arcana updated lifetime obols")
   eq(GameState.MetaUpgradeState.DoorHealCard, nil, "forced Arcana created an unlock or loadout record")
   eq(CurrentRun.TemporaryMetaUpgrades.DoorHealCard, nil, "forced Arcana created a native loadout mutation")
-  check(GameState.TraitsTaken == priorTraits and priorTraits.Original and next(priorTraits, "Original") == nil,
-    "forced effects entered durable trait progression")
-  eq(GameState.LastPickedTraitName, "Original", "forced equipment changed last-picked progression")
+  check(GameState.TraitsTaken == priorTraits and priorTraits.Original, "forced effects replaced durable trait progression")
+  for key, value in pairs(priorTraits) do eq(value, nativeTraitsTaken[key], "forced effects entered durable trait progression") end
+  eq(GameState.LastPickedTraitName, lastPickedAfterNativeSwap, "forced equipment changed last-picked progression")
   print("hades2_exact_boon_acquisition_runtime_ok")
   return
 end

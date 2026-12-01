@@ -13413,6 +13413,7 @@ if __MacGamingTrainerV1 == nil then
           "GetKeepsakeData", "IsGameStateEligible", "EquipKeepsake", "UnequipKeepsake",
           "CanFreeSwapKeepsakes", "UpdateFateStatus",
         })
+        if force then requireFunctions("forced keepsake selection", { "KeepsakeScreenClose" }) end
         local data = GetKeepsakeData(entry.trait)
         local gift = type(data) == "table" and data.GiftLevelData or nil
         local unlocked = type(gift) == "table" and (SessionState.AllKeepsakeUnlocked
@@ -13469,11 +13470,10 @@ if __MacGamingTrainerV1 == nil then
       if entry.acquisitionMode == "weaponAspect" or entry.acquisitionMode == "weaponBase" then
         requireFunctions("exact weapon state", {
           "GetEquippedWeapon", "EquipWeaponUpgrade", "UnequipWeaponUpgrade",
-          "EquipWeapon", "UnequipWeapon", "OrderAndApplyPropertyChanges",
+          "EquipWeapon", "UnequipWeapon", "OrderAndApplyPropertyChanges", "IsCombatEncounterActive",
         })
         local weapon = entry.sourceId
-        local room = CurrentRun.CurrentRoom
-        if type(room) == "table" and type(room.Encounter) == "table" and room.Encounter.InProgress then
+        if IsCombatEncounterActive(CurrentRun) then
           error("Weapon state cannot be changed during combat")
         end
         if GetEquippedWeapon() ~= weapon then error("Equip the matching weapon first") end
@@ -13511,7 +13511,9 @@ if __MacGamingTrainerV1 == nil then
                 and FatedDisableMetaUpgrades[entry.sourceId]) then
             error("Arcana card is blocked for this run")
           end
-          if card.OnGrantedFunctionName ~= nil then
+          if force and card.OnGrantedFunctionName == "GrantMetaUpgradeCurrency" then
+            requireFunctions("forced Arcana currency", { "HasHeroTraitValue", "AddResource" })
+          elseif card.OnGrantedFunctionName ~= nil then
             requireFunctions("exact Arcana grant callback", { "thread", "CallFunctionName" })
           end
         end
@@ -13881,11 +13883,32 @@ if __MacGamingTrainerV1 == nil then
             IsMultiplier = true,
           }))
           validateAcquisitionOwner(entry, exactPlan, nativeOwner)
-          AddResource("Money", amount, entry.trait)
+          local flags = exactPlan.force and { NoLifetimeEffect = true, IgnoreAsLastResourceGained = true } or nil
+          AddResource("Money", amount, entry.trait, flags)
           validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
-        if exactPlan.force then M.forcedKeepsake = { run = CurrentRun, name = entry.trait }
-        else M.forcedKeepsake = nil; UpdateFateStatus() end
+        if exactPlan.force then
+          M.forcedKeepsake = { run = CurrentRun, name = entry.trait }
+          installHook("KeepsakeScreenClose", function(original, screen, ...)
+            local forced = M.forcedKeepsake
+            -- The native screen captured the durable choice, but a manual
+            -- switch has to unmount the actual current-run keepsake.
+            if forced and forced.run == CurrentRun and screen.LastTrait ~= GameState.LastAwardTrait
+                and HeroHasTrait(forced.name) then
+              screen.LastTrait = forced.name
+            end
+            local reply = table.pack(original(screen, ...))
+            if M.forcedKeepsake == forced and forced and not HeroHasTrait(forced.name) then
+              M.forcedKeepsake = nil
+              releaseHook("KeepsakeScreenClose")
+            end
+            return table.unpack(reply, 1, reply.n)
+          end)
+        else
+          M.forcedKeepsake = nil
+          releaseHook("KeepsakeScreenClose")
+          UpdateFateStatus()
+        end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
@@ -13931,7 +13954,14 @@ if __MacGamingTrainerV1 == nil then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local card = exactPlan.card
         if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
-          thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
+          if exactPlan.force and card.OnGrantedFunctionName == "GrantMetaUpgradeCurrency" then
+            if not HasHeroTraitValue("BlockMoney") then
+              AddResource("Money", trait.BonusMoney, "RunStart",
+                { NoLifetimeEffect = true, IgnoreAsLastResourceGained = true })
+            end
+          else
+            thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
+          end
           validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
         if exactPlan.force then
