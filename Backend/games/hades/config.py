@@ -123,21 +123,20 @@ def inspect_install(
     expected_steam_build = str(SUPPORTED_BUILD.get('steamBuildID', ''))
 
     warnings: list[str] = []
+    release_metadata_warnings: list[str] = []
     if not installed:
         warnings.append('not_installed')
     else:
         if expected_version and version != expected_version:
-            warnings.append(f'contentBuildInfo {version or "?"} != {expected_version}')
+            release_metadata_warnings.append(f'contentBuildInfo {version or "?"} != {expected_version}')
         if expected_uuid and image_uuid != expected_uuid:
             warnings.append(f'uuid {image_uuid or "?"} != {expected_uuid}')
         if steam_build and expected_steam_build and steam_build != expected_steam_build:
-            warnings.append(f'steamBuildID {steam_build} != {expected_steam_build}')
+            release_metadata_warnings.append(f'steamBuildID {steam_build} != {expected_steam_build}')
 
     compatible = (
         installed
-        and (not expected_version or version == expected_version)
         and (not expected_uuid or image_uuid == expected_uuid)
-        and (not steam_build or not expected_steam_build or steam_build == expected_steam_build)
     )
     return {
         'gameApp': game_app,
@@ -149,6 +148,7 @@ def inspect_install(
         'uuid': image_uuid,
         'compatible': compatible,
         'warnings': warnings,
+        'releaseMetadataWarnings': release_metadata_warnings,
     }
 
 

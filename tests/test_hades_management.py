@@ -37,6 +37,7 @@ def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, r
         'uuid': hades_config.SUPPORTED_BUILD['uuid'] if installed else None,
         'compatible': installed,
         'warnings': [] if installed else ['not_installed'],
+        'releaseMetadataWarnings': [],
     }
     stack.enter_context(patch.object(hades_config, 'inspect_install', return_value=install_report))
     stack.enter_context(patch.object(hades_config, 'saves_dir', return_value=fake_saves))
@@ -142,6 +143,23 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert not next(check for check in report['checks'] if check['name'] == 'hades.diagnostics.connection')['ok']
     assert not next(check for check in report['checks'] if check['name'] == 'hades.diagnostics.hero')['ok']
     assert runtime.calls == [], 'offline diagnostics must not attach or probe native state'
+
+    # A known image with different release notes stays discoverable and gives
+    # a distinct advisory. The inspection must never enter the runtime.
+    fake_app = root / 'Synthetic.app'
+    fake_executable = fake_app / 'Contents/MacOS/Game.macOS'
+    fake_executable.parent.mkdir(parents=True)
+    fake_executable.write_bytes(b'fixture image')
+    with (
+        patch.object(hades_config, 'resolve_game_install', return_value=(fake_app, fake_executable, root / 'manifest')),
+        patch.object(hades_config, 'read_build_version', return_value='other release metadata'),
+        patch.object(hades_config, '_read_acf', return_value={'buildid': 'another-release'}),
+        patch.object(hades_config, 'executable_uuid', return_value=hades_config.SUPPORTED_BUILD['uuid']),
+        patch.object(adapter, 'locate_process', return_value=(42, str(fake_executable))),
+    ):
+        state = adapter.dispatch('status', {}, 'metadata-advisory')
+    assert state['status'] == 'disconnected' and len(state['releaseMetadataWarnings']) == 2
+    assert runtime.calls == []
 
     adapter.dispatch('connect', {}, 'connect')
     assert runtime.features == to_runtime_features(desired, DEFAULT_FEATURES)

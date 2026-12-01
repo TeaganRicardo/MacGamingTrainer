@@ -81,6 +81,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// payload decodes again; a one-shot rejection is only feedback.
     @Published private(set) var catalogIssue: TrainerTextToken?
     @Published private(set) var observationIssue: TrainerTextToken?
+    @Published private(set) var releaseMetadataAdvisory: TrainerTextToken?
     @Published var shortcutSettingsPresented = false
     @Published var workbenchSearch = ""
     @Published var numericControlsExpanded = false
@@ -1292,6 +1293,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
         if payload.keys.contains("pid") { pid = state.pid }
         if payload.keys.contains("version") { version = state.version ?? "" }
+        let metadata = state.releaseMetadataWarnings ?? []
+        releaseMetadataAdvisory = metadata.isEmpty ? nil
+            : TrainerTextToken(key: "hades.status.releaseMetadataAdvisory", arguments: [metadata.joined(separator: ", ")])
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         connected = state.connected
         heroReady = state.heroReady
@@ -1379,6 +1383,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func resetObservation() {
+        releaseMetadataAdvisory = nil
         connected = false; heroReady = false; invincible = false
         status = recoveryText != nil || backendStatus.requiresTargetRestart ? "restart_required" : "disconnected"
         scene = "unknown"; roomName = nil
