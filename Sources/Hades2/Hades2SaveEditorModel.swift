@@ -645,6 +645,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             }
             self.lastApplyReceipt = nil
             self.operationFailures.removeValue(forKey: .saveEditorTarget)
+            self.operationFailures.removeValue(forKey: .saveEditorApply)
         }
     }
 
@@ -1206,6 +1207,14 @@ final class Hades2SaveEditorModel: ObservableObject {
             draftEntryIDs: Array(Set(textDrafts.keys).union(typedDrafts.keys).union(membershipDrafts.keys))
         ) { [weak self] reply in
             guard let self, self.workspaceID == workspace else { return }
+            if reply.failure?.code == "save_target_changed", self.selectedTargetID == target {
+                // Keep the fixed source and staged edits, but require the user
+                // to reselect the target so its new version is explicitly accepted.
+                self.selectedTargetID = ""
+                self.selectedTargetIdentity = nil
+                self.hasWriteTarget = false
+                self.client.cancelRunningApplyConsent()
+            }
             if !allowRunning, reply.failure?.code == "save_target_running", self.selectedTargetID == target {
                 self.client.offerRunningApplyConsent(targetID: target)
             }
