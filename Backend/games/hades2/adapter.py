@@ -17,7 +17,7 @@ from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, 
 from . import localization, preparation, save_advanced
 from .command_contract import Hades2CommandContract
 from .desired_reconciliation import Hades2DesiredStateReconciler
-from .error_presentation import Hades2RuntimeError, Hades2ValueError
+from .error_presentation import Hades2PresentationError, Hades2RuntimeError, Hades2ValueError
 from .operation_budgets import PROCESS_QUERY_TIMEOUT_SECONDS
 from .vital_state import normalize_vital_locks, observed_vital_lock, observed_vital_values
 from .config import DISPLAY_NAME, GAME_EXECUTABLE_NAME, MODULE_MANIFEST
@@ -406,10 +406,11 @@ class Hades2Adapter(GameAdapter):
         refusal = self._runtime_image_refusal
         if refusal is not None and refusal.pid == pid:
             self.state['runtimeImageRequired'] = True
-            raise Hades2RuntimeError(
+            raise Hades2PresentationError(
+                'incompatible',
                 'hades2.error.unsupportedBuild',
-                'The current Hades II process was already rejected for this runtime image.',
-                code='incompatible',
+                (DISPLAY_NAME,),
+                diagnostic='The current Hades II process was already rejected for this runtime image.',
             )
         try:
             self.recovery.bind(pid)
