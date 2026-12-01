@@ -157,6 +157,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     json.dumps(appended, ensure_ascii=False, allow_nan=False).encode('utf-8')
     foreign_again = build_save(700, 'do-not-rebase')
     (saves / 'Profile2.sav').write_bytes(foreign_again)
+    conflict = rejects(PresentableError, lambda: apply(workspace, allow_running=True))
+    assert conflict.code == 'save_target_changed'
+    assert (saves / 'Profile2.sav').read_bytes() == foreign_again
+    assert workspace.review()['count'] == 2
+    set_target(workspace, target)
     second = apply(workspace, allow_running=True)
     assert second['sourceSHA256'] == original_hash and workspace.session.source == {'kind': 'currentFile', **source}
     installed = state(saves / 'Profile2.sav')

@@ -578,8 +578,16 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 return
             }
             self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
+            if self.selectedTargetID.isEmpty {
+                self.failures.removeValue(forKey: "apply")
+            }
             self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains
+            self.recoveryUnresolved = summary.recoveryUnresolved ?? false
+            self.client.clearRecoveryPath()
+            if let recovered = summary.recoveryPath ?? summary.recoveryPaths?.first {
+                self.client.recordRecoveryPath(recovered)
+            }
             self.receipt = nil
             self.queryLoading = false
         }
@@ -947,8 +955,13 @@ package final class TrainerSaveEditorModel: ObservableObject {
             isApplyCommand: true,
             invalidatesReview: true,
             onFailureReply: { [weak self] failure in
-                guard let self,
-                      self.allowRunningApply,
+                guard let self else { return false }
+                if failure.code == "save_target_changed" {
+                    // Preserve the source and draft, but require a fresh target choice.
+                    self.selectedTargetID = ""
+                    return false
+                }
+                guard self.allowRunningApply,
                       !allowRunning,
                       failure.code == "save_target_running" else {
                     return false

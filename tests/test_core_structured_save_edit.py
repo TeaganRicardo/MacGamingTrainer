@@ -234,16 +234,14 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         # inventing a recovery path.
         saves, service, original = environment(base / "recovery-uninspectable")
         session = open_session(service)
-        real_paths = service.recovery_paths
-        path_queries = []
+        real_targets = service.recovery_targets
+        target_queries = []
 
-        def fail_recovery_inspection():
-            path_queries.append(True)
-            if len(path_queries) == 1:
-                return real_paths()
+        def fail_recovery_inspection(target=None):
+            target_queries.append(target)
             raise OSError("synthetic recovery inventory failure")
 
-        service.recovery_paths = fail_recovery_inspection
+        service.recovery_targets = fail_recovery_inspection
         calls = []
 
         def interrupt_uninspectable_rollback(destination, perform):
@@ -259,11 +257,12 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
             rejects(KeyboardInterrupt, lambda: session.apply(FixtureDocument(16)))
         assert session.recovery_unresolved is True
         assert session.recovery_path is None
-        service.recovery_paths = real_paths
+        service.recovery_targets = real_targets
         blocked = rejects(ValueError, lambda: session.apply(FixtureDocument(16)))
         assert blocked.code == "rollback_failed"
         assert blocked.presentation == "host.save.error.recoveryUnresolved"
-        assert len(path_queries) == 2
+        assert len(target_queries) == 1
+        assert target_queries[0].relative_path == "Profile1.sav"
         recovery_paths = service.list_state()["recoveryPaths"]
         assert len(recovery_paths) == 1
         recovery = Path(recovery_paths[0])

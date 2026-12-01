@@ -210,7 +210,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
         }
 
         // A later physical target and active-profile change do not rebase the
-        // source or revoke the deliberately chosen target.
+        // source. Apply must reject the new target version until reselected.
         try Data(contentsOf: base.appendingPathComponent("target-newer.sav"))
             .write(to: base.appendingPathComponent("saves/Profile2.sav"))
         var active = Data("SGB1".utf8)
@@ -218,6 +218,19 @@ private func fields(_ view: NSView) -> [NSTextField] {
         try active.write(to: base.appendingPathComponent("saves/activeProfile"))
         require(model.sourceSHA256 == originalSHA && model.sourceRelativePath == "Profile1.sav"
                 && model.selectedTargetID == "main/Profile2.sav", "external target changes rebased source/target intent")
+        press("hades2.saveEditor.apply")
+        until("changed target did not require explicit re-selection") {
+            !model.busy && model.selectedTargetID.isEmpty && !model.canApply
+        }
+        require(model.pendingCount == 2 && model.sourceSHA256 == originalSHA,
+                "changed target discarded the draft or rebased the source")
+        let externalTarget = try Data(contentsOf: base.appendingPathComponent("target-newer.sav"))
+        let preservedTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
+        require(preservedTarget == externalTarget, "conflict overwrote the newer target")
+        model.selectTarget("main/Profile2.sav", baseline: model.baselineGeneration)
+        until("target re-selection did not restore Apply") {
+            !model.busy && model.selectedTargetID == "main/Profile2.sav" && model.canApply
+        }
         press("hades2.saveEditor.apply")
         until("multi-owner Save Apply did not finish") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         let lastReceipt = model.lastApplyReceipt!
