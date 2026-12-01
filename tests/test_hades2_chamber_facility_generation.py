@@ -297,6 +297,14 @@ RequiredMinRoomsSinceEvent = nil
 MapState.ActiveObstacles[211] = { Template = 'ChallengeSwitchBase', ObjectId = 211 }
 room({ Name = 'N_Combat01', RoomSetName = 'N', WellShopSpawnChance = 0 }, .95)
 assert(option('shrine') and option('well'))
+for _, roomSet in ipairs({ 'O', 'P', 'Q' }) do
+  room({ Name = roomSet .. '_Combat01', RoomSetName = roomSet, SurfaceShopSpawnChance = .125 }, .95)
+  MapState.ActiveObstacles[211] = { Template = 'ChallengeSwitchBase', ObjectId = 211 }
+  assert(option('shrine'), 'Surface shrine is missing in ' .. roomSet)
+  local reply = generate('shrine', 'surface-shrine-' .. roomSet)
+  assert(reply.applied and CurrentRun.CurrentRoom.SurfaceShop.ObjectId == 211,
+    'Surface shrine did not register in ' .. roomSet)
+end
 room({ Name = 'N_Shop01', RoomSetName = 'N', StoreDataName = 'WorldShop' }, .95)
 assert(not option('shrine'))
 
@@ -305,6 +313,7 @@ assert(not option('shrine'))
 CurrentRun.Hero.Traits = { { Name = 'ZeusBoon', Rarity = 'Rare' } }
 GameState.WorldUpgradesAdded = { WorldUpgradePostBossSellTraitShops = true }
 room({ Name = 'F_Combat01', RoomSetName = 'F', WellShopSpawnChance = 0 }, .95)
+MapState.ActiveObstacles[211] = { Template = 'ChallengeSwitchBase', ObjectId = 211 }
 assert(option('purging'))
 facilityPoints = {}
 local emptyStatus = M.dispatch('status', { includeCatalogs = false })

@@ -6175,7 +6175,8 @@ if __MacGamingTrainerV1 == nil then
           or definition.force ~= nil and room[definition.force] then
         return nil, "hades2.facility.unavailable.existing"
       end
-      if definition.id == "shrine" and room.RoomSetName ~= "N" then
+      if definition.id == "shrine" and room.RoomSetName ~= "N" and room.RoomSetName ~= "O"
+          and room.RoomSetName ~= "P" and room.RoomSetName ~= "Q" then
         return nil, "hades2.facility.unavailable.route"
       end
       if definition.requiresMeta then
