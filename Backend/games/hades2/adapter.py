@@ -418,13 +418,20 @@ class Hades2Adapter(GameAdapter):
     def _attach_runtime(self,pid,recover_lost_attach=False):
         refusal = self._runtime_image_refusal
         if refusal is not None and refusal.pid == pid:
-            self.state['runtimeImageRequired'] = True
-            raise Hades2PresentationError(
-                'incompatible',
-                'hades2.error.unsupportedBuild',
-                (DISPLAY_NAME,),
-                diagnostic='The current Hades II process was already rejected for this runtime image.',
-            )
+            try:
+                observed_lifetime = ProcessLifetime(pid, self.recovery.identity_provider(pid))
+            except BoundedCommandTimeoutError:
+                observed_lifetime = None
+            if observed_lifetime is not None and observed_lifetime.replaces(refusal):
+                self._runtime_image_refusal = None
+            else:
+                self.state['runtimeImageRequired'] = True
+                raise Hades2PresentationError(
+                    'incompatible',
+                    'hades2.error.unsupportedBuild',
+                    (DISPLAY_NAME,),
+                    diagnostic='The current Hades II process was already rejected for this runtime image.',
+                )
         try:
             self.recovery.bind(pid)
             if recover_lost_attach:
@@ -894,6 +901,16 @@ class Hades2Adapter(GameAdapter):
             state['status'] = 'restart_required'
         else:
             state['recovery'] = None
+        refusal = self._runtime_image_refusal
+        if refusal is not None:
+            if pid is not None and pid != refusal.pid:
+                self._runtime_image_refusal = None
+            elif lifetime is not None and lifetime.replaces(refusal):
+                self._runtime_image_refusal = None
+        state['runtimeImageRequired'] = (
+            self._runtime_image_refusal is not None
+            and pid == self._runtime_image_refusal.pid
+        )
         return state
 
     def scan(self):
