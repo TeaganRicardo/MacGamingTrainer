@@ -30,6 +30,7 @@ extension Hades2TrainerModel {
             }
         }
         if let recoveryText { append("recovery", recoveryText) }
+        if runtimeImageRequired { append("runtime-image", runtimeImageRequirement) }
         issues += pendingLockIssues
         if status == "incompatible" {
             append("compatibility", TrainerTextToken(key: "hades2.status.unverifiedBanner"))

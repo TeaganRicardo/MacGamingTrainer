@@ -480,4 +480,45 @@ with tempfile.TemporaryDirectory(prefix="mgt-lost-terminal-sidecar-") as tempora
         assert "transport.detach" not in sidecar.calls
         assert "transport.close" not in sidecar.calls
 
+# Refusing an exact native image does not require a second attach to find
+# the game or erase the reason when the same process is still running.
+with tempfile.TemporaryDirectory(prefix="mgt-runtime-image-refusal-") as temporary:
+    class UnsupportedImageTransport(NativeTransport):
+        def attach(self, pid):
+            raise AdapterError("incompatible", "hades2.error.unsupportedBuild",
+                               arguments=["expected-uuid", "other-uuid"])
+
+    native = UnsupportedImageTransport("success")
+    sidecar = LoopbackSidecar(Hades2LLDBWorker(transport=native))
+    birth = "first-process"
+    with patch.object(
+        _LLDBWorkerClient, "_make_sidecar", return_value=sidecar,
+    ), patch.object(preparation, "compatibility", return_value={
+        "version": "1.fixture", "steam_build": "fixture", "warnings": [],
+    }), patch(
+        "games.hades2.adapter.locate_target",
+        return_value=LocatedTarget(4242, Path(temporary) / "Hades II", Path(temporary)),
+    ):
+        adapter = Hades2Adapter(
+            context=hades2_adapter_context(Path(temporary) / "data"),
+            transport=Hades2LuaTransport(), identity=lambda _pid: birth,
+        )
+        try:
+            adapter.connect()
+        except AdapterError as error:
+            assert error.code == "incompatible" and error.presentation == "hades2.error.unsupportedBuild"
+        else:
+            raise AssertionError("unsupported image connected")
+        assert adapter.state_for_error()["runtimeImageRequired"] is True
+        for identity in ("first-process", None):
+            birth = identity
+            status = adapter.scan()
+            assert status["pid"] == 4242 and not status["connected"]
+            assert status["runtimeImageRequired"] is True and status["steamBuild"] == "fixture"
+        assert sidecar.calls.count("transport.attach") == 1
+        assert native.native_entries == 0
+        birth = "second-process"
+        replacement = adapter.scan()
+        assert replacement["pid"] == 4242 and replacement["runtimeImageRequired"] is False
+
 print("hades2_disconnect_lifecycle_ok")

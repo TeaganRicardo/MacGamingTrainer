@@ -354,6 +354,7 @@
     "hades.scene.unknown": "未知场景",
     "hades.manage.exiting": "正在关闭…",
     "hades.status.awaitingDetect": "等待检测",
+    "hades.status.releaseMetadataAdvisory": "安装的发行版本信息与支持版本的记录不同：{0}。",
     "hades.status.awaitingScene": "已连接 · 等待可操作场景",
     "hades.status.backendStopped": "后台已停止",
     "hades.status.house": "已连接 · 冥王圣殿",

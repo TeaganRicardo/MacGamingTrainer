@@ -263,6 +263,7 @@
     "hades2.error.unknownStat": "Unknown stat.",
     "hades2.error.unknownVital": "Unknown run value.",
     "hades2.error.unsupportedBuild": "This {0} build is unsupported. Use the supported game build to connect.",
+    "hades2.status.runtimeImageRequired": "Live cheats and Process Time Warp require the supported game executable.",
     "hades2.error.unverifiedBuildWarning": "Unverified game build: version={0}, build={1}, UUID={2}.",
     "hades2.error.uuidLookupFailed": "No Mach-O UUID matching the architecture was found{0}.",
     "hades2.error.verificationFailed": "The independent verification copy failed; the game was not modified.",

@@ -9,6 +9,7 @@ from typing import Any
 
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
 from core.process_time_warp import ProcessTimeWarpError, time_warp_helper_path
+from core.runtime_recovery import ProcessLifetime
 from core.save_resolution import SaveProviderContext
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, locate_target
@@ -124,6 +125,7 @@ class Hades2Adapter(GameAdapter):
             context = GameAdapterContext.from_manifest(MODULE_MANIFEST)
         super().__init__(context)
         self.recovery = Hades2RecoveryJournal(self.context.data_dir / 'runtime-recovery.json', identity=identity)
+        self._runtime_image_refusal: ProcessLifetime | None = None
         if resident_session is None:
             if transport is None:
                 from .transport_client import Hades2LuaTransport
@@ -409,10 +411,15 @@ class Hades2Adapter(GameAdapter):
                 self.runtime.attach(pid,recover_lost_attach=True)
             else:
                 self.runtime.attach(pid)
-        except Exception:
+        except Exception as error:
             if self.runtime.pid is None:self._project_detached_runtime()
+            if getattr(error, 'presentation', None) == 'hades2.error.unsupportedBuild' and self.recovery.lifetime is not None:
+                self._runtime_image_refusal = ProcessLifetime(*self.recovery.lifetime)
+                self.state['runtimeImageRequired'] = True
             self._sync_recovery()
             raise
+        self._runtime_image_refusal = None
+        self.state['runtimeImageRequired'] = False
 
     def _detach_runtime(self):
         detached=False
@@ -887,6 +894,19 @@ class Hades2Adapter(GameAdapter):
             # has already reused the numeric PID for a replacement.
             self._retire_target_observations()
         self.state['pid']=pid
+        refusal = self._runtime_image_refusal
+        if refusal is not None:
+            if pid != refusal.pid:
+                self._runtime_image_refusal = None
+            elif pid is not None:
+                try:
+                    observed_lifetime = ProcessLifetime(pid, self.recovery.identity_provider(pid))
+                except BoundedCommandTimeoutError:
+                    pass
+                else:
+                    if observed_lifetime.replaces(refusal):
+                        self._runtime_image_refusal = None
+        self.state['runtimeImageRequired'] = self._runtime_image_refusal is not None
         if attachment_lost or pid!=previous_pid:
             self.runtime.invalidate_generation()
             self._invalidate_game_speed_observation()

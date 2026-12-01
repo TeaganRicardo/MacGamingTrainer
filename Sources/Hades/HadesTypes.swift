@@ -322,6 +322,7 @@ struct HadesObservation: Decodable {
     let status: String?
     let scene: String?
     let version: String?
+    let releaseMetadataWarnings: [String]?
     let roomName: String?
     let runtimeRevision: String?
     let heroReady: Bool

@@ -236,6 +236,7 @@ struct Hades2StatePatch {
     let gardenScopeToken: Hades2FieldPatch<String>
 
     let warningText: Hades2FieldPatch<String>
+    let runtimeImageRequired: Bool?
     let boons: [BoonOption]?
     let nativeRarityOrder: [String]?
     let statSupport: [String: Bool]?
@@ -377,6 +378,7 @@ struct Hades2StatePatch {
             warningText = .absent
         }
 
+        runtimeImageRequired = payload["runtimeImageRequired"] as? Bool
         let rewardRows = (payload["rewards"] as? [[String: Any]]) ?? (payload["boons"] as? [[String: Any]])
         boons = rewardRows?.compactMap(Self.decodeBoon)
         nativeRarityOrder = payload["nativeRarityOrder"] as? [String]

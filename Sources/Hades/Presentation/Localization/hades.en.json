@@ -354,6 +354,7 @@
     "hades.scene.unknown": "Unknown Scene",
     "hades.manage.exiting": "Closing...",
     "hades.status.awaitingDetect": "Awaiting Detection",
+    "hades.status.releaseMetadataAdvisory": "Installed release details differ from the supported release metadata: {0}.",
     "hades.status.awaitingScene": "Connected · Waiting For An Operable Scene",
     "hades.status.backendStopped": "The Backend Is Stopped",
     "hades.status.house": "Connected · House of Hades",
