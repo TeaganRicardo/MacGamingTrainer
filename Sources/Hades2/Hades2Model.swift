@@ -1872,10 +1872,11 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     @discardableResult
-    func acquireExactBoon(_ reward: String, completion: ((Bool) -> Void)? = nil) -> Bool {
+    func acquireExactBoon(_ reward: String, force: Bool = false, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canAcquireExactReward,
               let option = exactBoonOptions.first(where: { $0.id == reward }),
-              !["chaosBlessing", "chaosCurse"].contains(option.acquisitionMode)
+              !["chaosBlessing", "chaosCurse"].contains(option.acquisitionMode),
+              !force || option.supportsForceAcquisition
             else { return false }
         // A shortcut may target this row while the Chaos row was active.
         guard activateAcquisition(.exact, confirmationRequired: true),
@@ -1884,9 +1885,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             .acquireExactBoon(
                 reward: reward,
                 rarity: acquisition.rarity,
-                level: option.supportsLevel ? acquisition.level : nil
+                level: option.supportsLevel ? acquisition.level : nil,
+                force: force
             ),
-            title: "hades2.op.acquireSelectedReward",
+            title: force ? "hades2.spawn.forceEquipment" : "hades2.op.acquireSelectedReward",
             repeatableSpawn: true,
             completion: completion
         )
