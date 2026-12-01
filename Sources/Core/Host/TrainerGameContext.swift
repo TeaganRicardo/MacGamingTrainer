@@ -261,7 +261,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private func performPrimaryOverrideAction() {
-        guard !terminationRequested, backendStatus.backendAvailable,
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
               case .action(_, true, _, let perform) = model.primaryConnectionAction else { return }
         if let perform {
             perform()

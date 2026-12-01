@@ -56,8 +56,8 @@ struct TrainerConnectionStatusCard: View {
     var primaryActionEnabled: Bool {
         if !backendAvailable { return restartEnabled }
         switch primaryActionOverride {
-        case .action(_, let enabled, _, let perform):
-            return enabled && (perform != nil || (actionsEnabled && connectionMode != .offlineOnly))
+        case .action(_, let enabled, _, _):
+            return enabled && actionsEnabled && connectionMode != .offlineOnly
         case .unavailable:
             return false
         case nil:

@@ -201,7 +201,8 @@ package protocol TrainerHostModel: ObservableObject {
     /// lifecycle coordinator.
     var connectionMode: TrainerHostConnectionMode { get }
     /// Optional module-supplied override for the sidebar primary button when the
-    /// backend is available.
+    /// backend is available. Its `enabled` state narrows the Host request gate;
+    /// the Host also rechecks `hostActionsEnabled` when the action is invoked.
     var primaryConnectionAction: TrainerHostPrimaryActionState? { get }
     /// Module-owned unresolved current issues projected into the Host's
     /// persistent feedback center; Core appends active backend failures.

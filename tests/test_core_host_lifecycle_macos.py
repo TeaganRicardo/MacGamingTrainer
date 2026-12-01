@@ -567,6 +567,21 @@ struct Runner {
             customCard.performPrimaryAction()
             check(handshakes == 1 && model.manualConnectCount == 0,
                   "the module's custom handshake used the Host connect action")
+
+            // A custom closure cannot bypass the Host's module request gate,
+            // either in the rendered button state or after a stale render.
+            model.hostActionsEnabled = false
+            let disabledCard = context.connectionStatusCard(onLaunch: nil)
+            check(!disabledCard.primaryActionEnabled,
+                  "custom primary action bypassed the Host request gate in its button state")
+            model.hostActionsEnabled = true
+            let staleEnabledCard = context.connectionStatusCard(onLaunch: nil)
+            model.hostActionsEnabled = false
+            staleEnabledCard.performPrimaryAction()
+            check(handshakes == 1,
+                  "custom primary action bypassed the Host request gate after a stale render")
+            model.hostActionsEnabled = true
+
             model.primaryConnectionAction = .unavailable(title: .init(key: "lifecycleFixture.detail"),
                                                          reason: .init(key: "host.backend.error.unavailable"))
             customCard.performPrimaryAction()
