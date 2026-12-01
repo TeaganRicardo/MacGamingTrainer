@@ -122,5 +122,5 @@ class Hades2RecoveryJournal:
         self._journal.retire_confirmed(ProcessLifetime(*self.lifetime))
         self.ready = True
 
-    def describe(self):
-        return self._journal.describe()
+    def describe(self, observing=None):
+        return self._journal.describe(observing)
