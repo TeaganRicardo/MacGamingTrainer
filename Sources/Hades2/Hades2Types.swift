@@ -310,10 +310,10 @@ struct Hades2GatheringTarget {
     let reason: String?
 }
 
-/// Exactly one eligible facility projected by the resident game's native owner.
-/// A token authorizes one current-room placement only; none are stored in profiles.
+/// The resident reports either a current-room placement token or the reason it cannot place this facility.
 struct Hades2ChamberFacility: Identifiable, Equatable {
     let id: String
     let labelKey: String
-    let scopeToken: String
+    let scopeToken: String?
+    let reason: String?
 }

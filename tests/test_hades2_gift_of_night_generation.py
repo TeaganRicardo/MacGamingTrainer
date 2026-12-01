@@ -68,7 +68,7 @@ r"""
 local source=room({Name='I_Combat01',RoomSetName='I'})
 local target=assert(option('gift'))
 assert(target.labelKey=='hades2.facility.gift')
-assert(not option('well') and not option('shrine') and not option('purging'))
+assert(option('well') and not option('shrine') and not option('purging'))
 assert(not source.MetaRewardStandSuccess and source.MetaRewardStand==nil)
 local reply=M.dispatch('generate_chamber_facility',{
  facility='gift',scopeToken=target.scopeToken,requestId='gift-main',includeCatalogs=false,

@@ -65,7 +65,7 @@ CASES = [
 r"""
 local source=room()
 assert(option('trove') and option('sigil') and option('monument'))
-assert(not option('well') and not option('shrine') and not option('purging'))
+assert(option('well') and not option('shrine') and not option('purging'))
 local originalTime,originalSigil,originalMoon=IsTimeChallengeForced,IsPerfectClearChallengeForced,IsEliteChallengeForced
 local oldTime,oldSigil,oldMoon=EncounterSets.TimeChallengeOptions,EncounterSets.PerfectClearOptions,EncounterSets.EliteChallengeOptions
 local reply,token=generate('trove','challenge-trove')
