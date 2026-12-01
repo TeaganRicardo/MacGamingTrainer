@@ -23,6 +23,7 @@ GameState = { Resources = { MetaPoints = 10 }, LifetimeResourcesGained = { MetaP
 CurrentRun = { Hero = { ObjectId = 10, Health = 50, MaxHealth = 50, Traits = {} }, Money = 5,
   BiomeDepthCache = 8, RoomCreations = {}, CurrentRoom = { Name = "A_Combat01", RoomSetName = "Tartarus" } }
 local originalRoom = CurrentRun.CurrentRoom
+originalRoom.ChallengeEncounterName = "NativeDefault"
 RoomSetData = { Tartarus = {
   A_Combat02 = { Name = "A_Combat02", ChosenRewardType = "RoomRewardMoneyDrop" },
   A_Story01 = { Name = "A_Story01", ForcedReward = "Story", LegalEncounters = { "Story_Sisyphus_01" }, eligible = true },
@@ -37,7 +38,7 @@ RoomSetData = { Tartarus = {
   C_Combat01 = { Name = "C_Combat01", ChosenRewardType = "RoomRewardMoneyDrop" },
   C_Story01 = { Name = "C_Story01", ForcedReward = "Story", LegalEncounters = { "Story_Patroclus_01" }, eligible = true },
 }, Secrets = { { Name = "RoomSecret01" } } }
-EncounterSets = { ThanatosEncounters = { "ThanatosTartarus" } }
+EncounterSets = { ThanatosEncounters = { "ThanatosTartarus" }, ChallengeOptions = { "MoneyChallengeSwitch" } }
 EncounterData = {
   NativeDefault = { Name = "NativeDefault" },
   ThanatosTartarus = { Name = "ThanatosTartarus" },
@@ -45,6 +46,7 @@ EncounterData = {
   Story_Eurydice_01 = { Name = "Story_Eurydice_01" },
   Story_Patroclus_01 = { Name = "Story_Patroclus_01" },
 }
+function ChooseChallengeEncounter(room) return clone(EncounterData[room.ChallengeEncounterName]) end
 local encounterCalls, recordedEncounter = 0, nil
 function SetupEncounter(data, room) return clone(data) end
 function IsEncounterEligible(run, room, data)
@@ -170,9 +172,9 @@ function GetClosest(args)
   end
   return nearest
 end
-function IsWellShopEligible(run, room) return room.WellShopChanceSuccess and not room.blockWell end
-function IsSellTraitShopEligible(run, room) return room.SellTraitShopChanceSuccess end
-function IsChallengeSwitchEligible(run, count) return run.CurrentRoom.ChallengeChanceSuccess end
+function IsWellShopEligible() return false end
+function IsSellTraitShopEligible() return false end
+function IsChallengeSwitchEligible() return false end
 function IsShrinePointDoorEligible() return true end
 function RefreshUseButton() end
 function SetAnimation() end
@@ -225,7 +227,7 @@ function ChooseNextRoomData(run, args)
   table.sort(eligible, function(a, b) return a.Name < b.Name end)
   return GetRandomValue(#forced > 0 and forced or eligible)
 end
-ObstacleData = { SecretDoor = { Name = "SecretDoor" } }
+ObstacleData = { SecretDoor = { Name = "SecretDoor" }, WellShop = {}, SellTraitShop = {}, MoneyChallengeSwitch = {} }
 function GetSecretDoorCost() return 12 end
 local spawned = 0
 function SpawnObstacle(args)
@@ -1014,12 +1016,18 @@ injectedSpawnError = false
 runtime.generate_chamber_object(params({ object = "well" }))
 assert(originalRoom.WellShop.ObjectId == 801 and originalRoom.WellShop.ReadyToUse)
 assert(originalRoom.WellShopChanceSuccess == nil)
+local purgeTemplate = ObstacleData.SellTraitShop
+ObstacleData.SellTraitShop = nil
+fails("chamberObjectData", function() runtime.generate_chamber_object(params({ object = "purge" })) end)
+assert(not originalRoom.SellTraitShop)
+ObstacleData.SellTraitShop = purgeTemplate
 runtime.generate_chamber_object(params({ object = "purge" }))
 assert(originalRoom.SellTraitShop.ObjectId == 802 and originalRoom.SellTraitShop.ReadyToUse)
 runtime.generate_chamber_object(params({ object = "trove" }))
 assert(originalRoom.ChallengeSwitch.ObjectId == 803 and originalRoom.ChallengeSwitch.ReadyToUse)
 assert(#world().objects == 0 and IsShrinePointDoorEligible(CurrentRun, originalRoom))
-fails("worldUnavailable", function() runtime.generate_chamber_object(params({ object = "well" })) end)
+assert(not IsWellShopEligible(CurrentRun, originalRoom) and not IsSellTraitShopEligible(CurrentRun, originalRoom))
+fails("chamberObjectExists", function() runtime.generate_chamber_object(params({ object = "well" })) end)
 runtime.apply_world_occurrence({
   roomId = originalRoomId, targetID = "npc:Thanatos", requestId = "abandoned-thanatos",
 })

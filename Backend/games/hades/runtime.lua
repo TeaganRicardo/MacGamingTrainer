@@ -1701,9 +1701,9 @@ world = (function()
   }
   local spawnContext
   local objectOwners = {
-    trove = { field = "ChallengeSwitch", chance = "ChallengeChanceSuccess", query = "IsChallengeSwitchEligible" },
-    well = { field = "WellShop", chance = "WellShopChanceSuccess", query = "IsWellShopEligible" },
-    purge = { field = "SellTraitShop", chance = "SellTraitShopChanceSuccess", query = "IsSellTraitShopEligible" },
+    trove = { field = "ChallengeSwitch", query = "IsChallengeSwitchEligible" },
+    well = { field = "WellShop", query = "IsWellShopEligible" },
+    purge = { field = "SellTraitShop", query = "IsSellTraitShopEligible" },
   }
   local function roomId(room)
     return runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":room:" .. instanceId(room)
@@ -2224,42 +2224,38 @@ world = (function()
     end
     return free
   end
-  local function challengeSwitchAvailable(room)
-    if type(EncounterSets) == "table" and type(EncounterSets.ChallengeOptions) == "table" then
-      if type(ObstacleData) ~= "table" then return false end
-      local eligibleOption = false
-      for _, name in pairs(EncounterSets.ChallengeOptions) do
-        local data = ObstacleData[name]
-        if type(data) == "table" and (data.Requirements == nil
-            or (type(IsGameStateEligible) == "function"
-              and IsGameStateEligible(CurrentRun, data, data.Requirements))) then
-          eligibleOption = true
-          break
-        end
-      end
-      if not eligibleOption then return false end
-    end
-    if type(ChooseChallengeEncounter) == "function" then
-      if type(room.ChallengeEncounterName) ~= "string" or type(EncounterData) ~= "table"
-          or type(EncounterData[room.ChallengeEncounterName]) ~= "table" then
-        return false
-      end
-    end
-    return true
-  end
-  local function canGenerate(room, kind)
+  local function inspectChamberObject(room, kind)
     local owner = objectOwners[kind]
-    if room[owner.field] then return false end
-    local count = #freePedestals(room, GetIdsByType({ Name = "ChallengeSwitchBase" }))
-    if count == 0 then return false end
-    local callback = _G[owner.query]
-    if kind == "trove" then
-      local reserved = ((not room.WellShop and room.ForceWellShop) and 1 or 0)
-        + ((not room.SellTraitShop and room.ForceSellTraitShop) and 1 or 0)
-      if count <= reserved or not challengeSwitchAvailable(room) then return false end
-      return chanceEligible(room, owner.chance, function(run) return callback(run) end)
+    if not owner then return nil, "hades.error.invalidValue" end
+    if isHubScene() then return nil, "hades.error.worldUnavailable" end
+    if room[owner.field] then return nil, "hades.error.chamberObjectExists" end
+    local dataUnavailable = "hades.error.chamberObjectData"
+    if type(HandleSecretSpawns) ~= "function" or type(GetIdsByType) ~= "function"
+        or type(_G[owner.query]) ~= "function" or type(ObstacleData) ~= "table" then
+      return nil, dataUnavailable
     end
-    return chanceEligible(room, owner.chance, callback)
+    if #freePedestals(room, GetIdsByType({ Name = "ChallengeSwitchBase" })) == 0 then
+      return nil, "hades.error.chamberObjectPlacement"
+    end
+    if kind ~= "trove" then
+      if type(ObstacleData[owner.field]) ~= "table" then return nil, dataUnavailable end
+      return owner
+    end
+    if type(ChooseChallengeEncounter) ~= "function" or type(EncounterData) ~= "table"
+        or type(EncounterData[room.ChallengeEncounterName]) ~= "table"
+        or type(EncounterSets) ~= "table" or type(EncounterSets.ChallengeOptions) ~= "table" then
+      return nil, dataUnavailable
+    end
+    local challengeOptions = {}
+    for _, name in pairs(EncounterSets.ChallengeOptions) do
+      local data = ObstacleData[name]
+      if type(data) ~= "table" or (data.Requirements ~= nil and type(IsGameStateEligible) ~= "function") then
+        return nil, dataUnavailable
+      end
+      challengeOptions[data] = true
+    end
+    if next(challengeOptions) == nil then return nil, dataUnavailable end
+    return owner, nil, challengeOptions
   end
   local function clearDoorPreview(door)
     local ids, seen = {}, {}
@@ -2652,7 +2648,7 @@ world = (function()
       local queryName = name
       hook(name, function(original)
         return function(...)
-          if spawnContext and queryName ~= spawnContext.query then return false end
+          if spawnContext then return queryName == spawnContext.query end
           if directBypassQuery ~= queryName and queryName == "IsSecretDoorEligible" then
             local run, room = ...
             local captured = type(room) == "table" and chaosRooms[room] or nil
@@ -2665,14 +2661,20 @@ world = (function()
               end
             end
           end
-          if spawnContext and queryName == "IsChallengeSwitchEligible" then
-            local run = ...
-            return original(run)
-          end
           return original(...)
         end
       end)
     end
+    hook("IsGameStateEligible", function(original)
+      return function(...)
+        local run, data, requirements = ...
+        if spawnContext and spawnContext.challengeOptions and run == CurrentRun and requirements ~= nil
+            and spawnContext.challengeOptions[data] and requirements == data.Requirements then
+          return true
+        end
+        return original(...)
+      end
+    end)
     hook("GetIdsByType", function(original)
       return function(args, ...)
         local ids = original(args, ...)
@@ -2962,10 +2964,8 @@ world = (function()
     end
     table.sort(doors, function(a, b) return a.number < b.number end)
     local objects = array()
-    if type(HandleSecretSpawns) == "function" then
-      for _, kind in ipairs({ "trove", "well", "purge" }) do
-        if canGenerate(room, kind) then objects[#objects + 1] = kind end
-      end
+    for _, kind in ipairs({ "trove", "well", "purge" }) do
+      if inspectChamberObject(room, kind) then objects[#objects + 1] = kind end
     end
     local occurrenceList = array()
     for _, id in ipairs(occurrenceTargetOrder) do
@@ -3068,15 +3068,12 @@ world = (function()
   end
   function runtime.generate_chamber_object(params)
     local room = requireRoom(params)
-    local owner = objectOwners[params.object]
-    assert(owner and canGenerate(room, params.object), "hades.error.worldUnavailable")
-    local previous = room[owner.chance]
+    local owner, refusal, challengeOptions = inspectChamberObject(room, params.object)
+    assert(owner, refusal)
     beginWorldMutation()
-    room[owner.chance] = true
-    spawnContext = { room = room, query = owner.query }
+    spawnContext = { room = room, query = owner.query, challengeOptions = challengeOptions }
     local ok, result = pcall(HandleSecretSpawns, CurrentRun)
     spawnContext = nil
-    room[owner.chance] = previous
     if not ok then error("hades.error.outcomeUnknown: " .. tostring(result), 0) end
     local object = room[owner.field]
     assert(object, "hades.error.outcomeUnknown")
