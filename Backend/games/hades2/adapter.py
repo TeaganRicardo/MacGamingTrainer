@@ -9,6 +9,7 @@ from typing import Any
 
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
 from core.process_time_warp import ProcessTimeWarpError, time_warp_helper_path
+from core.runtime_recovery import ProcessLifetime
 from core.save_resolution import SaveProviderContext
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, locate_target
@@ -16,7 +17,7 @@ from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, 
 from . import localization, preparation, save_advanced
 from .command_contract import Hades2CommandContract
 from .desired_reconciliation import Hades2DesiredStateReconciler
-from .error_presentation import Hades2RuntimeError, Hades2ValueError
+from .error_presentation import Hades2PresentationError, Hades2RuntimeError, Hades2ValueError
 from .operation_budgets import PROCESS_QUERY_TIMEOUT_SECONDS
 from .vital_state import normalize_vital_locks, observed_vital_lock, observed_vital_values
 from .config import DISPLAY_NAME, GAME_EXECUTABLE_NAME, MODULE_MANIFEST
@@ -124,6 +125,7 @@ class Hades2Adapter(GameAdapter):
             context = GameAdapterContext.from_manifest(MODULE_MANIFEST)
         super().__init__(context)
         self.recovery = Hades2RecoveryJournal(self.context.data_dir / 'runtime-recovery.json', identity=identity)
+        self._runtime_image_refusal: ProcessLifetime | None = None
         if resident_session is None:
             if transport is None:
                 from .transport_client import Hades2LuaTransport
@@ -411,6 +413,15 @@ class Hades2Adapter(GameAdapter):
         self._overlay_preferences()
 
     def _attach_runtime(self,pid,recover_lost_attach=False):
+        refusal = self._runtime_image_refusal
+        if refusal is not None and refusal.pid == pid:
+            self.state['runtimeImageRequired'] = True
+            raise Hades2PresentationError(
+                'incompatible',
+                'hades2.error.unsupportedBuild',
+                (DISPLAY_NAME,),
+                diagnostic='The current Hades II process was already rejected for this runtime image.',
+            )
         try:
             self.recovery.bind(pid)
             if recover_lost_attach:
@@ -419,10 +430,15 @@ class Hades2Adapter(GameAdapter):
                 self.runtime.attach(pid,recover_lost_attach=True)
             else:
                 self.runtime.attach(pid)
-        except Exception:
+        except Exception as error:
             if self.runtime.pid is None:self._project_detached_runtime()
+            if getattr(error, 'presentation', None) == 'hades2.error.unsupportedBuild' and self.recovery.lifetime is not None:
+                self._runtime_image_refusal = ProcessLifetime(*self.recovery.lifetime)
+                self.state['runtimeImageRequired'] = True
             self._sync_recovery()
             raise
+        self._runtime_image_refusal = None
+        self.state['runtimeImageRequired'] = False
 
     def _detach_runtime(self):
         detached=False
@@ -897,6 +913,22 @@ class Hades2Adapter(GameAdapter):
             # has already reused the numeric PID for a replacement.
             self._retire_target_observations()
         self.state['pid']=pid
+        refusal = self._runtime_image_refusal
+        if refusal is not None:
+            if pid is not None and pid != refusal.pid:
+                self._runtime_image_refusal = None
+            elif pid == refusal.pid:
+                try:
+                    observed_lifetime = ProcessLifetime(pid, self.recovery.identity_provider(pid))
+                except BoundedCommandTimeoutError:
+                    pass
+                else:
+                    if observed_lifetime.replaces(refusal):
+                        self._runtime_image_refusal = None
+        self.state['runtimeImageRequired'] = (
+            self._runtime_image_refusal is not None
+            and pid == self._runtime_image_refusal.pid
+        )
         if attachment_lost or pid!=previous_pid:
             self.runtime.invalidate_generation()
             self._invalidate_game_speed_observation()

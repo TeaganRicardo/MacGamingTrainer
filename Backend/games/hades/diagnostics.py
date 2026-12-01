@@ -67,16 +67,17 @@ def build_diagnostics(adapter, state):
             'hades.diagnostics.detail.notInstalled',
         )
     elif install['compatible']:
+        advisory = install['releaseMetadataWarnings']
         report.add(
             'gameBuild',
             'hades.diagnostics.check.gameBuild',
             True,
-            'hades.diagnostics.detail.gameBuild',
+            'hades.status.releaseMetadataAdvisory' if advisory else 'hades.diagnostics.detail.gameBuild',
             detail_arguments=[
                 install['version'] or '-',
                 install['steamBuild'] or '-',
                 install['uuid'] or '-',
-            ],
+            ] if not advisory else [', '.join(advisory)],
         )
     else:
         report.add(

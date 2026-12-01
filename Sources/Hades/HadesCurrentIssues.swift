@@ -12,6 +12,7 @@ extension HadesTrainerModel {
         }
         append("catalog", catalogIssue)
         append("observation", observationIssue)
+        append("release-metadata", releaseMetadataAdvisory)
         if let speed = features[HadesFeature.gameSpeed.rawValue], let error = speed.errorPresentation {
             append("runtime.gameSpeed", TrainerTextToken(key: error, arguments: speed.errorArguments),
                    title: TrainerTextToken(key: HadesFeature.gameSpeed.key))

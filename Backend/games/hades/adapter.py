@@ -66,6 +66,7 @@ class HadesAdapter(GameAdapter):
         self._connected = False
         self._last_observation = {}
         self._connected_game_version = ''
+        self._connected_release_metadata_warnings = []
         self.preferences = preferences or HadesPreferenceStore(context.data_dir / 'preferences.json')
         self.profiles = HadesProfileStore(self.preferences.path.parent / 'profiles')
         self._load_preferences()
@@ -193,8 +194,9 @@ class HadesAdapter(GameAdapter):
             self.connected = state['connected']
             if self.connected:
                 self._last_observation = {}
-                game_app, executable, _ = config.resolve_game_install(Path(target[1]))
-                self._connected_game_version = config.read_build_version(game_app) if executable.is_file() else ''
+                install = config.inspect_install(Path(target[1]))
+                self._connected_game_version = install['version']
+                self._connected_release_metadata_warnings = install['releaseMetadataWarnings']
                 state = self._reconcile_locks(state)
                 state = self._reconcile_rarity_and_occurrence(state)
             speed_error = self._reconcile_game_speed()
@@ -666,6 +668,7 @@ class HadesAdapter(GameAdapter):
         state['recovery'] = pending_recovery
         if state['connected']:
             state['version'] = self._connected_game_version
+            state['releaseMetadataWarnings'] = self._connected_release_metadata_warnings
             raw_status = state.get('status')
             if not isinstance(raw_status, str) or not raw_status:
                 state['status'] = 'ready' if state.get('heroReady') else 'waiting'
@@ -684,6 +687,7 @@ class HadesAdapter(GameAdapter):
                 install = config.inspect_install(located_exe)
                 installed, compatible = install['installed'], install['compatible']
                 state['version'] = install['version']
+                state['releaseMetadataWarnings'] = install['releaseMetadataWarnings']
             else:
                 game_app, executable, _ = config.resolve_game_install()
                 installed = game_app.is_dir() and executable.is_file()
@@ -746,6 +750,7 @@ class HadesAdapter(GameAdapter):
         state = self._project_features({
             **self._offline(), 'features': self.features, 'pid': pid, 'status': status, 'recovery': recovery,
             'version': observed.get('version', ''), 'scene': 'unknown', 'roomName': None, 'runtimeRevision': None,
+            'releaseMetadataWarnings': observed.get('releaseMetadataWarnings', []),
         })
         if observed.get('connected'):
             state['features']['gameSpeed'].update(actual=None, active=None)

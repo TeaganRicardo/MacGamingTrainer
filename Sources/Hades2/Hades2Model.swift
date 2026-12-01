@@ -80,6 +80,14 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return Hades2Presentation.token("hades2.status.detailWithPID", arguments: [version, String(pid)])
     }
     var hostActionsEnabled: Bool { canAcceptRuntimeAction && !exiting && protocolCompatible }
+    @Published private(set) var runtimeImageRequired = false
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        guard runtimeImageRequired, !connected, services.targetObservation.isRunning else { return nil }
+        return .unavailable(title: TrainerTextToken(key: "host.connectGame"), reason: runtimeImageRequirement)
+    }
+    var runtimeImageRequirement: TrainerTextToken {
+        TrainerTextToken(key: "hades2.status.runtimeImageRequired")
+    }
     var canAcceptManagementActionsFromHost: Bool { !exiting }
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
     @Published var workbenchSearch = ""
@@ -490,7 +498,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard !connected, backendAvailable, hostActionsEnabled else { return }
+        guard !connected, backendAvailable, hostActionsEnabled, !runtimeImageRequired else { return }
         switch reason {
         case .manual:
             launchAttachGate.cancel()
@@ -705,6 +713,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func resetTargetObservation() {
+        runtimeImageRequired = false
         connected = false
         appliedGameSpeed = nil
         scene = "unknown"
@@ -874,6 +883,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             )
         }
         if let value = patch.status { status = value }
+        if let value = patch.runtimeImageRequired { runtimeImageRequired = value }
         if let value = patch.scene { scene = value }
         if let value = patch.capabilities { capabilities = value }
         if let value = patch.activeFeatures { activeFeatures = value }
