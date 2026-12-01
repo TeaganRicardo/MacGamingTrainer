@@ -3772,6 +3772,10 @@ if __MacGamingTrainerV1 == nil then
 
     local keepsakeModel = (function()
       local function ownerName()
+        local forced = M.forcedKeepsake
+        if forced and forced.run == CurrentRun and type(HeroHasTrait) == "function" and HeroHasTrait(forced.name) then
+          return forced.name
+        end
         if type(GameState) ~= "table" or type(GameState.LastAwardTrait) ~= "string"
             or GameState.LastAwardTrait == "" then
           return ""
@@ -3798,6 +3802,8 @@ if __MacGamingTrainerV1 == nil then
       end
 
       local function rankReady(trait)
+        if type(trait) == "table" and M.forcedKeepsake and M.forcedKeepsake.run == CurrentRun
+            and M.forcedKeepsake.name == trait.Name then return false end
         if not isMounted(trait) or type(trait.Rarity) ~= "string"
             or type(UnequipKeepsake) ~= "function" or type(EquipKeepsake) ~= "function"
             or type(PersistentKeepsakeKeys) ~= "table" or type(UpdateTraitNumber) ~= "function" then
@@ -3940,6 +3946,10 @@ if __MacGamingTrainerV1 == nil then
             or type(MetaUpgradeCardData) ~= "table" then
           return ""
         end
+        local forced = M.forcedArcana
+        if forced and forced.run == CurrentRun and forced.cards[trait.Name] then
+          return forced.cards[trait.Name]
+        end
         local found = ""
         for cardName, state in pairs(GameState.MetaUpgradeState) do
           local card = MetaUpgradeCardData[cardName]
@@ -4003,7 +4013,7 @@ if __MacGamingTrainerV1 == nil then
 
       local function rankReady(trait)
         local _, state, card = ownerState(trait)
-        if type(state) ~= "table" or type(card) ~= "table"
+        if type(state) ~= "table" or not state.Equipped or type(card) ~= "table"
             or type(trait.Rarity) ~= "string"
             or type(RemoveWeaponTrait) ~= "function" or type(AddTraitToHero) ~= "function"
             or type(ValidateMaxHealth) ~= "function" or type(ValidateMaxMana) ~= "function"
@@ -12987,7 +12997,7 @@ if __MacGamingTrainerV1 == nil then
       generate_chamber_facility = { "facility", "scopeToken" },
       mature_garden = { "scopeToken" },
       acquire_chaos_pair = { "blessing", "curse", "rarity", "level", "encounters" },
-      spawn_reward = { "reward", "rarity", "level" },
+      spawn_reward = { "reward", "rarity", "level", "force" },
       apply_world_exit = { "doorToken", "room", "reward" },
       cancel_world_exit = { "doorToken", "leaseToken" },
       apply_world_occurrence = { "target" },
@@ -13372,6 +13382,7 @@ if __MacGamingTrainerV1 == nil then
       end
       requireFunctions("exact boon ownership", { "HeroHasTrait" })
       local definition = TraitData[entry.trait]
+      local force = acquisition.force
       local effect = entry.acquisitionMode == "standaloneEffect" and catalogs.standaloneEffects[entry.trait] or nil
       if entry.acquisitionMode ~= "seleneTalent"
           and not (entry.acquisitionMode == "storeTrait" and definition.IncreaseUsesOnStack)
@@ -13404,35 +13415,38 @@ if __MacGamingTrainerV1 == nil then
         })
         local data = GetKeepsakeData(entry.trait)
         local gift = type(data) == "table" and data.GiftLevelData or nil
-        if type(gift) ~= "table" or (not SessionState.AllKeepsakeUnlocked
-            and not IsGameStateEligible(gift, gift.GameStateRequirements)) then
+        local unlocked = type(gift) == "table" and (SessionState.AllKeepsakeUnlocked
+            or IsGameStateEligible(gift, gift.GameStateRequirements))
+        if not force and not unlocked then
           error("Keepsake is not unlocked")
         end
         local freeSwap = CanFreeSwapKeepsakes()
-        if not freeSwap and (listContains(CurrentRun.BlockedKeepsakes, entry.trait)
+        if not force and not freeSwap and (listContains(CurrentRun.BlockedKeepsakes, entry.trait)
             or (entry.trait == "AthenaEncounterKeepsake" and type(CurrentRun.UseRecord) == "table"
               and CurrentRun.UseRecord.NPC_Athena_01)) then
           error("Keepsake is blocked for this run")
         end
-        if definition.BlockedByEnding and not IsGameStateEligible(gift, {
+        if not force and definition.BlockedByEnding and not IsGameStateEligible(gift, {
           NamedRequirementsFalse = { "SurfaceRouteLockedByTyphonKill" },
         }) then
           error("Keepsake is blocked for this run")
         end
-        if type(FatedEnableKeepsakes) == "table" and FatedEnableKeepsakes[entry.trait] then
+        if not force and type(FatedEnableKeepsakes) == "table" and FatedEnableKeepsakes[entry.trait] then
           requireFunctions("exact Fated keepsake acquisition", { "IsFateValid" })
           if not IsFateValid() and not freeSwap then error("Keepsake is blocked for this run") end
         end
         local previous = GameState.LastAwardTrait
-        local cache = CurrentHubRoom == nil
+        local forced = M.forcedKeepsake
+        if forced and forced.run == CurrentRun and HeroHasTrait(forced.name) then previous = forced.name end
+        local cache = not force and CurrentHubRoom == nil
         if (cache and type(CurrentRun.KeepsakeCache) ~= "table")
-            or (not freeSwap and type(CurrentRun.BlockedKeepsakes) ~= "table") then
+            or (not force and not freeSwap and type(CurrentRun.BlockedKeepsakes) ~= "table") then
           error("Selected boon is not currently eligible")
         end
         if previous ~= nil and HeroHasTrait(previous) then
           requireFunctions("keepsake tray restoration", { "TraitUIAdd" })
         end
-        if definition.SwapInvalidateCheckpoint then
+        if not force and definition.SwapInvalidateCheckpoint then
           requireFunctions("keepsake checkpoint invalidation", { "InvalidateCheckpoint" })
         end
         if not freeSwap and entry.trait == "BonusMoneyKeepsake" then
@@ -13443,6 +13457,7 @@ if __MacGamingTrainerV1 == nil then
           error("Selected boon is not currently eligible")
         end
         return { mode = "keepsake", previous = previous, freeSwap = freeSwap, cache = cache,
+          force = force, forceRarity = force and not unlocked and "Common" or nil,
           gameState = GameState, resources = resources }
       end
       if entry.acquisitionMode == "storeTrait" then
@@ -13458,17 +13473,17 @@ if __MacGamingTrainerV1 == nil then
         })
         local weapon = entry.sourceId
         local room = CurrentRun.CurrentRoom
-        if GetEquippedWeapon() ~= weapon then error("Equip the matching weapon first") end
         if type(room) == "table" and type(room.Encounter) == "table" and room.Encounter.InProgress then
           error("Weapon state cannot be changed during combat")
         end
+        if GetEquippedWeapon() ~= weapon then error("Equip the matching weapon first") end
         if type(GameState.LastWeaponUpgradeName) ~= "table"
             or type(MapState) ~= "table" or type(MapState.EquippedWeapons) ~= "table" then
           error("Selected boon is not currently eligible")
         end
         local weaponScreen = type(ScreenData) == "table" and ScreenData.WeaponUpgradeScreen or nil
         local free = type(weaponScreen) == "table" and weaponScreen.FreeUnlocks or nil
-        if entry.acquisitionMode == "weaponAspect"
+        if not force and entry.acquisitionMode == "weaponAspect"
             and not (type(free) == "table" and free[weapon] == entry.trait)
             and not (type(GameState.WeaponsUnlocked) == "table" and GameState.WeaponsUnlocked[entry.trait]) then
           error("Weapon Aspect is not unlocked")
@@ -13480,18 +13495,19 @@ if __MacGamingTrainerV1 == nil then
           weaponLookup[name] = true
         end
         return { mode = entry.acquisitionMode, weapons = weapons, weaponLookup = weaponLookup,
-          gameState = GameState, weaponSelections = GameState.LastWeaponUpgradeName }
+          gameState = GameState, weaponSelections = GameState.LastWeaponUpgradeName, force = force }
       end
       if entry.acquisitionMode == "arcana" then
         requireFunctions("exact Arcana acquisition", { "GetMetaUpgradeLevel", "AddTraitToHero" })
         local card = MetaUpgradeCardData[entry.sourceId]
         local states = GameState.MetaUpgradeState
         local state = type(states) == "table" and states[entry.sourceId] or nil
-        if type(state) ~= "table" or not state.Unlocked then error("Arcana card is not unlocked") end
-        if not state.Equipped then
+        if not force and (type(state) ~= "table" or not state.Unlocked) then error("Arcana card is not unlocked") end
+        local grant = type(state) ~= "table" or not state.Equipped
+        if grant then
           if CurrentHubRoom ~= nil or CurrentRun.Hero.IsDead or M.runtimeOwners.currentRoom() == nil
-              or type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
-              or (GameState.FatedStatus == "Fated" and type(FatedDisableMetaUpgrades) == "table"
+              or not force and type(CurrentRun.TemporaryMetaUpgrades) ~= "table"
+              or (not force and GameState.FatedStatus == "Fated" and type(FatedDisableMetaUpgrades) == "table"
                 and FatedDisableMetaUpgrades[entry.sourceId]) then
             error("Arcana card is blocked for this run")
           end
@@ -13499,13 +13515,14 @@ if __MacGamingTrainerV1 == nil then
             requireFunctions("exact Arcana grant callback", { "thread", "CallFunctionName" })
           end
         end
-        local plan = { mode = "arcana", grant = not state.Equipped,
-          card = card, state = state, gameState = GameState, arcanaStates = states }
+        local plan = { mode = "arcana", grant = grant,
+          card = card, state = state, gameState = GameState, arcanaStates = states, force = force }
         local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
-        local rarity = type(rarities) == "table" and rarities[GetMetaUpgradeLevel(entry.sourceId)] or nil
+        local level = type(state) == "table" and GetMetaUpgradeLevel(entry.sourceId) or 1
+        local rarity = type(rarities) == "table" and rarities[level] or nil
         validateAcquisitionOwner(entry, plan)
         if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
-        local adj = state.Equipped and state.AdjacencyBonuses or nil
+        local adj = not grant and state.AdjacencyBonuses or nil
         plan.rarity = rarity
         plan.multiplier = 1 + (type(adj) == "table" and number(adj.CustomMultiplier) or 0)
         return plan
@@ -13843,15 +13860,16 @@ if __MacGamingTrainerV1 == nil then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local reAdd = hasPrevious and UnequipKeepsake(hero, previous) or nil
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
-        EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache })
+        EquipKeepsake(hero, entry.trait, { FromLoot = true, AddToCache = exactPlan.cache,
+          ForceRarity = exactPlan.forceRarity, SkipQuestStatusCheck = exactPlan.force })
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if not HeroHasTrait(entry.trait) then error("Exact keepsake did not mount") end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
-        if TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
+        if not exactPlan.force and TraitData[entry.trait].SwapInvalidateCheckpoint then InvalidateCheckpoint() end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if reAdd ~= nil then TraitUIAdd(reAdd) end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
-        if previous ~= nil and not exactPlan.freeSwap then
+        if previous ~= nil and not exactPlan.freeSwap and not exactPlan.force then
           CurrentRun.BlockedKeepsakes[#CurrentRun.BlockedKeepsakes + 1] = previous
         end
         if type(CurrentRun.ExpiredKeepsakes) == "table" then
@@ -13866,7 +13884,8 @@ if __MacGamingTrainerV1 == nil then
           AddResource("Money", amount, entry.trait)
           validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         end
-        UpdateFateStatus()
+        if exactPlan.force then M.forcedKeepsake = { run = CurrentRun, name = entry.trait }
+        else M.forcedKeepsake = nil; UpdateFateStatus() end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
@@ -13890,19 +13909,22 @@ if __MacGamingTrainerV1 == nil then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         GameState.LastWeaponUpgradeName[entry.sourceId] = exactPlan.mode == "weaponAspect" and entry.trait or nil
         EquipWeaponUpgrade(hero, { SkipTraitHighlight = true, SkipQuestStatusCheck = true })
-        if not HeroHasTrait(entry.trait) then error("Exact weapon state did not mount") end
+        if not HeroHasTrait(entry.trait) or GetEquippedWeapon() ~= entry.sourceId then
+          error("Exact weapon state did not mount")
+        end
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
       if exactPlan and exactPlan.mode == "arcana" then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
-        if exactPlan.grant then
+        if exactPlan.grant and not exactPlan.force then
           exactPlan.state.Equipped = true
           CurrentRun.TemporaryMetaUpgrades[entry.sourceId] = true
         end
         local trait = AddTraitToHero({
           TraitName = entry.trait, Rarity = exactPlan.rarity, SkipNewTraitHighlight = true,
           CustomMultiplier = exactPlan.multiplier, SourceName = entry.sourceId,
+          SkipQuestStatusCheck = exactPlan.force,
         })
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         if type(trait) ~= "table" or not HeroHasTrait(entry.trait) then error("Exact Arcana did not mount") end
@@ -13911,6 +13933,12 @@ if __MacGamingTrainerV1 == nil then
         if exactPlan.grant and card.OnGrantedFunctionName ~= nil then
           thread(CallFunctionName, card.OnGrantedFunctionName, entry.trait, card.OnGrantedFunctionArgs, {})
           validateAcquisitionOwner(entry, exactPlan, nativeOwner)
+        end
+        if exactPlan.force then
+          if not M.forcedArcana or M.forcedArcana.run ~= CurrentRun then
+            M.forcedArcana = { run = CurrentRun, cards = {} }
+          end
+          M.forcedArcana.cards[entry.trait] = entry.sourceId
         end
         return nil
       end
@@ -14050,6 +14078,25 @@ if __MacGamingTrainerV1 == nil then
       return loot.ObjectId
     end
 
+    local function equipForRun(entry, plan, nativeOwner)
+      local state = plan.gameState
+      local original, traitsTaken = state.TraitsTaken, {}
+      for key, value in pairs(original) do traitsTaken[key] = value end
+      local lastPicked, lastAward = state.LastPickedTraitName, state.LastAwardTrait
+      local weapons = plan.weaponSelections
+      local selectedAspect = weapons and weapons[entry.sourceId]
+      state.TraitsTaken = traitsTaken
+      local ok, result = pcall(addTraitReward, entry, plan, nativeOwner)
+      local ownsTraitsTaken = state.TraitsTaken == traitsTaken
+      if ownsTraitsTaken then state.TraitsTaken = original end
+      state.LastPickedTraitName = lastPicked
+      state.LastAwardTrait = lastAward
+      if weapons then weapons[entry.sourceId] = selectedAspect end
+      if not ok then error(result, 0) end
+      if not ownsTraitsTaken then error("Exact acquisition owner changed") end
+      return result
+    end
+
     local function runReward(plan, nativeOwner)
       local entry, rewardId, exactPlan = plan.entry, plan.rewardId, plan.exactPlan
       if entry.spawnMode == "weapon_loot" then
@@ -14099,7 +14146,10 @@ if __MacGamingTrainerV1 == nil then
         end
         return loot.ObjectId
       end
-      if entry.kind == "trait" then return addTraitReward(entry, exactPlan, nativeOwner) end
+      if entry.kind == "trait" then
+        if exactPlan and exactPlan.force then return equipForRun(entry, exactPlan, nativeOwner) end
+        return addTraitReward(entry, exactPlan, nativeOwner)
+      end
       if entry.kind == "consumable" then return spawnConsumable(rewardId) end
       return spawnGenericLoot(rewardId)
     end
@@ -14147,6 +14197,15 @@ if __MacGamingTrainerV1 == nil then
       end
       -- Pickups and loot carry no acquisition options, so they accept neither.
       local acquisition = requestedAcquisition(params, exactTrait and entry or noAcquisitionOptions)
+      if params.force ~= nil and type(params.force) ~= "boolean" then error("Force equipment is unavailable") end
+      if params.force then
+        if not exactTrait or (entry.acquisitionMode ~= "keepsake" and entry.acquisitionMode ~= "weaponAspect"
+            and entry.acquisitionMode ~= "arcana") or type(GameState.TraitsTaken) ~= "table"
+            or M.runtimeOwners.currentRoom() == nil or CurrentHubRoom ~= nil then
+          error("Force equipment is unavailable")
+        end
+        acquisition.force = true
+      end
       local exactPlan = prepareExactReward(entry, acquisition)
       local roomScoped = exactPlan and (exactPlan.mode == "keepsake" or exactPlan.mode == "keepsakeEffect" or exactPlan.mode == "storeTrait"
         or exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase"

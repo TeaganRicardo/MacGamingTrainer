@@ -1873,6 +1873,19 @@ struct Hades2TrainerView: View {
                 .onAppear { repairExactSourceSelection() }
                 .onChange(of: exactSearch) { _, _ in repairExactSourceSelection() }
                 .onChange(of: model.exactBoonOptions.map(\.id)) { _, _ in repairExactSourceSelection() }
+                if let option = selectedExactItems.first(where: { $0.id == model.selectedExactBoon }),
+                   option.supportsForceAcquisition {
+                    HStack {
+                        Spacer()
+                        TrainerSecondaryActionButton(
+                            title: text(option.acquisitionMode == "arcana" ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"),
+                            enabled: model.canAcquireExactReward,
+                            widthRole: .sheet
+                        ) {
+                            _ = model.acquireExactBoon(option.id, force: true)
+                        }
+                    }
+                }
             }
         }
         .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }

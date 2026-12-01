@@ -303,9 +303,9 @@ IsGameStateEligible = function() return keepsakeUnlocked end
 CanFreeSwapKeepsakes = function() return false end
 CurrentRun.BlockedKeepsakes, CurrentRun.KeepsakeCache = {}, {}
 EquipKeepsake = function(hero, name, args)
-  assert(hero == CurrentRun.Hero and args.AddToCache and args.FromLoot)
-  AddTraitToHero({ TraitName = name, FromLoot = args.FromLoot })
-  table.insert(CurrentRun.KeepsakeCache, name)
+  assert(hero == CurrentRun.Hero and args.FromLoot)
+  AddTraitToHero({ TraitName = name, FromLoot = args.FromLoot, Rarity = args.ForceRarity })
+  if args.AddToCache then table.insert(CurrentRun.KeepsakeCache, name) end
 end
 UnequipKeepsake = function(hero, name)
   assert(hero == CurrentRun.Hero and GameState.LastAwardTrait == "AthenaEncounterKeepsake")
@@ -390,6 +390,51 @@ local function list(values) return table.concat(values or {}, ",") end
 -- Native callbacks can replace persistent owners or the action's live frame.
 -- Each case starts a fresh resident and checks the actual native write boundary.
 local scenario = arg[3] or "normal"
+if scenario == "forced-equipment" then
+  local priorTraits = GameState.TraitsTaken
+  priorTraits.Original = true
+  GameState.LastPickedTraitName = "Original"
+  GameState.LastAwardTrait = "DoraKeepsake"
+  resetTraits({ Name = "DoraKeepsake" })
+  CurrentRun.BlockedKeepsakes = { "AthenaEncounterKeepsake" }
+  local keepsake = M.dispatch("spawn_reward", {
+    reward = "keepsake:AthenaEncounterKeepsake", requestId = "force-keepsake", force = true,
+  })
+  check(keepsake.applied and hasTrait("AthenaEncounterKeepsake") and not hasTrait("DoraKeepsake"), "forced Keepsake readback")
+  eq(GameState.LastAwardTrait, "DoraKeepsake", "forced Keepsake changed persistent selection")
+  eq(#CurrentRun.KeepsakeCache, 0, "forced Keepsake entered native rank progression")
+  eq(#CurrentRun.BlockedKeepsakes, 1, "forced Keepsake rewrote run eligibility")
+  eq(keepsakeUnlocked, false, "forced Keepsake changed unlock")
+
+  resetTraits({ Name = "StaffBaseTrait" })
+  CurrentRun.CurrentRoom.Encounter = { InProgress = true }
+  expectError("Weapon state cannot be changed during combat", function()
+    M.dispatch("spawn_reward", { reward = "weapon:StaffAspectTrait", requestId = "combat", force = true })
+  end)
+  check(hasTrait("StaffBaseTrait") and not hasTrait("StaffAspectTrait"), "combat refusal mutated weapon")
+  CurrentRun.CurrentRoom.Encounter.InProgress = false
+  local aspect = M.dispatch("spawn_reward", {
+    reward = "weapon:StaffAspectTrait", requestId = "force-aspect", force = true,
+  })
+  check(aspect.applied and hasTrait("StaffAspectTrait") and not hasTrait("StaffBaseTrait"), "forced Aspect readback")
+  eq(GameState.WeaponsUnlocked.StaffAspectTrait, nil, "forced Aspect changed unlock")
+  eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, nil, "forced Aspect changed persistent choice")
+
+  GameState.MetaUpgradeState.DoorHealCard = nil
+  GameState.FatedStatus = "Fated"
+  FatedDisableMetaUpgrades = { DoorHealCard = true }
+  local arcana = M.dispatch("spawn_reward", {
+    reward = "arcana:DoorHealCard", requestId = "force-arcana", force = true,
+  })
+  check(arcana.applied and hasTrait("DoorHealMetaUpgrade"), "forced Arcana readback")
+  eq(GameState.MetaUpgradeState.DoorHealCard, nil, "forced Arcana created an unlock or loadout record")
+  eq(CurrentRun.TemporaryMetaUpgrades.DoorHealCard, nil, "forced Arcana created a native loadout mutation")
+  check(GameState.TraitsTaken == priorTraits and priorTraits.Original and next(priorTraits, "Original") == nil,
+    "forced effects entered durable trait progression")
+  eq(GameState.LastPickedTraitName, "Original", "forced equipment changed last-picked progression")
+  print("hades2_exact_boon_acquisition_runtime_ok")
+  return
+end
 if scenario ~= "normal" then
   local originalState = GameState
   local originalHero = CurrentRun.Hero
@@ -994,6 +1039,7 @@ TERMINAL_CASES = [
 ]
 
 OWNER_CASES = (
+    "forced-equipment",
     "ordinary-owner", "familiar-owner", "biome-owner", "weapon-owner", "arcana-owner",
     "familiar-after-unequip", "familiar-after-equip",
     "familiar-hero-after-unequip", "familiar-run-after-unequip", "familiar-room-after-unequip",

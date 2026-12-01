@@ -43,6 +43,7 @@ struct BoonOption: Identifiable {
     /// Language-neutral resident strategy identity for exact acquisition.
     /// Empty for ordinary reward rows and synthetic native-choice actions.
     let acquisitionMode: String
+    var supportsForceAcquisition: Bool { ["keepsake", "weaponAspect", "arcana"].contains(acquisitionMode) }
     /// The rarities an exact acquisition of this target accepts, in native
     /// order: one entry is a fixed rarity, none means it takes no rarity.
     let rarities: [String]
