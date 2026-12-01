@@ -189,8 +189,8 @@ try:
     assert replaced_profile['schemaVersion'] == PROFILE_SCHEMA_VERSION
     assert profiles.load('legacy')['desired']['invincibility'] is True
 
-    # Future Profile schemas are neither read/listed nor overwritten by save.
-    # Explicit delete remains the only destructive operation that ignores schema.
+    # Future profiles are listed for explicit management while guarded from
+    # ordinary load, overwrite and deletion for a previously selected name.
     future_profile_path = profiles.path('future')
     future_profile = {
         'schemaVersion': PROFILE_SCHEMA_VERSION + 1,
@@ -217,8 +217,15 @@ try:
         raise AssertionError('future Profile schema was overwritten by save')
     assert future_profile_path.read_bytes() == future_profile_bytes
 
-    deleted = profiles.delete('future')
-    assert deleted['deleted'] is True and not future_profile_path.exists()
+    try:
+        profiles.delete('future')
+    except UnsupportedSchemaVersionError:
+        pass
+    else:
+        raise AssertionError('ordinary delete removed a future schema')
+    assert future_profile_path.read_bytes() == future_profile_bytes
+    deleted = profiles.manage_newer('delete', future_profile_path.stem)
+    assert not future_profile_path.exists() and all(row['name'] != 'future' for row in deleted['profiles'])
 
     # Malformed Profile version metadata remains a corrupt-file case and is
     # quarantined instead of being confused with a forward-compatible file.
