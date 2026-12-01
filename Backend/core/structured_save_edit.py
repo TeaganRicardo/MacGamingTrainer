@@ -206,6 +206,8 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_eligibility",
         "_source_metadata",
         "_source_sha256",
+        "_live_source_path",
+        "_live_source_version",
         "_target_sha256",
         "_document",
         "_recovery_paths",
@@ -233,6 +235,10 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._eligibility = eligibility
         self._source_metadata = dict(source_metadata) if source_metadata is not None else dict(source_identity)
         self._source_sha256 = source_sha256
+        self._live_source_path = (
+            source_file.source_path.resolve() if self._source_metadata.get("kind") == "currentFile" else None
+        )
+        self._live_source_version = source_sha256
         self._document = document
         self._recovery_paths: tuple[str, ...] = ()
         self._recovery_unresolved = False
@@ -275,7 +281,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             source_metadata=effective_metadata,
         )
         if target is not None:
-            session.set_target(target, use_source_version=True)
+            session.set_target(target)
         return session
 
     @staticmethod
@@ -468,20 +474,29 @@ class StructuredSaveEditSession(Generic[_Document]):
             paths.add(path)
         return tuple(sorted(paths))
 
-    def set_target(self, identity: object, *, use_source_version: bool = False) -> Optional[dict[str, str]]:
-        target = self._resolve_target(identity)
-        if (
-            use_source_version
-            and self._source_metadata.get("kind") == "currentFile"
-            and (target.root_id, target.relative_path)
-            == (
-                self._source_identity["rootId"],
-                self._source_identity["relativePath"],
+    def _targets_live_source(self, target: ResolvedSaveFile) -> bool:
+        return self._live_source_path is not None and (
+            target.source_path == self._live_source_path
+            or (
+                target.root_id == self._source_identity["rootId"]
+                and target.relative_path == self._source_identity["relativePath"]
             )
+        )
+
+    @staticmethod
+    def _live_source_changed_error() -> SaveTargetChangedError:
+        return SaveTargetChangedError(
+            "The live save source changed after it was loaded for editing.",
+            presentation_key="host.saveEditor.sourceChanged",
+        )
+
+    def set_target(self, identity: object) -> Optional[dict[str, str]]:
+        target = self._resolve_target(identity)
+        target_sha256 = _sha256_file(target.source_path)
+        if self._targets_live_source(target) and (
+            target.source_path != self._live_source_path or target_sha256 != self._live_source_version
         ):
-            target_sha256 = self._source_sha256
-        else:
-            target_sha256 = _sha256_file(target.source_path)
+            raise self._live_source_changed_error()
         recovery_paths = self._read_recovery_paths(target)
         self._target = target
         self._target_sha256 = target_sha256
@@ -566,6 +581,7 @@ class StructuredSaveEditSession(Generic[_Document]):
         self, candidate: _Document, encoded: bytes, target: ResolvedSaveFile, *, allow_running: bool
     ) -> dict[str, object]:
         encoded_sha256 = sha256(encoded).hexdigest()
+        targets_live_source = self._targets_live_source(target)
         target_sha256 = self._target_sha256
         if target_sha256 is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
@@ -577,6 +593,8 @@ class StructuredSaveEditSession(Generic[_Document]):
                 unchanged = False
             if not unchanged:
                 self.restore_target(None, None)
+                if targets_live_source:
+                    raise self._live_source_changed_error()
                 raise SaveTargetChangedError("Save target changed after it was selected for editing.")
             raise ValueError("Save Editor document has no changes to apply.")
 
@@ -612,13 +630,18 @@ class StructuredSaveEditSession(Generic[_Document]):
                     expected_paths={key: target_path},
                     allow_running=allow_running,
                 )
-            except SaveTargetChangedError:
+            except SaveTargetChangedError as error:
                 self.restore_target(None, None)
+                if targets_live_source:
+                    raise self._live_source_changed_error() from error
                 raise
             except BaseException as error:
                 self._capture_recovery_after_failure(error)
                 raise
             self._target_sha256 = encoded_sha256
+            if targets_live_source:
+                # Receipt provenance remains the source from which the editor opened.
+                self._live_source_version = encoded_sha256
             self._document = candidate
         except BaseException:
             try:
