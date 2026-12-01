@@ -405,6 +405,13 @@ def main() -> None:
             assert actual["inventory"]["gold"] == gold
             backup = target_service.store.load_verified_snapshot(receipt["previousSnapshotId"])
             assert (backup["root"] / "files/main/Slot1.json").read_bytes() == external_bytes
+        # Matching the selection-time digest is not a no-op if the slot changed.
+        committed = source_path.read_bytes()
+        source_path.write_bytes(external_bytes)
+        restored = same_file_editor.session.apply(same_file_editor.session.document)
+        assert restored["applied"] and source_path.read_bytes() == committed
+        recovered = target_service.store.load_verified_snapshot(restored["previousSnapshotId"])
+        assert (recovered["root"] / "files/main/Slot1.json").read_bytes() == external_bytes
         source_path.write_bytes(source_original)
 
         changed_target = json.loads((target_saves / "Slot2.json").read_text(encoding="utf-8"))
