@@ -11929,11 +11929,15 @@ if __MacGamingTrainerV1 == nil then
       end
     end
 
-    local function installRouteHooks()
+    local function requireRouteFunctions()
       requireFunctions("exact world exit route", {
         "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
         "GetRandomValue", "IsRoomEligible", "IsRoomForced",
       })
+    end
+
+    local function installRouteHooks()
+      requireRouteFunctions()
       if not owns("CreateDoorRewardPreview") then
         installHook("CreateDoorRewardPreview", function(original, door, ...)
           local lease = activeLease(door)
@@ -12177,7 +12181,11 @@ if __MacGamingTrainerV1 == nil then
       end
       if reward ~= nil and (roomID == "current" or roomID == door.Room.Name
           or roomID == routeKind(door.Room.Name)) then
-        if target.kind == "cageSlot" then return target, "cageReward", reward, previous end
+        if target.kind == "cageSlot" then
+          requireFunctions("exact world exit commit", { "LeaveRoom" })
+          return target, "cageReward", reward, previous
+        end
+        requireFunctions("exact world exit reward", { "AssignRoomToExitDoor" })
         return target, "reward", reward, previous
       end
       if roomID == "current" then error("World exit target is invalid") end
@@ -12187,6 +12195,7 @@ if __MacGamingTrainerV1 == nil then
       local routes = routeCandidates(door)
       local rooms = routeRooms(type(routes) == "table" and routes[roomID] or nil)
       if type(rooms) ~= "table" or #rooms == 0 then error("World exit room type is unavailable") end
+      requireRouteFunctions()
       return target, "roomCategory", reward, previous
     end
 
@@ -12195,7 +12204,23 @@ if __MacGamingTrainerV1 == nil then
       -- Restore the native baseline only after B has passed preflight. Undo
       -- for B then restores the original exit, including an absent map entry.
       -- The one-shot ledger classifies a failure after this boundary as unknown.
-      if previous ~= nil then releaseExitLease(target, previous) end
+      if previous ~= nil then
+        runtimeState.protectMutation(function(operation)
+          local object = target.wheel or target.door
+          local room = object.Room
+          local collection = target.wheel and "ShipWheels" or "OfferedExitDoors"
+          local function requireExactExit()
+            operation.enter()
+            for _, candidate in pairs(MapState[collection] or {}) do
+              if candidate == object and candidate.Room == room then return end
+            end
+            error("World exit changed during native restoration")
+          end
+          requireExactExit()
+          releaseExitLease(target, previous, { enter = requireExactExit })
+          requireExactExit()
+        end, { "session", "run", "hero", "room", "map" })
+      end
       if mode == "shipWheel" then
         local wheel = target.wheel
         applyShipWheelReward(wheel, reward, tokenForWheel(wheel), params.room)

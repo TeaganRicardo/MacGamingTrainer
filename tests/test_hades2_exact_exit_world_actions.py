@@ -966,8 +966,23 @@ local applied = M.dispatch("apply_world_exit", { doorToken = row.doorToken, room
   reward = route == nil and "MaxHealthDrop" or nil, requestId = "release-failure" })
 local params = command == "cancel_world_exit" and { doorToken = row.doorToken,
   leaseToken = applied.worldActions.exits[1].activeLease.leaseToken, requestId = "cancel-release" } or {}
+if command == "apply_world_exit" then
+  params = { doorToken = applied.worldActions.exits[1].doorToken, room = "current",
+    reward = "MaxManaDrop", requestId = "replace-release" }
+end
+if phase == "missing" then
+  CreateRoom = nil
+  params.room, params.reward = "shop", nil
+  local ok, message = pcall(M.dispatch, command, params)
+  assert(not ok and tostring(message):find("missing CreateRoom", 1, true), tostring(message))
+  assert(not M.terminalActionUnknown and target.Room.ChosenRewardType == "MaxHealthDrop")
+  assert(M.dispatch("status", {}).worldActions.exits[1].activeLease ~= nil)
+  print("hades2_world_release_failure_ok")
+  return
+end
 local callbacks = 0
 local replacementMap, replacementWrites, callbacksAtChange = {}, 0, nil
+local replacementDoor
 local calls = { prompt = 0, preview = 0, alpha = 0 }
 if phase ~= "exception" then
   local function native(stage)
@@ -975,6 +990,10 @@ if phase ~= "exception" then
     if MapState == replacementMap then replacementWrites = replacementWrites + 1 end
     if stage == phase then
       MapState = replacementMap
+      callbacksAtChange = callbacks
+    elseif phase == "door" and stage == "prompt" then
+      replacementDoor = { ObjectId = 1, Room = { Name = "F_Combat01", ChosenRewardType = "RoomMoneyDrop" } }
+      MapState.OfferedExitDoors[1] = replacementDoor
       callbacksAtChange = callbacks
     end
   end
@@ -1013,6 +1032,10 @@ else
   elseif kind == "wheel" then assert(target.ChosenRewardType == "RoomMoneyDrop") end
   if phase == "exception" then
     assert(target.PartialPreview or target.PartialAlpha == 1, "native callback did not cross its effect")
+  elseif phase == "door" then
+    assert(replacementDoor ~= nil and MapState.OfferedExitDoors[1] == replacementDoor,
+      "replacement reapplied an old door after the native target changed")
+    assert(calls.preview == 0, "restoration kept presenting an invalidated door")
   else
     assert(MapState == replacementMap and callbacksAtChange ~= nil, "native callback did not replace its owner")
     assert(replacementWrites == 0 and callbacks == callbacksAtChange,
@@ -1058,6 +1081,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
         ("reward", "prompt"), ("route", "preview"), ("cage", "preview"),
         ("wheel", "preview"), ("cage-route", "alpha"), ("cage-route", "preview"),
     ) for command in ("cleanup", "disable_all", "cancel_world_exit"))
+    release_cases.extend(("reward", "apply_world_exit", phase) for phase in ("prompt", "door", "missing"))
     for kind, command, phase in release_cases:
         result = subprocess.run(
             [LUA, str(script), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
