@@ -334,6 +334,17 @@ def main() -> None:
         assert target_editor.session.target_sha256 == target_digest
         assert target_editor.session.source_sha256 != target_editor.session.target_sha256
 
+        summary = target_editor.summary()
+        assert summary["workspaceId"] == target_editor.identifier
+        for reserved in ("workspaceId", "baselineGeneration", "source", "sourceSHA256", "target", "domains",
+                         "recoveryPath", "recoveryPaths", "recoveryUnresolved"):
+            try:
+                target_editor.summary_envelope(domains=[], extra={reserved: "spoofed"})
+            except ValueError as error:
+                assert reserved in str(error)
+            else:
+                raise AssertionError(f"Save Editor summary extension replaced Core-owned field: {reserved}")
+
         same_file_editor = CatalogSaveWorkspace.open(
             target_service, _sample_spec(), source=source_identity, target=source_identity
         )

@@ -394,6 +394,11 @@ class CoreSaveWorkspace(Generic[_Document]):
         if review is not None:
             payload["review"] = dict(review)
         if extra:
+            reserved = payload.keys() & extra.keys()
+            if reserved:
+                raise ValueError(
+                    "Save Editor summary extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+                )
             payload.update(extra)
         return payload
 
