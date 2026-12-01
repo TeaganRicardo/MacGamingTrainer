@@ -5,6 +5,7 @@ import Foundation
 /// command contract (`Backend/games/hades/command_contract.py`).
 enum HadesRequest {
     case status
+    case reloadPreferences
     case connect
     case disconnect
     case launch
@@ -45,6 +46,7 @@ enum HadesRequest {
     var command: HadesCommand {
         switch self {
         case .status: return .status
+        case .reloadPreferences: return .reloadPreferences
         case .connect: return .connect
         case .disconnect: return .disconnect
         case .launch: return .launch

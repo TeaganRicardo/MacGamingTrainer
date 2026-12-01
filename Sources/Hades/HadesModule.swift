@@ -320,6 +320,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         send(.disconnect, operation: "host.disconnectGame")
     }
     func refreshFromHost() { send(.status, operation: "host.refreshStatus", announceSuccess: false) }
+    func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // The definitive launch notification can follow discovery of this PID.
         if observation.isRunning, let pid = observation.processIdentifier, pid == runLogTargetPID { return }
@@ -1161,7 +1162,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
                      requiresTrustedTarget: !offlineRead && request.command.requiresTrustedTarget(connected: connected),
-                     requiresTargetOwnership: request.command == .launch || request.command.supportsOfflineIntent,
+                     requiresTargetOwnership: request.command == .launch
+                         || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
