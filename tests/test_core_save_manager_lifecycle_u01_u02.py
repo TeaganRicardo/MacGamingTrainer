@@ -88,8 +88,13 @@ for raw in sys.stdin:
         time.sleep(0.45 if snapshot_id == 'b' else 0.05)
         result['operation']={'deleted': True, 'id': snapshot_id}
     elif command == 'core.save.apply_staged':
-        apply_staged_calls += 1
-        result['operation']={'applied': apply_staged_calls >= 2}
+        if params:
+            assert params == {'snapshotId': 'queued-restore'}
+            result['operation']={'applied': True, 'restore': {'restored': True, 'hot': True}}
+            result['pendingRestore']=None
+        else:
+            apply_staged_calls += 1
+            result['operation']={'applied': apply_staged_calls >= 2}
     elif command == 'core.save.restore':
         snapshot_id=params.get('snapshotId')
         if snapshot_id == 'rollback-with-path':
@@ -114,7 +119,13 @@ for raw in sys.stdin:
                 },
             }), flush=True)
             continue
-        assert snapshot_id == 'auto-fixture' and params.get('preserveCurrent') is True
+        assert params.get('preserveCurrent') is True
+        if snapshot_id == 'queued-restore':
+            result['operation']={'staged': True}
+            result['pendingRestore']={'snapshotId': snapshot_id, 'preserveCurrent': True, 'canRetryWhileRunning': True}
+        else:
+            assert snapshot_id == 'auto-fixture'
+            result['operation']={'restored': True, 'hot': True}
     elif command == 'core.save.open_folder':
         if params.get('snapshotId') == 'error':
             print(json.dumps({
@@ -463,8 +474,17 @@ struct Runner {
             fail("applied applyStagedIfPossible did not emit notice: \(model.notice)")
         }
         model.restore(id: "auto-fixture", preserveCurrent: true)
-        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restoreSubmitted" {
-            fail("restore did not emit submitted notice: \(model.notice)")
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restored" {
+            fail("verified restore did not emit completed notice: \(model.notice)")
+        }
+        model.restore(id: "queued-restore", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restoreStaged" ||
+            model.pendingRestore?.canRetryWhileRunning != true {
+            fail("queued restore did not expose the hot retry: \(model.notice)")
+        }
+        model.applyStagedIfPossible(snapshotID: "queued-restore")
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.pendingApplied" || model.pendingRestore != nil {
+            fail("manual retry did not finish and clear the pending restore: \(model.notice)")
         }
         model.restore(id: "rollback-with-path", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy }) ||

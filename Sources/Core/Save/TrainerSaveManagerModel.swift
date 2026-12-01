@@ -130,8 +130,15 @@ final class TrainerSaveManagerModel: ObservableObject {
             "core.save.restore",
             params: ["snapshotId": id, "preserveCurrent": preserveCurrent],
             operation: "host.save.operation.restore",
-            successNotice: "host.save.notice.restoreSubmitted"
-        )
+            successNotice: nil
+        ) { [weak self] reply in
+            guard let operation = reply.result?["operation"] as? [String: Any] else { return }
+            if operation["restored"] as? Bool == true {
+                self?.setNotice("host.save.notice.restored")
+            } else if operation["staged"] as? Bool == true {
+                self?.setNotice("host.save.notice.restoreStaged")
+            }
+        }
     }
 
     func cancelStaged() {
@@ -142,9 +149,10 @@ final class TrainerSaveManagerModel: ObservableObject {
         )
     }
 
-    func applyStagedIfPossible() {
+    func applyStagedIfPossible(snapshotID: String? = nil) {
         request(
             "core.save.apply_staged",
+            params: snapshotID.map { ["snapshotId": $0] } ?? [:],
             operation: "host.save.operation.applyPending",
             successNotice: nil
         ) { [weak self] reply in

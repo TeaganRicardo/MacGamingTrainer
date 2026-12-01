@@ -80,9 +80,11 @@
 "host.save.deleteTitle" = "Delete Backup?";
 "host.save.pendingIndeterminate" = "The previous staged restore was interrupted while applying and its result cannot be confirmed. Inspect the game save, clear this status, and restore a backup manually if needed.";
 "host.save.pendingWaiting" = "“{0}” will be restored after the game exits.";
+"host.save.pendingRetry" = "Restore of “{0}” is queued. Retry now or let it run when the game exits.";
+"host.save.retryRestore" = "Retry Restore";
 "host.save.restoreTitle" = "Restore Save";
 "host.save.restoreOptions" = "Restore Options";
-"host.save.restoreExplanation" = "Trainer automatically chooses an immediate restore, live replacement, or waiting for the game to exit; you do not need to determine whether files are busy.";
+"host.save.restoreExplanation" = "Trainer restores the save files according to the game's save policy. When a live restore is queued, you can retry it while the game is open.";
 "host.save.preserveCurrent" = "Preserve Current Save Before Restore";
 "host.save.operation.refresh" = "Refresh Saves";
 "host.save.operation.create" = "Create Save Backup";
@@ -95,7 +97,8 @@
 "host.save.operation.delete" = "Delete Save";
 "host.save.notice.created" = "Save backup created";
 "host.save.notice.renamed" = "Save backup renamed";
-"host.save.notice.restoreSubmitted" = "Restore request submitted";
+"host.save.notice.restored" = "Save files restored and verified";
+"host.save.notice.restoreStaged" = "Restore queued";
 "host.save.warning.refreshFailed" = "The save operation completed, but backup status could not be refreshed. Refresh the list; there is no need to repeat the operation.";
 "host.save.warning.providerName" = "A backup used a timestamp because its automatic description was invalid. Its files were verified; you can rename it here.";
 "host.save.notice.pendingCancelled" = "Staged restore cancelled";
@@ -114,7 +117,7 @@
 "host.save.error.targetRunning" = "The game is running. Quit it before writing this save.";
 "host.save.error.notFound" = "The save backup could not be found.";
 "host.save.error.unsupported" = "This game does not support save management.";
-"host.save.error.stagedUnavailable" = "This restore cannot be staged until the game exits.";
+"host.save.error.stagedUnavailable" = "Close the game before restoring this backup.";
 "host.save.error.stagedIndeterminate" = "A previous staged restore has an unconfirmed outcome. Inspect the save state before continuing.";
 "host.save.error.unsafe" = "The save path is unsafe. The operation was stopped.";
 "host.save.error.invalidSnapshot" = "The save backup is invalid and cannot be restored.";

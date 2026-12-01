@@ -71,9 +71,12 @@ struct TrainerPendingRestore: Equatable {
     let preserveCurrent: Bool?
     let stagedAt: String
     let indeterminate: Bool
+    let canRetryWhileRunning: Bool
 
     init?(row: [String: Any]) {
-        self.indeterminate = row["indeterminate"] as? Bool ?? false
+        let indeterminate = row["indeterminate"] as? Bool ?? false
+        self.indeterminate = indeterminate
+        self.canRetryWhileRunning = !indeterminate && (row["canRetryWhileRunning"] as? Bool == true)
         self.snapshotID = row["snapshotId"] as? String
         self.preserveCurrent = row["preserveCurrent"] as? Bool
         self.stagedAt = row["stagedAt"] as? String ?? ""

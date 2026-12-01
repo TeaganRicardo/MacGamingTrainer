@@ -307,6 +307,7 @@ class CoreSaveService:
         try:
             pending = self._read_staged_marker(path)
             pending['indeterminate'] = False
+            pending['canRetryWhileRunning'] = self.spec.restore_policy == 'hotPreferred'
             return pending
         except OSError:
             raise
@@ -417,12 +418,9 @@ class CoreSaveService:
                 preserve_current=preserve_current,
                 target_running=running,
             )
-        except SaveBusyError as error:
-            running_now = running or self._running()
-            if running_now:
-                if self.spec.staged_restore:
-                    return self._stage(snapshot_id, preserve_current)
-                raise SaveStagedUnavailableError('Save files are busy and staged restore is unavailable.') from error
+        except SaveBusyError:
+            if self.spec.staged_restore and (running or self._running()):
+                return self._stage(snapshot_id, preserve_current)
             raise
 
     def cancel_staged(self):
@@ -435,14 +433,17 @@ class CoreSaveService:
                 cancelled = True
         return {'cancelled': cancelled}
 
-    def apply_staged(self):
+    def apply_staged(self, *, expected_snapshot_id=None):
         self._require_supported()
         pending = self.pending_restore()
         if pending is None:
             return {'applied': False}
         if pending.get('indeterminate'):
             return {'applied': False, 'indeterminate': True}
-        if self._running():
+        if expected_snapshot_id is not None and pending['snapshotId'] != expected_snapshot_id:
+            return {'applied': False}
+        running = self._running()
+        if running and (expected_snapshot_id is None or not pending['canRetryWhileRunning']):
             raise SaveBusyError('Game is still running.')
 
         path = self._staged_path()
@@ -452,7 +453,7 @@ class CoreSaveService:
             result = self._transaction().restore(
                 pending['snapshotId'],
                 preserve_current=pending['preserveCurrent'],
-                target_running=False,
+                target_running=running,
             )
         except SaveRestorePreparationInterrupted as error:
             try:
