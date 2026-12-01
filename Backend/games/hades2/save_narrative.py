@@ -315,6 +315,8 @@ def entry_row(root, entry_id, language='zh-CN', game_path=None):
                   'speech': ('语音计数', 'Speech count')}
         chinese, english = labels[prefix]
         label, en = (chinese if zh else english) + ' · ' + name, english + ' · ' + name
+        if prefix in ('dialogue', 'dialogueChoice'):
+            entity, entity_name = 'scene:' + name, name
     result = {**item, 'name': label, 'englishName': en, 'value': item['before'],
               'editable': block is None and bool(item['mutationKinds']),
               'mutationKinds': list(item['mutationKinds']), 'choices': list(item['choices']),

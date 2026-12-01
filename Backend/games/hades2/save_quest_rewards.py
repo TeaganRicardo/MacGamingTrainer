@@ -188,6 +188,39 @@ def _counter_paths(resource):
             ["CurrentRun", "ResourcesGained", resource])
 
 
+def direct_field_rows(root, language, game_path=None):
+    """Expose existing reward fields through the codec's typed editor."""
+    zh = language == "zh-CN"
+    group = "奖励记录" if zh else "Reward records"
+    owners = (
+        (["GameState", "LifetimeResourcesGained"], None, "累计获得", "Lifetime gains"),
+        (["CurrentRun", "ResourcesGained"], None, "本轮获得", "Current-run gains"),
+        (["GameState"], "UnviewedLastResourceGained", "待查看的最近资源奖励", "Last unviewed resource reward"),
+    )
+    rows = []
+    for path, field, chinese, english in owners:
+        try:
+            values = save_advanced.resolve_path(root, path)
+        except (ValueError, KeyError):
+            continue
+        if not isinstance(values, LuaTable):
+            continue
+        entries = [(index, key, value, ambiguous) for index, key, value, ambiguous in values.physical_entries()
+                   if type(key) is str and (field is None or field == key)]
+        names = (official_display_names({key for _, key, _, _ in entries}, language, game_path=game_path)
+                 if field is None else {})
+        for index, key, value, ambiguous in entries:
+            row = save_advanced.row_from_entry(root, path, index, key, value, ambiguous, language)
+            label = chinese if zh else english
+            row.update(
+                name=f"{label} · {names.get(key, key)}" if field is None else label,
+                englishName=f"{english} · {key}" if field is None else english,
+                group=group,
+            )
+            rows.append(row)
+    return rows
+
+
 def apply_batch(root, intents):
     claims = sorted((intent for intent in intents if intent["id"].startswith("questClaim:") and intent["after"]),
                     key=lambda item: item["id"])
