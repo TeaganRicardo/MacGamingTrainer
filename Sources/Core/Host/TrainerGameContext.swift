@@ -247,10 +247,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             backendAvailable: backendStatus.backendAvailable,
             actionsEnabled: model.hostActionsEnabled,
             restartEnabled: backendRestartAllowed,
-            onRefresh: { [targetMonitor, model] in
-                targetMonitor.refresh()
-                model.refreshFromHost()
-            },
+            onRefresh: { [weak self] in self?.performCardRefreshAction() },
             onPrimary: perform,
             onRestart: restartBackend,
             targetRunning: services.targetObservation.isRunning,
@@ -278,8 +275,15 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         }
     }
 
+    private func performCardRefreshAction() {
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled else { return }
+        targetMonitor.refresh()
+        model.refreshFromHost()
+    }
+
     func performConnectionAction() {
-        guard !terminationRequested else { return }
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
+              model.connectionMode != .offlineOnly else { return }
         if model.connected {
             connectionPolicy.userWillDisconnect()
             model.disconnectFromHost()

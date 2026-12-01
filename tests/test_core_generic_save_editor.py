@@ -347,6 +347,9 @@ def main() -> None:
 
         # Invalid module receipt extensions must fail before a successful disk
         # transaction can be reported as failed or the pending draft is cleared.
+        receipt_generation = target_editor.baseline_generation
+        target_editor.stage("inventory.gold", "set", 76, baseline_generation=receipt_generation)
+        pending_before = deepcopy(target_editor.pending)
         receipt_before = (target_saves / "Slot2.json").read_bytes()
         snapshot_count_before = len(target_service.list_state()["snapshots"])
         receipt_candidate = deepcopy(target_editor.document)
@@ -360,6 +363,8 @@ def main() -> None:
         assert (target_saves / "Slot2.json").read_bytes() == receipt_before
         assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
         assert target_editor.session.document["inventory"]["gold"] != 123
+        assert target_editor.pending == pending_before
+        assert target_editor.baseline_generation == receipt_generation
 
         try:
             target_editor.commit_candidate(receipt_candidate, extra={"moduleField": object()})
@@ -369,6 +374,8 @@ def main() -> None:
             raise AssertionError("Non-JSON receipt extension was accepted")
         assert (target_saves / "Slot2.json").read_bytes() == receipt_before
         assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
+        assert target_editor.pending == pending_before
+        target_editor.clear_pending()
 
         same_file_editor = CatalogSaveWorkspace.open(
             target_service, _sample_spec(), source=source_identity, target=source_identity

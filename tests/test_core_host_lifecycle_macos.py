@@ -596,9 +596,19 @@ struct Runner {
                   "custom primary action bypassed the Host request gate after a stale render")
             model.hostActionsEnabled = true
 
+            let refreshBeforeGate = model.refreshCount
+            model.hostActionsEnabled = false
+            customCard.onRefresh()
+            context.performConnectionAction()
+            check(model.refreshCount == refreshBeforeGate && model.manualConnectCount == 0,
+                  "a stale sidebar refresh or direct connection action bypassed the Host request gate")
+            model.hostActionsEnabled = true
+
             model.connectionMode = .offlineOnly
             customCard.performPrimaryAction()
-            check(handshakes == 1, "a queued custom action ran after the module entered offline mode")
+            context.performConnectionAction()
+            check(handshakes == 1 && model.manualConnectCount == 0,
+                  "a queued custom or direct connection action ran after the module entered offline mode")
             model.connectionMode = .attachable
 
             model.primaryConnectionAction = .unavailable(title: .init(key: "lifecycleFixture.detail"),
