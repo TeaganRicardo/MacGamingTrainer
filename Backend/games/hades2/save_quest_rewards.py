@@ -207,14 +207,14 @@ def direct_field_rows(root, language, game_path=None):
             continue
         entries = [(index, key, value, ambiguous) for index, key, value, ambiguous in values.physical_entries()
                    if type(key) is str and (field is None or field == key)]
-        names = (official_display_names({key for _, key, _, _ in entries}, language, game_path=game_path)
+        names = (official_display_names({key for _, key, _, _ in entries} & RESOURCE_IDS, language, game_path=game_path)
                  if field is None else {})
         for index, key, value, ambiguous in entries:
             row = save_advanced.row_from_entry(root, path, index, key, value, ambiguous, language)
             label = chinese if zh else english
             row.update(
-                name=f"{label} · {names.get(key, key)}" if field is None else label,
-                englishName=f"{english} · {key}" if field is None else english,
+                name=f"{label} · {names.get(key) or row['rawId']}" if field is None else label,
+                englishName=f"{english} · {row['rawId']}" if field is None else english,
                 group=group,
             )
             rows.append(row)

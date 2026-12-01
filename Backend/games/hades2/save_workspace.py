@@ -1322,6 +1322,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             semantic = save_quest_rewards.descriptor(self.document.lua_state, entry_id, self._narrative_investigation())
             if semantic is not None:
                 return semantic
+        if prefix == "dialogueReset" and self._narrative_investigation().reset_source_mismatches():
+            raise Hades2ValueError("hades2.saveEditor.error.evidenceUnavailable",
+                                   "Installed StoryResetData does not match the supported source.")
         semantic = save_history.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic

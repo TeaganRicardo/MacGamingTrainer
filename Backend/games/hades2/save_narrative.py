@@ -349,6 +349,7 @@ def entry_row(root, entry_id, language='zh-CN', game_path=None):
 def rows(root, domain, language='zh-CN', game_path=None):
     state = _game_state(root)
     identities = []
+    typed_rows = []
     if domain == 'flags':
         names = set(_FLAG_DESCRIPTORS)
         try:
@@ -365,7 +366,15 @@ def rows(root, domain, language='zh-CN', game_path=None):
             except AmbiguousLuaKeyError:
                 continue
             if isinstance(owner, LuaTable):
-                identities.extend(prefix + name for name in sorted({key for key, _ in owner.entries() if type(key) is str}))
+                names = set()
+                for index, key, value, ambiguous in owner.physical_entries():
+                    if type(key) is str and key and save_advanced.display_key(key) == key \
+                            and (type(value) is not str or not save_advanced.typed_value(value).get("encoding")):
+                        names.add(key)
+                    else:
+                        typed_rows.append(save_advanced.row_from_entry(
+                            root, ["GameState", field], index, key, value, ambiguous, language))
+                identities.extend(prefix + name for name in sorted(names))
     elif domain == 'progression':
         try:
             statuses = state.get('QuestStatus')
@@ -373,7 +382,7 @@ def rows(root, domain, language='zh-CN', game_path=None):
         except AmbiguousLuaKeyError:
             names = set(QUEST_IDS)
         identities.extend('quest:' + name for name in sorted(names))
-    return [entry_row(root, identity, language, game_path) for identity in identities]
+    return [entry_row(root, identity, language, game_path) for identity in identities] + typed_rows
 
 
 def reset_decisions(root):
