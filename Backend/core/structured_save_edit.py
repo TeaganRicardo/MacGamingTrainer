@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Generic, Optional, Protocol, TypeVar, cas
 
 from .errors import PresentableError
 from .save_resolution import ResolvedSaveFile
+from .save_restore import SaveTargetChangedError
 
 if TYPE_CHECKING:
     from .save_service import CoreSaveService
@@ -569,6 +570,14 @@ class StructuredSaveEditSession(Generic[_Document]):
         if target_sha256 is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
         if encoded_sha256 == target_sha256:
+            try:
+                current = self._resolve_target(self.target)
+                unchanged = current == target and _sha256_file(current.source_path) == target_sha256
+            except (FileNotFoundError, ValueError):
+                unchanged = False
+            if not unchanged:
+                self.restore_target(None, None)
+                raise SaveTargetChangedError("Save target changed after it was selected for editing.")
             raise ValueError("Save Editor document has no changes to apply.")
 
         target_path = Path(target.source_path)
@@ -603,6 +612,9 @@ class StructuredSaveEditSession(Generic[_Document]):
                     expected_paths={key: target_path},
                     allow_running=allow_running,
                 )
+            except SaveTargetChangedError:
+                self.restore_target(None, None)
+                raise
             except BaseException as error:
                 self._capture_recovery_after_failure(error)
                 raise

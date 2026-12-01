@@ -316,7 +316,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var review = TrainerSaveEditorReview.empty
     @Published package private(set) var queryLoading = false
     @Published package private(set) var applying = false
-    @Published package private(set) var recoveryUnresolved = false
+    package var recoveryUnresolved: Bool { client.recoveryUnresolved }
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<String> = []
     @Published private var failedDrafts: Set<String> = []
@@ -392,12 +392,16 @@ package final class TrainerSaveEditorModel: ObservableObject {
         }
     }
 
+    private var canMutateDocument: Bool {
+        client.documentCurrent && readyGeneration == baselineGeneration && !applying
+    }
+
+    package var canSelectTarget: Bool {
+        canMutateDocument && !busy && source != nil
+    }
+
     package var canEditRows: Bool {
-        client.documentCurrent
-            && readyGeneration == baselineGeneration
-            && !applying
-            && recoveryPath == nil
-            && !recoveryUnresolved
+        canMutateDocument && !recoveryUnresolved
     }
 
     package var canApply: Bool {
@@ -545,11 +549,10 @@ package final class TrainerSaveEditorModel: ObservableObject {
             self.acceptedPageScope = nil
             self.search = ""
             self.editingRow = nil
-            self.recoveryUnresolved = summary.recoveryUnresolved ?? false
-            self.client.clearRecoveryPath()
-            if let recovered = summary.recoveryPath ?? summary.recoveryPaths?.first {
-                self.client.recordRecoveryPath(recovered)
-            }
+            self.client.updateRecovery(
+                unresolved: summary.recoveryUnresolved ?? false,
+                path: summary.recoveryPath ?? summary.recoveryPaths?.first
+            )
             self.failures = [:]
             self.editRevision += 1
             self.activeEdits = []
@@ -561,7 +564,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func selectTarget(_ id: String, baseline: String?) {
-        guard !busy, ownsMutation(workspaceID, baseline), let target = targets.first(where: { $0.id == id }) else {
+        guard canSelectTarget, client.owns(baseline: baseline),
+              let target = targets.first(where: { $0.id == id }) else {
             return
         }
         perform(
@@ -578,16 +582,13 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 return
             }
             self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
-            if self.selectedTargetID.isEmpty {
-                self.failures.removeValue(forKey: "apply")
-            }
+            self.failures.removeValue(forKey: "apply")
             self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains
-            self.recoveryUnresolved = summary.recoveryUnresolved ?? false
-            self.client.clearRecoveryPath()
-            if let recovered = summary.recoveryPath ?? summary.recoveryPaths?.first {
-                self.client.recordRecoveryPath(recovered)
-            }
+            self.client.updateRecovery(
+                unresolved: summary.recoveryUnresolved ?? false,
+                path: summary.recoveryPath ?? summary.recoveryPaths?.first
+            )
             self.receipt = nil
             self.queryLoading = false
         }
@@ -1033,7 +1034,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
         activeEdits = []
         failedDrafts = []
         receipt = nil
-        recoveryUnresolved = false
         editingRow = nil
         client.retireAndClose()
     }
@@ -1115,9 +1115,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
                         )
                     } else {
                         self.failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                    }
-                    if failure.code == "rollback_failed" {
-                        self.recoveryUnresolved = true
                     }
                     onFailed()
                 } else {

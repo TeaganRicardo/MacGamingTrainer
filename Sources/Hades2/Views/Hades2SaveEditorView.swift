@@ -68,6 +68,11 @@ struct Hades2SaveEditorView: View {
             TrainerSaveEditorFailureBanner(
                 failures: model.operationFailures.keys.sorted(by: { $0.rawValue < $1.rawValue }).compactMap { model.operationFailures[$0] }
             )
+            TrainerSaveEditorRecoveryBanner(
+                message: localization.localized("host.saveEditor.recovery"),
+                recoveryPath: model.recoveryPath,
+                unresolved: model.recoveryUnresolved
+            )
             TrainerSaveEditorWorkbenchBar(
                 search: $model.search,
                 searchPlaceholder: text("hades2.saveEditor.workbench.search"),
@@ -629,7 +634,7 @@ struct Hades2SaveEditorView: View {
                 }
                 TrainerPrimaryActionButton(
                     title: text("hades2.saveEditor.apply"),
-                    enabled: !model.busy && model.hasWriteTarget && model.documentCurrent,
+                    enabled: model.canApply,
                     widthRole: .sheet
                 ) {
                     model.apply(baseline: baseline)

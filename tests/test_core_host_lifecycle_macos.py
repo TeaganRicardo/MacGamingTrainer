@@ -132,6 +132,7 @@ final class LifecycleStubModel: TrainerHostModel {
     var hostActionsEnabled: Bool = true
     var launchActionFromHost: (@MainActor () -> Void)? = nil
     var primaryConnectionAction: TrainerHostPrimaryActionState? = nil
+    var connectionMode: TrainerHostConnectionMode = .attachable
 
     var manualConnectCount = 0
     var manualDisconnectCount = 0
@@ -426,6 +427,19 @@ struct Runner {
 
             let context = makeContext(LifecycleStubModule.self, model: model)
             defer { context.session.stop() }
+            check(!context.targetMonitor.isRunning, "primary-action launch fixture already has a target")
+            var launches = 0
+            model.primaryConnectionAction = .action(title: .init(key: "lifecycleFixture.detail"), enabled: true)
+            context.connectionStatusCard(onLaunch: { launches += 1 }).performPrimaryAction()
+            check(launches == 1 && model.manualConnectCount == 0,
+                  "changing the primary label bypassed Launch")
+            model.primaryConnectionAction = nil
+            let defaultCard = context.connectionStatusCard(onLaunch: { launches += 1 })
+            model.connectionMode = .offlineOnly
+            defaultCard.performPrimaryAction()
+            check(launches == 1, "a queued default launch ran after the module entered offline mode")
+            model.connectionMode = .attachable
+
             var observations: [TrainerTargetObservation] = []
             let sub = context.targetMonitor.$targetObservation.dropFirst().sink { observations.append($0) }
 
@@ -581,6 +595,11 @@ struct Runner {
             check(handshakes == 1,
                   "custom primary action bypassed the Host request gate after a stale render")
             model.hostActionsEnabled = true
+
+            model.connectionMode = .offlineOnly
+            customCard.performPrimaryAction()
+            check(handshakes == 1, "a queued custom action ran after the module entered offline mode")
+            model.connectionMode = .attachable
 
             model.primaryConnectionAction = .unavailable(title: .init(key: "lifecycleFixture.detail"),
                                                          reason: .init(key: "host.backend.error.unavailable"))

@@ -249,8 +249,8 @@ class SampleJsonGameAdapter(GameAdapter):
                     ),
                 ), patch.object(
                     self.save_service,
-                    "recovery_paths",
-                    side_effect=[(), OSError("unreadable recovery evidence")],
+                    "recovery_targets",
+                    side_effect=OSError("unreadable recovery evidence"),
                 ):
                     return self.dispatch_save_editor(command, params)
             if command == "save_editor_apply" and ROLLBACK_FAIL_FLAG.exists():
@@ -612,6 +612,20 @@ func readCommands(at url: URL) -> [[String: Any]] {
         check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count == applyBeforeFail + 1,
               "unresolved recovery state replayed Apply")
 
+        // Recovery belongs to the write target. Permit selecting a different
+        // one in this workspace without losing the staged edit or the source.
+        check(model.canSelectTarget, "target recovery disabled the target picker")
+        let recoverySource = model.source
+        let recoveryBaseline = model.baselineGeneration
+        let alternativeTarget = model.targets.first { $0.id != model.selectedTargetID }!
+        model.selectTarget(alternativeTarget.id, baseline: recoveryBaseline)
+        wait("unrelated target released the recovery lock") {
+            !model.busy && model.selectedTargetID == alternativeTarget.id
+                && !model.recoveryUnresolved && model.recoveryPath == nil && model.failures["apply"] == nil
+        }
+        check(model.source == recoverySource && model.baselineGeneration == recoveryBaseline && model.review.count == 1,
+              "choosing an unrelated target changed the source or staged edit")
+
         // Backend restart expires workspace cleanly.
         let wsBeforeRestart = model.workspaceID!
         session.restart()
@@ -692,12 +706,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
               "an unknown document outcome retained permission")
         consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
         let beforeRecovery = offerConsent()
-        consentClient.recordRecoveryPath("/fixture/recovery")
+        consentClient.updateRecovery(unresolved: true, path: "/fixture/recovery")
         consentClient.offerRunningApplyConsent(targetID: "main/Slot1.json")
         check(consentClient.runningApplyConsent == nil
               && !consentClient.consumeRunningApplyConsent(beforeRecovery, targetID: "main/Slot1.json"),
               "unresolved recovery offered or consumed a hot-write retry")
-        consentClient.clearRecoveryPath()
+        consentClient.updateRecovery(unresolved: false, path: nil)
         let beforeClose = offerConsent()
         consentClient.retireAndClose()
         check(consentClient.runningApplyConsent == nil

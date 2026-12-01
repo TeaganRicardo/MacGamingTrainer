@@ -380,16 +380,6 @@ def main() -> None:
         (target_saves / "Slot2.json").write_text(json.dumps(changed_target, sort_keys=True), encoding="utf-8")
         changed_target_bytes = (target_saves / "Slot2.json").read_bytes()
         target_generation = target_editor.baseline_generation
-        target_editor.stage("inventory.gold", "set", 77, baseline_generation=target_generation)
-        try:
-            target_editor.apply(baseline_generation=target_generation)
-        except SaveTargetChangedError:
-            pass
-        else:
-            raise AssertionError("Save Editor silently replaced a target changed after selection")
-        assert (target_saves / "Slot2.json").read_bytes() == changed_target_bytes
-        assert not target_editor.session.recovery_unresolved
-
         # A failed target projection restores both the old identity and its old hash pin.
         previous_target_digest = target_editor.session.target_sha256
         with patch.object(target_editor, "summary", side_effect=RuntimeError("summary unavailable")):
@@ -401,6 +391,21 @@ def main() -> None:
                 raise AssertionError("failed target projection unexpectedly succeeded")
         assert target_editor.session.target == target_identity
         assert target_editor.session.target_sha256 == previous_target_digest
+
+        target_editor.stage("inventory.gold", "set", 77, baseline_generation=target_generation)
+        try:
+            target_editor.apply(baseline_generation=target_generation)
+        except SaveTargetChangedError:
+            pass
+        else:
+            raise AssertionError("Save Editor silently replaced a target changed after selection")
+        assert (target_saves / "Slot2.json").read_bytes() == changed_target_bytes
+        assert not target_editor.session.recovery_unresolved
+
+        assert target_editor.session.target is None
+        assert target_editor.session.target_sha256 is None
+        assert target_editor.session.source_sha256 == source_digest
+        assert target_editor.review()["count"] == 1
 
         target_editor.set_target(target_identity, baseline_generation=target_generation)
         assert target_editor.session.target_sha256 == sha256(changed_target_bytes).hexdigest()
@@ -947,10 +952,22 @@ def main() -> None:
                 raced_reply = router.handle(
                     {"id": "bak-apply-race", "command": "save_editor_apply", "params": {"workspaceId": bak_ws, "baselineGeneration": bak_gen}}
                 )
-            assert raced_reply["ok"] is False and isinstance(raced_reply["error"], dict)
-            # Restore original Slot1 bytes for subsequent recovery test, verifying target stayed at raced value (rolled back from our write).
+            assert raced_reply["ok"] is False and raced_reply["error"]["code"] == "save_target_changed", raced_reply
             assert json.loads((sample_saves / "Slot1.json").read_text(encoding="utf-8")) == {"formatVersion": 1, "raced": True}
             (sample_saves / "Slot1.json").write_bytes(orig_slot1)
+            # Even restoring the exact previous bytes must not restore approval to write.
+            retry = router.handle(
+                {"id": "bak-retry", "command": "save_editor_apply", "params": {"workspaceId": bak_ws, "baselineGeneration": bak_gen}}
+            )
+            assert retry["ok"] is False, retry
+            retry_target = router.handle(
+                {"id": "bak-retarget", "command": "save_editor_target", "params": {
+                    "workspaceId": bak_ws, "baselineGeneration": bak_gen,
+                    "target": {"rootId": "main", "relativePath": "Slot1.json"},
+                }}
+            )
+            assert retry_target["ok"] is True, retry_target
+            assert retry_target["result"]["review"]["count"] == 1, retry_target
 
             # Lost ack + failed rollback locks workspace and refuses replay.
             replace_calls = []

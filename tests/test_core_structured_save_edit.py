@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_restore import SaveRestoreError, SaveRollbackError
+from core.save_restore import SaveRestoreError, SaveRollbackError, SaveTargetChangedError
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
 from core.structured_save_edit import StructuredSaveEditSession
@@ -145,8 +145,31 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(SaveRestoreError, lambda: session.apply(FixtureDocument(11)))
         assert (saves / "Profile1.sav").read_bytes() == external
         assert service.list_state()["snapshots"] == []
-        assert session.target_sha256 == hashlib.sha256(original).hexdigest()
+        assert session.target is None
+        assert session.target_sha256 is None
+        assert session.source_sha256 == hashlib.sha256(original).hexdigest()
         assert session.document.value == 10
+
+        # A no-op relative to the old pin still checks the live target.
+        saves, service, original = environment(base / "stale-no-op")
+        session = open_session(service)
+        (saves / "Profile1.sav").write_bytes(external)
+        rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(10)))
+        assert (saves / "Profile1.sav").read_bytes() == external
+        assert session.target is None
+        assert service.list_state()["snapshots"] == []
+
+        # Replacing a selected file with an alias invalidates its confirmation.
+        saves, service, original = environment(base / "stale-path", two_files=True)
+        session = open_session(service)
+        target = saves / "Profile1.sav"
+        other = saves / "Profile2.sav"
+        target.unlink()
+        target.symlink_to(other)
+        rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(11)))
+        assert target.is_symlink() and CODEC.decode(other.read_bytes()).value == 20
+        assert session.target is None
+        assert service.list_state()["snapshots"] == []
 
         # A failed install with a verified rollback remains retryable; the
         # original baseline advances only after the later confirmed success.

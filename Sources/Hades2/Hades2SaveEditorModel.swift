@@ -464,6 +464,11 @@ final class Hades2SaveEditorModel: ObservableObject {
     var pendingCount: Int { pendingActions.count }
     var busy: Bool { client.busy }
     var documentCurrent: Bool { client.documentCurrent }
+    var canApply: Bool {
+        documentCurrent && hasWriteTarget && !busy && !pendingActions.isEmpty && !recoveryUnresolved
+    }
+    var recoveryUnresolved: Bool { client.recoveryUnresolved }
+    var recoveryPath: String? { client.recoveryPath }
     var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
 
     /// A pending stage/unstage owns one entry, not another field's native draft.
@@ -1185,7 +1190,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
-        guard owns(consent.baselineGeneration), !pendingActions.isEmpty, hasWriteTarget,
+        guard owns(consent.baselineGeneration), canApply,
               client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
         apply(baseline: consent.baselineGeneration, allowRunning: true)
     }
@@ -1195,7 +1200,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     private func apply(baseline: String?, allowRunning: Bool) {
-        guard owns(baseline), !busy, !pendingActions.isEmpty, hasWriteTarget else { return }
+        guard owns(baseline), canApply else { return }
         let appliedOffset = offset
         let source = sourceRootID + "/" + sourceRelativePath
         let target = selectedTargetID
@@ -1339,6 +1344,10 @@ final class Hades2SaveEditorModel: ObservableObject {
         selectedTargetID = targetID
         selectedTargetIdentity = result["target"] as? [String: String]
         hasWriteTarget = targetSelected
+        client.updateRecovery(
+            unresolved: result["recoveryUnresolved"] as? Bool ?? false,
+            path: result["recoveryPath"] as? String ?? (result["recoveryPaths"] as? [String])?.first
+        )
         sourceRootID = sourceRoot
         sourceRelativePath = sourcePath
         self.sourceSHA256 = sourceSHA256

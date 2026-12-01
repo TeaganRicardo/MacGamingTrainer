@@ -46,19 +46,9 @@ package struct TrainerSaveEditorView: View {
             )
             TrainerSaveEditorRecoveryBanner(
                 message: text("host.saveEditor.recovery"),
-                recoveryPath: model.recoveryPath
+                recoveryPath: model.recoveryPath,
+                unresolved: model.recoveryUnresolved
             )
-            if model.recoveryUnresolved && (model.recoveryPath ?? "").isEmpty {
-                TrainerInlineNotice(color: theme.warning) {
-                    Text(text("host.save.error.recoveryUnresolved"))
-                        .font(.caption)
-                        .foregroundStyle(theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, theme.rowHorizontalPadding)
-                .padding(.top, theme.controlPadding)
-            }
             Divider()
             workbenchBar
             Divider()
@@ -188,7 +178,7 @@ package struct TrainerSaveEditorView: View {
                 set: { model.selectTarget($0, baseline: model.baselineGeneration) }
             ),
             targets: targetOptions,
-            targetEnabled: !model.busy && model.canEditRows && model.source != nil
+            targetEnabled: model.canSelectTarget
         )
     }
 

@@ -324,13 +324,27 @@ class SaveEditorSpec(Generic[_Document]):
 class CoreSaveWorkspace(Generic[_Document]):
     """Shared base Save Editor workspace owning baseline checks, pending rollback, summary, and Apply."""
 
-    _RECEIPT_RESERVED_FIELDS = frozenset({
-        "applied", "relativePath", "runtimeReloaded", "replaced",
-        "previousSnapshotId", "fileCount", "hot", "namingWarning",
-        "retention", "maintenanceWarning", "verified", "workspaceId",
-        "baselineGeneration", "source", "target", "sourceSHA256",
-        "installedSHA256",
-    })
+    _RECEIPT_RESERVED_FIELDS = frozenset(
+        {
+            "applied",
+            "relativePath",
+            "runtimeReloaded",
+            "replaced",
+            "previousSnapshotId",
+            "fileCount",
+            "hot",
+            "namingWarning",
+            "retention",
+            "maintenanceWarning",
+            "verified",
+            "workspaceId",
+            "baselineGeneration",
+            "source",
+            "target",
+            "sourceSHA256",
+            "installedSHA256",
+        }
+    )
 
     def __init__(
         self,

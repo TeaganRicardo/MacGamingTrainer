@@ -34,7 +34,8 @@ struct HadesSaveEditorView: View {
             )
             TrainerSaveEditorRecoveryBanner(
                 message: text("hades.saveEditor.recovery"),
-                recoveryPath: model.recoveryPath
+                recoveryPath: model.recoveryPath,
+                unresolved: model.recoveryUnresolved
             )
             Divider()
             workbenchBar
@@ -187,7 +188,7 @@ struct HadesSaveEditorView: View {
                 set: { model.selectTarget($0, baseline: model.baselineGeneration) }
             ),
             targets: targetOptions,
-            targetEnabled: !model.busy && model.canEditRows && model.source != nil
+            targetEnabled: model.canSelectTarget
         )
     }
 

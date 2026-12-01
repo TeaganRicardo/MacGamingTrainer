@@ -104,7 +104,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             let wasObserving = directorySource != nil || fileSource != nil
             let previousIdentity = fileIdentity
             let previousOffset = offset
-            let previousDigest = digest(of: cursorHasher)
+            let previousDigest = catchUpOnTargetStart ? digest(of: cursorHasher) : nil
             stopLocked()
             sourceEpoch = epoch
             if running {
@@ -211,6 +211,8 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             if readExisting {
                 offset = 0
                 cursorHasher = SHA256()
+            } else if !catchUpOnTargetStart {
+                offset = metadata.size
             } else if let hasher = hasher(at: metadata.size) {
                 offset = metadata.size
                 cursorHasher = hasher
@@ -363,17 +365,19 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
 
     private func primeCursorToEnd() {
         lineBuffer.removeAll(keepingCapacity: false)
-        guard let cursor = cursorAtEnd() else {
-            fileIdentity = nil
-            offset = 0
-            cursorFingerprint = nil
-            cursorHasher = SHA256()
-            return
+        if catchUpOnTargetStart {
+            let cursor = cursorAtEnd()
+            fileIdentity = cursor?.identity
+            offset = cursor?.size ?? 0
+            cursorHasher = cursor?.hasher ?? SHA256()
+        } else {
+            // This module skips existing log bytes on launch and never needs
+            // to prove their continuity across an idle checkpoint.
+            let current = metadata()
+            fileIdentity = current?.identity
+            offset = current?.size ?? 0
         }
-        fileIdentity = cursor.identity
-        offset = cursor.size
-        cursorFingerprint = fingerprint(at: cursor.size)
-        cursorHasher = cursor.hasher
+        cursorFingerprint = fingerprint(at: offset)
     }
 
     private func readNewContentLocked() {
@@ -403,7 +407,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             try handle.seek(toOffset: offset)
             let count = Int(min(metadata.size - offset, UInt64(Int.max)))
             guard count > 0, let data = try handle.read(upToCount: count), !data.isEmpty else { return }
-            cursorHasher.update(data: data)
+            if catchUpOnTargetStart { cursorHasher.update(data: data) }
             offset += UInt64(data.count)
             cursorFingerprint = fingerprint(at: offset)
             consumeLines(data)

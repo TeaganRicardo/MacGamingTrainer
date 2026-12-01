@@ -32,6 +32,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     @Published package private(set) var workspaceID: String?
     @Published package private(set) var baselineGeneration: String?
     @Published package private(set) var recoveryPath: String?
+    @Published package private(set) var recoveryUnresolved = false
     @Published package private(set) var activeLocks: [UUID: RequestLock] = [:]
     @Published package private(set) var runningApplyConsent: RunningApplyConsent?
 
@@ -118,7 +119,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func offerRunningApplyConsent(targetID: String) {
-        guard documentCurrent, recoveryPath == nil, !targetID.isEmpty,
+        guard documentCurrent, !recoveryUnresolved, !targetID.isEmpty,
               let baselineGeneration else { return }
         runningApplyConsent = RunningApplyConsent(
             baselineGeneration: baselineGeneration,
@@ -130,7 +131,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     package func consumeRunningApplyConsent(_ consent: RunningApplyConsent, targetID: String) -> Bool {
         guard runningApplyConsent?.id == consent.id, consent.targetID == targetID,
               requests.accepts(consent.ticket), documentCurrent,
-              recoveryPath == nil, !busy else { return false }
+              !recoveryUnresolved, !busy else { return false }
         cancelRunningApplyConsent()
         return true
     }
@@ -143,15 +144,10 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         requests.invalidate(lane)
     }
 
-    package func clearRecoveryPath() {
-        recoveryPath = nil
-    }
-
-    package func recordRecoveryPath(_ path: String?) {
-        if let path, !path.isEmpty {
-            cancelRunningApplyConsent()
-            recoveryPath = path
-        }
+    package func updateRecovery(unresolved: Bool, path: String?) {
+        recoveryPath = path.flatMap { $0.isEmpty ? nil : $0 }
+        recoveryUnresolved = unresolved || recoveryPath != nil
+        if recoveryUnresolved { cancelRunningApplyConsent() }
     }
 
     package func releaseWorkspace(_ identifier: String) {
@@ -181,7 +177,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         requests.retire()
         workspaceID = nil
         baselineGeneration = nil
-        recoveryPath = nil
+        updateRecovery(unresolved: false, path: nil)
     }
 
     package func send(
@@ -260,8 +256,9 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                     }
                     return
                 }
-                if !reply.success, let path = reply.failure?.recoveryPath, !path.isEmpty {
-                    self.recordRecoveryPath(path)
+                if !reply.success, let failure = reply.failure,
+                   failure.code == "rollback_failed" || failure.recoveryPath?.isEmpty == false {
+                    self.updateRecovery(unresolved: true, path: failure.recoveryPath ?? self.recoveryPath)
                 }
                 onReply(reply)
             },
