@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
+from core.save_restore import SaveTargetChangedError
 from core.save_resolution import SaveProviderContext
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
@@ -251,9 +252,8 @@ for entry_id, operation, value in (
     else:
         raise AssertionError("unsupported Save Editor mutation was accepted")
 
-# Running-game Apply still uses the originally-read source document. A newer
-# target version requires explicit re-selection before the transaction captures
-# its pre-write backup and installs the edited document.
+# Running-game Apply uses the same source-version guard as stopped editing.
+# Reselecting a stale live source is not permission to discard newer progress.
 _base, pinned_saves, pinned_service = _environment(
     "pinned",
     running=True,
@@ -272,8 +272,22 @@ newer = _save_bytes(
 )
 pinned_path = pinned_saves / "Profile1.sav"
 pinned_path.write_bytes(newer)
-# Confirm the newer target version explicitly while retaining the originally-read source.
-pinned.set_target({"rootId": "main", "relativePath": "Profile1.sav"})
+for action in (
+    lambda: pinned.apply(allow_running=True),
+    lambda: pinned.set_target({"rootId": "main", "relativePath": "Profile1.sav"}),
+):
+    try:
+        action()
+    except SaveTargetChangedError as error:
+        assert error.presentation == "host.saveEditor.sourceChanged"
+    else:
+        raise AssertionError("stale Hades II live source accepted an in-place edit")
+assert pinned_path.read_bytes() == newer
+assert pinned.review()["count"] == 2
+
+pinned = Hades2SaveWorkspace.open(pinned_service, game_path=pinned_service.store.data_root / "AbsentGame.app")
+pinned.stage("resource:MetaCurrency", "set", 500)
+pinned.stage("playerStat:GameplayTime", "set", 900.5)
 applied = pinned.apply(allow_running=True)
 assert applied["applied"] is True
 assert applied["hot"] is True
@@ -284,9 +298,9 @@ assert pinned.review()["actionCount"] == 0
 
 installed = Hades2SaveDocument.load(pinned_path)
 assert installed.lua_state["GameState"]["Resources"]["MetaCurrency"] == 500.0
-assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 9.0
+assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 88.0
 assert installed.lua_state["GameState"]["GameplayTime"] == 900.5
-assert installed.lua_state["GameState"]["UnknownFutureField"]["KeepMe"] == "A"
+assert installed.lua_state["GameState"]["UnknownFutureField"]["KeepMe"] == "B"
 previous = pinned_service.store.load_verified_snapshot(applied["previousSnapshotId"])
 assert (previous["root"] / "files/main/Profile1.sav").read_bytes() == newer
 

@@ -264,4 +264,5 @@
 "host.saveEditor.invalidResponse" = "Save Editor 后端返回了无法识别的响应。";
 "host.saveEditor.staleBaseline" = "该控件属于较早的文档基线，请刷新后再编辑。";
 "host.saveEditor.targetChanged" = "所选写入目标在选择后发生了变化。再次选择该目标，即表示确认使用当前已加载的来源及暂存修改覆盖其最新版本。";
+"host.saveEditor.sourceChanged" = "来源存档在编辑期间发生了变化。请重新读取来源并核对修改，再写入同一存档槽。";
 "host.saveEditor.error" = "存档编辑器错误：{0}";
