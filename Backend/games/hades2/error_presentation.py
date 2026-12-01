@@ -120,6 +120,7 @@ REGISTRY = [
     {'match': 'literal', 'message': 'hades2.gathering.unavailable.stale', 'key': 'hades2.gathering.unavailable.stale', 'runtime': {'commands': ['generate_gathering'], 'producer': {'kind': 'helper', 'name': 'prepare'}}},
     {'match': 'literal', 'message': 'Selected boon is already owned', 'key': 'hades2.error.exactAlreadyOwned', 'runtime': {'commands': ['spawn_reward', 'acquire_chaos_pair'], 'producer': {'kind': 'helper', 'name': 'prepareExactReward'}}},
     {'match': 'literal', 'message': 'Selected boon is not currently eligible', 'key': 'hades2.error.exactNotEligible', 'runtime': {'commands': ['spawn_reward'], 'producer': {'kind': 'helper', 'name': 'prepareExactReward'}}},
+    {'match': 'literal', 'message': 'Force equipment is unavailable', 'key': 'hades2.error.forceEquipmentUnavailable', 'runtime': {'commands': ['spawn_reward'], 'producer': {'kind': 'helper', 'name': 'prepare'}}},
     {'match': 'literal', 'message': 'Keepsake is not unlocked', 'key': 'hades2.error.exactKeepsakeLocked', 'runtime': {'commands': ['spawn_reward'], 'producer': {'kind': 'helper', 'name': 'prepareExactReward'}}},
     {'match': 'literal', 'message': 'Keepsake is blocked for this run', 'key': 'hades2.error.exactKeepsakeBlocked', 'runtime': {'commands': ['spawn_reward'], 'producer': {'kind': 'helper', 'name': 'prepareExactReward'}}},
     {'match': 'literal', 'message': 'Equip the matching weapon first', 'key': 'hades2.error.exactWeaponOwner', 'runtime': {'commands': ['spawn_reward'], 'producer': {'kind': 'helper', 'name': 'prepareExactReward'}}},

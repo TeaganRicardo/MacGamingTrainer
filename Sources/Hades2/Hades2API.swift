@@ -31,7 +31,7 @@ enum Hades2Request {
     case applyWorldExit(doorToken: String, room: String, reward: String?)
     case cancelWorldExit(doorToken: String, leaseToken: String)
     case spawnReward(String)
-    case acquireExactBoon(reward: String, rarity: String?, level: Int?)
+    case acquireExactBoon(reward: String, rarity: String?, level: Int?, force: Bool = false)
     case acquireChaosPair(blessing: String, curse: String, rarity: String?, level: Int?, encounters: Int?)
     case openSellTraits
     case setTraitLevel(CurrentRunTrait, targetLevel: Int)
@@ -200,10 +200,11 @@ enum Hades2Request {
             return ["doorToken": doorToken, "leaseToken": leaseToken]
         case .spawnReward(let reward):
             return ["reward": reward]
-        case .acquireExactBoon(let reward, let rarity, let level):
+        case .acquireExactBoon(let reward, let rarity, let level, let force):
             var params: [String: Any] = ["reward": reward]
             if let rarity { params["rarity"] = rarity }
             if let level { params["level"] = level }
+            if force { params["force"] = true }
             return params
         case .acquireChaosPair(let blessing, let curse, let rarity, let level, let encounters):
             var params: [String: Any] = ["blessing": blessing, "curse": curse]

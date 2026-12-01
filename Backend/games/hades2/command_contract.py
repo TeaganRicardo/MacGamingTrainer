@@ -307,6 +307,8 @@ def _spawn_reward(raw):
     params = _params(raw)
     if not isinstance(params.get("reward"), str) or not params["reward"]:
         raise Hades2ValueError("hades2.error.selectReward", "请选择掉落物或祝福。")
+    if "force" in params and type(params["force"]) is not bool:
+        raise Hades2ValueError("hades2.error.forceEquipmentUnavailable", "Invalid force equipment option.")
     return _acquisition(params)
 
 
