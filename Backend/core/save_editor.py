@@ -491,7 +491,7 @@ class CoreSaveWorkspace(Generic[_Document]):
         candidate: _Document,
         *,
         extra: Optional[Mapping[str, Any]] = None,
-        allow_running: bool = False,
+        allow_running: bool = True,
     ) -> dict[str, Any]:
         # Validate module-owned receipt fields before the irreversible save transaction.
         self._validate_receipt_extra(extra)
@@ -1082,7 +1082,7 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         self,
         *,
         baseline_generation: object,
-        allow_running: bool = False,
+        allow_running: bool = True,
         draft_entry_ids: Sequence[object] = (),
     ) -> dict[str, Any]:
         self.require_baseline(baseline_generation)

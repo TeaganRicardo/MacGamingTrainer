@@ -22,19 +22,11 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         package let outcomeUnknown: Bool
     }
 
-    package struct RunningApplyConsent: Identifiable {
-        package let id = UUID()
-        package let baselineGeneration: String
-        fileprivate let targetID: String
-        fileprivate let ticket: TrainerSaveEditorReplyCoordinator.Ticket
-    }
-
     @Published package private(set) var workspaceID: String?
     @Published package private(set) var baselineGeneration: String?
     @Published package private(set) var recoveryPath: String?
     @Published package private(set) var recoveryUnresolved = false
     @Published package private(set) var activeLocks: [UUID: RequestLock] = [:]
-    @Published package private(set) var runningApplyConsent: RunningApplyConsent?
 
     package let session: TrainerBackendSession
     package let requests = TrainerSaveEditorReplyCoordinator()
@@ -72,7 +64,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self, self.requests.observeBackendGeneration(generation) else { return }
             self.activeLocks.removeAll()
-            self.cancelRunningApplyConsent()
             self.onLifecycleExpired?()
         }
     }
@@ -107,37 +98,13 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func bind(workspaceID: String, baselineGeneration: String) {
-        cancelRunningApplyConsent()
         requests.bind(workspaceID: workspaceID, baselineGeneration: baselineGeneration)
         self.workspaceID = workspaceID
         self.baselineGeneration = baselineGeneration
     }
 
     package func invalidateDocument() {
-        cancelRunningApplyConsent()
         requests.invalidateDocument()
-    }
-
-    package func offerRunningApplyConsent(targetID: String) {
-        guard documentCurrent, !recoveryUnresolved, !targetID.isEmpty,
-              let baselineGeneration else { return }
-        runningApplyConsent = RunningApplyConsent(
-            baselineGeneration: baselineGeneration,
-            targetID: targetID,
-            ticket: requests.capture()
-        )
-    }
-
-    package func consumeRunningApplyConsent(_ consent: RunningApplyConsent, targetID: String) -> Bool {
-        guard runningApplyConsent?.id == consent.id, consent.targetID == targetID,
-              requests.accepts(consent.ticket), documentCurrent,
-              !recoveryUnresolved, !busy else { return false }
-        cancelRunningApplyConsent()
-        return true
-    }
-
-    package func cancelRunningApplyConsent() {
-        runningApplyConsent = nil
     }
 
     package func invalidate(_ lane: TrainerSaveEditorReplyCoordinator.Lane) {
@@ -147,7 +114,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     package func updateRecovery(unresolved: Bool, path: String?) {
         recoveryPath = path.flatMap { $0.isEmpty ? nil : $0 }
         recoveryUnresolved = unresolved || recoveryPath != nil
-        if recoveryUnresolved { cancelRunningApplyConsent() }
     }
 
     package func releaseWorkspace(_ identifier: String) {
@@ -169,7 +135,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func retireAndClose() {
-        cancelRunningApplyConsent()
         if let workspaceID, requests.documentBackendGeneration == session.lifecycleID {
             releaseWorkspace(workspaceID)
         }
@@ -208,9 +173,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
             onExpired?()
             onCompletion?(false)
             return
-        }
-        if invalidatesReview || isOpenCommand {
-            cancelRunningApplyConsent()
         }
         if invalidatesReview {
             requests.invalidate(.review)

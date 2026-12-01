@@ -553,7 +553,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             )
         return _PreparedSaveCandidate(normalized, encoded)
 
-    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+    def apply(self, candidate: _Document, *, allow_running: bool = True) -> dict[str, object]:
         target = self._require_apply_target(allow_running)
         prepared = self._prepare_candidate(candidate)
         return self._install_candidate(prepared.document, prepared.encoded, target, allow_running=allow_running)
@@ -984,7 +984,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             return _as_dict_result(workspace.cancel(resolved_language), name)
         if name == "apply":
             apply_kwargs: dict[str, Any] = {}
-            allow_running = payload.get("allowRunning", False)
+            allow_running = payload.get("allowRunning", True)
             if type(allow_running) is not bool:
                 raise SaveEditorRequestError(
                     "invalid_request",
@@ -993,7 +993,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                 )
             if self._accepts_kwarg(workspace.apply, "allow_running"):
                 apply_kwargs["allow_running"] = allow_running
-            elif allow_running:
+            elif "allowRunning" in payload and allow_running:
                 raise SaveEditorRequestError(
                     "invalid_request",
                     "host.backend.error.invalidRequest",

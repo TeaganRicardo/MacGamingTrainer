@@ -603,7 +603,7 @@ for raw in sys.stdin:
         pending_entry_id = None
         pending_operation = None
         result = staged_result()
-    elif command == 'save_editor_apply' and pathlib.Path(__file__).with_suffix('.running').exists() and not req['params'].get('allowRunning', False):
+    elif command == 'save_editor_apply' and pathlib.Path(__file__).with_suffix('.running').exists() and not req['params'].get('allowRunning', True):
         respond({
             'type': 'result', 'id': req['id'], 'protocolVersion': 6,
             'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
@@ -1451,28 +1451,24 @@ struct Main {
             fail("cold Apply did not reload the installed page")
         }
 
-        recordPhase("per-Apply running consent")
-        var consentAmount = 570
-        try exerciseSaveEditorRunningApplyConsent(
-            window: window, localization: localization, worker: worker,
-            requests: { commands(at: commandLog) },
-            ready: { !model.busy && !model.querying },
-            stage: {
-                consentAmount += 1
-                model.stage(entryID: "resource:MetaCurrency", operation: "set", value: consentAmount,
-                            baseline: model.baselineGeneration!)
-            },
-            apply: { model.apply(baseline: model.baselineGeneration) },
-            confirm: model.confirmRunningApply,
-            consent: { model.runningApplyConsent }, baseline: { model.baselineGeneration },
-            pending: { model.pendingCount > 0 }, receiptHot: { model.lastApplyReceipt?.hot }
-        )
+        recordPhase("direct hot Apply")
+        let runningFlag = worker.deletingPathExtension().appendingPathExtension("running")
+        FileManager.default.createFile(atPath: runningFlag.path, contents: Data())
+        model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 571,
+                    baseline: model.baselineGeneration!)
+        pumpUntil { !model.busy && model.canApply }
+        let beforeHot = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
+        model.apply(baseline: model.baselineGeneration)
+        pumpUntil { !model.busy && model.lastApplyReceipt?.hot == true }
+        if commands(at: commandLog).filter({ $0["command"] as? String == "save_editor_apply" }).count != beforeHot + 1 {
+            fail("hot Apply sent more than one request")
+        }
+        try? FileManager.default.removeItem(at: runningFlag)
 
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 600, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
         model.apply(baseline: model.baselineGeneration)
         pumpUntil(nativeEvents: true) { !model.busy && model.operationFailures[.saveEditorApply] != nil }
-        if model.runningApplyConsent != nil { fail("failed rollback offered a hot-write retry") }
         if model.pendingCount != 1
             || model.operationFailures[.saveEditorApply]?.key != "host.save.error.rollbackFailed"
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
@@ -2401,7 +2397,6 @@ struct Main {
         pumpUntil { !firstDocument.busy && firstDocument.operationFailures[.saveEditorApply]?.key == "host.save.error.applyUnconfirmed"
             && session.currentStatus.backendAvailable && !session.currentStatus.busy }
         let installedEvidence = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("applied-evidence"), encoding: .utf8)
-        if firstDocument.runningApplyConsent != nil { fail("unknown Apply outcome offered a hot-write retry") }
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         firstDocument.close()
@@ -2432,7 +2427,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            ROOT / "tests/fixtures/swift/SaveEditorRunningApplyConsent.swift",
             main_path,
         ],
         output=binary,

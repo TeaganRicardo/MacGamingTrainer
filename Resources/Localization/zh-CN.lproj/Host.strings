@@ -112,9 +112,6 @@
 "host.save.error.workspaceLimit" = "过多存档编辑器窗口包含未应用的修改或未处理的恢复记录。请先关闭现有存档编辑器窗口后再打开新窗口。";
 "host.save.error.busy" = "存档当前正在使用，请稍后重试。";
 "host.save.error.targetRunning" = "游戏正在运行。请退出游戏后再写入此存档。";
-"host.saveEditor.runningApply.title" = "在游戏运行时应用更改？";
-"host.saveEditor.runningApply.message" = "只会修改存档文件，游戏不会立即读取这些改动，之后的游戏存档可能覆盖它们。";
-"host.saveEditor.runningApply.confirm" = "仍然应用";
 "host.save.error.notFound" = "找不到该存档备份。";
 "host.save.error.unsupported" = "当前游戏不支持存档管理。";
 "host.save.error.stagedUnavailable" = "当前恢复无法等待游戏退出后执行。";

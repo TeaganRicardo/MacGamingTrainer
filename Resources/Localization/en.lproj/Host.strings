@@ -112,9 +112,6 @@
 "host.save.error.workspaceLimit" = "Too many Save Editor windows have unsaved changes or unresolved recovery. Close an existing Save Editor window before opening another.";
 "host.save.error.busy" = "Save files are currently busy. Try again later.";
 "host.save.error.targetRunning" = "The game is running. Quit it before writing this save.";
-"host.saveEditor.runningApply.title" = "Apply while the game is running?";
-"host.saveEditor.runningApply.message" = "Only the save file changes. The game will not reload these changes, and its next save may overwrite them.";
-"host.saveEditor.runningApply.confirm" = "Apply while running";
 "host.save.error.notFound" = "The save backup could not be found.";
 "host.save.error.unsupported" = "This game does not support save management.";
 "host.save.error.stagedUnavailable" = "This restore cannot be staged until the game exits.";

@@ -533,11 +533,11 @@ def main() -> None:
         policy_before = (policy_saves / "Slot1.json").read_bytes()
         running["value"] = True
         try:
-            policy_editor.apply(baseline_generation=policy_generation)
+            policy_editor.apply(baseline_generation=policy_generation, allow_running=False)
         except SaveBusyError:
             pass
         else:
-            raise AssertionError("Generic Save Editor wrote while running without an explicit policy")
+            raise AssertionError("Generic Save Editor ignored an explicitly cold-only request")
         assert (policy_saves / "Slot1.json").read_bytes() == policy_before
         assert policy_service.list_state()["snapshots"] == []
         assert policy_editor.baseline_generation == policy_generation
@@ -545,14 +545,14 @@ def main() -> None:
         running["value"] = False
         assert policy_editor.apply(baseline_generation=policy_generation)["hot"] is False
 
-        # An individual Apply may opt in; the same verified transaction retains the exact prior bytes.
+        # A hot Apply is the default and retains the exact prior bytes.
         running["value"] = True
         hot_editor = CatalogSaveWorkspace.open(
             policy_service, _sample_spec(), source=selected, target=selected,
         )
         hot_before = (policy_saves / "Slot1.json").read_bytes()
         hot_editor.stage("inventory.gold", "set", 72, baseline_generation=hot_editor.baseline_generation)
-        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation, allow_running=True)
+        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation)
         assert hot_receipt["hot"] is True and hot_receipt["runtimeReloaded"] is False
         prior = policy_service.store.load_verified_snapshot(hot_receipt["previousSnapshotId"])
         assert (prior["root"] / "files/main/Slot1.json").read_bytes() == hot_before
@@ -1441,16 +1441,7 @@ def main() -> None:
             raise AssertionError("draftEntryIds did not block Apply")
 
         target_running = True
-        try:
-            hooked_registry.handle("save_editor_apply", owner)
-        except SaveBusyError:
-            pass
-        else:
-            raise AssertionError("Apply wrote to a running target without consent")
-        assert target_path.read_bytes() == original_bytes
-        assert finalization_count == reviewed_checksum
-
-        hooked_apply = hooked_registry.handle("save_editor_apply", {**owner, "allowRunning": True})
+        hooked_apply = hooked_registry.handle("save_editor_apply", owner)
         assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 2 and hooked_apply["hot"] is True
         written = json.loads(target_path.read_text(encoding="utf-8"))
         assert written["player"]["heroName"] == "Melinoe" and written["player"]["hardcore"] is True

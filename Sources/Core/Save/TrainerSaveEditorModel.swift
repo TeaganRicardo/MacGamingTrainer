@@ -327,7 +327,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
 
     private let client: TrainerStructuredSaveEditorClient
     package let snapshotID: String?
-    package let allowRunningApply: Bool
     package var pageSize: Int = TrainerSaveEditorModel.pageSize
     package static let pageSize = 40
 
@@ -336,10 +335,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package var busy: Bool { client.busy }
     package var recoveryPath: String? { client.recoveryPath }
     package var hasWorkspaceLock: Bool { client.hasWorkspaceLock }
-    package var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? {
-        client.runningApplyConsent
-    }
-
     package var selectedDomain: TrainerSaveEditorDomain? {
         guard let selectedDomainID else { return domains.first }
         return domains.first(where: { $0.id == selectedDomainID }) ?? domains.first
@@ -357,12 +352,10 @@ package final class TrainerSaveEditorModel: ObservableObject {
 
     package init(
         session: TrainerBackendSession,
-        snapshotID: String? = nil,
-        allowRunningApply: Bool = true
+        snapshotID: String? = nil
     ) {
         client = TrainerStructuredSaveEditorClient(session: session)
         self.snapshotID = snapshotID
-        self.allowRunningApply = allowRunningApply
         clientObserver = client.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -379,13 +372,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package static func makeWindow(
         session: TrainerBackendSession,
         snapshotID: String? = nil,
-        titleKey: String = "host.saveEditor.title",
-        allowRunningApply: Bool = true
+        titleKey: String = "host.saveEditor.title"
     ) -> TrainerToolWindowContent {
         let model = TrainerSaveEditorModel(
             session: session,
-            snapshotID: snapshotID,
-            allowRunningApply: allowRunningApply
+            snapshotID: snapshotID
         )
         return TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
             TrainerSaveEditorView(model: model, titleKey: titleKey)
@@ -934,10 +925,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func apply(baseline: String?) {
-        apply(baseline: baseline, allowRunning: false)
-    }
-
-    private func apply(baseline: String?, allowRunning: Bool) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
         applying = true
         readyGeneration = nil
@@ -946,10 +933,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
         client.invalidate(.query)
         client.invalidate(.detail)
         queryLoading = false
-        let params: [String: Any] = allowRunning ? ["allowRunning": true] : [:]
         perform(
             "apply",
-            params: params,
             scope: "apply",
             sendBaseline: true,
             explicitBaseline: baseline,
@@ -960,17 +945,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 if failure.code == "save_target_changed" {
                     // Preserve the source and draft, but require a fresh target choice.
                     self.selectedTargetID = ""
-                    return false
                 }
-                guard self.allowRunningApply,
-                      !allowRunning,
-                      failure.code == "save_target_running" else {
-                    return false
-                }
-                self.failures.removeValue(forKey: "apply")
-                self.readyGeneration = baseline
-                self.client.offerRunningApplyConsent(targetID: self.selectedTargetID)
-                return true
+                return false
             },
             onFailed: { [weak self] in self?.readyGeneration = baseline },
             onFinished: { [weak self] in self?.applying = false }
@@ -998,16 +974,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
             self.pageHistory = []
             self.query()
         }
-    }
-
-    package func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
-        guard allowRunningApply, canApply,
-              client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
-        apply(baseline: consent.baselineGeneration, allowRunning: true)
-    }
-
-    package func cancelRunningApplyConsent() {
-        client.cancelRunningApplyConsent()
     }
 
     package func close() {

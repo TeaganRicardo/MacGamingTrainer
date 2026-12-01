@@ -1990,7 +1990,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 candidates[entry_id] = descriptor
         return candidates
 
-    def apply(self, draft_entry_ids=(), *, allow_running=False):
+    def apply(self, draft_entry_ids=(), *, allow_running=True):
         if not self._pending:
             raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor has no changes to apply.")
 

@@ -20,7 +20,7 @@ def _table(values):
     return LuaTable(0, len(values), list(values.items()))
 
 
-def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None):
+def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None, *, game_version=0x12):
     game_state = {
         "Resources": _table(resources or {"MetaCurrency": 123.0}),
         "GameplayTime": 123.5,
@@ -34,7 +34,7 @@ def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None):
         game_state.update(state)
     root = _table({"GameState": _table(game_state), "CurrentRun": _table({})})
     header = Hades2SaveHeader(
-        game_version=0x12,
+        game_version=game_version,
         save_flags=0,
         timestamp=timestamp,
         location="Crossroads",
@@ -259,6 +259,13 @@ _base, pinned_saves, pinned_service = _environment(
     resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
     extra={"KeepMe": "A"},
 )
+pinned_path = pinned_saves / "Profile1.sav"
+pinned_path.write_bytes(_save_bytes(
+    100,
+    resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
+    extra={"KeepMe": "A"},
+    game_version=0x11,
+))
 pinned = Hades2SaveWorkspace.open(pinned_service, game_path=pinned_service.store.data_root / "AbsentGame.app")
 pinned.stage("resource:MetaCurrency", "set", 500)
 pinned.stage("playerStat:GameplayTime", "set", 900.5)
@@ -269,9 +276,8 @@ newer = _save_bytes(
     stats={"GameplayTime": 3333.0},
     extra={"KeepMe": "B"},
 )
-pinned_path = pinned_saves / "Profile1.sav"
 pinned_path.write_bytes(newer)
-applied = pinned.apply(allow_running=True)
+applied = pinned.apply()
 assert applied["applied"] is True
 assert applied["hot"] is True
 assert applied["runtimeReloaded"] is False
@@ -280,6 +286,7 @@ assert pinned.review()["changes"] == []
 assert pinned.review()["actionCount"] == 0
 
 installed = Hades2SaveDocument.load(pinned_path)
+assert installed.header.game_version == 0x11
 assert installed.lua_state["GameState"]["Resources"]["MetaCurrency"] == 500.0
 assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 9.0
 assert installed.lua_state["GameState"]["GameplayTime"] == 900.5

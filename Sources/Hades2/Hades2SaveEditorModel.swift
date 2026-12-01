@@ -469,7 +469,6 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
     var recoveryUnresolved: Bool { client.recoveryUnresolved }
     var recoveryPath: String? { client.recoveryPath }
-    var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
 
     /// A pending stage/unstage owns one entry, not another field's native draft.
     /// Command admission and window closure still use the full busy lifetime.
@@ -1017,7 +1016,6 @@ final class Hades2SaveEditorModel: ObservableObject {
     func completeTypedEdit(_ entry: Hades2SaveEditorEntry, text: String, changed: Bool = true) -> String {
         guard changed else { return text }
         guard owns(entry.baselineGeneration) else { return text }
-        client.cancelRunningApplyConsent()
         typedDrafts[entry.id] = text
         guard !busy else {
             editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
@@ -1034,13 +1032,11 @@ final class Hades2SaveEditorModel: ObservableObject {
 
     func retainMembershipDraft(_ draft: Hades2SaveAdvancedMembershipDraft, for entryID: String, baseline: String) {
         guard owns(baseline) else { return }
-        client.cancelRunningApplyConsent()
         membershipDrafts[entryID] = draft
     }
 
     func retainTextDraft(_ text: String, for entry: Hades2SaveEditorEntry) {
         guard owns(entry.baselineGeneration) else { return }
-        if textDrafts[entry.id] != text { client.cancelRunningApplyConsent() }
         textDrafts[entry.id] = text
     }
 
@@ -1188,21 +1184,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         }
     }
 
-    func cancelRunningApplyConsent() {
-        client.cancelRunningApplyConsent()
-    }
-
-    func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
-        guard owns(consent.baselineGeneration), canApply,
-              client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
-        apply(baseline: consent.baselineGeneration, allowRunning: true)
-    }
-
     func apply(baseline: String?) {
-        apply(baseline: baseline, allowRunning: false)
-    }
-
-    private func apply(baseline: String?, allowRunning: Bool) {
         guard owns(baseline), canApply else { return }
         let appliedOffset = offset
         let source = sourceRootID + "/" + sourceRelativePath
@@ -1210,7 +1192,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         let workspace = workspaceID
         lastApplyReceipt = nil
         perform(
-            .saveEditorApply(allowRunning: allowRunning),
+            .saveEditorApply,
             operation: "hades2.saveEditor.operation.apply",
             draftEntryIDs: Array(Set(textDrafts.keys).union(typedDrafts.keys).union(membershipDrafts.keys))
         ) { [weak self] reply in
@@ -1221,10 +1203,6 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.selectedTargetID = ""
                 self.selectedTargetIdentity = nil
                 self.hasWriteTarget = false
-                self.client.cancelRunningApplyConsent()
-            }
-            if !allowRunning, reply.failure?.code == "save_target_running", self.selectedTargetID == target {
-                self.client.offerRunningApplyConsent(targetID: target)
             }
             guard reply.success, let result = reply.result else { return }
             guard let receipt = self.decodeApplyReceipt(

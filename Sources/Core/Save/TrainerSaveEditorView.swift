@@ -77,11 +77,6 @@ package struct TrainerSaveEditorView: View {
             )
         }
         .trainerSaveEditorWindow()
-        .trainerSaveEditorRunningApplyConsent(
-            model.runningApplyConsent,
-            onConfirm: model.confirmRunningApply,
-            onCancel: model.cancelRunningApplyConsent
-        )
         .animation(
             TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
             value: model.failures.keys.sorted()
