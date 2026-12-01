@@ -466,9 +466,9 @@ class CoreSaveService:
         try:
             result = self._transaction().restore(
                 pending['snapshotId'],
+                record_previous_snapshot=record_previous_snapshot,
                 preserve_current=pending['preserveCurrent'],
                 target_running=False,
-                record_previous_snapshot=record_previous_snapshot,
             )
         except SaveRestorePreparationInterrupted as error:
             try:
