@@ -13893,12 +13893,14 @@ if __MacGamingTrainerV1 == nil then
             local forced = M.forcedKeepsake
             -- The native screen captured the durable choice, but a manual
             -- switch has to unmount the actual current-run keepsake.
-            if forced and forced.run == CurrentRun and screen.LastTrait ~= GameState.LastAwardTrait
-                and HeroHasTrait(forced.name) then
-              screen.LastTrait = forced.name
-            end
+            local selected = GameState.LastAwardTrait
+            local swapping = forced and forced.run == CurrentRun and screen.LastTrait ~= selected
+              and HeroHasTrait(forced.name)
+            if swapping then screen.LastTrait = forced.name end
             local reply = table.pack(original(screen, ...))
-            if M.forcedKeepsake == forced and forced and not HeroHasTrait(forced.name) then
+            if M.forcedKeepsake == forced and forced and forced.run == CurrentRun
+                and (not HeroHasTrait(forced.name) or swapping and selected ~= nil
+                  and selected == GameState.LastAwardTrait and HeroHasTrait(selected)) then
               M.forcedKeepsake = nil
               releaseHook("KeepsakeScreenClose")
             end

@@ -426,6 +426,26 @@ if scenario == "forced-equipment" then
   GameState.LastAwardTrait = "NativeSwapKeepsake"
   KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
   check(hasTrait("NativeSwapKeepsake") and not hasTrait("AthenaEncounterKeepsake"), "native swap kept stale forced effect")
+  resetTraits({ Name = "DoraKeepsake" })
+  GameState.LastAwardTrait = "DoraKeepsake"
+  UnequipKeepsake = function(_, name) RemoveWeaponTrait(name) end
+  local baseClose = M.hooks.KeepsakeScreenClose and M.hooks.KeepsakeScreenClose.original or KeepsakeScreenClose
+  KeepsakeScreenClose = function(screen)
+    if screen.LastTrait == "AthenaEncounterKeepsake" then
+      local passive = CurrentRun.Hero.Traits[1]
+      passive.Slot = nil
+      EquipKeepsake(CurrentRun.Hero, GameState.LastAwardTrait, { FromLoot = true })
+    else
+      baseClose(screen)
+    end
+  end
+  local permanent = M.dispatch("spawn_reward", {
+    reward = "keepsake:AthenaEncounterKeepsake", requestId = "force-permanent", force = true,
+  })
+  check(permanent.applied and hasTrait("AthenaEncounterKeepsake"), "permanent force fixture")
+  GameState.LastAwardTrait = "NativeSwapKeepsake"
+  KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
+  check(hasTrait("AthenaEncounterKeepsake") and hasTrait("NativeSwapKeepsake"), "native temporary/passive keepsake fixture")
   local lastPickedAfterNativeSwap = GameState.LastPickedTraitName
   local nativeTraitsTaken = ShallowCopyTable(priorTraits)
 
@@ -450,6 +470,7 @@ if scenario == "forced-equipment" then
     reward = "keepsake:BonusMoneyKeepsake", requestId = "force-keepsake-currency", force = true,
   })
   check(money.applied and GameState.Resources.Money == 25, "bonus obols did not reach the run")
+  check(not hasTrait("NativeSwapKeepsake"), "further force must remove active native keepsake, not its passive predecessor")
   eq(GameState.LifetimeResourcesGained.Money, nil, "forced keepsake updated lifetime obols")
 
   resetTraits({ Name = "StaffBaseTrait" })
