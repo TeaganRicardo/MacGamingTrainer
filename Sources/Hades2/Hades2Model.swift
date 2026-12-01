@@ -80,6 +80,12 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return Hades2Presentation.token("hades2.status.detailWithPID", arguments: [version, String(pid)])
     }
     var hostActionsEnabled: Bool { canAcceptRuntimeAction && !exiting && protocolCompatible }
+    var canRefreshFromHost: Bool {
+        if backendStatus.requiresTargetRestart || status == "restart_required" {
+            return !busy && pendingBlockingRequests == 0 && !terminationRequestedFromHost && !exiting && protocolCompatible
+        }
+        return hostActionsEnabled
+    }
     var canAcceptManagementActionsFromHost: Bool { !exiting }
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
     @Published var workbenchSearch = ""
@@ -535,7 +541,11 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func refreshFromHost() {
-        send(connected ? .status : .scan, title: "host.refreshStatus")
+        if backendStatus.requiresTargetRestart || status == "restart_required" {
+            send(.observeStatus, title: "host.refreshStatus", announceSuccess: false)
+        } else {
+            send(connected ? .status : .scan, title: "host.refreshStatus")
+        }
     }
 
     func targetOwnershipAcquiredFromHost() {

@@ -120,7 +120,7 @@ for invalid_token in (None, "", "x" * 129):
 metadata = command_metadata()
 names = [row["name"] for row in metadata]
 assert names == [
-    "scan", "status", "reload_preferences", "connect", "disconnect", "launch",
+    "scan", "status", "observe_status", "reload_preferences", "connect", "disconnect", "launch",
     "disable_all", "runtime_reset", "reset_desired", "set_desired",
     "set_vital", "set_counter", "lock_vital", "lock_biome_time",
     "set_resource", "lock_resource", "set_rerolls", "lock_rerolls",

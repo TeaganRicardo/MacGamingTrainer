@@ -34,6 +34,7 @@ from .operation_budgets import (
     LOAD_PROFILE_OPERATION_BUDGET_SECONDS,
     MAILBOX_COMMAND_BUDGET_SECONDS,
     POST_PREPARATION_SCAN_BUDGET_SECONDS,
+    PROCESS_QUERY_TIMEOUT_SECONDS,
     PREPARATION_OPERATION_BUDGET_SECONDS,
     RESTORE_OPERATION_BUDGET_SECONDS,
     SAVE_EDITOR_OPEN_BUDGET_SECONDS,
@@ -717,6 +718,13 @@ _COMMAND_SPECS = (
         timeout=STATUS_COMMAND_BUDGET_SECONDS + 3.0,
         inner=STATUS_COMMAND_BUDGET_SECONDS,
         reply_kind="snapshot",
+    ),
+    _spec(
+        "observe_status",
+        timeout=2 * PROCESS_QUERY_TIMEOUT_SECONDS + 3.0,
+        inner=2 * PROCESS_QUERY_TIMEOUT_SECONDS,
+        invoke=_direct("observe_status"),
+        trusted=False,
     ),
     _spec("reload_preferences", invoke=_direct("reload_preferences"), reply_kind="snapshot", trusted=False),
     _spec(
