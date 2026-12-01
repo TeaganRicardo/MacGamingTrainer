@@ -206,7 +206,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_eligibility",
         "_source_metadata",
         "_source_sha256",
-        "_live_source_path",
         "_target_sha256",
         "_document",
         "_recovery_paths",
@@ -234,9 +233,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._eligibility = eligibility
         self._source_metadata = dict(source_metadata) if source_metadata is not None else dict(source_identity)
         self._source_sha256 = source_sha256
-        self._live_source_path = (
-            source_file.source_path.resolve() if self._source_metadata.get("kind") == "currentFile" else None
-        )
         self._document = document
         self._recovery_paths: tuple[str, ...] = ()
         self._recovery_unresolved = False
@@ -472,15 +468,6 @@ class StructuredSaveEditSession(Generic[_Document]):
             paths.add(path)
         return tuple(sorted(paths))
 
-    def _targets_live_source(self, target: ResolvedSaveFile) -> bool:
-        return self._live_source_path is not None and (
-            target.source_path == self._live_source_path
-            or (
-                target.root_id == self._source_identity["rootId"]
-                and target.relative_path == self._source_identity["relativePath"]
-            )
-        )
-
     def set_target(self, identity: object) -> Optional[dict[str, str]]:
         target = self._resolve_target(identity)
         target_sha256 = _sha256_file(target.source_path)
@@ -568,18 +555,14 @@ class StructuredSaveEditSession(Generic[_Document]):
         self, candidate: _Document, encoded: bytes, target: ResolvedSaveFile, *, allow_running: bool
     ) -> dict[str, object]:
         encoded_sha256 = sha256(encoded).hexdigest()
-        targets_live_source = self._targets_live_source(target)
-        target_sha256 = self._target_sha256
-        if target_sha256 is None:
-            raise ValueError("Save Editor requires an explicitly selected physical write target.")
-        if encoded_sha256 == target_sha256:
+        if encoded_sha256 == self._target_sha256:
             try:
                 current = self._resolve_target(self.target)
                 same_path = current == target
-                unchanged = same_path and _sha256_file(current.source_path) == target_sha256
+                unchanged = same_path and _sha256_file(current.source_path) == encoded_sha256
             except (FileNotFoundError, ValueError):
                 same_path = unchanged = False
-            if not same_path or (not unchanged and not targets_live_source):
+            if not same_path:
                 self.restore_target(None, None)
                 raise SaveTargetChangedError("Save target changed after it was selected for editing.")
             if unchanged:
@@ -608,13 +591,10 @@ class StructuredSaveEditSession(Generic[_Document]):
                         "Installed structured save did not round-trip to the edited document."
                     )
 
-            # This is a deliberate overwrite of the selected original slot.
-            # Capture its current bytes for recovery; do not pin it to the draft's age.
-            expected_hashes = None if targets_live_source else {key: target_sha256}
+            # The transaction backs up the current contents of the selected slot.
             try:
                 result = self._save_service.replace_files(
                     (replacement,),
-                    expected_hashes,
                     post_install_verify=verify_installed,
                     expected_paths={key: target_path},
                     allow_running=allow_running,

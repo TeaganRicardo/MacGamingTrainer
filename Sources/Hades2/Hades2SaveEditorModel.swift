@@ -1199,7 +1199,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             guard let self, self.workspaceID == workspace else { return }
             if reply.failure?.code == "save_target_changed", self.selectedTargetID == target {
                 // Keep the fixed source and staged edits, but require the user
-                // to reselect the target so its new version is explicitly accepted.
+                // to reselect a verified write target before retrying.
                 self.selectedTargetID = ""
                 self.selectedTargetIdentity = nil
                 self.hasWriteTarget = false

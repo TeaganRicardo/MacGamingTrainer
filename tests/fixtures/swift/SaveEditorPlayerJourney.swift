@@ -209,30 +209,18 @@ private func fields(_ view: NSView) -> [NSTextField] {
                     "linked physical effect was not directly visible")
         }
 
-        // A later physical target and active-profile change do not rebase the
-        // source. Apply must reject the new target version until reselected.
+        // Updating the chosen slot and active profile leaves the source and destination selected.
         try Data(contentsOf: base.appendingPathComponent("target-newer.sav"))
-            .write(to: base.appendingPathComponent("saves/Profile2.sav"))
+            .write(to: base.appendingPathComponent("saves/Profile2.sav"), options: .atomic)
         var active = Data("SGB1".utf8)
         active.append(contentsOf: [8, 0, 0, 0]); active.append(Data("Profile2".utf8))
         try active.write(to: base.appendingPathComponent("saves/activeProfile"))
         require(model.sourceSHA256 == originalSHA && model.sourceRelativePath == "Profile1.sav"
                 && model.selectedTargetID == "main/Profile2.sav", "external target changes rebased source/target intent")
         press("hades2.saveEditor.apply")
-        until("changed target did not require explicit re-selection") {
-            !model.busy && model.selectedTargetID.isEmpty && !model.hasWriteTarget
-        }
-        require(model.pendingCount == 2 && model.sourceSHA256 == originalSHA,
-                "changed target discarded the draft or rebased the source")
-        let externalTarget = try Data(contentsOf: base.appendingPathComponent("target-newer.sav"))
-        let preservedTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
-        require(preservedTarget == externalTarget, "conflict overwrote the newer target")
-        model.selectTarget("main/Profile2.sav")
-        until("target re-selection did not restore Apply") {
-            !model.busy && model.selectedTargetID == "main/Profile2.sav" && model.hasWriteTarget
-        }
-        press("hades2.saveEditor.apply")
         until("multi-owner Save Apply did not finish") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
+        require(model.selectedTargetID == "main/Profile2.sav" && model.sourceSHA256 == originalSHA,
+                "cross-slot Apply changed the source or destination selection")
         let lastReceipt = model.lastApplyReceipt!
         require(!lastReceipt.runtimeReloaded && !lastReceipt.hot && lastReceipt.previousSnapshotID != firstReceipt.previousSnapshotID,
                 "multi-owner Apply lost its distinct recoverable disk receipt")
