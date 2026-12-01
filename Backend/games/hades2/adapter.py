@@ -896,9 +896,9 @@ class Hades2Adapter(GameAdapter):
         self.state['pid']=pid
         refusal = self._runtime_image_refusal
         if refusal is not None:
-            if pid != refusal.pid:
+            if pid is not None and pid != refusal.pid:
                 self._runtime_image_refusal = None
-            elif pid is not None:
+            elif pid == refusal.pid:
                 try:
                     observed_lifetime = ProcessLifetime(pid, self.recovery.identity_provider(pid))
                 except BoundedCommandTimeoutError:
@@ -906,7 +906,10 @@ class Hades2Adapter(GameAdapter):
                 else:
                     if observed_lifetime.replaces(refusal):
                         self._runtime_image_refusal = None
-        self.state['runtimeImageRequired'] = self._runtime_image_refusal is not None
+        self.state['runtimeImageRequired'] = (
+            self._runtime_image_refusal is not None
+            and pid == self._runtime_image_refusal.pid
+        )
         if attachment_lost or pid!=previous_pid:
             self.runtime.invalidate_generation()
             self._invalidate_game_speed_observation()
