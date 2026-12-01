@@ -39,26 +39,25 @@ def replacement(folder, payload=b"edited"):
     return ResolvedSaveFile("main", "Profile1.sav", staged)
 
 
-# Core remains cold by default. A game-owned caller must opt into a running
-# replacement explicitly.
+# Core permits a running replacement by default; callers may explicitly
+# request a stopped-game-only operation.
 with tempfile.TemporaryDirectory(prefix="mgt-core-hot-replace-") as temporary:
     folder = Path(temporary)
     service, current = make_service(folder, lambda: True)
     row = replacement(folder)
 
     try:
-        service.replace_files((row,), expected_paths={("main", "Profile1.sav"): current.resolve()})
+        service.replace_files((row,), expected_paths={("main", "Profile1.sav"): current.resolve()}, allow_running=False)
     except SaveBusyError:
         pass
     else:
-        raise AssertionError("running replacement bypassed the default cold policy")
+        raise AssertionError("running replacement ignored an explicit cold-only request")
     assert current.read_bytes() == b"current"
     assert service.list_state()["snapshots"] == []
 
     result = service.replace_files(
         (row,),
         expected_paths={("main", "Profile1.sav"): current.resolve()},
-        allow_running=True,
     )
     assert result["replaced"] is True
     assert result["hot"] is True

@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_restore import SaveTargetChangedError
 from core.save_resolution import SaveProviderContext
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
@@ -21,7 +20,7 @@ def _table(values):
     return LuaTable(0, len(values), list(values.items()))
 
 
-def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None):
+def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None, *, game_version=0x12):
     game_state = {
         "Resources": _table(resources or {"MetaCurrency": 123.0}),
         "GameplayTime": 123.5,
@@ -35,7 +34,7 @@ def _save_bytes(timestamp, resources=None, stats=None, extra=None, state=None):
         game_state.update(state)
     root = _table({"GameState": _table(game_state), "CurrentRun": _table({})})
     header = Hades2SaveHeader(
-        game_version=0x12,
+        game_version=game_version,
         save_flags=0,
         timestamp=timestamp,
         location="Crossroads",
@@ -252,14 +251,21 @@ for entry_id, operation, value in (
     else:
         raise AssertionError("unsupported Save Editor mutation was accepted")
 
-# Running-game Apply uses the same source-version guard as stopped editing.
-# Reselecting a stale live source is not permission to discard newer progress.
+# A running game can update the live slot after the draft opened.
+# Applying still installs the draft and backs up the actual pre-write save.
 _base, pinned_saves, pinned_service = _environment(
     "pinned",
     running=True,
     resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
     extra={"KeepMe": "A"},
 )
+pinned_path = pinned_saves / "Profile1.sav"
+pinned_path.write_bytes(_save_bytes(
+    100,
+    resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
+    extra={"KeepMe": "A"},
+    game_version=0x11,
+))
 pinned = Hades2SaveWorkspace.open(pinned_service, game_path=pinned_service.store.data_root / "AbsentGame.app")
 pinned.stage("resource:MetaCurrency", "set", 500)
 pinned.stage("playerStat:GameplayTime", "set", 900.5)
@@ -270,25 +276,8 @@ newer = _save_bytes(
     stats={"GameplayTime": 3333.0},
     extra={"KeepMe": "B"},
 )
-pinned_path = pinned_saves / "Profile1.sav"
 pinned_path.write_bytes(newer)
-for action in (
-    lambda: pinned.apply(allow_running=True),
-    lambda: pinned.set_target({"rootId": "main", "relativePath": "Profile1.sav"}),
-):
-    try:
-        action()
-    except SaveTargetChangedError as error:
-        assert error.presentation == "host.saveEditor.sourceChanged"
-    else:
-        raise AssertionError("stale Hades II live source accepted an in-place edit")
-assert pinned_path.read_bytes() == newer
-assert pinned.review()["count"] == 2
-
-pinned = Hades2SaveWorkspace.open(pinned_service, game_path=pinned_service.store.data_root / "AbsentGame.app")
-pinned.stage("resource:MetaCurrency", "set", 500)
-pinned.stage("playerStat:GameplayTime", "set", 900.5)
-applied = pinned.apply(allow_running=True)
+applied = pinned.apply()
 assert applied["applied"] is True
 assert applied["hot"] is True
 assert applied["runtimeReloaded"] is False
@@ -297,10 +286,11 @@ assert pinned.review()["changes"] == []
 assert pinned.review()["actionCount"] == 0
 
 installed = Hades2SaveDocument.load(pinned_path)
+assert installed.header.game_version == 0x11
 assert installed.lua_state["GameState"]["Resources"]["MetaCurrency"] == 500.0
-assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 88.0
+assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 9.0
 assert installed.lua_state["GameState"]["GameplayTime"] == 900.5
-assert installed.lua_state["GameState"]["UnknownFutureField"]["KeepMe"] == "B"
+assert installed.lua_state["GameState"]["UnknownFutureField"]["KeepMe"] == "A"
 previous = pinned_service.store.load_verified_snapshot(applied["previousSnapshotId"])
 assert (previous["root"] / "files/main/Profile1.sav").read_bytes() == newer
 

@@ -681,42 +681,6 @@ func readCommands(at url: URL) -> [[String: Any]] {
         }
         check(!acceptedFirst, "superseded first save_editor_open reply was accepted")
         let finalWS = dedicatedClient.workspaceID!
-        let consentClient = TrainerStructuredSaveEditorClient(session: closeSession)
-        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
-        func offerConsent() -> TrainerStructuredSaveEditorClient.RunningApplyConsent {
-            consentClient.offerRunningApplyConsent(targetID: "main/Slot1.json")
-            guard let consent = consentClient.runningApplyConsent else { fail("current document did not offer consent") }
-            return consent
-        }
-        let singleUse = offerConsent()
-        check(!consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot2.json"),
-              "permission for one physical target authorized another")
-        check(consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot1.json")
-              && !consentClient.consumeRunningApplyConsent(singleUse, targetID: "main/Slot1.json"),
-              "consent was not consumed exactly once")
-        let beforeRebind = offerConsent()
-        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
-        check(consentClient.runningApplyConsent == nil
-              && !consentClient.consumeRunningApplyConsent(beforeRebind, targetID: "main/Slot1.json"),
-              "rebinding the same document IDs retained previous target consent")
-        let beforeUnknown = offerConsent()
-        consentClient.invalidateDocument()
-        check(consentClient.runningApplyConsent == nil
-              && !consentClient.consumeRunningApplyConsent(beforeUnknown, targetID: "main/Slot1.json"),
-              "an unknown document outcome retained permission")
-        consentClient.bind(workspaceID: finalWS, baselineGeneration: dedicatedClient.baselineGeneration!)
-        let beforeRecovery = offerConsent()
-        consentClient.updateRecovery(unresolved: true, path: "/fixture/recovery")
-        consentClient.offerRunningApplyConsent(targetID: "main/Slot1.json")
-        check(consentClient.runningApplyConsent == nil
-              && !consentClient.consumeRunningApplyConsent(beforeRecovery, targetID: "main/Slot1.json"),
-              "unresolved recovery offered or consumed a hot-write retry")
-        consentClient.updateRecovery(unresolved: false, path: nil)
-        let beforeClose = offerConsent()
-        consentClient.retireAndClose()
-        check(consentClient.runningApplyConsent == nil
-              && !consentClient.consumeRunningApplyConsent(beforeClose, targetID: "main/Slot1.json"),
-              "closed workspace retained permission")
         dedicatedClient.retireAndClose()
         wait("retireAndClose sent save_editor_close for active workspace") {
             readCommands(at: commandLog).contains {
@@ -724,19 +688,10 @@ func readCommands(at url: URL) -> [[String: Any]] {
                     && (($0["params"] as? [String: Any])?["workspaceId"] as? String == finalWS)
             }
         }
-        consentClient.bind(workspaceID: "retired-worker-workspace", baselineGeneration: "old-generation")
-        let beforeRestart = offerConsent()
-        let previousLifecycle = closeSession.lifecycleID
-        closeSession.restart()
-        wait("backend restart expired the previous worker's consent") {
-            closeSession.lifecycleID != previousLifecycle && consentClient.runningApplyConsent == nil
-        }
-        check(!consentClient.consumeRunningApplyConsent(beforeRestart, targetID: "main/Slot1.json"),
-              "backend restart retained permission from the retired worker")
         window.performClose(nil); pump()
         closeSession.stop(); pump()
 
-        // Part 4: Module-owned titleKey (makeWindow), runningApplyConsent flow,
+        // Part 4: Module-owned titleKey (makeWindow), direct hot Apply,
         // empty-recoveryPath unresolved banner, and close() full reset.
         let sessionTitle = try makeSession()
         let makeWindowContent = TrainerSaveEditorModel.makeWindow(
@@ -785,49 +740,17 @@ func readCommands(at url: URL) -> [[String: Any]] {
         _ = model4.commitText(gold4, text: "888", workspace: model4.workspaceID)
         wait("part 4 staged Gold=888") { !model4.busy && model4.canApply && model4.review.count == 1 }
 
-        // Target-running blocks cold Apply and surfaces runningApplyConsent; cancel clears, confirm sends allowRunning:true.
+        // A running target applies once, just like a stopped target.
         FileManager.default.createFile(atPath: runningFlag.path, contents: Data())
-        model4.apply(baseline: model4.baselineGeneration)
-        wait("save_target_running triggered runningApplyConsent") {
-            !model4.busy && model4.runningApplyConsent != nil && model4.failures["apply"] == nil
-        }
-        model4.cancelRunningApplyConsent()
-        check(model4.runningApplyConsent == nil, "cancelRunningApplyConsent did not clear consent")
-
-        model4.apply(baseline: model4.baselineGeneration)
-        wait("second save_target_running triggered runningApplyConsent") {
-            !model4.busy && model4.runningApplyConsent != nil
-        }
-        let consent4 = model4.runningApplyConsent!
-        let beforeConfirmGen = model4.baselineGeneration!
-        model4.confirmRunningApply(consent4)
-        wait("hot Apply completed after consent") {
+        let baselineBeforeHotApply = model4.baselineGeneration
+        let applyCount = readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
+        model4.apply(baseline: baselineBeforeHotApply)
+        wait("direct hot Apply completed") {
             !model4.busy && model4.receipt?.hot == true && model4.receipt?.verified == true
-                && model4.baselineGeneration != beforeConfirmGen
+                && model4.baselineGeneration != baselineBeforeHotApply
         }
-        check(readCommands(at: commandLog).contains {
-            ($0["command"] as? String == "save_editor_apply")
-                && (($0["params"] as? [String: Any])?["allowRunning"] as? Bool == true)
-        }, "confirmRunningApply did not send allowRunning=true")
-
-        let coldOnly = TrainerSaveEditorModel(session: session4, allowRunningApply: false)
-        coldOnly.open(language: .en)
-        wait("cold-only editor opened") { coldOnly.workspaceID != nil && coldOnly.canEditRows }
-        coldOnly.selectDomain("inventory")
-        wait("cold-only inventory loaded") { coldOnly.rows.contains { $0.id == "inventory.gold" } }
-        let coldGold = coldOnly.rows.first { $0.id == "inventory.gold" }!
-        _ = coldOnly.commitText(coldGold, text: "889", workspace: coldOnly.workspaceID)
-        wait("cold-only draft staged") { coldOnly.canApply }
-        coldOnly.apply(baseline: coldOnly.baselineGeneration)
-        wait("cold-only editor reported the running target") { !coldOnly.busy && coldOnly.failures["apply"] != nil }
-        check(coldOnly.runningApplyConsent == nil && coldOnly.receipt == nil,
-              "cold-only editor exposed hot Apply consent")
-        let beforeUnapprovedConfirmation = readCommands(at: commandLog).count
-        coldOnly.confirmRunningApply(consent4)
-        pump()
-        check(readCommands(at: commandLog).count == beforeUnapprovedConfirmation,
-              "cold-only editor submitted Apply when handed a consent token")
-        coldOnly.close(); pump()
+        check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
+            == applyCount + 1, "hot Apply sent more than one request")
         try? FileManager.default.removeItem(at: runningFlag)
 
         // Rollback failure without a recoveryPath still sets recoveryUnresolved & shows warning notice.

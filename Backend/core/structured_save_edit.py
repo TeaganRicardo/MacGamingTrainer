@@ -207,7 +207,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_source_metadata",
         "_source_sha256",
         "_live_source_path",
-        "_live_source_version",
         "_target_sha256",
         "_document",
         "_recovery_paths",
@@ -238,7 +237,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._live_source_path = (
             source_file.source_path.resolve() if self._source_metadata.get("kind") == "currentFile" else None
         )
-        self._live_source_version = source_sha256
         self._document = document
         self._recovery_paths: tuple[str, ...] = ()
         self._recovery_unresolved = False
@@ -483,20 +481,9 @@ class StructuredSaveEditSession(Generic[_Document]):
             )
         )
 
-    @staticmethod
-    def _live_source_changed_error() -> SaveTargetChangedError:
-        return SaveTargetChangedError(
-            "The live save source changed after it was loaded for editing.",
-            presentation_key="host.saveEditor.sourceChanged",
-        )
-
     def set_target(self, identity: object) -> Optional[dict[str, str]]:
         target = self._resolve_target(identity)
         target_sha256 = _sha256_file(target.source_path)
-        if self._targets_live_source(target) and (
-            target.source_path != self._live_source_path or target_sha256 != self._live_source_version
-        ):
-            raise self._live_source_changed_error()
         recovery_paths = self._read_recovery_paths(target)
         self._target = target
         self._target_sha256 = target_sha256
@@ -566,7 +553,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             )
         return _PreparedSaveCandidate(normalized, encoded)
 
-    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+    def apply(self, candidate: _Document, *, allow_running: bool = True) -> dict[str, object]:
         target = self._require_apply_target(allow_running)
         prepared = self._prepare_candidate(candidate)
         return self._install_candidate(prepared.document, prepared.encoded, target, allow_running=allow_running)
@@ -588,15 +575,15 @@ class StructuredSaveEditSession(Generic[_Document]):
         if encoded_sha256 == target_sha256:
             try:
                 current = self._resolve_target(self.target)
-                unchanged = current == target and _sha256_file(current.source_path) == target_sha256
+                same_path = current == target
+                unchanged = same_path and _sha256_file(current.source_path) == target_sha256
             except (FileNotFoundError, ValueError):
-                unchanged = False
-            if not unchanged:
+                same_path = unchanged = False
+            if not same_path or (not unchanged and not targets_live_source):
                 self.restore_target(None, None)
-                if targets_live_source:
-                    raise self._live_source_changed_error()
                 raise SaveTargetChangedError("Save target changed after it was selected for editing.")
-            raise ValueError("Save Editor document has no changes to apply.")
+            if unchanged:
+                raise ValueError("Save Editor document has no changes to apply.")
 
         target_path = Path(target.source_path)
         key = (target.root_id, target.relative_path)
@@ -621,7 +608,9 @@ class StructuredSaveEditSession(Generic[_Document]):
                         "Installed structured save did not round-trip to the edited document."
                     )
 
-            expected_hashes = {key: target_sha256}
+            # This is a deliberate overwrite of the selected original slot.
+            # Capture its current bytes for recovery; do not pin it to the draft's age.
+            expected_hashes = None if targets_live_source else {key: target_sha256}
             try:
                 result = self._save_service.replace_files(
                     (replacement,),
@@ -630,18 +619,13 @@ class StructuredSaveEditSession(Generic[_Document]):
                     expected_paths={key: target_path},
                     allow_running=allow_running,
                 )
-            except SaveTargetChangedError as error:
+            except SaveTargetChangedError:
                 self.restore_target(None, None)
-                if targets_live_source:
-                    raise self._live_source_changed_error() from error
                 raise
             except BaseException as error:
                 self._capture_recovery_after_failure(error)
                 raise
             self._target_sha256 = encoded_sha256
-            if targets_live_source:
-                # Receipt provenance remains the source from which the editor opened.
-                self._live_source_version = encoded_sha256
             self._document = candidate
         except BaseException:
             try:
@@ -1000,7 +984,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             return _as_dict_result(workspace.cancel(resolved_language), name)
         if name == "apply":
             apply_kwargs: dict[str, Any] = {}
-            allow_running = payload.get("allowRunning", False)
+            allow_running = payload.get("allowRunning", True)
             if type(allow_running) is not bool:
                 raise SaveEditorRequestError(
                     "invalid_request",
@@ -1009,7 +993,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                 )
             if self._accepts_kwarg(workspace.apply, "allow_running"):
                 apply_kwargs["allow_running"] = allow_running
-            elif allow_running:
+            elif "allowRunning" in payload and allow_running:
                 raise SaveEditorRequestError(
                     "invalid_request",
                     "host.backend.error.invalidRequest",

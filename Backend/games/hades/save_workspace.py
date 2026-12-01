@@ -777,7 +777,7 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
             self._preview_document = None
         return continuous
 
-    def apply(self, *, baseline_generation, draft_entry_ids=(), allow_running=False):
+    def apply(self, *, baseline_generation, draft_entry_ids=(), allow_running=True):
         self.require_baseline(baseline_generation)
         if not self.pending:
             raise HadesSaveValueError('hades.saveEditor.error.noChanges', 'There are no staged changes to apply.')

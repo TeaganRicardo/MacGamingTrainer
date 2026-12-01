@@ -194,7 +194,7 @@ for raw in sys.stdin:
         rows = make_rows(0)
         match = next((r for r in rows if r["id"] == params["entryId"]), rows[0])
         result = {"row": match}
-    elif cmd == "save_editor_apply" and pathlib.Path(__file__).with_suffix(".running").exists() and not params.get("allowRunning", False):
+    elif cmd == "save_editor_apply" and pathlib.Path(__file__).with_suffix(".running").exists() and not params.get("allowRunning", True):
         ok = False
         failure = {"code": "save_target_running", "presentation": "host.save.error.targetRunning", "arguments": []}
     elif cmd == "save_editor_apply":
@@ -632,21 +632,17 @@ func commands(at url: URL) -> [[String: Any]] {
         check(editor.retiredDrafts.map(\.id) == ["row:retired"] && editor.retiredDrafts.first?.text == "888",
               "repeated Apply created duplicate retiredDrafts IDs or lost latest draft: \(editor.retiredDrafts)")
 
-        var consentValue = false
-        try exerciseSaveEditorRunningApplyConsent(
-            window: window, localization: localization, worker: worker,
-            requests: { commands(at: commandLog) },
-            ready: { !editor.busy && !editor.queryLoading },
-            stage: {
-                consentValue.toggle()
-                editor.stage("row:bool", operation: "set", value: ["luaType": "boolean", "value": consentValue],
-                             workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
-            },
-            apply: { editor.apply(baseline: editor.baselineGeneration) },
-            confirm: editor.confirmRunningApply,
-            consent: { editor.runningApplyConsent }, baseline: { editor.baselineGeneration },
-            pending: { editor.review.count > 0 }, receiptHot: { editor.receipt?.hot }
-        )
+        let runningFlag = worker.deletingPathExtension().appendingPathExtension("running")
+        FileManager.default.createFile(atPath: runningFlag.path, contents: Data())
+        editor.stage("row:bool", operation: "set", value: ["luaType": "boolean", "value": false],
+                     workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
+        wait("running draft staged") { !editor.busy && editor.canApply }
+        let beforeHot = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
+        editor.apply(baseline: editor.baselineGeneration)
+        wait("one Apply wrote the running target") { !editor.busy && editor.receipt?.hot == true }
+        check(commands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count == beforeHot + 1,
+              "hot Apply sent more than one request")
+        try? FileManager.default.removeItem(at: runningFlag)
 
         editor.search = "fail-query"
         editor.query()
@@ -688,7 +684,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
         games=("hades",),
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                          ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                         ROOT / "tests/fixtures/swift/SaveEditorRunningApplyConsent.swift", harness_path],
+                         harness_path],
         output=binary,
         swiftc=SWIFTC,
         cwd=ROOT,

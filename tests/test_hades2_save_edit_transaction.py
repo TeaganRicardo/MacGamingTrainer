@@ -216,12 +216,12 @@ try:
 except TypeError:
     raw_surface_rejected = True
 
-# Save Editor explicitly opts into a running disk replacement. Success proves
+# Save Editor defaults to a running disk replacement. Success proves
 # the recoverable filesystem transaction only; it does not claim that Hades
 # reloaded its in-memory state.
 service, save_path, original, state, _spec, _data_root = make_environment("running", running=True)
 session = open_hades2_session(service)
-running_result = session.apply(clone_doc(session, 200.0), allow_running=True)
+running_result = session.apply(clone_doc(session, 200.0))
 assert running_result["applied"] is True
 assert running_result["replaced"] is True
 assert running_result["hot"] is True
@@ -250,16 +250,16 @@ try:
 except SaveBusyError:
     provider_busy_rejected = True
 
-# The source hash captured when the structured document was opened is a stale
-# edit guard. A later external write remains authoritative and is never
-# overwritten by the old editor session.
+# The draft can replace newer bytes in its original slot; the pre-write
+# backup contains the bytes actually displaced, not the older draft source.
 service, save_path, original, _state, _spec, _data_root = make_environment("stale")
 session = open_hades2_session(service)
 external = build_save(301)
 save_path.write_bytes(external)
-expect_error(SaveRestoreError, lambda: session.apply(clone_doc(session, 300.0)), "stale edit")
-assert save_path.read_bytes() == external
-assert service.list_state()["snapshots"] == []
+receipt = session.apply(clone_doc(session, 300.0))
+assert Hades2SaveDocument.load(save_path).lua_state["GameState"]["MetaPoints"] == 300.0
+previous = service.store.load_verified_snapshot(receipt["previousSnapshotId"])
+assert (previous["root"] / "files/main/Profile1.sav").read_bytes() == external
 
 # A target replacement that commits and then reports a write failure is treated
 # as a post-mutation failure: rollback restores and verifies the exact original

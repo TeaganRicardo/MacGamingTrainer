@@ -172,7 +172,7 @@ class CoreSaveService:
         post_install_verify=None,
         *,
         expected_paths=None,
-        allow_running=False,
+        allow_running=True,
     ):
         self._require_supported()
         if type(allow_running) is not bool:

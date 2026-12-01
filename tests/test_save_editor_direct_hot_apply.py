@@ -1,4 +1,4 @@
-"""Each real Save Editor Apply owns its running-game permission."""
+"""Real Save Editor requests apply to running games by default."""
 import hashlib
 import json
 from pathlib import Path
@@ -29,11 +29,11 @@ class NoRuntime:
         pass
 
     def __getattr__(self, name):
-        raise AssertionError("Save consent fixture touched runtime: " + name)
+        raise AssertionError("Hot Save fixture touched runtime: " + name)
 
 
 def exercise(game):
-    with tempfile.TemporaryDirectory(prefix="mgt-save-consent-" + game + "-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="mgt-hot-save-" + game + "-") as temporary:
         base = Path(temporary)
         saves = base / "saves"
         saves.mkdir()
@@ -90,7 +90,7 @@ def exercise(game):
             return result
 
         def refused(reply, expected_bytes):
-            assert not reply["ok"], "unconsented running Apply wrote the selected save"
+            assert not reply["ok"], "explicit cold-only Apply wrote the selected save"
             assert reply["error"]["code"] == "save_target_running", reply
             assert target_file.read_bytes() == expected_bytes
             review = request("review", **owner, language="en")
@@ -98,23 +98,20 @@ def exercise(game):
             assert review["result"]["baselineGeneration"] == owner["baselineGeneration"]
 
         stage(30)
-        refused(request("apply", **owner), target_bytes)
         refused(request("apply", **owner, allowRunning=False), target_bytes)
         for invalid in (None, 1, "true", [], {}):
             reply = request("apply", **owner, allowRunning=invalid)
             assert not reply["ok"] and target_file.read_bytes() == target_bytes, reply
 
-        # Declining the choice leaves the pending batch and disk unchanged;
-        # an explicit later request carries permission for this one Apply.
-        receipt = applied(request("apply", **owner, allowRunning=True), hot=True)
+        receipt = applied(request("apply", **owner), hot=True)
         previous = adapter.save_service.store.load_verified_snapshot(receipt["previousSnapshotId"])
         assert (previous["root"] / "files/main/Profile2.sav").read_bytes() == target_bytes
-        installed = target_file.read_bytes()
         stage(31)
-        refused(request("apply", **owner), installed)
+        applied(request("apply", **owner), hot=True)
 
-        # A later stopped Apply defaults back to the cold transaction.
+        # A stopped game still uses the cold transaction.
         running["value"] = False
+        stage(29)
         applied(request("apply", **owner), hot=False)
         installed = target_file.read_bytes()
         stage(32)
@@ -130,7 +127,7 @@ def exercise(game):
 
         with patch.object(SaveRestoreTransaction, "_stage_file", launch_after_stage):
             refused(request("apply", **owner), installed)
-        applied(request("apply", **owner, allowRunning=True), hot=True)
+        applied(request("apply", **owner), hot=True)
         loaded = (HadesSaveDocument if game == "hades" else Hades2SaveDocument).load(target_file)
         resource = "MetaPoints" if game == "hades" else "MetaCurrency"
         assert loaded.lua_state["GameState"]["Resources"][resource] == 32
@@ -140,4 +137,4 @@ def exercise(game):
 
 for selected_game in ("hades", "hades2"):
     exercise(selected_game)
-print("save_editor_per_apply_hot_write_consent_ok")
+print("save_editor_direct_hot_apply_ok")

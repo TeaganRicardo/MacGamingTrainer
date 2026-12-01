@@ -51,7 +51,7 @@ enum Hades2Request {
     case saveEditorUnstage(entryID: String, language: String)
     case saveEditorReview(language: String)
     case saveEditorCancel(language: String)
-    case saveEditorApply(allowRunning: Bool)
+    case saveEditorApply
     case saveEditorClose
     case listProfiles
     case saveProfile(name: String, shortcuts: [String: Any])
@@ -264,8 +264,6 @@ enum Hades2Request {
             return ["entryId": entryID, "language": language]
         case .saveEditorReview(let language), .saveEditorCancel(let language):
             return ["language": language]
-        case .saveEditorApply(let allowRunning):
-            return ["allowRunning": allowRunning]
         case .saveProfile(let name, let shortcuts):
             return ["name": name, "shortcuts": shortcuts]
         case .loadProfile(let name), .deleteProfile(let name):
