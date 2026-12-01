@@ -45,7 +45,7 @@
     ],
     "provider": "games.hades.save_provider:HadesSaveProvider",
     "hotBackup": true,
-    "restorePolicy": "stoppedOnly",
+    "restorePolicy": "hotPreferred",
     "stagedRestore": true
   },
   "supportedBuild": {

@@ -188,8 +188,8 @@ class JsonlRequestRouter:
             self._require_empty(params)
             return self._with_state({'operation': self.save_service.cancel_staged()})
         if command == 'core.save.apply_staged':
-            self._require_empty(params)
-            return self._with_state({'operation': self.save_service.apply_staged()})
+            snapshot_id = self._snapshot_id(params) if params else None
+            return self._with_state({'operation': self.save_service.apply_staged(expected_snapshot_id=snapshot_id)})
         raise ValueError('未知 Core 存档命令。')
 
     def handle(self, request):

@@ -133,6 +133,13 @@ assert '+' not in staged['stagedAt'] and not staged['stagedAt'].endswith('Z')
 assert (saves / 'Profile1.sav').read_bytes() == b'stopped-current'
 reloaded = CoreSaveService('stopped', no_hot_spec, data, is_running)
 assert reloaded.pending_restore()['snapshotId'] == stopped_target['id']
+assert reloaded.pending_restore()['canRetryWhileRunning'] is False
+try:
+    reloaded.apply_staged(expected_snapshot_id=stopped_target['id'])
+except SaveBusyError:
+    pass
+else:
+    raise AssertionError('manual retry ignored the stopped-only restore policy')
 running = False
 applied = reloaded.apply_staged()
 assert applied['applied'] is True
@@ -296,6 +303,7 @@ assert indeterminate_pending['indeterminate'] is True
 indeterminate_apply = indeterminate_service.apply_staged()
 assert indeterminate_apply['applied'] is False
 assert indeterminate_apply['indeterminate'] is True
+assert indeterminate_service.apply_staged(expected_snapshot_id=indeterminate_target['id']) == indeterminate_apply
 assert (saves / 'Profile1.sav').read_bytes() == b'indeterminate-current'
 try:
     indeterminate_service.delete(indeterminate_recovery['id'])
@@ -397,12 +405,43 @@ running = True
 staged = provider_service.restore(provider_target['id'], preserve_current=True)
 assert staged['staged'] is True
 assert (saves / 'Profile1.sav').read_bytes() == b'provider-current'
+pending = provider_service.pending_restore()
+assert pending['canRetryWhileRunning'] is True
+assert provider_service.apply_staged(expected_snapshot_id=explicit_provider_target['id']) == {'applied': False}
+try:
+    provider_service.apply_staged(expected_snapshot_id=provider_target['id'])
+except SaveBusyError:
+    pass
+else:
+    raise AssertionError('busy retry unexpectedly succeeded')
+assert provider_service.pending_restore() == pending
+assert (saves / 'Profile1.sav').read_bytes() == b'provider-current'
 provider.busy = False
-running = False
-provider_service.apply_staged()
+try:
+    provider_service.apply_staged()
+except SaveBusyError:
+    pass
+else:
+    raise AssertionError('automatic apply unexpectedly attempted a running-game restore')
+applied = provider_service.apply_staged(expected_snapshot_id=provider_target['id'])
+assert applied['applied'] and applied['restore']['restored'] and applied['restore']['hot']
+assert provider_service.pending_restore() is None
 assert (saves / 'Profile1.sav').read_bytes() == b'provider-target'
 # preserveCurrent on staged apply creates a normal inventory snapshot.
+previous = provider_service.store.load_verified_snapshot(applied['restore']['previousSnapshotId'])
+assert (previous['root'] / 'files/main/Profile1.sav').read_bytes() == b'provider-current'
 assert len(provider_service.list_state()['snapshots']) == 3
+
+# A new explicit Restore replaces a queued request, even for the same backup.
+for new_target in (provider_target, explicit_provider_target):
+    (saves / 'Profile1.sav').write_bytes(b'provider-current')
+    provider.busy = True
+    assert provider_service.restore(provider_target['id'])['staged'] is True
+    provider.busy = False
+    restored = provider_service.restore(new_target['id'], preserve_current=False)
+    assert restored['restored'] and restored['hot'] and restored['snapshotId'] == new_target['id']
+    assert provider_service.pending_restore() is None
+    assert provider_service.apply_staged() == {'applied': False}
 
 # Provider naming is evaluated inside the successful hot-snapshot attempt.
 # If the save changes after the first description, the retry must describe the

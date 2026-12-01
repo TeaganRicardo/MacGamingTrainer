@@ -1,4 +1,4 @@
-"""Hades I native save members use generic verified backup and staged restore."""
+"""Hades I native save members use generic verified hot backup and restore."""
 from dataclasses import replace
 from pathlib import Path
 import struct
@@ -17,7 +17,7 @@ from games.hades.save_provider import HadesSaveProvider
 manifest = GameModuleManifest.load(ROOT / 'Backend/games/hades/module.json')
 assert manifest.module_protocol_version == 9
 assert manifest.save_management.provider == 'games.hades.save_provider:HadesSaveProvider'
-assert manifest.save_management.restore_policy == 'stoppedOnly'
+assert manifest.save_management.restore_policy == 'hotPreferred'
 assert manifest.save_management.staged_restore
 
 with tempfile.TemporaryDirectory(prefix='mgt-hades-save-') as directory:
@@ -49,19 +49,13 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-') as directory:
     running = True
     live = service.backup()
     assert live['hot']
-    staged = service.restore(target['id'])
-    assert staged['staged']
-    assert (saves / 'Profile1.sav').read_bytes() == b'changed:Profile1.sav'
-    assert (saves / 'Hades.log').read_bytes() == b'unowned-native-log'
-    reloaded = CoreSaveService('hades', spec, temporary / 'trainer', lambda: running)
-    assert reloaded.pending_restore()['snapshotId'] == target['id']
-    running = False
-    assert reloaded.apply_staged()['applied']
-    assert reloaded.pending_restore() is None
+    restored = service.restore(target['id'])
+    assert restored['restored'] and restored['hot']
+    assert service.pending_restore() is None
     assert {name: (saves / name).read_bytes() for name in files} == files
     assert (saves / 'Hades.log').read_bytes() == b'unowned-native-log'
-    recovery = [row for row in reloaded.list_state()['snapshots'] if row['id'] not in (target['id'], live['id'])]
-    assert recovery, 'restore must preserve a recoverable copy of the prior live files'
+    previous = service.store.load_verified_snapshot(restored['previousSnapshotId'])
+    assert (previous['root'] / 'files/main/Profile1.sav').read_bytes() == b'changed:Profile1.sav'
 
     provider = HadesSaveProvider(SaveProviderContext(manifest.source_path.parent))
     rows = (ResolvedSaveFile('main', 'activeProfile', saves / 'activeProfile'),)

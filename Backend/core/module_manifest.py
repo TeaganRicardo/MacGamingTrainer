@@ -135,9 +135,9 @@ def _parse_save_management(data, game_id):
         if not provider.startswith('games.{}.'.format(game_id)):
             raise ManifestError('saveManagement.provider must stay inside the game package.')
 
-    hot_backup = raw.get('hotBackup', False)
+    hot_backup = raw.get('hotBackup', True)
     staged_restore = raw.get('stagedRestore', False)
-    restore_policy = raw.get('restorePolicy', 'stoppedOnly')
+    restore_policy = raw.get('restorePolicy', 'hotPreferred')
     if type(hot_backup) is not bool:
         raise ManifestError('saveManagement.hotBackup must be boolean.')
     if type(staged_restore) is not bool:

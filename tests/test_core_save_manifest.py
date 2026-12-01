@@ -70,6 +70,11 @@ assert public == {
 assert 'roots' not in public and 'provider' not in public
 assert 'Example Game' not in repr(public)
 
+defaults = base_manifest()
+del defaults['saveManagement']['hotBackup']
+del defaults['saveManagement']['restorePolicy']
+assert load(defaults).public_metadata()['saveManagement'] == public
+
 without_save = base_manifest()
 del without_save['saveManagement']
 assert load(without_save).save_management is None

@@ -80,9 +80,11 @@
 "host.save.deleteTitle" = "删除存档？";
 "host.save.pendingIndeterminate" = "上次等待恢复在执行中被中断，结果无法确认。请检查游戏存档后清除此状态，必要时再手动恢复备份。";
 "host.save.pendingWaiting" = "“{0}”等待游戏退出后恢复。";
+"host.save.pendingRetry" = "“{0}”的恢复已排队。可立即重试，也可等游戏退出后自动恢复。";
+"host.save.retryRestore" = "重试恢复";
 "host.save.restoreTitle" = "恢复存档";
 "host.save.restoreOptions" = "恢复选项";
-"host.save.restoreExplanation" = "Trainer 会自动决定立即恢复、热替换或等待游戏退出；无需手动判断文件是否被占用。";
+"host.save.restoreExplanation" = "Trainer 会按该游戏的存档策略恢复文件。热恢复排队后，可以在游戏运行时重试。";
 "host.save.preserveCurrent" = "恢复前保留当前存档";
 "host.save.operation.refresh" = "刷新存档";
 "host.save.operation.create" = "创建存档备份";
@@ -95,7 +97,8 @@
 "host.save.operation.delete" = "删除存档";
 "host.save.notice.created" = "已创建存档备份";
 "host.save.notice.renamed" = "已重命名存档";
-"host.save.notice.restoreSubmitted" = "恢复请求已提交";
+"host.save.notice.restored" = "存档文件已恢复并验证";
+"host.save.notice.restoreStaged" = "恢复已排队";
 "host.save.warning.refreshFailed" = "存档操作已完成，但无法刷新备份状态。请刷新列表，无需重复操作。";
 "host.save.warning.providerName" = "备份的自动描述无效，已使用时间名称。文件已通过校验，可在此重命名。";
 "host.save.notice.pendingCancelled" = "已取消等待恢复";
@@ -114,7 +117,7 @@
 "host.save.error.targetRunning" = "游戏正在运行。请退出游戏后再写入此存档。";
 "host.save.error.notFound" = "找不到该存档备份。";
 "host.save.error.unsupported" = "当前游戏不支持存档管理。";
-"host.save.error.stagedUnavailable" = "当前恢复无法等待游戏退出后执行。";
+"host.save.error.stagedUnavailable" = "请退出游戏后再恢复此备份。";
 "host.save.error.stagedIndeterminate" = "上次等待恢复的结果无法确认。请先检查存档状态再继续。";
 "host.save.error.unsafe" = "存档路径不安全，操作已停止。";
 "host.save.error.invalidSnapshot" = "该存档备份无效，无法恢复。";

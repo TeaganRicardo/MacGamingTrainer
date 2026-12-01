@@ -320,8 +320,20 @@ with patch.object(target_probe_module.subprocess, 'run', return_value=process_ro
     process_rows.stdout = '/tmp/Steam/common/Hades/Game.macOS.app/Contents/MacOS/Game.macOS\n'
     assert identity_router.save_service.backup()['hot'] is True
     identity_file.write_bytes(b'identity-running')
-    assert identity_router.save_service.restore(snapshot['id'])['staged'] is True
-    assert identity_file.read_bytes() == b'identity-running'
+    with patch.object(identity_router.save_service, '_provider_busy', return_value=True):
+        assert identity_router.save_service.restore(snapshot['id'])['staged'] is True
+        assert identity_file.read_bytes() == b'identity-running'
+    retried = identity_router.handle({
+        'id': 'retry-live', 'command': 'core.save.apply_staged', 'params': {'snapshotId': snapshot['id']},
+    })
+    assert retried['ok'] is True, retried
+    assert retried['result']['operation']['restore']['hot'] is True
+    assert retried['result']['pendingRestore'] is None
+    assert identity_file.read_bytes() == b'identity-original'
+    identity_file.write_bytes(b'identity-running-again')
+    restored = identity_router.save_service.restore(snapshot['id'])
+    assert restored['restored'] and restored['hot']
+    assert identity_file.read_bytes() == b'identity-original'
     process_rows.returncode = 2
     try:
         identity_router.save_service.backup()

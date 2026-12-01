@@ -45,6 +45,12 @@ struct TrainerSaveManagerView: View {
                             .font(.caption)
                             .foregroundStyle(pending.indeterminate ? theme.warning : theme.deferred)
                         Spacer()
+                        if pending.canRetryWhileRunning, let snapshotID = pending.snapshotID {
+                            Button(localization.localized("host.save.retryRestore")) {
+                                model.applyStagedIfPossible(snapshotID: snapshotID)
+                            }
+                            .disabled(model.busy)
+                        }
                         Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) { model.cancelStaged() }
                             .disabled(model.busy)
                     }
@@ -343,7 +349,8 @@ struct TrainerSaveManagerView: View {
         let snapshotID = pending.snapshotID!
         let name = model.snapshots.first(where: { $0.id == snapshotID })?
             .displayName(for: localization.language.rawValue) ?? snapshotID
-        return localization.localized("host.save.pendingWaiting", arguments: [name])
+        let key = pending.canRetryWhileRunning ? "host.save.pendingRetry" : "host.save.pendingWaiting"
+        return localization.localized(key, arguments: [name])
     }
 
     private func toggleSelection(_ id: String) {
