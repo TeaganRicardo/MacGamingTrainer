@@ -5,7 +5,7 @@ import TrainerCore
 /// timeout metadata are generated from the backend command contract; Hades
 /// domain request shapes and JSON parameter construction stay type-safe here.
 enum Hades2Request {
-    case scan, status, disconnect, launch, disableAll, runtimeReset, resetDesired
+    case scan, status, observeStatus, disconnect, launch, disableAll, runtimeReset, resetDesired
     case connect(probeRuntime: Bool, recoverLostAttach: Bool)
     case setDesired(feature: String, value: Any)
     case setVital(vital: String, field: String, value: Double)
@@ -64,6 +64,7 @@ enum Hades2Request {
         switch self {
         case .scan: return .scan
         case .status: return .status
+        case .observeStatus: return .observeStatus
         case .connect(_, _): return .connect
         case .disconnect: return .disconnect
         case .launch: return .launch
