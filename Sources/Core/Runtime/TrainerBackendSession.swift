@@ -36,6 +36,9 @@ package final class TrainerBackendSession {
     }
 
     private let client: BackendClient
+    private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
+    private var targetOwnership: TrainerTargetOwnership?
+    private(set) var targetOwnershipIssue: TrainerTextToken?
     private var status = TrainerBackendStatus()
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
     package private(set) var lifecycleID = UUID() {
@@ -57,8 +60,30 @@ package final class TrainerBackendSession {
     private var uncertainFailure: BackendFailure?
     private var untrustedTargetLifetimeID: UUID?
 
-    init(client: BackendClient = BackendClient()) {
+    init(
+        client: BackendClient = BackendClient(),
+        acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
+    ) {
         self.client = client
+        self.acquireTargetOwnership = acquireTargetOwnership
+        refreshTargetOwnership()
+    }
+
+    func refreshTargetOwnership() {
+        guard let acquireTargetOwnership, targetOwnership == nil else { return }
+        do {
+            switch try acquireTargetOwnership() {
+            case .acquired(let ownership):
+                targetOwnership = ownership
+                targetOwnershipIssue = nil
+            case .occupied:
+                targetOwnershipIssue = TrainerTextToken(key: "host.liveSession.occupied")
+            }
+        } catch {
+            targetOwnershipIssue = TrainerTextToken(
+                key: "host.liveSession.lockUnavailable", arguments: [error.localizedDescription]
+            )
+        }
     }
 
     package var isRunning: Bool { client.isRunning }
@@ -131,11 +156,19 @@ package final class TrainerBackendSession {
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
         requiresTrustedTarget: Bool = true,
+        startsLiveSession: Bool = false,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
+        if requiresTrustedTarget || startsLiveSession, let issue = targetOwnershipIssue {
+            configuration?.log("Target ownership unavailable for \(command): \(issue.key)")
+            failed?(BackendFailure(code: "target_ownership_unavailable", presentation: issue.key,
+                diagnostic: nil, recoveryPath: nil, presentationArguments: issue.arguments))
+            completion?(false)
+            return
+        }
         guard !requiresTrustedTarget || untrustedTargetLifetimeID != targetLifetimeID else {
             configuration?.log("目标进程的操作结果尚未确认；等待新的目标进程后再执行 \(command)。")
             failed?(BackendFailure(code: "backend_cancelled", presentation: "host.backend.error.targetRestartRequired",

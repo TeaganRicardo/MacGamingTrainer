@@ -79,7 +79,6 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     let toolWindows = TrainerToolWindowStore()
     let navigation = TrainerSectionNavigation()
     let pageVisibility = TrainerGamePageVisibility()
-    private var ownership: TrainerTargetOwnership?
     private var connectionPolicy = TrainerConnectionPolicy()
     private var subscriptions: Set<AnyCancellable> = []
     private var lastKnownTargetProcessIdentifier: pid_t?
@@ -89,13 +88,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
     package convenience init() {
-        let ownership = TrainerApplicationStartup.requireOwnership(
-            targetProcessName: Module.descriptor.targetProcessName,
-            targetBundleIdentifier: Module.descriptor.targetBundleIdentifier,
-            executablePathSuffix: Module.descriptor.targetExecutablePathSuffix
-        )
-        self.init(session: TrainerBackendSession())
-        self.ownership = ownership
+        self.init(session: TrainerBackendSession(acquireTargetOwnership: {
+            try TrainerTargetOwnership.acquire(for: Module.descriptor)
+        }))
     }
 
     package convenience init(localization: TrainerLocalizationStore) {
@@ -126,7 +121,13 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             targetObservation: monitor.targetObservation
         )
         model = (makeModel ?? Module.makeModel)(services)
-        services.feedback.setIssueProvider(observing: model) { [weak model] in model?.hostCurrentIssues ?? [] }
+        services.feedback.setIssueProvider(observing: model) { [weak model, weak session] in
+            var issues = model?.hostCurrentIssues ?? []
+            if let issue = session?.targetOwnershipIssue {
+                issues.append(TrainerCurrentIssue(id: "target-ownership", text: issue))
+            }
+            return issues
+        }
         let target = services.targetObservation
         lastKnownTargetProcessIdentifier = target.processIdentifier
         previousBackendAvailable = false
@@ -242,6 +243,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// request gate governs connect/launch/refresh; restart uses Host eligibility.
     func connectionStatusCard(onLaunch: (@MainActor () -> Void)?) -> TrainerConnectionStatusCard {
         let perform: @MainActor () -> Void = { [weak self] in self?.performCardPrimaryAction(onLaunch: onLaunch) }
+        let ownershipOverride = session.targetOwnershipIssue.map {
+            TrainerHostPrimaryActionState.unavailable(title: TrainerTextToken(key: "host.liveSession.unavailable"), reason: $0)
+        }
         return TrainerConnectionStatusCard(
             connected: model.connected,
             backendAvailable: backendStatus.backendAvailable,
@@ -253,14 +257,14 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             targetRunning: services.targetObservation.isRunning,
             onLaunch: onLaunch == nil ? nil : perform,
             connectionMode: model.connectionMode,
-            primaryActionOverride: model.primaryConnectionAction,
+            primaryActionOverride: ownershipOverride ?? model.primaryConnectionAction,
             onPrimaryOverride: perform
         )
     }
 
     private func performCardPrimaryAction(onLaunch: (@MainActor () -> Void)?) {
         guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
-              model.connectionMode != .offlineOnly else { return }
+              session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
         if let override = model.primaryConnectionAction {
             guard case .action(_, true, _, let perform) = override else { return }
             if let perform {
@@ -278,12 +282,18 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private func performCardRefreshAction() {
         guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled else { return }
         targetMonitor.refresh()
+        if session.targetOwnershipIssue != nil {
+            session.refreshTargetOwnership()
+            feedback.syncCurrentIssues()
+            objectWillChange.send()
+            guard session.targetOwnershipIssue == nil else { return }
+        }
         model.refreshFromHost()
     }
 
     func performConnectionAction() {
         guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
-              model.connectionMode != .offlineOnly else { return }
+              session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
         if model.connected {
             connectionPolicy.userWillDisconnect()
             model.disconnectFromHost()
@@ -439,7 +449,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private func reconcileAutomaticConnection() {
-        guard !terminationRequested else { return }
+        guard !terminationRequested, session.targetOwnershipIssue == nil else { return }
         let status = backendStatus
         switch connectionPolicy.nextAutomaticAction(
             foreground: NSApp?.isActive == true,
@@ -467,11 +477,16 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
-        model.prepareForTermination { [session, logSink = services.logSink] in
+        let stop = { [session, logSink = services.logSink] in
             session.flushDiagnostics()
             session.stop(suppressTerminationError: true)
             logSink.flush()
             completion()
+        }
+        if session.targetOwnershipIssue == nil {
+            model.prepareForTermination(completion: stop)
+        } else {
+            stop()
         }
     }
 }

@@ -308,6 +308,7 @@ final class Hades2API {
             announceSuccess: announceSuccess,
             timeout: request.command.timeout,
             requiresTrustedTarget: request.command.requiresTrustedTarget(connected: runtimeConnected),
+            startsLiveSession: request.command == .launch,
             started: started,
             reply: reply,
             failed: failed,

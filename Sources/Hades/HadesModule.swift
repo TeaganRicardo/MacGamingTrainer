@@ -1157,6 +1157,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
                      requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
+                     startsLiveSession: request.command == .launch,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
