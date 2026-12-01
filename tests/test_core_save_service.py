@@ -282,7 +282,7 @@ assert rollback_failed_service.cancel_staged()['cancelled'] is True
 (saves / 'Profile1.sav').write_bytes(b'indeterminate-target')
 indeterminate_service = CoreSaveService('indeterminate-stage', no_hot_spec, data, is_running)
 indeterminate_target = indeterminate_service.backup()
-indeterminate_recovery = indeterminate_service.backup(display_name='Recovery option')
+indeterminate_other = indeterminate_service.backup(display_name='Unrelated backup')
 (saves / 'Profile1.sav').write_bytes(b'indeterminate-current')
 running = True
 indeterminate_service.restore(indeterminate_target['id'], preserve_current=False)
@@ -297,12 +297,15 @@ indeterminate_apply = indeterminate_service.apply_staged()
 assert indeterminate_apply['applied'] is False
 assert indeterminate_apply['indeterminate'] is True
 assert (saves / 'Profile1.sav').read_bytes() == b'indeterminate-current'
+assert indeterminate_service.list_state()['pendingRestoreSnapshotIds'] == [indeterminate_target['id']]
 try:
-    indeterminate_service.delete(indeterminate_recovery['id'])
+    indeterminate_service.delete(indeterminate_target['id'])
 except ValueError:
     pass
 else:
-    raise AssertionError('backup deletion remained enabled during indeterminate restore recovery')
+    raise AssertionError('the snapshot used by an indeterminate restore could be deleted')
+assert indeterminate_service.delete(indeterminate_other['id'])['deleted'] is True
+assert indeterminate_claim.exists()
 # Staging a new restore while the prior outcome is unresolved is unsafe.
 running = True
 try:

@@ -63,7 +63,8 @@ for raw in sys.stdin:
         }), flush=True)
         continue
     recovery=pathlib.Path.home()/'Library/Application Support/MacGamingTrainer/test/transactions/.rollback-fixture'
-    result={'snapshots': [], 'pendingRestore': {'indeterminate': True, 'indeterminateCount': 1}, 'recoveryPaths': [str(recovery)]}
+    result={'snapshots': [], 'pendingRestore': {'indeterminate': True, 'indeterminateCount': 1},
+            'pendingRestoreSnapshotIds': ['restore-source'], 'recoveryPaths': [str(recovery)]}
     if command == 'core.save.set_retention':
         policy.update(params)
     if command == 'core.save.protect':
@@ -425,7 +426,7 @@ struct Runner {
             if trackingQueuedRequest && !value { idleWhileQueued = true }
         }
         trackingDeleteChain = true
-        model.delete(ids: Set(["b", "a"]))
+        model.delete(ids: Set(["b", "a", "restore-source"]))
         if !waitUntil(1.0, { dispatchedDeletes == 2 }) {
             fail("second delete request did not start")
         }

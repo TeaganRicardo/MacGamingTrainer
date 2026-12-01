@@ -263,12 +263,28 @@ class CoreSaveService:
         except OSError:
             return None
 
-    def _read_staged_marker(self, path):
+    @staticmethod
+    def _read_staged_payload(path):
         if path.is_symlink() or not path.is_file():
             raise ValueError('Staged restore marker is unsafe.')
         payload = json.loads(path.read_text(encoding='utf-8'))
         if not isinstance(payload, dict):
             raise ValueError('Staged restore marker must be an object.')
+        return payload
+
+    def _staged_snapshot_ids(self):
+        ids = set()
+        for path in (self._staged_path(), *self._staged_applying_paths()):
+            try:
+                snapshot_id = self._read_staged_payload(path).get('snapshotId')
+            except (OSError, ValueError):
+                continue
+            if isinstance(snapshot_id, str) and snapshot_id:
+                ids.add(snapshot_id)
+        return ids
+
+    def _read_staged_marker(self, path):
+        payload = self._read_staged_payload(path)
         snapshot_id = payload.get('snapshotId')
         preserve_current = payload.get('preserveCurrent')
         staged_at = payload.get('stagedAt')
@@ -357,6 +373,7 @@ class CoreSaveService:
             'snapshots': snapshots,
             'namingWarning': 'provider_invalid' if any(row['namingWarning'] for row in snapshots) else '',
             'pendingRestore': self.pending_restore(),
+            'pendingRestoreSnapshotIds': sorted(self._staged_snapshot_ids()),
             'recoveryPaths': recovery_paths,
             **self.retention.state(snapshots, recovery_paths),
         }
@@ -388,10 +405,7 @@ class CoreSaveService:
 
     def delete(self, snapshot_id):
         self._require_supported()
-        pending = self.pending_restore()
-        if pending is not None and pending.get('indeterminate'):
-            raise ValueError('Backups cannot be deleted while a staged restore outcome is unconfirmed.')
-        if pending is not None and pending['snapshotId'] == snapshot_id:
+        if snapshot_id in self._staged_snapshot_ids():
             raise ValueError('Pending restore snapshot cannot be deleted.')
         return self.store.delete_snapshot(snapshot_id)
 

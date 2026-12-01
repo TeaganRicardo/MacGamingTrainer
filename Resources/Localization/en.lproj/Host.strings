@@ -108,7 +108,7 @@
 "host.save.error.writeUnconfirmed" = "The result of this save operation is unconfirmed. Check the save state before repeating it.";
 "host.save.error.failed" = "The save operation failed.";
 "host.save.error.rollbackFailed" = "Restore failed and rollback could not be completed. A recovery copy was preserved at: {0}";
-"host.save.error.recoveryUnresolved" = "A previous structured save edit has unresolved recovery evidence. This editor session is locked because its recovery state could not be inspected.";
+"host.save.error.recoveryUnresolved" = "A previous save edit still has unresolved recovery evidence. Check the recovery state or choose another slot before applying.";
 "host.save.error.workspaceLimit" = "Too many Save Editor windows have unsaved changes or unresolved recovery. Close an existing Save Editor window before opening another.";
 "host.save.error.busy" = "Save files are currently busy. Try again later.";
 "host.save.error.targetRunning" = "The game is running. Quit it before writing this save.";
