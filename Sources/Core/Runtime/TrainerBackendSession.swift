@@ -77,6 +77,13 @@ package final class TrainerBackendSession {
             case .acquired(let ownership):
                 targetOwnership = ownership
                 targetOwnershipIssue = nil
+                if status.errorCode == "target_ownership_unavailable" {
+                    updateStatus {
+                        $0.errorCode = nil
+                        $0.error = ""
+                        $0.errorArguments = []
+                    }
+                }
             case .occupied:
                 targetOwnershipIssue = TrainerTextToken(key: "host.liveSession.occupied")
             }
@@ -157,14 +164,19 @@ package final class TrainerBackendSession {
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
         requiresTrustedTarget: Bool = true,
-        startsLiveSession: Bool = false,
+        requiresTargetOwnership: Bool = false,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
-        if requiresTrustedTarget || startsLiveSession, let issue = targetOwnershipIssue {
+        if requiresTrustedTarget || requiresTargetOwnership, let issue = targetOwnershipIssue {
             configuration?.log("Target ownership unavailable for \(command): \(issue.key)")
+            updateStatus {
+                $0.errorCode = "target_ownership_unavailable"
+                $0.error = issue.key
+                $0.errorArguments = issue.arguments
+            }
             failed?(BackendFailure(code: "target_ownership_unavailable", presentation: issue.key,
                 diagnostic: nil, recoveryPath: nil, presentationArguments: issue.arguments))
             completion?(false)

@@ -281,14 +281,15 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 
     private func performCardRefreshAction() {
         guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled else { return }
-        targetMonitor.refresh()
         if session.targetOwnershipIssue != nil {
             session.refreshTargetOwnership()
             feedback.syncCurrentIssues()
+            if session.hasTargetOwnership { model.targetOwnershipAcquiredFromHost() }
             objectWillChange.send()
-            guard session.targetOwnershipIssue == nil else { return }
+        } else {
+            targetMonitor.refresh()
+            model.refreshFromHost()
         }
-        model.refreshFromHost()
     }
 
     func performConnectionAction() {
@@ -333,11 +334,22 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         localization: TrainerLocalizationStore,
         theme: TrainerTheme = .standard
     ) -> TrainerManagementCatalog? {
-        let catalog = Module.makeManagementCatalog(
+        var catalog = Module.makeManagementCatalog(
             model: model,
             localization: localization,
             toolWindows: toolWindows.actions(localization: localization, theme: theme)
         ) ?? TrainerManagementCatalog()
+        if let refresh = catalog.refresh {
+            catalog.refresh = TrainerManagementAction(.refreshStatus, localization: localization,
+                enabled: { refresh.isEnabled }) { [weak self] in
+                guard let self else { return }
+                if self.session.hasTargetOwnership {
+                    refresh.perform()
+                } else {
+                    self.performCardRefreshAction()
+                }
+            }
+        }
         let saveManagementAction: TrainerManagementAction? = Module.descriptor.supportsSaveManagement
             ? TrainerManagementAction(
                 .saveManagement,

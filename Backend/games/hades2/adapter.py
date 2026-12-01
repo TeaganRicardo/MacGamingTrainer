@@ -164,15 +164,19 @@ class Hades2Adapter(GameAdapter):
         if self._startup_warnings:
             self.state['warnings'] = list(self._startup_warnings)
         self.preference_store=Hades2PreferenceStore(self.context.data_dir/'desired-state.json')
+        self._load_preferences()
+        self.profile_service=Hades2ProfileService(self.context.data_dir/'profiles')
+        self.command_contract=Hades2CommandContract(self)
+        self.reply_projection=Hades2ReplyProjection()
+        self.save_workspaces = self._create_save_workspaces()
+        self._retire_target_observations()
+
+    def _load_preferences(self):
         self.preferences,self.preference_initialized=self.preference_store.load()
         self.preference_write_blocked=(
             self.preference_store.write_blocked_error is not None
             or self._legacy_desired_state_migration_failed
         )
-        self.profile_service=Hades2ProfileService(self.context.data_dir/'profiles')
-        self.command_contract=Hades2CommandContract(self)
-        self.reply_projection=Hades2ReplyProjection()
-        self.save_workspaces = self._create_save_workspaces()
         # A persisted desired profile is intentionally treated as pending on a
         # fresh backend process. If the resident Lua module already matches it,
         # replay is a no-op; if Hades itself restarted, the same profile is
@@ -181,7 +185,13 @@ class Hades2Adapter(GameAdapter):
             self.preference_initialized and not self.preference_write_blocked
         )
         self._preference_persistence_dirty=False
-        self._retire_target_observations()
+
+    def reload_preferences(self):
+        # A secondary Host may have started this worker before the previous
+        # owner last saved or reset its preferences. Read them before attach.
+        self._load_preferences()
+        self._overlay_preferences()
+        return dict(self.state)
 
     def _create_save_workspaces(self) -> SaveEditorWorkspaceRegistry:
         return SaveEditorWorkspaceRegistry(

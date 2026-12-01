@@ -1152,15 +1152,16 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
         // A worker that never held the lease has no runtime to diagnose. Its
         // diagnostics route still reports local installation and file checks.
-        let offlineDiagnostics = request.command == .diagnostics && !session.hasTargetOwnership
+        let offlineRead = (request.command == .diagnostics || request.command == .status)
+            && !session.hasTargetOwnership
         let restartGeneration = backendRestartGeneration
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command.rawValue, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
-                     requiresTrustedTarget: !offlineDiagnostics && request.command.requiresTrustedTarget(connected: connected),
-                     startsLiveSession: request.command == .launch,
+                     requiresTrustedTarget: !offlineRead && request.command.requiresTrustedTarget(connected: connected),
+                     requiresTargetOwnership: request.command == .launch || request.command.supportsOfflineIntent,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)

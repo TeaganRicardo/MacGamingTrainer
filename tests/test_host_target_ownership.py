@@ -112,10 +112,12 @@ enum FixtureModule: TrainerGameModule {
             card.performPrimaryAction()
             card.onRefresh()
             context.performConnectionAction()
-            for (command, trusted, launch) in [("mutate", true, false), ("launch", false, true)] {
+            for (command, trusted, exclusive) in [
+                ("mutate", true, false), ("launch", false, true), ("save-intent", false, true),
+            ] {
                 var refusal: BackendFailure?
                 context.session.send(command, operation: "fixture", requiresTrustedTarget: trusted,
-                    startsLiveSession: launch, failed: { refusal = $0 })
+                    requiresTargetOwnership: exclusive, failed: { refusal = $0 })
                 precondition(refusal?.presentation == issue, "live request must fail at admission")
             }
             context.saveManager.refresh()
