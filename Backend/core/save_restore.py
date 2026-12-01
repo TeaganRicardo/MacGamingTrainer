@@ -74,6 +74,10 @@ class SaveTargetChangedError(SaveRestoreError):
     presentation_key = 'host.saveEditor.targetChanged'
 
 
+class _SaveDirectoryChangedError(SaveRestoreError):
+    """The live directory no longer matches the one captured by the transaction."""
+
+
 class SaveRollbackError(SaveRestoreError):
     code = 'rollback_failed'
     presentation_key = 'host.save.error.rollbackFailed'
@@ -508,10 +512,14 @@ class SaveRestoreTransaction:
 
     def _verify_destinations(self, destinations):
         for key, (destination, descriptor) in destinations.items():
-            current = self._destination(*key).resolve()
-            before, now = os.fstat(descriptor), current.parent.stat()
+            try:
+                current = self._destination(*key).resolve()
+                now = current.parent.stat()
+            except (FileNotFoundError, SaveRestoreError) as error:
+                raise _SaveDirectoryChangedError('Save transaction physical directory changed.') from error
+            before = os.fstat(descriptor)
             if current != destination or (before.st_dev, before.st_ino) != (now.st_dev, now.st_ino):
-                raise SaveRestoreError('Save transaction physical directory changed.')
+                raise _SaveDirectoryChangedError('Save transaction physical directory changed.')
 
     def _file_changes(self, destinations, baseline_hashes, target_hashes):
         changes = {}
@@ -577,7 +585,7 @@ class SaveRestoreTransaction:
                     metadata_fd=metadata_fds.get(key),
                 )
             if not change.directory_is_current():
-                raise SaveRestoreError('Save directory changed while preparing a file update.')
+                raise _SaveDirectoryChangedError('Save directory changed while preparing a file update.')
             self._ensure_cold_target_still_stopped(target_running)
             try:
                 change.install(key, progress)
@@ -705,6 +713,8 @@ class SaveRestoreTransaction:
                     raise SaveRestorePreparationInterrupted() from error
                 if not isinstance(error, Exception):
                     raise
+                if expected_paths is not None and isinstance(error, _SaveDirectoryChangedError):
+                    raise SaveTargetChangedError(str(error)) from error
                 if isinstance(error, (SaveBusyError, SaveSnapshotError, SaveRestoreError, ValueError)):
                     raise
                 raise SaveRestoreError('{} failed before mutation.'.format(operation_name)) from error

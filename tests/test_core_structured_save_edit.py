@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import patch
 import sys
 import tempfile
 
@@ -170,6 +171,24 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         assert target.is_symlink() and CODEC.decode(other.read_bytes()).value == 20
         assert session.target is None
         assert service.list_state()["snapshots"] == []
+
+        # A new parent with byte-identical saves is still a different destination.
+        saves, service, original = environment(base / "stale-directory")
+        session = open_session(service)
+        moved = saves.with_name("previous-saves")
+        create_snapshot = service.store.create_snapshot
+
+        def replace_directory_after_snapshot(*args, **kwargs):
+            snapshot = create_snapshot(*args, **kwargs)
+            saves.rename(moved)
+            saves.mkdir()
+            (saves / "Profile1.sav").write_bytes(original)
+            return snapshot
+
+        with patch.object(service.store, "create_snapshot", replace_directory_after_snapshot):
+            rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(11)))
+        assert (saves / "Profile1.sav").read_bytes() == (moved / "Profile1.sav").read_bytes() == original
+        assert session.target is None
 
         # A failed install with a verified rollback remains retryable; the
         # original baseline advances only after the later confirmed success.

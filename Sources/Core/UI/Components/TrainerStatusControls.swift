@@ -10,7 +10,7 @@ struct TrainerConnectionStatusCard: View {
     /// Host-owned recovery eligibility used while the backend is unavailable.
     let restartEnabled: Bool
     let onRefresh: () -> Void
-    let onPrimary: () -> Void
+    let onPrimary: @MainActor () -> Void
     let onRestart: () -> Void
     let targetRunning: Bool
     let onLaunch: (@MainActor () -> Void)?
@@ -24,7 +24,7 @@ struct TrainerConnectionStatusCard: View {
         actionsEnabled: Bool,
         restartEnabled: Bool,
         onRefresh: @escaping () -> Void,
-        onPrimary: @escaping () -> Void,
+        onPrimary: @escaping @MainActor () -> Void,
         onRestart: @escaping () -> Void,
         targetRunning: Bool = true,
         onLaunch: (@MainActor () -> Void)? = nil,
