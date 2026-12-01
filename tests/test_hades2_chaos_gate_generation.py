@@ -135,9 +135,14 @@ local target=M.dispatch('status',{includeCatalogs=false}).chaosGateTarget
 assert(not target.available and target.reason=='hades2.chaosGate.unavailable.route')
 RoomSets.Chaos={'Chaos_01'}
 room.SecretDoorRequirements={allow=false}
+local requirements = room.SecretDoorRequirements
+local nativeEligibility = IsSecretDoorEligible
 target=M.dispatch('status',{includeCatalogs=false}).chaosGateTarget
-assert(not target.available and target.reason=='hades2.chaosGate.unavailable.progression')
-assert(spawns==0 and not room.ForceSecretDoor)
+assert(target.available)
+local result=M.dispatch('generate_chaos_gate',{scopeToken=target.scopeToken,requestId='locked-progression'})
+assert(result.applied and spawns==1 and room.ForceSecretDoor)
+assert(room.SecretDoorRequirements == requirements and not requirements.allow)
+assert(IsSecretDoorEligible == nativeEligibility)
 print('direct_chaos_ok')
 """,
 r"""

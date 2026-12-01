@@ -790,7 +790,7 @@ class Hades2Adapter(GameAdapter):
             "healthLock", "manaLock", "armorLock",
         )))
         self.state.update(
-            currentRunTraits=[], facilityOptions=[], facilityReason=None, stats={}, statSupport={}, statAvailable={},
+            currentRunTraits=[], facilityOptions=[], facilityChoices=[], facilityReason=None, stats={}, statSupport={}, statAvailable={},
             featureSupport={}, featureErrors={}, featureErrorPresentations={},
             healthLocked=False, manaLocked=False, armorLocked=False, moneyLocked=False,
             rerollsLocked=False, biomeTimeLocked=False,

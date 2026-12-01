@@ -5518,7 +5518,6 @@ if __MacGamingTrainerV1 == nil then
     }
     local frames = setmetatable({}, { __mode = "k" })
     local chaosRooms = setmetatable({}, { __mode = "k" })
-    local directlyGeneratingChaosRoom = nil
     local function liveFrame(frame)
       return frame ~= nil and not M.terminalActionUnknown and frame.session == SessionState
         and frame.run == CurrentRun and type(CurrentRun) == "table" and frame.hero == CurrentRun.Hero
@@ -5583,11 +5582,6 @@ if __MacGamingTrainerV1 == nil then
       if chaos then
         installHook("IsSecretDoorEligible", function(original, run, room)
           local captured = chaosRooms[room]
-          if directlyGeneratingChaosRoom == room and run == CurrentRun then
-            -- Explicit generation bypasses the captured chance only; the
-            -- original native eligibility owner still checks progression.
-            return original(run, room)
-          end
           if not chaosAvailable() or room.ForceSecretDoor or not liveFrame(captured)
               or run ~= CurrentRun or room ~= CurrentRun.CurrentRoom then return original(run, room) end
           -- Zero suppresses uncommitted Hero force before its native owner can
@@ -5720,7 +5714,8 @@ if __MacGamingTrainerV1 == nil then
       if type(ObstacleData) ~= "table" or type(ObstacleData[strategy.point]) ~= "table" or ObstacleData[strategy.point].OnUsedFunctionName ~= strategy.callback then return nil, "hades2.gathering.unavailable.native" end
       local familiarTool = strategy.tool or strategy.familiarTool
       if HasFamiliarTool(familiarTool) and (type(MapState.FamiliarUnit) ~= "table" or not finite(MapState.FamiliarUnit.ObjectId) or MapState.FamiliarUnit.ObjectId <= 0) then return nil, "hades2.gathering.unavailable.familiar" end
-      if strategy.tool and (type(HasAccessToTool) ~= "function" or not HasAccessToTool(strategy.tool)) then return nil, "hades2.gathering.unavailable.tool" end
+      if strategy.tool and type(HasAccessToTool) ~= "function" then return nil, "hades2.gathering.unavailable.native" end
+      local toolAccess = not strategy.tool or not not HasAccessToTool(strategy.tool)
       if strategy.complex and (type(IsComplexHarvestAllowed) ~= "function" or not IsComplexHarvestAllowed()) then return nil, "hades2.gathering.unavailable.complex" end
       if family == "fishing" and type(ScreenAnchors) == "table" and ScreenAnchors.LavaVignetteId then return nil, "hades2.gathering.unavailable.lava" end
       if number(room[strategy.num]) > 0 or room[strategy.usable] or strategy.used and room[strategy.used]
@@ -5750,11 +5745,11 @@ if __MacGamingTrainerV1 == nil then
           .. ":" .. tostring(option.Name) .. ":" .. tostring(option.ResourceName) .. ":" .. tostring(option.MaxHealth) .. ":" .. table.concat(payload, ",")
       end
       table.sort(keys)
-      return { family = family, strategy = strategy, session = SessionState, run = CurrentRun, hero = hero, room = room, map = MapState, familiar = MapState.FamiliarUnit, familiarId = type(MapState.FamiliarUnit) == "table" and MapState.FamiliarUnit.ObjectId or nil, familiarLinked = HasFamiliarTool(familiarTool), roomName = room.Name, biome = room.RoomSetName, id = id, pool = pool, poolKey = table.concat(keys, "|") }
+      return { family = family, strategy = strategy, session = SessionState, run = CurrentRun, hero = hero, room = room, map = MapState, familiar = MapState.FamiliarUnit, familiarId = type(MapState.FamiliarUnit) == "table" and MapState.FamiliarUnit.ObjectId or nil, familiarLinked = HasFamiliarTool(familiarTool), roomName = room.Name, biome = room.RoomSetName, id = id, pool = pool, poolKey = table.concat(keys, "|"), toolAccess = toolAccess }
     end
     local function sameTarget(left, right)
       return left ~= nil and right ~= nil and left.session == right.session and left.run == right.run and left.hero == right.hero
-        and left.room == right.room and left.map == right.map and left.familiar == right.familiar and left.familiarId == right.familiarId and left.familiarLinked == right.familiarLinked and left.roomName == right.roomName and left.biome == right.biome and left.id == right.id and left.poolKey == right.poolKey
+        and left.room == right.room and left.map == right.map and left.familiar == right.familiar and left.familiarId == right.familiarId and left.familiarLinked == right.familiarLinked and left.roomName == right.roomName and left.biome == right.biome and left.id == right.id and left.poolKey == right.poolKey and left.toolAccess == right.toolAccess
     end
     local function observe()
       local targets, prior = {}, observation or {}
@@ -5834,11 +5829,14 @@ if __MacGamingTrainerV1 == nil then
       if not ownerMatches(target) then error("Gathering owner changed after native activation") end
       if MapState.FamiliarUnit ~= target.familiar or (type(MapState.FamiliarUnit) == "table" and MapState.FamiliarUnit.ObjectId or nil) ~= target.familiarId
           or target.familiarLinked and not finite(target.familiarId) or HasFamiliarTool(strategy.tool or strategy.familiarTool) ~= target.familiarLinked
-          or MapState.HostilePolymorph or strategy.tool and not HasAccessToTool(strategy.tool)
+          or MapState.HostilePolymorph or strategy.tool and (not not HasAccessToTool(strategy.tool)) ~= target.toolAccess
           or strategy.complex and not IsComplexHarvestAllowed()
           or family == "fishing" and ScreenAnchors.LavaVignetteId then error("Native gathering access changed after activation") end
       local object = MapState.ActiveObstacles[target.id]
-      if type(object) ~= "table" or object.Name ~= strategy.point or object.OnUsedFunctionName ~= strategy.callback or not room[strategy.usable] or not IsUseable({ Id = target.id }) then error("Native gathering point is not usable") end
+      if type(object) ~= "table" or object.Name ~= strategy.point or object.OnUsedFunctionName ~= strategy.callback
+          or target.toolAccess and (not room[strategy.usable] or not IsUseable({ Id = target.id })) then
+        error("Native gathering point is not usable")
+      end
       if family == "flora" or family == "shades" then if not resourcesUsable(object.AddResources) then error("Native gathering reward is unavailable") end
       elseif family == "mining" then if not finite(object.Health) or object.Health <= 0 or not ResourceData[object.ResourceName] then error("Native mining point is not collectible") end end
       return target.id, "completed"
@@ -5890,12 +5888,7 @@ if __MacGamingTrainerV1 == nil then
           return nil, "hades2.chaosGate.unavailable.existing"
         end
       end
-      local regular = IsGameStateEligible(room, room.SecretDoorRequirements or RoomData.BaseRoom.SecretDoorRequirements)
       local forced = HasHeroTraitValue("ForceSecretDoor")
-      local forcedRules = type(NamedRequirementsData) == "table" and NamedRequirementsData.ForceSecretDoorRequirements or nil
-      local forcedEligible = forced and type(NamedRequirementsData) == "table"
-        and IsGameStateEligible(room, forcedRules)
-      if not regular and not forcedEligible then return nil, "hades2.chaosGate.unavailable.progression" end
       if not chaosDestinationAvailable(CurrentRun, room) then return nil, "hades2.chaosGate.unavailable.route" end
       local availablePoints = GetIdsByType({ Name = "SecretPoint" })
       if type(availablePoints) ~= "table" then return nil, "hades2.chaosGate.unavailable.placement" end
@@ -5969,6 +5962,7 @@ if __MacGamingTrainerV1 == nil then
       local room, map, id = target.room, target.map, target.point
       local oldChance, oldAnomaly = room.SecretChanceSuccess, room.AnomalyDoorChanceSuccess
       local originalIds, originalHarvest = GetIdsByType, SetupHarvestPoints
+      local originalEligibility = IsSecretDoorEligible
       local seen = {}
       for doorId in pairs(map.OfferedExitDoors or {}) do seen[doorId] = true end
       local function onlySecretPoint(args)
@@ -5976,16 +5970,20 @@ if __MacGamingTrainerV1 == nil then
         if type(args) == "table" and args.Name == "SecretPoint" then return { id } end
         return originalIds(args)
       end
-      directlyGeneratingChaosRoom = room
+      local function explicitEligibility(run, checkingRoom)
+        if run == target.run and checkingRoom == room then return true end
+        return originalEligibility(run, checkingRoom)
+      end
       room.SecretChanceSuccess = true
       room.AnomalyDoorChanceSuccess = false
       local suppressedHarvest = function() end
       GetIdsByType, SetupHarvestPoints = onlySecretPoint, suppressedHarvest
+      IsSecretDoorEligible = explicitEligibility
       local ok, failure = pcall(HandleSecretSpawns, CurrentRun)
       if GetIdsByType == onlySecretPoint then GetIdsByType = originalIds end
       if SetupHarvestPoints == suppressedHarvest then SetupHarvestPoints = originalHarvest end
+      if IsSecretDoorEligible == explicitEligibility then IsSecretDoorEligible = originalEligibility end
       room.SecretChanceSuccess, room.AnomalyDoorChanceSuccess = oldChance, oldAnomaly
-      directlyGeneratingChaosRoom = nil
       if not ok then error(failure) end
       if SessionState ~= target.session or CurrentRun ~= target.run
           or CurrentRun.Hero ~= target.hero or CurrentRun.CurrentRoom ~= room
@@ -6030,33 +6028,27 @@ if __MacGamingTrainerV1 == nil then
     local facilityDefinitions = {
       { id = "well", labelKey = "hades2.facility.well",
         field = "WellShop", force = "ForceWellShop", chance = "WellShopChanceSuccess",
-        configuredChance = "WellShopSpawnChance", native = "IsWellShopEligible",
-        requirements = "WellShopRequirements", defaultRequirements = "WellShopRequirements",
         use = "UseWellShop", requiresStore = true },
       { id = "shrine", labelKey = "hades2.facility.shrine",
         field = "SurfaceShop", force = "ForceSurfaceShop", chance = "SurfaceShopChanceSuccess",
-        configuredChance = "SurfaceShopSpawnChance", native = "IsSurfaceShopEligible",
-        requirements = "SurfaceShopRequirements", defaultRequirements = "SurfaceShopRequirements",
         use = "ShowSurfaceShopScreen", requiresStore = true },
       { id = "purging", labelKey = "hades2.facility.purging",
         field = "SellTraitShop", force = "ForceSellShop", chance = "SellShopChanceSuccess",
-        configuredChance = "SellShopSpawnChance", native = "IsSellTraitShopEligible",
-        requirements = "SellShopRequirements", use = "OpenSellTraitMenu", requiresSell = true },
+        use = "OpenSellTraitMenu", requiresSell = true },
       { id = "trove", labelKey = "hades2.facility.trove", field = "ChallengeSwitch",
-        chance = "ChallengeChanceSuccess", configuredChance = "ChallengeSpawnChance",
+        chance = "ChallengeChanceSuccess",
         requirements = "TimeChallengeSwitchRequirements", defaultRequirements = "TimeChallengeSwitchRequirements",
         challenge = "TimeChallengeOptions" },
       { id = "sigil", labelKey = "hades2.facility.sigil", field = "ChallengeSwitch",
-        chance = "ChallengeChanceSuccess", configuredChance = "ChallengeSpawnChance",
+        chance = "ChallengeChanceSuccess",
         requirements = "PerfectClearSwitchRequirements", defaultRequirements = "PerfectClearSwitchRequirements",
         challenge = "PerfectClearOptions" },
       { id = "monument", labelKey = "hades2.facility.monument", field = "ChallengeSwitch",
-        chance = "ChallengeChanceSuccess", configuredChance = "ChallengeSpawnChance",
+        chance = "ChallengeChanceSuccess",
         requirements = "EliteSwitchRequirements", defaultRequirements = "EliteSwitchRequirements",
         challenge = "EliteChallengeOptions" },
       { id = "gift", labelKey = "hades2.facility.gift", field = "MetaRewardStand",
         force = "ForceMetaRewardStand", chance = "MetaRewardStandSuccess",
-        configuredChance = "MetaRewardStandSpawnChance",
         requirements = "MetaRewardStandRequirements", defaultRequirements = "MetaRewardStandRequirements",
         use = "UseMetaRewardStand", requiresMeta = true },
     }
@@ -6183,35 +6175,8 @@ if __MacGamingTrainerV1 == nil then
           or definition.force ~= nil and room[definition.force] then
         return nil, "hades2.facility.unavailable.existing"
       end
-      -- A 0.0 authored chance is an explicit room/biome exclusion, separate
-      -- from a failed roll in an otherwise legal room. Surface and sell shops
-      -- default to zero in BaseRoom: allow them in ordinary combat rooms when
-      -- not explicitly excluded (`<= 0`).
-      local spawnChance = room[definition.configuredChance]
-      if spawnChance == nil and definition.id == "well" then
-        spawnChance = RoomData.BaseRoom.WellShopSpawnChance
-      elseif spawnChance == nil and definition.challenge then
-        spawnChance = RoomData.BaseRoom.ChallengeSpawnChance
-      elseif spawnChance == nil and definition.requiresMeta then
-        spawnChance = RoomData.BaseRoom.MetaRewardStandSpawnChance
-      elseif spawnChance == nil and definition.id == "shrine" then
-        if room.RoomSetName == "N" and rawget(authored, "SurfaceShopSpawnChance") == nil
-            and room.StoreDataName == nil and room.ChosenRewardType ~= "Shop" then
-          spawnChance = 0.1
-        end
-      elseif spawnChance == nil and definition.requiresSell then
-        spawnChance = 1
-      end
-      if not finite(spawnChance) or spawnChance <= 0 then return nil, "hades2.facility.unavailable.route" end
-      if definition.requiresSell and type(GameState) == "table"
-          and (type(GameState.WorldUpgradesAdded) == "table" or type(GameState.ScreensViewed) == "table") then
-        local upgrades = type(GameState.WorldUpgradesAdded) == "table" and GameState.WorldUpgradesAdded or {}
-        local viewed = type(GameState.ScreensViewed) == "table" and GameState.ScreensViewed or {}
-        if not upgrades.WorldUpgradeRestoreSellTraitShop
-            and not upgrades.WorldUpgradePostBossSellTraitShops
-            and not viewed.SellTraits then
-          return nil, "hades2.facility.unavailable.progression"
-        end
+      if definition.id == "shrine" and room.RoomSetName ~= "N" then
+        return nil, "hades2.facility.unavailable.route"
       end
       if definition.requiresMeta then
         -- RoomLogic.lua's IsMetaRewardStandEligible references the game-owned
@@ -6240,12 +6205,15 @@ if __MacGamingTrainerV1 == nil then
           return nil, "hades2.facility.unavailable.progression"
         end
       end
-      local rawRequirements = authored[definition.requirements] or room[definition.requirements]
-        or definition.defaultRequirements and RoomData.BaseRoom[definition.defaultRequirements]
-      local unlockRequirements = filterFacilityRequirements(rawRequirements, definition.id == "monument")
-      if unlockRequirements ~= nil and next(unlockRequirements) ~= nil
-          and not IsGameStateEligible(room, unlockRequirements) then
-        return nil, "hades2.facility.unavailable.progression"
+      local unlockRequirements
+      if definition.challenge or definition.requiresMeta then
+        local rawRequirements = authored[definition.requirements] or room[definition.requirements]
+          or definition.defaultRequirements and RoomData.BaseRoom[definition.defaultRequirements]
+        unlockRequirements = filterFacilityRequirements(rawRequirements, definition.id == "monument")
+        if unlockRequirements ~= nil and next(unlockRequirements) ~= nil
+            and not IsGameStateEligible(room, unlockRequirements) then
+          return nil, "hades2.facility.unavailable.progression"
+        end
       end
       if definition.requiresStore then
         local stock = type(StoreData) == "table"
@@ -6344,7 +6312,7 @@ if __MacGamingTrainerV1 == nil then
         definition = definition, id = kind, session = SessionState,
         run = CurrentRun, hero = owner.hero, room = room, map = MapState,
         name = room.Name, biome = room.RoomSetName,
-        point = point, authored = authored, configuredChance = spawnChance,
+        point = point, authored = authored,
         baseUnlockRequirements = baseUnlockRequirements,
         unlockRequirements = unlockRequirements,
         forceNextRoom = ForceNextRoom, depth = CurrentRun.RunDepthCache,
@@ -6356,7 +6324,7 @@ if __MacGamingTrainerV1 == nil then
       if left == nil or right == nil then return false end
       for _, key in ipairs({
         "id", "session", "run", "hero", "room", "map", "name",
-        "biome", "point", "authored", "configuredChance",
+        "biome", "point", "authored",
         "forceNextRoom", "depth", "store", "challengeKey",
       }) do
         if left[key] ~= right[key] then return false end
@@ -6376,6 +6344,7 @@ if __MacGamingTrainerV1 == nil then
     }
     local function observeFacilities()
       local options, nextObservations = {}, {}
+      local choices = {}
       local summaryReason, summaryPriority = nil, 999
       local pointIds, queried = nil, false
       local function sharedPoints()
@@ -6395,11 +6364,16 @@ if __MacGamingTrainerV1 == nil then
             facilitySerial = facilitySerial + 1
             target.token = M.traitInventoryGeneration .. ":facility:" .. tostring(facilitySerial)
           end
-          options[#options + 1] = {
+          local row = {
             id = entry.id, labelKey = entry.labelKey, scopeToken = target.token,
           }
+          options[#options + 1] = row
+          choices[#choices + 1] = row
           nextObservations[entry.id] = target
         elseif type(reason) == "string" then
+          if reason ~= "hades2.facility.unavailable.scene" then
+            choices[#choices + 1] = { id = entry.id, labelKey = entry.labelKey, reason = reason }
+          end
           local priority = facilityReasonPriority[reason] or 99
           if priority < summaryPriority then
             summaryPriority = priority
@@ -6408,7 +6382,7 @@ if __MacGamingTrainerV1 == nil then
         end
       end
       facilityObservations = nextObservations
-      return setmetatable(options, arrayMeta), #options == 0 and summaryReason or nil
+      return setmetatable(options, arrayMeta), #options == 0 and summaryReason or nil, setmetatable(choices, arrayMeta)
     end
     local function prepareFacility(params)
       local prior = facilityObservations[params.facility]
@@ -6447,17 +6421,14 @@ if __MacGamingTrainerV1 == nil then
         if type(args) == "table" and args.Name == "SecretPoint" then return {} end
         return originalIds(args)
       end
-      local function nativeEligible(kind, original)
+      local function nativeEligible(kind)
         return function(run, checkingRoom)
-          if kind ~= target.id or run ~= CurrentRun and kind ~= "purging"
-              or checkingRoom ~= room then return false end
-          return original(run, checkingRoom)
+          return kind == target.id and run == target.run and checkingRoom == room
         end
       end
-      -- Sell trait eligibility takes a single currentRoom argument, whereas
-      -- Well and Surface take (currentRun, currentRoom).
+      -- Sell-trait eligibility accepts only the room.
       local function sellEligible(checkingRoom)
-        return target.id == "purging" and checkingRoom == room and originalSell(checkingRoom)
+        return target.id == "purging" and checkingRoom == room
       end
       local suppressHarvest = function() end
       -- Only the selected challenge family receives an invocation-scoped force
@@ -6527,12 +6498,10 @@ if __MacGamingTrainerV1 == nil then
         if room ~= roomData then
           stageReq(room, "MetaRewardStandRequirements", target.unlockRequirements or {})
         end
-      else
-        stageReq(room, definition.requirements, target.unlockRequirements or {})
       end
       GetIdsByType, SetupHarvestPoints = pointLease, suppressHarvest
-      IsWellShopEligible = nativeEligible("well", originalWell)
-      IsSurfaceShopEligible = nativeEligible("shrine", originalSurface)
+      IsWellShopEligible = nativeEligible("well")
+      IsSurfaceShopEligible = nativeEligible("shrine")
       IsSellTraitShopEligible = sellEligible
       local ok, failure = pcall(function()
         if definition.requiresStore then RunShopGeneration(room) end
@@ -8956,7 +8925,7 @@ if __MacGamingTrainerV1 == nil then
     local sceneOperational = currentScene == "crossroads"
       or (currentScene == "run" and M.runtimeOwners.heroAvailable())
     local gardenScopeToken = M.gardenMaturity.scopeToken()
-    local facilityOptions, facilityReason = runtimeState.roomGeneration.observeFacilities()
+    local facilityOptions, facilityReason, facilityChoices = runtimeState.roomGeneration.observeFacilities()
     return {
       status = sceneOperational and "ready" or "waiting", scene = currentScene,
       capabilities = {
@@ -9050,6 +9019,7 @@ if __MacGamingTrainerV1 == nil then
       gatheringTargets = runtimeState.roomGeneration.observe(),
       chaosGateTarget = runtimeState.roomGeneration.observeChaos(),
       facilityOptions = facilityOptions,
+      facilityChoices = facilityChoices,
       facilityReason = facilityReason == nil and jsonNull or facilityReason,
       runCount = runCount, elements = elementList,
       statSupport = support, statAvailable = statAvailable, stats = statsState,

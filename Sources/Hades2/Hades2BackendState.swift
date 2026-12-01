@@ -344,18 +344,23 @@ struct Hades2StatePatch {
         } else {
             chaosGateTarget = payload.keys.contains("chaosGateTarget") ? .present(nil) : .absent
         }
-        if let rows = payload["facilityOptions"] as? [[String: Any]] {
+        if let rows = (payload["facilityChoices"] ?? payload["facilityOptions"]) as? [[String: Any]] {
             let options = rows.compactMap { row -> Hades2ChamberFacility? in
                 guard let id = row["id"] as? String, !id.isEmpty, id.count <= 48,
                       let label = row["labelKey"] as? String,
-                      !label.isEmpty, label.count <= 100,
-                      let token = row["scopeToken"] as? String,
-                      !token.isEmpty, token.count <= 128 else { return nil }
-                return .init(id: id, labelKey: label, scopeToken: token)
+                      !label.isEmpty, label.count <= 100 else { return nil }
+                if let token = row["scopeToken"] as? String, !token.isEmpty, token.count <= 128 {
+                    return .init(id: id, labelKey: label, scopeToken: token, reason: nil)
+                }
+                if let reason = row["reason"] as? String, !reason.isEmpty {
+                    return .init(id: id, labelKey: label, scopeToken: nil, reason: reason)
+                }
+                return nil
             }
             facilityOptions = .present(options)
         } else {
-            facilityOptions = payload.keys.contains("facilityOptions") ? .present(nil) : .absent
+            facilityOptions = (payload.keys.contains("facilityChoices") || payload.keys.contains("facilityOptions"))
+                ? .present(nil) : .absent
         }
         facilityReason = Self.field(payload, "facilityReason", String.self)
         if let values = payload["gatheringTargets"] as? [String: Any] {

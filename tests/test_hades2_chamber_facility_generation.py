@@ -58,7 +58,7 @@ def run(code):
 
 CASES = [
 r"""
-local source=room({WellShopSpawnChance=.5}, .95)
+local source=room({WellShopSpawnChance=0}, .95)
 local entry=assert(option('well'))
 assert(entry.scopeToken and entry.labelKey=='hades2.facility.well')
 assert(not option('shrine') and not option('purging'))
@@ -92,7 +92,7 @@ print('chamber_facility_ok')
 r"""
 local source=room({Name='N_Combat01',RoomSetName='N',
  WellShopSpawnChance=0,SurfaceShopSpawnChance=.4},.95)
-assert(option('shrine') and not option('well') and not option('purging'))
+assert(option('shrine') and not option('purging'))
 local reply=generate('shrine','shrine-1')
 assert(reply.applied and nativeSpawns==1 and nativeShopStock==1)
 assert(source.SurfaceShop.ObjectId==211 and IsUseable({Id=211}))
@@ -107,8 +107,11 @@ print('chamber_facility_ok')
 """,
 r"""
 CurrentRun.Hero.Traits={{Name='ZeusBoon',Rarity='Rare'}}
-local source=room({Name='F_PostBoss01',SellShopSpawnChance=1,WellShopSpawnChance=0},.95)
-assert(option('purging') and not option('well') and not option('shrine'))
+GameState.WorldUpgradesAdded = {}
+GameState.ScreensViewed = {}
+local source=room({Name='F_PostBoss01',SellShopSpawnChance=0,WellShopSpawnChance=0},.95)
+source.SellShopRequirements = {allow=false}
+assert(option('purging') and not option('shrine'))
 local reply=generate('purging','purge-1')
 assert(reply.applied and nativeSpawns==1 and nativeSellMenus==0)
 assert(source.SellTraitShop.ObjectId==211 and IsUseable({Id=211}))
@@ -117,7 +120,8 @@ assert(source.SellTraitShop.ChallengeSwitchUseFunctionName=='OpenSellTraitMenu')
 assert(#source.SellOptions==1 and source.SellOptions[1].Name=='ZeusBoon')
 OpenSellTraitMenu()
 assert(nativeSellMenus==1)
-assert(source.SellShopChanceSuccess and source.ForceSellShop)
+assert(not source.SellShopChanceSuccess and source.ForceSellShop)
+assert(not GameState.WorldUpgradesAdded.WorldUpgradeRestoreSellTraitShop and not GameState.ScreensViewed.SellTraits)
 print('chamber_facility_ok')
 """,
 r"""
@@ -147,7 +151,7 @@ MapState.ActiveObstacles[211]={Name='ChallengeSwitchBase',ObjectId=211,
 assert(#options()==0 and nativeShopStock==0)
 MapState.ActiveObstacles[211]={Name='ChallengeSwitchBase',ObjectId=211}
 source.WellShopRequirements={allow=false}
-assert(#options()==0)
+assert(option('well'))
 source.WellShopRequirements={allow=true}
 source.Store={StoreOptions={{Name='existing'}}}
 assert(#options()==0)
@@ -174,7 +178,7 @@ print('chamber_facility_ok')
 r"""
 CurrentRun.Hero.Traits={{Name='Unknown',Rarity='Epic'}}
 room({Name='F_PostBoss01',SellShopSpawnChance=1,WellShopSpawnChance=0},.95)
-assert(#options()==0 and nativeSpawns==0)
+assert(not option('purging') and nativeSpawns==0)
 print('chamber_facility_ok')
 """,
 r"""
@@ -193,14 +197,16 @@ local wanted=assert(option('well'))
 local beforeChance=source.ChallengeChanceSuccess
 local beforeTime,beforePerfect,beforeElite,beforeMeta=
   IsTimeChallengeForced,IsPerfectClearChallengeForced,IsEliteChallengeForced,IsMetaRewardStandEligible
-IsWellShopEligible=function() return false end
-assert(not pcall(M.dispatch,'generate_chamber_facility',{
+local deny=function() return false end
+IsWellShopEligible=deny
+local result=M.dispatch('generate_chamber_facility',{
  facility='well',scopeToken=wanted.scopeToken,requestId='native-denied',includeCatalogs=false,
-}))
+})
 assert(source.ChallengeChanceSuccess==beforeChance)
 assert(not source.ChallengeSwitch and not source.MetaRewardStand)
-assert(not source.WellShop and source.Store==nil)
-assert(nativeSpawns==0 and unrelatedChallenges==0 and nativeShopStock==0)
+assert(result.applied and source.WellShop and source.Store)
+assert(nativeSpawns==1 and unrelatedChallenges==0 and nativeShopStock==1)
+assert(IsWellShopEligible==deny)
 assert(IsTimeChallengeForced==beforeTime and IsPerfectClearChallengeForced==beforePerfect)
 assert(IsEliteChallengeForced==beforeElite and IsMetaRewardStandEligible==beforeMeta)
 print('chamber_facility_ok')
@@ -290,8 +296,8 @@ RequiredMinRoomsSinceEvent = nil
 -- Ephyra combat room without explicit SurfaceShopSpawnChance offers shrine; N_Shop01 does not.
 MapState.ActiveObstacles[211] = { Template = 'ChallengeSwitchBase', ObjectId = 211 }
 room({ Name = 'N_Combat01', RoomSetName = 'N', WellShopSpawnChance = 0 }, .95)
-assert(option('shrine') and not option('well'))
-room({ Name = 'N_Shop01', RoomSetName = 'N', WellShopSpawnChance = 0, SurfaceShopSpawnChance = 0 }, .95)
+assert(option('shrine') and option('well'))
+room({ Name = 'N_Shop01', RoomSetName = 'N', StoreDataName = 'WorldShop' }, .95)
 assert(not option('shrine'))
 
 -- Combat room with unlocked Purging Pool and sellable God Trait offers purging;
@@ -303,6 +309,11 @@ assert(option('purging'))
 facilityPoints = {}
 local emptyStatus = M.dispatch('status', { includeCatalogs = false })
 assert(#emptyStatus.facilityOptions == 0 and emptyStatus.facilityReason == 'hades2.facility.unavailable.placement')
+local wellReason
+for _, blocked in ipairs(emptyStatus.facilityChoices) do
+ if blocked.id == 'well' then wellReason = blocked.reason end
+end
+assert(wellReason == 'hades2.facility.unavailable.placement')
 passiveRoom.ExitsUnlocked = false
 CurrentRun.CurrentRoom = passiveRoom
 local sceneStatus = M.dispatch('status', { includeCatalogs = false })
