@@ -310,10 +310,14 @@ struct HadesWorldObservation: Decodable, Equatable {
     let canChaos: Bool
     let chaosReason: String?
     let objects: [String]
+    let objectReasons: [String: String]?
     let occurrenceTargets: [HadesWorldOccurrenceTarget]?
     let occurrence: HadesWorldOccurrenceLease?
 
     var worldOccurrenceTargets: [HadesWorldOccurrenceTarget] { occurrenceTargets ?? [] }
+    var chamberObjectChoices: [String] {
+        ["trove", "well", "purge"].filter { objects.contains($0) || objectReasons?[$0] != nil }
+    }
 }
 
 struct HadesObservation: Decodable {

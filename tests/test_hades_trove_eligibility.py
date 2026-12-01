@@ -37,7 +37,7 @@ CurrentRun = {
     Name = "A_Combat01",
     RoomSetName = "Tartarus",
     ChallengeEncounterName = "TimeChallengeTartarus",
-    ChallengeChanceSuccess = true,
+    ChallengeChanceSuccess = false,
   },
 }
 RoomSetData = { Tartarus = {} }
@@ -69,16 +69,7 @@ function ChooseChallengeEncounter(room)
   assert(room.ChallengeEncounterName and EncounterData[room.ChallengeEncounterName])
   return clone(EncounterData[room.ChallengeEncounterName])
 end
-function IsChallengeSwitchEligible(run, numPedestals)
-  local room = run.CurrentRoom
-  if numPedestals ~= nil then
-    local reserved = 0
-    if room.ForceWellShop then reserved = reserved + 1 end
-    if room.ForceSellTraitShop then reserved = reserved + 1 end
-    if numPedestals <= reserved then return false end
-  end
-  return room.ChallengeChanceSuccess == true
-end
+function IsChallengeSwitchEligible() return false end
 function IsWellShopEligible() return false end
 function IsSellTraitShopEligible() return false end
 function IsSecretDoorEligible() return false end
@@ -133,57 +124,53 @@ local function fails(needle, fn)
   assert(tostring(err):find(needle, 1, true), "unexpected error: " .. tostring(err))
 end
 
--- 1. Fresh save without House Contractor ChallengeSwitches1: trove must not be
--- offered and direct generation must fail cleanly without entering HandleSecretSpawns.
-assert(not contains(world().objects, "trove"), "trove offered before ChallengeSwitches1 unlocked")
+-- A locked trove remains available for manual generation on a usable pedestal.
+local room = CurrentRun.CurrentRoom
+local template = ObstacleData.MoneyChallengeSwitch
 local roomId = world().roomId
-fails("hades.error.worldUnavailable", function()
-  runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-end)
-assert(handleSecretSpawnCalls == 0, "locked trove entered HandleSecretSpawns")
-assert(CurrentRun.CurrentRoom.ForceChallengeSwitch == nil, "locked trove mutated ForceChallengeSwitch")
+local function generateTrove()
+  return runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
+end
+assert(contains(world().objects, "trove"), "manual trove unavailable before the unlock")
+room.ForceWellShop = true
+local result = generateTrove()
+assert(handleSecretSpawnCalls == 1 and room.ChallengeSwitch.ObjectId == 801 and room.ChallengeSwitch.ReadyToUse)
+assert(room.ChallengeEncounter.Name == "TimeChallengeTartarus" and room.WellShop == nil)
+assert(not contains(result.world.objects, "trove"), "spawned trove was still offered")
+assert(not room.ChallengeChanceSuccess and not GameState.Cosmetics.ChallengeSwitches1)
+assert(not IsChallengeSwitchEligible(CurrentRun, 1) and not IsGameStateEligible(CurrentRun, template, template.Requirements),
+  "manual spawning changed ordinary native eligibility")
 
--- 2. Even after ChallengeSwitches1 is unlocked, a room with no valid
--- ChallengeEncounterName must omit trove and fail upfront without HandleSecretSpawns.
-GameState.Cosmetics.ChallengeSwitches1 = true
-CurrentRun.CurrentRoom.ChallengeEncounterName = nil
+room.ForceChallengeSwitch, room.ChallengeSwitch = nil, nil
+room.ChallengeEncounterName = nil
 assert(not contains(world().objects, "trove"), "trove offered without ChallengeEncounterName")
-fails("hades.error.worldUnavailable", function()
-  runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-end)
-assert(handleSecretSpawnCalls == 0, "room without ChallengeEncounterName entered HandleSecretSpawns")
+fails("hades.error.chamberObjectData", generateTrove)
+room.ChallengeEncounterName = "TimeChallengeTartarus"
+ObstacleData.MoneyChallengeSwitch = nil
+fails("hades.error.chamberObjectData", generateTrove)
+ObstacleData.MoneyChallengeSwitch = template
 
--- 3. An unspawned ForceWellShop reserve consumes the sole pedestal, whereas an
--- already-spawned WellShop with one free pedestal still allows trove.
-CurrentRun.CurrentRoom.ChallengeEncounterName = "TimeChallengeTartarus"
-CurrentRun.CurrentRoom._pedestals = { 801 }
-CurrentRun.CurrentRoom.ForceWellShop = true
-assert(not contains(world().objects, "trove"), "trove offered on a pedestal reserved for unspawned WellShop")
-fails("hades.error.worldUnavailable", function()
-  runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-end)
-assert(handleSecretSpawnCalls == 0)
-CurrentRun.CurrentRoom._pedestals = { 801, 802 }
-CurrentRun.CurrentRoom.WellShop = { ObjectId = 801 }
-assert(contains(world().objects, "trove"), "already-spawned WellShop blocked second free pedestal")
+room._pedestals = { 801 }
+room.WellShop = { ObjectId = 801 }
+assert(not contains(world().objects, "trove"), "trove offered on an occupied pedestal")
+fails("hades.error.chamberObjectPlacement", generateTrove)
+assert(handleSecretSpawnCalls == 1 and room.ForceChallengeSwitch == nil)
+room._pedestals = { 801, 802 }
+assert(contains(world().objects, "trove"), "occupied well blocked the second free pedestal")
+generateTrove()
+assert(room.ChallengeSwitch.ObjectId == 802 and room.WellShop.ObjectId == 801)
+fails("hades.error.chamberObjectExists", generateTrove)
 
--- 4. An unexpected post-HandleSecretSpawns nil object must not claim unsupportedRuntime
--- ("No change was made") after HandleSecretSpawns already mutated room state.
+-- A failure after the native spawn started remains an unknown outcome.
+room.ForceChallengeSwitch, room.ChallengeSwitch = nil, nil
 forceNilSpawn = true
-fails("hades.error.outcomeUnknown", function()
-  runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-end)
-assert(handleSecretSpawnCalls == 1)
-
--- 5. Valid unlocked room offers and spawns trove cleanly.
+fails("hades.error.outcomeUnknown", generateTrove)
+assert(handleSecretSpawnCalls == 3)
+assert(not IsGameStateEligible(CurrentRun, template, template.Requirements),
+  "failed spawn left challenge requirements overridden")
 forceNilSpawn = false
-CurrentRun.CurrentRoom.ForceChallengeSwitch = nil
-CurrentRun.CurrentRoom.ChallengeSwitch = nil
-assert(contains(world().objects, "trove"))
-runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-assert(CurrentRun.CurrentRoom.ChallengeSwitch and CurrentRun.CurrentRoom.ChallengeSwitch.ObjectId == 802)
 
--- 6. Pre-mutation checks keep unsupportedRuntime while post-mutation failures raise outcomeUnknown.
+-- Pre-mutation native refusals stay distinct from post-mutation failures.
 local savedResources = GameState.Resources
 GameState.Resources = nil
 fails("hades.error.unsupportedRuntime", function()
@@ -191,12 +178,9 @@ fails("hades.error.unsupportedRuntime", function()
 end)
 GameState.Resources = savedResources
 
-CurrentRun.CurrentRoom.ForceChallengeSwitch = nil
-CurrentRun.CurrentRoom.ChallengeSwitch = nil
+room.ForceChallengeSwitch = nil
 forceRaiseUnsupported = true
-fails("hades.error.outcomeUnknown", function()
-  runtime.generate_chamber_object({ roomId = roomId, object = "trove" })
-end)
+fails("hades.error.outcomeUnknown", generateTrove)
 forceRaiseUnsupported = false
 
 local savedInvulnerable = SetPlayerInvulnerable
@@ -268,15 +252,16 @@ def make_transport(error_text):
 
 with patch.object(module.lldb, 'SBExpressionOptions', Options, create=True), \
         patch.object(module.lldb, 'eLanguageTypeC_plus_plus', 4, create=True):
-    clean_transport = make_transport('runtime.lua:232: hades.error.unsupportedRuntime')
-    try:
-        clean_transport.execute('return "{}"', mutating=True)
-    except AdapterError as error:
-        assert error.code == 'runtime_not_ready', f'expected runtime_not_ready, got {error.code}'
-        assert error.presentation == 'hades.error.unsupportedRuntime', error.presentation
-    else:
-        raise AssertionError('unsupportedRuntime unexpectedly succeeded')
-    assert clean_transport.tainted is False, 'clean unsupportedRuntime tainted the target'
+    for key in ('unsupportedRuntime', 'chamberObjectExists', 'chamberObjectPlacement', 'chamberObjectData'):
+        clean_transport = make_transport('runtime.lua:232: hades.error.' + key)
+        try:
+            clean_transport.execute('return "{}"', mutating=True)
+        except AdapterError as error:
+            assert error.code == 'runtime_not_ready', f'expected runtime_not_ready, got {error.code}'
+            assert error.presentation == 'hades.error.' + key, error.presentation
+        else:
+            raise AssertionError(f'{key} unexpectedly succeeded')
+        assert clean_transport.tainted is False, f'clean {key} refusal tainted the target'
 
     for wrapped_error in (
         'runtime.lua:2299: hades.error.outcomeUnknown',
