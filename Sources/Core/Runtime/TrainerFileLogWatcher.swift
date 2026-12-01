@@ -322,7 +322,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
         fileIdentity = cursor.identity
         offset = cursor.size
-        cursorFingerprint = cursor.fingerprint
+        cursorFingerprint = fingerprint(at: cursor.size)
     }
 
     private func readNewContentLocked() {

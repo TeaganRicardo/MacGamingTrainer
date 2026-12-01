@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-wp33-locate-") as tmp:
     )
     with patch(
         "core.target_probe.subprocess.run",
-        return_value=SimpleNamespace(returncode=0, stdout=f"202 {good_exe}\\n", stderr=""),
+        return_value=SimpleNamespace(returncode=0, stdout=f"202 {good_exe}\n", stderr=""),
     ):
         absolute_found = locate_target(absolute_manifest, executable_probe=lambda _pid: None)
     assert absolute_found == LocatedTarget(202, good_exe.resolve(), good_bundle.resolve()), absolute_found
@@ -167,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-wp33-locate-") as tmp:
     with patch(
         "core.target_probe.subprocess.run",
         return_value=SimpleNamespace(
-            returncode=0, stdout="./RelativeGame.app/Contents/MacOS/Hades II\\n", stderr=""
+            returncode=0, stdout="./RelativeGame.app/Contents/MacOS/Hades II\n", stderr=""
         ),
     ):
         assert locate_target(relative_manifest, executable_probe=lambda _pid: None) is None
