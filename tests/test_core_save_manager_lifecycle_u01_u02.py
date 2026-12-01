@@ -23,6 +23,7 @@ p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.par
 policy={'maxCount':20,'maxBytes':268435456,'policyValid':True,'overBudget':False,'warning':''}
 protected=False
 apply_staged_calls=0
+failed_replacement=False
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req.get('command','')
@@ -77,6 +78,9 @@ for raw in sys.stdin:
                           'retentionEligible':True,'storageBytes':4321,'valid':True}]
     if command == 'core.save.list':
         time.sleep(0.10)
+        if failed_replacement:
+            result['pendingRestore']=None
+            failed_replacement=False
     elif command == 'core.save.backup':
         time.sleep(0.55)
         if params.get('name') == 'receipt-only':
@@ -88,10 +92,30 @@ for raw in sys.stdin:
         time.sleep(0.45 if snapshot_id == 'b' else 0.05)
         result['operation']={'deleted': True, 'id': snapshot_id}
     elif command == 'core.save.apply_staged':
-        apply_staged_calls += 1
-        result['operation']={'applied': apply_staged_calls >= 2}
+        if params == {'snapshotId': 'rollback-retry'}:
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                'error':{'code':'rollback_failed','presentation':'host.save.error.restoreFailed'},
+            }), flush=True)
+            continue
+        if params:
+            assert params == {'snapshotId': 'queued-restore'}
+            result['operation']={'applied': True, 'restore': {'restored': True, 'hot': True}}
+            result['pendingRestore']=None
+        else:
+            apply_staged_calls += 1
+            result['operation']={'applied': apply_staged_calls >= 2}
     elif command == 'core.save.restore':
         snapshot_id=params.get('snapshotId')
+        if snapshot_id == 'failed-replacement':
+            failed_replacement=True
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                'error':{'code':'restore_failed','presentation':'host.save.error.restoreFailed'},
+            }), flush=True)
+            continue
         if snapshot_id == 'rollback-with-path':
             print(json.dumps({
                 'type':'result','id':req['id'],'protocolVersion':6,
@@ -114,7 +138,13 @@ for raw in sys.stdin:
                 },
             }), flush=True)
             continue
-        assert snapshot_id == 'auto-fixture' and params.get('preserveCurrent') is True
+        assert params.get('preserveCurrent') is True
+        if snapshot_id in ('queued-restore', 'rollback-retry'):
+            result['operation']={'staged': True}
+            result['pendingRestore']={'snapshotId': snapshot_id, 'preserveCurrent': True, 'canRetryWhileRunning': True}
+        else:
+            assert snapshot_id == 'auto-fixture'
+            result['operation']={'restored': True, 'hot': True}
     elif command == 'core.save.open_folder':
         if params.get('snapshotId') == 'error':
             print(json.dumps({
@@ -463,8 +493,34 @@ struct Runner {
             fail("applied applyStagedIfPossible did not emit notice: \(model.notice)")
         }
         model.restore(id: "auto-fixture", preserveCurrent: true)
-        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restoreSubmitted" {
-            fail("restore did not emit submitted notice: \(model.notice)")
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restored" {
+            fail("verified restore did not emit completed notice: \(model.notice)")
+        }
+        model.restore(id: "queued-restore", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.restoreStaged" ||
+            model.pendingRestore?.canRetryWhileRunning != true {
+            fail("queued restore did not expose the hot retry: \(model.notice)")
+        }
+        model.applyStagedIfPossible(snapshotID: "queued-restore")
+        if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.pendingApplied" || model.pendingRestore != nil {
+            fail("manual retry did not finish and clear the pending restore: \(model.notice)")
+        }
+        model.restore(id: "queued-restore", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
+            fail("restore did not expose the queued replacement fixture")
+        }
+        model.restore(id: "failed-replacement", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy }) || model.error != "host.save.error.restoreFailed" || model.pendingRestore != nil {
+            fail("failed replacement did not update the queue and keep the restore error: \(model.error)")
+        }
+        model.restore(id: "rollback-retry", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
+            fail("restore did not expose the queued rollback fixture")
+        }
+        model.applyStagedIfPossible(snapshotID: "rollback-retry")
+        if !waitUntil(2.0, { !model.busy }) || model.error != "host.save.error.restoreFailed" ||
+            model.pendingRestore?.indeterminate != true || model.pendingRestore?.canRetryWhileRunning != false {
+            fail("manual retry did not expose the indeterminate restore: \(model.error)")
         }
         model.restore(id: "rollback-with-path", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy }) ||
