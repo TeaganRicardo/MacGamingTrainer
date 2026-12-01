@@ -23,6 +23,7 @@ p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.par
 policy={'maxCount':20,'maxBytes':268435456,'policyValid':True,'overBudget':False,'warning':''}
 protected=False
 apply_staged_calls=0
+failed_replacement=False
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req.get('command','')
@@ -77,6 +78,9 @@ for raw in sys.stdin:
                           'retentionEligible':True,'storageBytes':4321,'valid':True}]
     if command == 'core.save.list':
         time.sleep(0.10)
+        if failed_replacement:
+            result['pendingRestore']=None
+            failed_replacement=False
     elif command == 'core.save.backup':
         time.sleep(0.55)
         if params.get('name') == 'receipt-only':
@@ -104,6 +108,14 @@ for raw in sys.stdin:
             result['operation']={'applied': apply_staged_calls >= 2}
     elif command == 'core.save.restore':
         snapshot_id=params.get('snapshotId')
+        if snapshot_id == 'failed-replacement':
+            failed_replacement=True
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                'error':{'code':'restore_failed','presentation':'host.save.error.restoreFailed'},
+            }), flush=True)
+            continue
         if snapshot_id == 'rollback-with-path':
             print(json.dumps({
                 'type':'result','id':req['id'],'protocolVersion':6,
@@ -492,6 +504,14 @@ struct Runner {
         model.applyStagedIfPossible(snapshotID: "queued-restore")
         if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.pendingApplied" || model.pendingRestore != nil {
             fail("manual retry did not finish and clear the pending restore: \(model.notice)")
+        }
+        model.restore(id: "queued-restore", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
+            fail("restore did not expose the queued replacement fixture")
+        }
+        model.restore(id: "failed-replacement", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy }) || model.error != "host.save.error.restoreFailed" || model.pendingRestore != nil {
+            fail("failed replacement did not update the queue and keep the restore error: \(model.error)")
         }
         model.restore(id: "rollback-retry", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
