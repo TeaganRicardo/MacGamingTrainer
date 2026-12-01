@@ -644,13 +644,16 @@ final class Hades2SaveEditorModel: ObservableObject {
         perform(.saveEditorTarget(file.identity), operation: "hades2.saveEditor.operation.target",
                 announceSuccess: false) { [weak self] reply in
             guard let self, reply.success, let result = reply.result else { return }
+            let reselectingAfterConflict = self.selectedTargetID.isEmpty
             guard self.applySummary(result) else {
                 self.operationFailures[.saveEditorTarget] = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                 return
             }
             self.lastApplyReceipt = nil
             self.operationFailures.removeValue(forKey: .saveEditorTarget)
-            self.operationFailures.removeValue(forKey: .saveEditorApply)
+            if reselectingAfterConflict {
+                self.operationFailures.removeValue(forKey: .saveEditorApply)
+            }
         }
     }
 
