@@ -9,6 +9,7 @@ import struct
 import sys
 import tempfile
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -25,6 +26,7 @@ from core.macho import (  # noqa: E402
     CPU_TYPE_ARM64,
     CPU_TYPE_X86_64,
     FAT_MAGIC,
+    FAT_MAGIC_64,
     LC_UUID,
     MH_DYLIB,
     MH_MAGIC_64,
@@ -57,6 +59,18 @@ def _fat_macho(slices: tuple[tuple[int, bytes], ...]) -> bytes:
     blobs = []
     for cputype, blob in slices:
         entries.append(struct.pack(">5I", cputype, 0, cursor, len(blob), 3))
+        blobs.append(blob)
+        cursor += len(blob)
+    return header + b"".join(entries) + b"".join(blobs)
+
+
+def _fat_macho64(slices: tuple[tuple[int, bytes], ...]) -> bytes:
+    header = struct.pack(">II", FAT_MAGIC_64, len(slices))
+    cursor = 8 + 32 * len(slices)
+    entries = []
+    blobs = []
+    for cputype, blob in slices:
+        entries.append(struct.pack(">IIQQII", cputype, 0, cursor, len(blob), 3, 0))
         blobs.append(blob)
         cursor += len(blob)
     return header + b"".join(entries) + b"".join(blobs)
@@ -122,6 +136,24 @@ def test_macho_uuid_inspection() -> None:
         )
         assert macho_slice_uuid(fat, architecture="x86_64") == str(x86_uuid).upper()
         assert macho_slice_uuid(fat, architecture="arm64", dashed=False) == str(arm_uuid).replace("-", "").upper()
+
+        fat64 = base / "universal64"
+        fat64.write_bytes(
+            _fat_macho64(
+                (
+                    (CPU_TYPE_X86_64, _thin_macho64(CPU_TYPE_X86_64, x86_uuid.bytes)),
+                    (CPU_TYPE_ARM64, _thin_macho64(CPU_TYPE_ARM64, arm_uuid.bytes)),
+                )
+            )
+        )
+        assert macho_slice_uuid(fat64, architecture="arm64") == str(arm_uuid).upper()
+
+        # Inspecting a game image must not allocate a copy of the entire executable.
+        large_thin = base / "large-thin"
+        large_thin.write_bytes(_thin_macho64(CPU_TYPE_ARM64, arm_uuid.bytes) + bytes(4 * 1024 * 1024))
+        with patch.object(type(large_thin), "read_bytes", side_effect=AssertionError("whole-file read")):
+            assert macho_slice_uuid(large_thin, architecture="arm64") == str(arm_uuid).upper()
+
         try:
             macho_slice_uuid(fat, architecture="arm64", allow_fat=False)
         except ValueError as error:

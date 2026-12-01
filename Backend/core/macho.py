@@ -7,6 +7,7 @@ import struct
 from typing import Optional, Union
 
 FAT_MAGIC = 0xCAFEBABE
+FAT_MAGIC_64 = 0xCAFEBABF
 MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_X86_64 = 0x01000007
 CPU_TYPE_ARM64 = 0x0100000C
@@ -40,28 +41,42 @@ def _resolve_cputype(target_cputype: Optional[int], architecture: Optional[str])
 
 
 def _macho64_slice_uuid(
-    data: bytes,
+    stream,
     *,
+    slice_offset: int,
+    slice_size: int,
     target_cputype: int,
     require_filetype: Optional[int],
     dashed: bool,
 ) -> str:
-    if len(data) < 32:
+    if slice_size < 32:
         raise ValueError("Incomplete Mach-O slice")
-    magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", data)
-    if magic != MH_MAGIC_64 or cpu != target_cputype or size > len(data) - 32:
+    stream.seek(slice_offset)
+    header = stream.read(32)
+    if len(header) != 32:
+        raise ValueError("Incomplete Mach-O slice")
+    magic, cpu, _, kind, count, command_bytes, _, _ = struct.unpack("<8I", header)
+    if magic != MH_MAGIC_64 or cpu != target_cputype or command_bytes > slice_size - 32:
         raise ValueError(f"Not a 64-bit Mach-O image for cputype 0x{target_cputype:x}")
     if require_filetype is not None and kind != require_filetype:
         raise ValueError(f"Mach-O image has unexpected filetype 0x{kind:x} (expected 0x{require_filetype:x})")
-    cursor, end = 32, 32 + size
+
+    cursor = 0
     for _ in range(count):
-        if cursor + 8 > end:
+        if cursor + 8 > command_bytes:
             break
-        command, length = struct.unpack_from("<II", data, cursor)
-        if length < 8 or cursor + length > end:
+        stream.seek(slice_offset + 32 + cursor)
+        command_header = stream.read(8)
+        if len(command_header) != 8:
+            break
+        command, length = struct.unpack("<II", command_header)
+        if length < 8 or cursor + length > command_bytes:
             break
         if command == LC_UUID and length == 24:
-            return format_uuid(data[cursor + 8 : cursor + 24], dashed=dashed)
+            raw_uuid = stream.read(16)
+            if len(raw_uuid) == 16:
+                return format_uuid(raw_uuid, dashed=dashed)
+            break
         cursor += length
     raise ValueError("Mach-O slice has no LC_UUID")
 
@@ -75,35 +90,55 @@ def macho_slice_uuid(
     allow_fat: bool = True,
     dashed: bool = True,
 ) -> str:
-    """Read `LC_UUID` for the target 64-bit Mach-O slice in a thin or Fat image."""
+    """Read LC_UUID from a thin or universal Mach-O without loading the image into memory."""
     cputype = _resolve_cputype(target_cputype, architecture)
-    data = Path(path).read_bytes()
-    if len(data) < 8:
-        raise ValueError("Incomplete Mach-O image")
-    be_magic, nfat_arch = struct.unpack_from(">II", data)
-    if be_magic == FAT_MAGIC:
-        if not allow_fat:
-            raise ValueError("Universal Mach-O images are not supported for this target")
-        if nfat_arch == 0 or nfat_arch > 16 or 8 + nfat_arch * 20 > len(data):
-            raise ValueError("Invalid universal Mach-O header")
-        for index in range(nfat_arch):
-            slice_cpu, _, offset, size, _ = struct.unpack_from(">5I", data, 8 + index * 20)
-            if slice_cpu == cputype:
-                if size < 32 or offset > len(data) or size > len(data) - offset:
-                    raise ValueError("Truncated universal Mach-O slice")
-                return _macho64_slice_uuid(
-                    data[offset : offset + size],
-                    target_cputype=cputype,
-                    require_filetype=require_filetype,
-                    dashed=dashed,
-                )
-        raise ValueError(f"Universal Mach-O does not contain required slice 0x{cputype:x}")
-    return _macho64_slice_uuid(
-        data,
-        target_cputype=cputype,
-        require_filetype=require_filetype,
-        dashed=dashed,
-    )
+    with Path(path).open("rb") as stream:
+        stream.seek(0, 2)
+        file_size = stream.tell()
+        if file_size < 8:
+            raise ValueError("Incomplete Mach-O image")
+        stream.seek(0)
+        header = stream.read(8)
+        if len(header) != 8:
+            raise ValueError("Incomplete Mach-O image")
+        be_magic, nfat_arch = struct.unpack(">II", header)
+
+        if be_magic in (FAT_MAGIC, FAT_MAGIC_64):
+            if not allow_fat:
+                raise ValueError("Universal Mach-O images are not supported for this target")
+            arch_size = 20 if be_magic == FAT_MAGIC else 32
+            table_size = nfat_arch * arch_size
+            if nfat_arch == 0 or nfat_arch > 16 or 8 + table_size > file_size:
+                raise ValueError("Invalid universal Mach-O header")
+            arch_table = stream.read(table_size)
+            if len(arch_table) != table_size:
+                raise ValueError("Truncated universal Mach-O architecture table")
+            for index in range(nfat_arch):
+                if be_magic == FAT_MAGIC:
+                    slice_cpu, _, offset, size, _ = struct.unpack_from(">5I", arch_table, index * arch_size)
+                else:
+                    slice_cpu, _, offset, size, _, _ = struct.unpack_from(">IIQQII", arch_table, index * arch_size)
+                if slice_cpu == cputype:
+                    if size < 32 or offset > file_size or size > file_size - offset:
+                        raise ValueError("Truncated universal Mach-O slice")
+                    return _macho64_slice_uuid(
+                        stream,
+                        slice_offset=offset,
+                        slice_size=size,
+                        target_cputype=cputype,
+                        require_filetype=require_filetype,
+                        dashed=dashed,
+                    )
+            raise ValueError(f"Universal Mach-O does not contain required slice 0x{cputype:x}")
+
+        return _macho64_slice_uuid(
+            stream,
+            slice_offset=0,
+            slice_size=file_size,
+            target_cputype=cputype,
+            require_filetype=require_filetype,
+            dashed=dashed,
+        )
 
 
 def macho_uuid_or_none(
