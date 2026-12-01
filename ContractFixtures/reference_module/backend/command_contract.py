@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class ReferenceFixtureCommandSpec:
-    name: str
-    timeout_seconds: float
-    worst_case_inner_seconds: float
-    requires_trusted_target: bool = True
-    supports_offline_intent: bool = False
+from core.command_contract import (
+    CommandSpec as ReferenceFixtureCommandSpec,
+    command_budget_audit as _core_command_budget_audit,
+    command_metadata as _core_command_metadata,
+    command_spec as _core_spec,
+)
 
 
 def _spec(
@@ -22,12 +18,12 @@ def _spec(
     trusted: bool = True,
     offline: bool = False,
 ) -> ReferenceFixtureCommandSpec:
-    return ReferenceFixtureCommandSpec(
-        name=name,
-        timeout_seconds=float(timeout),
-        worst_case_inner_seconds=float(inner),
-        requires_trusted_target=bool(trusted),
-        supports_offline_intent=bool(offline),
+    return _core_spec(
+        name,
+        timeout=timeout,
+        inner=inner,
+        trusted=trusted,
+        offline=offline,
     )
 
 
@@ -50,24 +46,9 @@ COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
 
 def command_metadata() -> tuple[dict[str, object], ...]:
     """Stable build metadata for the generated Swift command binding."""
-    return tuple(
-        {
-            'name': spec.name,
-            'timeoutSeconds': spec.timeout_seconds,
-            'requiresTrustedTarget': spec.requires_trusted_target,
-            'supportsOfflineIntent': spec.supports_offline_intent,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_metadata(_COMMAND_SPECS)
 
 
 def command_budget_audit() -> tuple[dict[str, object], ...]:
     """Per-command outer timeout vs worst-case inner budget table."""
-    return tuple(
-        {
-            'name': spec.name,
-            'timeoutSeconds': spec.timeout_seconds,
-            'worstCaseInnerSeconds': spec.worst_case_inner_seconds,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_budget_audit(_COMMAND_SPECS)

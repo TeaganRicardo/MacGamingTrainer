@@ -76,49 +76,102 @@ def render_commands(game_id: str) -> str:
     for row in rows:
         lines.append(f'    case {swift_case(row["name"])} = "{row["name"]}"')
 
-    lines.extend(
-        [
-            "",
-            "    var timeout: TimeInterval {",
-            "        switch self {",
-        ]
-    )
-    for row in rows:
-        timeout = float(row["timeoutSeconds"])
-        if timeout == default_timeout:
-            continue
-        lines.append(f"        case .{swift_case(row['name'])}: return {timeout!r}")
-    lines.extend(
-        [
-            f"        default: return {default_timeout!r}",
-            "        }",
-            "    }",
-            "",
-            "    var supportsOfflineIntent: Bool {",
-            "        switch self {",
-        ]
-    )
+    timeout_cases = [row for row in rows if float(row["timeoutSeconds"]) != default_timeout]
+    if not timeout_cases:
+        lines.extend(
+            [
+                "",
+                "    var timeout: TimeInterval {",
+                f"        return {default_timeout!r}",
+                "    }",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "    var timeout: TimeInterval {",
+                "        switch self {",
+            ]
+        )
+        for row in timeout_cases:
+            timeout = float(row["timeoutSeconds"])
+            lines.append(f"        case .{swift_case(row['name'])}: return {timeout!r}")
+        if len(timeout_cases) < len(rows):
+            lines.append(f"        default: return {default_timeout!r}")
+        lines.extend(
+            [
+                "        }",
+                "    }",
+            ]
+        )
+
     offline_cases = [f".{swift_case(row['name'])}" for row in rows if row["supportsOfflineIntent"]]
-    if offline_cases:
-        lines.append(f"        case {', '.join(offline_cases)}: return true")
-    lines.extend(
-        [
-            "        default: return false",
-            "        }",
-            "    }",
-            "",
-            "    private var baseRequiresTrustedTarget: Bool {",
-            "        switch self {",
-        ]
-    )
+    if not offline_cases:
+        lines.extend(
+            [
+                "",
+                "    var supportsOfflineIntent: Bool {",
+                "        return false",
+                "    }",
+            ]
+        )
+    elif len(offline_cases) == len(rows):
+        lines.extend(
+            [
+                "",
+                "    var supportsOfflineIntent: Bool {",
+                "        return true",
+                "    }",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "    var supportsOfflineIntent: Bool {",
+                "        switch self {",
+                f"        case {', '.join(offline_cases)}: return true",
+                "        default: return false",
+                "        }",
+                "    }",
+            ]
+        )
+
     untrusted_cases = [f".{swift_case(row['name'])}" for row in rows if not row["requiresTrustedTarget"]]
-    if untrusted_cases:
-        lines.append(f"        case {', '.join(untrusted_cases)}: return false")
+    if not untrusted_cases:
+        lines.extend(
+            [
+                "",
+                "    private var baseRequiresTrustedTarget: Bool {",
+                "        return true",
+                "    }",
+            ]
+        )
+    elif len(untrusted_cases) == len(rows):
+        lines.extend(
+            [
+                "",
+                "    private var baseRequiresTrustedTarget: Bool {",
+                "        return false",
+                "    }",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "    private var baseRequiresTrustedTarget: Bool {",
+                "        switch self {",
+                f"        case {', '.join(untrusted_cases)}: return false",
+                "        default: return true",
+                "        }",
+                "    }",
+            ]
+        )
+
     lines.extend(
         [
-            "        default: return true",
-            "        }",
-            "    }",
             "",
             "    func offlineIntent(connected: Bool) -> Bool {",
             "        !connected && supportsOfflineIntent",

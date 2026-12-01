@@ -424,26 +424,32 @@ package struct TrainerSaveEditorFailureBanner: View {
 
 package struct TrainerSaveEditorRecoveryBanner: View {
     @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
 
     let message: String
     let recoveryPath: String?
+    let unresolved: Bool
 
-    package init(message: String, recoveryPath: String?) {
+    package init(message: String, recoveryPath: String?, unresolved: Bool = false) {
         self.message = message
         self.recoveryPath = recoveryPath
+        self.unresolved = unresolved
     }
 
     package var body: some View {
-        if let recoveryPath, !recoveryPath.isEmpty {
+        if unresolved || recoveryPath?.isEmpty == false {
             TrainerInlineNotice(color: theme.warning) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(message)
+                    let path = recoveryPath.flatMap { $0.isEmpty ? nil : $0 }
+                    Text(path == nil ? localization.localized("host.save.error.recoveryUnresolved") : message)
                         .font(.caption)
                         .foregroundStyle(theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(recoveryPath)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
+                    if let path {
+                        Text(path)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

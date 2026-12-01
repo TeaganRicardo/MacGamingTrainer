@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, Union
@@ -7,10 +8,64 @@ from typing import Optional, Tuple, Union
 _ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 _PY_TARGET_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$')
 _RESTORE_POLICIES = frozenset({'hotPreferred', 'stoppedOnly'})
+_SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
 
 
 class ManifestError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class AppResource:
+    source: str
+    destination: str
+
+
+def _app_resource_relative_path(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ManifestError(f'{field} must be a non-empty relative path.')
+    path = Path(value)
+    if path.is_absolute() or not path.parts or '..' in path.parts or '\\' in value:
+        raise ManifestError(f'{field} must stay inside the project root.')
+    return path.as_posix()
+
+
+def resolved_resource_source(value: str, build: Optional[dict]) -> str:
+    if not isinstance(value, str):
+        raise ManifestError('appResources source must be a string')
+    if not value.startswith(_SUPPORTED_BUILD_RESOURCE_PREFIX):
+        return value
+    if not isinstance(build, dict):
+        raise ManifestError('appResources references supportedBuild without a declaration')
+    reference = _app_resource_relative_path(build.get('referenceDirectory'), 'supportedBuild.referenceDirectory')
+    relative = _app_resource_relative_path(
+        value[len(_SUPPORTED_BUILD_RESOURCE_PREFIX) :], 'appResources supportedBuild reference'
+    )
+    return f'{reference}/{relative}'
+
+
+def _parse_app_resources(data: dict) -> Tuple[AppResource, ...]:
+    resources = data.get('appResources', [])
+    if not isinstance(resources, list):
+        raise ManifestError('appResources must be a list.')
+    parsed = []
+    destinations: set[str] = set()
+    for index, item in enumerate(resources):
+        field = f'appResources[{index}]'
+        if not isinstance(item, dict) or set(item) != {'source', 'destination'}:
+            raise ManifestError(f'{field} must contain exactly source and destination.')
+        source = _app_resource_relative_path(
+            resolved_resource_source(item['source'], data.get('supportedBuild')), f'{field}.source'
+        )
+        destination = _app_resource_relative_path(item['destination'], f'{field}.destination')
+        key = unicodedata.normalize('NFC', destination).casefold()
+        if key in destinations:
+            raise ManifestError(f'appResources has duplicate destination: {destination}.')
+        if any(key.startswith(other + '/') or other.startswith(key + '/') for other in destinations):
+            raise ManifestError(f'appResources has overlapping file/directory destinations: {destination}.')
+        destinations.add(key)
+        parsed.append(AppResource(source, destination))
+    return tuple(parsed)
 
 
 @dataclass(frozen=True)
@@ -118,6 +173,7 @@ class GameModuleManifest:
     save_management: Optional[SaveManagementSpec] = None
     executable_path_suffix: str = ''
     steam_app_id: Optional[str] = None
+    app_resources: Tuple[AppResource, ...] = ()
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> 'GameModuleManifest':
@@ -180,7 +236,27 @@ class GameModuleManifest:
             save_management=_parse_save_management(data, game_id),
             executable_path_suffix=executable_suffix.strip(),
             steam_app_id=steam_app_id,
+            app_resources=_parse_app_resources(data),
         )
+
+    def module_resource_path(self, destination: str, *, module_dir: Optional[Path] = None) -> Path:
+        """Resolve a declared resource by packaged destination in a checkout or app bundle."""
+        destination = _app_resource_relative_path(destination, 'Module resource destination')
+        resource = next((resource for resource in self.app_resources if destination == resource.destination), None)
+        if resource is None:
+            raise LookupError(f'{self.id}: undeclared appResources destination {destination!r}.')
+
+        module_dir = (module_dir if module_dir is not None else self.source_path.parent).resolve()
+        # Both layouts put the module under Backend/games/<id>. In an app,
+        # packaged module resources are siblings of Backend under Resources.
+        root = module_dir.parents[2]
+        packaged = root.name == 'Resources' and root.parent.name == 'Contents'
+        base = root / 'Modules' / self.id if packaged else root
+        relative = resource.destination if packaged else resource.source
+        target = (base / relative).resolve()
+        if base not in target.parents:
+            raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
+        return target
 
     @property
     def steam_launch_url(self) -> Optional[str]:

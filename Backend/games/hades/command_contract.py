@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from .operation_budgets import (
     CONNECT_COMMAND_TIMEOUT_SECONDS,
     CONNECT_OPERATION_BUDGET_SECONDS,
@@ -20,15 +18,13 @@ from .operation_budgets import (
     SIDECAR_DEFAULT_TIMEOUT_SECONDS,
     SIDECAR_DEFERRED_TRAIT_TIMEOUT_SECONDS,
 )
-
-
-@dataclass(frozen=True)
-class HadesCommandSpec:
-    name: str
-    timeout_seconds: float
-    worst_case_inner_seconds: float
-    requires_trusted_target: bool = True
-    supports_offline_intent: bool = False
+from core.command_contract import (
+    CommandSpec as HadesCommandSpec,
+    command_budget_audit as _core_command_budget_audit,
+    command_metadata as _core_command_metadata,
+    command_spec as _core_spec,
+    save_editor_command_specs,
+)
 
 
 def _spec(
@@ -39,12 +35,12 @@ def _spec(
     trusted: bool = True,
     offline: bool = False,
 ) -> HadesCommandSpec:
-    return HadesCommandSpec(
-        name=name,
-        timeout_seconds=float(timeout),
-        worst_case_inner_seconds=float(inner),
-        requires_trusted_target=bool(trusted),
-        supports_offline_intent=bool(offline),
+    return _core_spec(
+        name,
+        timeout=timeout,
+        inner=inner,
+        trusted=trusted,
+        offline=offline,
     )
 
 
@@ -186,42 +182,14 @@ _COMMAND_SPECS = (
         inner=SIDECAR_DEFERRED_TRAIT_TIMEOUT_SECONDS,
     ),
     _spec("open_sell_traits"),
-    _spec(
-        "save_editor_inventory",
-        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        trusted=False,
+    *save_editor_command_specs(
+        open_timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
+        open_inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
+        operation_timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
+        operation_inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
+        default_timeout=DEFAULT_COMMAND_TIMEOUT_SECONDS,
+        default_inner=0.0,
     ),
-    _spec(
-        "save_editor_open",
-        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        trusted=False,
-    ),
-    _spec("save_editor_target", inner=0.0, trusted=False),
-    _spec(
-        "save_editor_query",
-        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_detail",
-        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        trusted=False,
-    ),
-    _spec("save_editor_stage", inner=0.0, trusted=False),
-    _spec("save_editor_unstage", inner=0.0, trusted=False),
-    _spec("save_editor_review", inner=0.0, trusted=False),
-    _spec("save_editor_cancel", inner=0.0, trusted=False),
-    _spec(
-        "save_editor_apply",
-        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        trusted=False,
-    ),
-    _spec("save_editor_close", inner=0.0, trusted=False),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
@@ -229,24 +197,9 @@ COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
 
 def command_metadata() -> tuple[dict[str, object], ...]:
     """Stable build metadata for the Swift caller adapter."""
-    return tuple(
-        {
-            "name": spec.name,
-            "timeoutSeconds": spec.timeout_seconds,
-            "requiresTrustedTarget": spec.requires_trusted_target,
-            "supportsOfflineIntent": spec.supports_offline_intent,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_metadata(_COMMAND_SPECS)
 
 
 def command_budget_audit() -> tuple[dict[str, object], ...]:
     """Per-command outer timeout vs worst-case inner budget table."""
-    return tuple(
-        {
-            "name": spec.name,
-            "timeoutSeconds": spec.timeout_seconds,
-            "worstCaseInnerSeconds": spec.worst_case_inner_seconds,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_budget_audit(_COMMAND_SPECS)

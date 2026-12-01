@@ -1,3 +1,9 @@
+package enum TrainerHostConnectionMode: Equatable, Sendable {
+    case attachable
+    case launchOwned
+    case offlineOnly
+}
+
 /// Shared host-level automatic runtime/connection policy.
 ///
 /// The policy is deliberately pure state: target-process events, backend
@@ -151,8 +157,10 @@ struct TrainerConnectionPolicy {
 
     mutating func nextAutomaticAction(
         foreground: Bool, backendAvailable: Bool, busy: Bool, connected: Bool,
-        actionsEnabled: Bool, recoveryAllowed: Bool, requiresTargetRestart: Bool
+        actionsEnabled: Bool, recoveryAllowed: Bool, requiresTargetRestart: Bool,
+        connectionMode: TrainerHostConnectionMode = .attachable
     ) -> AutomaticAction {
+        guard connectionMode != .offlineOnly else { return .none }
         guard !requiresTargetRestart else { return .none }
         if consumeTargetExitRefreshIfEligible(backendAvailable: backendAvailable, busy: busy, connected: connected) {
             return .refreshAfterTargetExit
@@ -163,6 +171,7 @@ struct TrainerConnectionPolicy {
         ) {
             return .restartBackend
         }
+        guard connectionMode == .attachable else { return .none }
         let targetJustLaunched = backgroundConnectionAllowed
         if consumeAutomaticConnectIfEligible(
             backendAvailable: backendAvailable, busy: busy, connected: connected, actionsEnabled: actionsEnabled

@@ -273,6 +273,7 @@ final class HadesSaveEditorModel: ObservableObject {
         let workspaceId: String; let baselineGeneration: String
         let source: HadesSaveEditorSource; let sourceSHA256: String
         let target: HadesSaveFileIdentity?; let domains: [HadesSaveEditorDomain]; let review: HadesSaveEditorReview
+        let recoveryPath: String?; let recoveryPaths: [String]?; let recoveryUnresolved: Bool?
     }
     struct Breadcrumb: Decodable, Identifiable { let id: String; let name: String }
     private struct Query: Decodable {
@@ -320,6 +321,7 @@ final class HadesSaveEditorModel: ObservableObject {
     var baselineGeneration: String? { client.baselineGeneration }
     var busy: Bool { client.busy }
     var recoveryPath: String? { client.recoveryPath }
+    var recoveryUnresolved: Bool { client.recoveryUnresolved }
     var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
     private struct PageScope: Equatable {
         let domain: String
@@ -355,9 +357,11 @@ final class HadesSaveEditorModel: ObservableObject {
             self.failures["workspace"] = TrainerTextToken(key: "host.save.error.workspaceExpired")
         }
     }
-    var canEditRows: Bool {
-        client.documentCurrent && readyGeneration == baselineGeneration && !applying && recoveryPath == nil
+    private var canMutateDocument: Bool {
+        client.documentCurrent && readyGeneration == baselineGeneration && !applying
     }
+    var canSelectTarget: Bool { canMutateDocument && !busy && source != nil }
+    var canEditRows: Bool { canMutateDocument && !recoveryUnresolved }
     var canApply: Bool {
         canEditRows && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
             && review.count > 0 && review.baselineGeneration == baselineGeneration
@@ -417,7 +421,8 @@ final class HadesSaveEditorModel: ObservableObject {
             self.selectedSourceID = summary.source.id; self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains; self.review = summary.review; self.rows = []; self.breadcrumbs = []; self.parentID = nil
             self.domain = summary.domains.first ?? .resources; self.search = ""; self.editingRow = nil
-            self.client.clearRecoveryPath(); self.failures = [:]; self.editRevision += 1; self.typedEntries = []
+            self.updateRecovery(summary)
+            self.failures = [:]; self.editRevision += 1; self.typedEntries = []
             self.activeEdits = []; self.failedDrafts = []; self.textDrafts = [:]; self.retiredDrafts = []
             self.knownEntryNames = [:]; self.receipt = nil
             self.client.releasePreviousWorkspace(oldWorkspace, capturedGeneration: oldGeneration)
@@ -425,14 +430,22 @@ final class HadesSaveEditorModel: ObservableObject {
         }
     }
     func selectTarget(_ id: String, baseline: String?) {
-        guard !busy, ownsMutation(workspaceID, baseline), let workspaceID,
+        guard canSelectTarget, client.owns(baseline: baseline), let workspaceID,
               let target = targets.first(where: { $0.id == id }) else { return }
         perform("target", params: ["target": target.identity], scope: "target", workspace: workspaceID, baseline: baseline) { [weak self] result in
             guard let self, let summary: Summary = self.decode(result, scope: "target"), summary.baselineGeneration == baseline else { return }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: summary.baselineGeneration)
             self.selectedTargetID = summary.target?.id ?? ""
+            self.updateRecovery(summary)
+            self.failures.removeValue(forKey: "apply")
             self.queryLoading = false
         }
+    }
+    private func updateRecovery(_ summary: Summary) {
+        client.updateRecovery(
+            unresolved: summary.recoveryUnresolved ?? false,
+            path: summary.recoveryPath ?? summary.recoveryPaths?.first
+        )
     }
     func selectDomain(_ selected: HadesSaveEditorDomain) { domain = selected; parentID = nil; breadcrumbs = []; query() }
     func browse(_ id: String?, baseline: String? = nil) {
@@ -620,7 +633,10 @@ final class HadesSaveEditorModel: ObservableObject {
                 failed: { [weak self] failure in
                     guard let self else { return }
                     self.readyGeneration = baseline
-                    if !allowRunning, failure?.code == "save_target_running", self.selectedTargetID == target {
+                    if failure?.code == "save_target_changed", self.selectedTargetID == target {
+                        self.selectedTargetID = ""
+                        self.client.cancelRunningApplyConsent()
+                    } else if !allowRunning, failure?.code == "save_target_running", self.selectedTargetID == target {
                         self.client.offerRunningApplyConsent(targetID: target)
                     }
                 },

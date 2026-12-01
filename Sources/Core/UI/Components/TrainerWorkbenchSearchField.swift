@@ -14,9 +14,23 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     let title: (Entry) -> String
     let detail: (Entry) -> String
     let icon: (Entry) -> String
+    let isAvailable: (Entry) -> Bool
+    let unavailableReason: (Entry) -> String?
     let onNavigate: (Entry) -> Void
 
-    package init(text: Binding<String>, placeholder: String, clearLabel: String, emptyLabel: String, search: @escaping (String) -> [Entry], title: @escaping (Entry) -> String, detail: @escaping (Entry) -> String, icon: @escaping (Entry) -> String, onNavigate: @escaping (Entry) -> Void) {
+    package init(
+        text: Binding<String>,
+        placeholder: String,
+        clearLabel: String,
+        emptyLabel: String,
+        search: @escaping (String) -> [Entry],
+        title: @escaping (Entry) -> String,
+        detail: @escaping (Entry) -> String,
+        icon: @escaping (Entry) -> String,
+        isAvailable: @escaping (Entry) -> Bool = { _ in true },
+        unavailableReason: @escaping (Entry) -> String? = { _ in nil },
+        onNavigate: @escaping (Entry) -> Void
+    ) {
         self._text = text
         self.placeholder = placeholder
         self.clearLabel = clearLabel
@@ -25,6 +39,8 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         self.title = title
         self.detail = detail
         self.icon = icon
+        self.isAvailable = isAvailable
+        self.unavailableReason = unavailableReason
         self.onNavigate = onNavigate
     }
     @State private var presentation = TrainerWorkbenchSearchPresentation<Entry.ID>()
@@ -32,25 +48,36 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @FocusState private var searchFocused: Bool
 
     private var results: [Entry] { search(text) }
+    private var availableResultIDs: [Entry.ID] { results.compactMap { isAvailable($0) ? $0.id : nil } }
 
     private func locate(_ entry: Entry) {
         if presentation.select(entry.id, query: text, pageVisible: pageVisible,
-                               search: search, identifier: { $0.id }, navigate: onNavigate) {
+                               search: search, identifier: { $0.id },
+                               isAvailable: isAvailable, navigate: onNavigate) {
             searchFocused = false
         }
     }
 
     private func submitSearch() {
         if presentation.submit(query: text, pageVisible: pageVisible, search: search,
-                               identifier: { $0.id }, navigate: onNavigate) {
+                               identifier: { $0.id }, isAvailable: isAvailable,
+                               navigate: onNavigate) {
             searchFocused = false
         } else if text.isEmpty && pageVisible {
             searchFocused = true
         }
     }
 
+    private func rowDetail(_ entry: Entry) -> String {
+        let base = detail(entry)
+        guard !isAvailable(entry), let reason = unavailableReason(entry), !reason.isEmpty else {
+            return base
+        }
+        return base.isEmpty ? reason : "\(base) · \(reason)"
+    }
+
     private func moveSelection(by offset: Int) -> Bool {
-        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: results.map(\.id))
+        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: availableResultIDs)
     }
 
     private func dismissResults() {
@@ -76,13 +103,16 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(entries) { entry in
+                                let available = isAvailable(entry)
                                 TrainerSectionButton(
-                                    title: title(entry), detail: detail(entry), systemImage: icon(entry)
+                                    title: title(entry), detail: rowDetail(entry), systemImage: icon(entry)
                                 ) { locate(entry) }
                                 // The query owns Arrow/Return selection. A
                                 // result remains a native mouse/AX action,
                                 // without taking the active text editor's focus.
                                 .focusable(false)
+                                .disabled(!available)
+                                .opacity(available ? 1 : theme.disabledOpacity)
                                 .padding(.horizontal, 8)
                                 .background {
                                     RoundedRectangle(cornerRadius: theme.compactCornerRadius)
@@ -124,9 +154,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             .onExitCommand(perform: dismissResults)
         }
         .onChange(of: text) { _, query in
-            presentation.queryChanged(query, pageVisible: pageVisible, results: results.map(\.id))
+            presentation.queryChanged(query, pageVisible: pageVisible, results: availableResultIDs)
         }
-        .onChange(of: results.map(\.id)) { _, ids in
+        .onChange(of: availableResultIDs) { _, ids in
             presentation.resultsChanged(ids)
         }
         .background {

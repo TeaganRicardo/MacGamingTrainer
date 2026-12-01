@@ -70,7 +70,7 @@ class SaveCommittedFeedbackTests(unittest.TestCase):
             self.assertTrue(result["applied"])
             self.assertEqual(result["maintenanceWarning"], "staging_cleanup_failed")
             self.assertEqual(CODEC.load(saves / "Profile1.sav").value, 77)
-            self.assertEqual(session.original_sha256, hashlib.sha256((saves / "Profile1.sav").read_bytes()).hexdigest())
+            self.assertEqual(session.target_sha256, hashlib.sha256((saves / "Profile1.sav").read_bytes()).hexdigest())
             self.assertEqual(session.source_sha256, hashlib.sha256(original).hexdigest())
             self.assertTrue(session.apply(FixtureDocument(78))["applied"])
             self.assertEqual(CODEC.load(saves / "Profile1.sav").value, 78)
@@ -109,7 +109,7 @@ class SaveCommittedFeedbackTests(unittest.TestCase):
                     session.apply(FixtureDocument(77))
             self.assertIs(raised.exception, failure)
             self.assertEqual((saves / "Profile1.sav").read_bytes(), original)
-            self.assertEqual(session.original_sha256, hashlib.sha256(original).hexdigest())
+            self.assertEqual(session.target_sha256, hashlib.sha256(original).hexdigest())
 
 
 if __name__ == "__main__":

@@ -10,10 +10,13 @@ struct TrainerConnectionStatusCard: View {
     /// Host-owned recovery eligibility used while the backend is unavailable.
     let restartEnabled: Bool
     let onRefresh: () -> Void
-    let onPrimary: () -> Void
+    let onPrimary: @MainActor () -> Void
     let onRestart: () -> Void
     let targetRunning: Bool
     let onLaunch: (@MainActor () -> Void)?
+    let connectionMode: TrainerHostConnectionMode
+    let primaryActionOverride: TrainerHostPrimaryActionState?
+    let onPrimaryOverride: (@MainActor () -> Void)?
 
     init(
         connected: Bool,
@@ -21,10 +24,13 @@ struct TrainerConnectionStatusCard: View {
         actionsEnabled: Bool,
         restartEnabled: Bool,
         onRefresh: @escaping () -> Void,
-        onPrimary: @escaping () -> Void,
+        onPrimary: @escaping @MainActor () -> Void,
         onRestart: @escaping () -> Void,
         targetRunning: Bool = true,
-        onLaunch: (@MainActor () -> Void)? = nil
+        onLaunch: (@MainActor () -> Void)? = nil,
+        connectionMode: TrainerHostConnectionMode = .attachable,
+        primaryActionOverride: TrainerHostPrimaryActionState? = nil,
+        onPrimaryOverride: (@MainActor () -> Void)? = nil
     ) {
         self.connected = connected
         self.backendAvailable = backendAvailable
@@ -35,6 +41,9 @@ struct TrainerConnectionStatusCard: View {
         self.onRestart = onRestart
         self.targetRunning = targetRunning
         self.onLaunch = onLaunch
+        self.connectionMode = connectionMode
+        self.primaryActionOverride = primaryActionOverride
+        self.onPrimaryOverride = onPrimaryOverride
     }
 
     var primaryActionTitleKey: String {
@@ -44,28 +53,93 @@ struct TrainerConnectionStatusCard: View {
         return "host.connectGame"
     }
 
-    var primaryActionEnabled: Bool { backendAvailable ? actionsEnabled : restartEnabled }
+    var primaryActionEnabled: Bool {
+        if !backendAvailable { return restartEnabled }
+        switch primaryActionOverride {
+        case .action(_, let enabled, _, _):
+            return enabled && actionsEnabled && connectionMode != .offlineOnly
+        case .unavailable:
+            return false
+        case nil:
+            return actionsEnabled && connectionMode != .offlineOnly
+        }
+    }
+
+    private var showsPrimaryButton: Bool {
+        !backendAvailable || primaryActionOverride != nil || connectionMode != .offlineOnly
+    }
+
+    private var primaryButtonTitle: String {
+        if !backendAvailable { return localization.localized("host.restartBackend") }
+        if let primaryActionOverride {
+            switch primaryActionOverride {
+            case .action(let title, _, _, _), .unavailable(let title, _):
+                return localization.string(title)
+            }
+        }
+        return localization.localized(primaryActionTitleKey)
+    }
+
+    private var primaryButtonHelp: String? {
+        guard backendAvailable, let primaryActionOverride else { return nil }
+        switch primaryActionOverride {
+        case .action(_, _, let help, _):
+            return help.map { localization.string($0) }
+        case .unavailable(_, let reason):
+            return localization.string(reason)
+        }
+    }
+
+    private var unavailableReasonToken: TrainerTextToken? {
+        guard backendAvailable, case .unavailable(_, let reason) = primaryActionOverride else { return nil }
+        return reason
+    }
 
     func performPrimaryAction() {
-        if !backendAvailable { onRestart() }
-        else if !connected && !targetRunning, let onLaunch { onLaunch() }
-        else { onPrimary() }
+        guard primaryActionEnabled else { return }
+        if !backendAvailable {
+            onRestart()
+        } else if primaryActionOverride != nil {
+            onPrimaryOverride?()
+        } else if !connected && !targetRunning, let onLaunch {
+            onLaunch()
+        } else {
+            onPrimary()
+        }
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            TrainerPrimaryActionButton(
-                title: localization.localized(primaryActionTitleKey),
-                enabled: primaryActionEnabled,
-                widthRole: .connection,
-                action: performPrimaryAction
-            )
-            .contentTransition(.opacity)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: primaryActionTitleKey)
-            Button(action: onRefresh) { Image(systemName: TrainerSemanticIcon.Tool.refreshStatus) }
-                .help(localization.localized("host.refreshStatusHelp"))
-                .accessibilityLabel(localization.localized("host.refreshStatus"))
-                .disabled(!backendAvailable || !actionsEnabled)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if showsPrimaryButton {
+                    let button = TrainerPrimaryActionButton(
+                        title: primaryButtonTitle,
+                        enabled: primaryActionEnabled,
+                        widthRole: .connection,
+                        action: performPrimaryAction
+                    )
+                    .contentTransition(.opacity)
+                    .animation(
+                        TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                        value: primaryButtonTitle
+                    )
+                    if let primaryButtonHelp, !primaryButtonHelp.isEmpty {
+                        button.help(primaryButtonHelp)
+                    } else {
+                        button
+                    }
+                }
+                Button(action: onRefresh) { Image(systemName: TrainerSemanticIcon.Tool.refreshStatus) }
+                    .help(localization.localized("host.refreshStatusHelp"))
+                    .accessibilityLabel(localization.localized("host.refreshStatus"))
+                    .disabled(!backendAvailable || !actionsEnabled)
+            }
+            if let unavailableReasonToken {
+                Text(localization.string(unavailableReasonToken))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

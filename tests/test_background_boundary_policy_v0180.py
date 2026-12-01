@@ -2,7 +2,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from swift_test_compiler import SwiftModule, compile_swift_test
+from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 root = Path(__file__).resolve().parents[1]
 hades_sources = list((root/'Sources/Hades2').rglob('*.swift'))
@@ -68,7 +68,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-background-boundary-") as temporary
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files.
     compile_swift_test(
-        modules=[SwiftModule("Hades2", [root / "Sources/Hades2/Services/Hades2RunLogRefreshGate.swift"])],
+        modules=[
+            SwiftModule(SWIFT_CORE_MODULE, [root / "Sources/Core/Runtime/TrainerDeferredReadinessGate.swift"]),
+            SwiftModule(
+                "Hades2",
+                [root / "Sources/Hades2/Services/Hades2RunLogRefreshGate.swift"],
+                (SWIFT_CORE_MODULE,),
+            ),
+        ],
         harness_sources=[main], output=binary, flags=(), swiftc=swiftc, cwd=root,
     )
     subprocess.run([str(binary)], check=True)

@@ -1,5 +1,6 @@
 import json
 from core.adapter import AdapterError, GameAdapter
+from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -103,27 +104,24 @@ class ReferenceFixtureAdapter(GameAdapter):
             return {'profiles': profiles}
         if command == 'diagnostics':
             saved_count = len(self.profiles.list())
+            report = DiagnosticReportBuilder()
+            report.add(
+                'backend_session',
+                'referenceFixture.diagnostics.session.name',
+                True,
+                'referenceFixture.diagnostics.session.detail',
+                detail_arguments=[self.context.display_name],
+            )
+            report.add(
+                'profile_store',
+                'referenceFixture.diagnostics.profileStore.name',
+                True,
+                'referenceFixture.diagnostics.profileStore.detail',
+                detail_arguments=[str(saved_count)],
+            )
             return {
                 **self._state_payload(),
-                'diagnostics': {
-                    'checks': [
-                        {
-                            'id': 'backend_session',
-                            'name': 'referenceFixture.diagnostics.session.name',
-                            'ok': True,
-                            'detail': 'referenceFixture.diagnostics.session.detail',
-                            'detailArguments': [self.context.display_name],
-                        },
-                        {
-                            'id': 'profile_store',
-                            'name': 'referenceFixture.diagnostics.profileStore.name',
-                            'ok': True,
-                            'detail': 'referenceFixture.diagnostics.profileStore.detail',
-                            'detailArguments': [str(saved_count)],
-                        },
-                    ],
-                    'state': self._state_payload(),
-                },
+                'diagnostics': report.build(include_counts=False, state=self._state_payload()),
             }
         if command == 'fail':
             # Exercises the host envelope end to end: a stable presentation

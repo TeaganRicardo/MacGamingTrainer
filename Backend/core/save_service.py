@@ -335,9 +335,19 @@ class CoreSaveService:
         return {'staged': True, **payload}
 
     def recovery_paths(self):
-        """Return validated terminal rollback evidence without enumerating snapshots."""
+        """Return residual rollback directories for maintenance and retention reporting."""
         self._require_supported()
         return tuple(self._recovery_paths())
+
+    def recovery_targets(self, target=None):
+        """Return unresolved recovery records from Core Save, optionally for one target."""
+        self._require_supported()
+        keys = None
+        if target is not None:
+            if not isinstance(target, ResolvedSaveFile):
+                raise ValueError('Recovery target must be a resolved save file.')
+            keys = {(target.root_id, target.relative_path)}
+        return self._transaction().unresolved_recovery_targets(keys)
 
     def list_state(self):
         self._require_supported()

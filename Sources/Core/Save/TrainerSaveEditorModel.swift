@@ -210,6 +210,11 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
 }
 
 package struct TrainerSaveEditorReview: Decodable, Equatable {
+    package struct ValidationError: Decodable, Equatable {
+        package let presentation: String
+        package let arguments: [String]
+    }
+
     package struct Effect: Decodable, Identifiable, Equatable {
         package let id: String
         package let name: String
@@ -232,8 +237,9 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
     package let actions: [Action]
     package let count: Int
     package let effectCount: Int
+    package let validationError: ValidationError?
 
-    package static let empty = Self(baselineGeneration: "", actions: [], count: 0, effectCount: 0)
+    package static let empty = Self(baselineGeneration: "", actions: [], count: 0, effectCount: 0, validationError: nil)
 }
 
 package struct TrainerSaveEditorReceipt: Decodable, Equatable {
@@ -310,7 +316,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var review = TrainerSaveEditorReview.empty
     @Published package private(set) var queryLoading = false
     @Published package private(set) var applying = false
-    @Published package private(set) var recoveryUnresolved = false
+    package var recoveryUnresolved: Bool { client.recoveryUnresolved }
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<String> = []
     @Published private var failedDrafts: Set<String> = []
@@ -319,8 +325,9 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var editingRow: TrainerSaveEditorRow?
     @Published package private(set) var editRevision = 0
 
-    package let client: TrainerStructuredSaveEditorClient
+    private let client: TrainerStructuredSaveEditorClient
     package let snapshotID: String?
+    package let allowRunningApply: Bool
     package var pageSize: Int = TrainerSaveEditorModel.pageSize
     package static let pageSize = 40
 
@@ -329,6 +336,9 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package var busy: Bool { client.busy }
     package var recoveryPath: String? { client.recoveryPath }
     package var hasWorkspaceLock: Bool { client.hasWorkspaceLock }
+    package var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? {
+        client.runningApplyConsent
+    }
 
     package var selectedDomain: TrainerSaveEditorDomain? {
         guard let selectedDomainID else { return domains.first }
@@ -345,9 +355,14 @@ package final class TrainerSaveEditorModel: ObservableObject {
     private var started = false
     private var clientObserver: AnyCancellable?
 
-    package init(session: TrainerBackendSession, snapshotID: String? = nil) {
+    package init(
+        session: TrainerBackendSession,
+        snapshotID: String? = nil,
+        allowRunningApply: Bool = true
+    ) {
         client = TrainerStructuredSaveEditorClient(session: session)
         self.snapshotID = snapshotID
+        self.allowRunningApply = allowRunningApply
         clientObserver = client.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -364,20 +379,29 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package static func makeWindow(
         session: TrainerBackendSession,
         snapshotID: String? = nil,
-        titleKey: String = "host.saveEditor.title"
+        titleKey: String = "host.saveEditor.title",
+        allowRunningApply: Bool = true
     ) -> TrainerToolWindowContent {
-        let model = TrainerSaveEditorModel(session: session, snapshotID: snapshotID)
+        let model = TrainerSaveEditorModel(
+            session: session,
+            snapshotID: snapshotID,
+            allowRunningApply: allowRunningApply
+        )
         return TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
             TrainerSaveEditorView(model: model, titleKey: titleKey)
         }
     }
 
+    private var canMutateDocument: Bool {
+        client.documentCurrent && readyGeneration == baselineGeneration && !applying
+    }
+
+    package var canSelectTarget: Bool {
+        canMutateDocument && !busy && source != nil
+    }
+
     package var canEditRows: Bool {
-        client.documentCurrent
-            && readyGeneration == baselineGeneration
-            && !applying
-            && recoveryPath == nil
-            && !recoveryUnresolved
+        canMutateDocument && !recoveryUnresolved
     }
 
     package var canApply: Bool {
@@ -389,13 +413,15 @@ package final class TrainerSaveEditorModel: ObservableObject {
             && !selectedTargetID.isEmpty
             && review.count > 0
             && review.baselineGeneration == baselineGeneration
+            && review.validationError == nil
     }
 
     package func canEdit(_ row: TrainerSaveEditorRow) -> Bool {
-        row.editable
-            && canEditRows
-            && row.baselineGeneration == baselineGeneration
-            && client.canEditEntry(row.id, baseline: row.baselineGeneration)
+        row.editable && canEditEntry(row.id, baseline: row.baselineGeneration)
+    }
+
+    package func canEditEntry(_ id: String, baseline: String) -> Bool {
+        canEditRows && baseline == baselineGeneration && client.canEditEntry(id, baseline: baseline)
     }
 
     package func hasFailedDraft(_ row: TrainerSaveEditorRow) -> Bool {
@@ -483,7 +509,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
             scope: "open",
             bindsWorkspace: false,
             timeout: 35.0,
-            isOpenCommand: true
+            isOpenCommand: true,
+            onFailed: { [weak self] in
+                guard let self, let loaded = self.source else { return }
+                self.selectedSourceID = loaded.id
+            }
         ) { [weak self] result in
             guard let self else { return }
             guard let summary: SummaryPayload = TrainerStructuredSaveEditorClient.decode(SummaryPayload.self, from: result),
@@ -491,9 +521,13 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 if let abandoned = result["workspaceId"] as? String, abandoned != self.workspaceID {
                     self.client.releaseWorkspace(abandoned)
                 }
+                if let loaded = self.source {
+                    self.selectedSourceID = loaded.id
+                }
                 self.failures["open"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
+            let preferredDomainID = self.selectedDomainID
             self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
             self.readyGeneration = nil
             self.source = summary.source
@@ -501,7 +535,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
             self.selectedSourceID = summary.source.id
             self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains
-            self.selectedDomainID = summary.domains.first?.id
+            if let preferredDomainID, summary.domains.contains(where: { $0.id == preferredDomainID }) {
+                self.selectedDomainID = preferredDomainID
+            } else {
+                self.selectedDomainID = summary.domains.first?.id
+            }
             self.review = summary.review
             self.rows = []
             self.total = 0
@@ -511,11 +549,10 @@ package final class TrainerSaveEditorModel: ObservableObject {
             self.acceptedPageScope = nil
             self.search = ""
             self.editingRow = nil
-            self.recoveryUnresolved = summary.recoveryUnresolved ?? false
-            self.client.clearRecoveryPath()
-            if let recovered = summary.recoveryPath ?? summary.recoveryPaths?.first {
-                self.client.recordRecoveryPath(recovered)
-            }
+            self.client.updateRecovery(
+                unresolved: summary.recoveryUnresolved ?? false,
+                path: summary.recoveryPath ?? summary.recoveryPaths?.first
+            )
             self.failures = [:]
             self.editRevision += 1
             self.activeEdits = []
@@ -527,7 +564,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func selectTarget(_ id: String, baseline: String?) {
-        guard !busy, ownsMutation(workspaceID, baseline), let target = targets.first(where: { $0.id == id }) else {
+        guard canSelectTarget, client.owns(baseline: baseline),
+              let target = targets.first(where: { $0.id == id }) else {
             return
         }
         perform(
@@ -544,8 +582,14 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 return
             }
             self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
+            self.failures.removeValue(forKey: "apply")
             self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains
+            self.client.updateRecovery(
+                unresolved: summary.recoveryUnresolved ?? false,
+                path: summary.recoveryPath ?? summary.recoveryPaths?.first
+            )
+            self.receipt = nil
             self.queryLoading = false
         }
     }
@@ -559,7 +603,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package func setLanguage(_ value: TrainerPresentationLanguage) {
         guard language != value else { return }
         language = value
-        guard workspaceID != nil else { return }
+        guard workspaceID != nil, !applying else { return }
+        client.invalidate(.detail)
         query(offset: offset)
         refreshReview()
     }
@@ -680,54 +725,81 @@ package final class TrainerSaveEditorModel: ObservableObject {
         }
     }
 
-    package func commitText(_ row: TrainerSaveEditorRow, text: String, workspace captured: String?) -> String {
+    private enum ScalarParseOutcome {
+        case valid(value: Any, canonicalText: String)
+        case rejected(key: String)
+    }
+
+    private func parseScalarInput(
+        _ row: TrainerSaveEditorRow,
+        text: String,
+        workspace captured: String?
+    ) -> ScalarParseOutcome {
         guard ownsMutation(captured, row.baselineGeneration) else {
             stale(row.id)
-            return text
+            return .rejected(key: "host.saveEditor.staleBaseline")
         }
-        let wireValue: Any
-        let canonicalText: String
         switch row.valueType {
         case "integer":
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let integer = Int(trimmed) else {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
             if let min = row.constraints?.min, Double(integer) < min {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
             if let max = row.constraints?.max, Double(integer) > max {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
-            wireValue = integer
-            canonicalText = String(integer)
+            return .valid(value: integer, canonicalText: String(integer))
         case "number":
             guard let number = TrainerJSONNumericInput.number(text), number.isFinite else {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
             if let min = row.constraints?.min, number < min {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
             if let max = row.constraints?.max, number > max {
                 invalid(row)
-                return text
+                return .rejected(key: "host.saveEditor.invalidValue")
             }
-            wireValue = number
-            canonicalText = TrainerJSONNumericInput.numberText(number)
+            return .valid(value: number, canonicalText: TrainerJSONNumericInput.numberText(number))
         case "string":
-            wireValue = text
-            canonicalText = text
+            return .valid(value: text, canonicalText: text)
         default:
             invalid(row)
+            return .rejected(key: "host.saveEditor.invalidValue")
+        }
+    }
+
+    package func commitText(_ row: TrainerSaveEditorRow, text: String, workspace captured: String?) -> String {
+        switch parseScalarInput(row, text: text, workspace: captured) {
+        case .valid(let value, let canonicalText):
+            stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
+            return canonicalText
+        case .rejected:
             return text
         }
-        stage(row.id, operation: "set", value: wireValue, workspace: captured, baseline: row.baselineGeneration)
-        return canonicalText
+    }
+
+    package func commitText(
+        _ row: TrainerSaveEditorRow,
+        completion: TrainerTextField.Completion,
+        workspace captured: String?,
+        localize: (String) -> String
+    ) -> String {
+        switch parseScalarInput(row, text: completion.text, workspace: captured) {
+        case .valid(let value, let canonicalText):
+            stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
+            return canonicalText
+        case .rejected(let key):
+            return completion.rejected(message: localize(key), restoring: completion.text)
+        }
     }
 
     @discardableResult
@@ -862,6 +934,10 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func apply(baseline: String?) {
+        apply(baseline: baseline, allowRunning: false)
+    }
+
+    private func apply(baseline: String?, allowRunning: Bool) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
         applying = true
         readyGeneration = nil
@@ -870,13 +946,32 @@ package final class TrainerSaveEditorModel: ObservableObject {
         client.invalidate(.query)
         client.invalidate(.detail)
         queryLoading = false
+        let params: [String: Any] = allowRunning ? ["allowRunning": true] : [:]
         perform(
             "apply",
+            params: params,
             scope: "apply",
             sendBaseline: true,
             explicitBaseline: baseline,
             isApplyCommand: true,
             invalidatesReview: true,
+            onFailureReply: { [weak self] failure in
+                guard let self else { return false }
+                if failure.code == "save_target_changed" {
+                    // Preserve the source and draft, but require a fresh target choice.
+                    self.selectedTargetID = ""
+                    return false
+                }
+                guard self.allowRunningApply,
+                      !allowRunning,
+                      failure.code == "save_target_running" else {
+                    return false
+                }
+                self.failures.removeValue(forKey: "apply")
+                self.readyGeneration = baseline
+                self.client.offerRunningApplyConsent(targetID: self.selectedTargetID)
+                return true
+            },
             onFailed: { [weak self] in self?.readyGeneration = baseline },
             onFinished: { [weak self] in self?.applying = false }
         ) { [weak self] result in
@@ -895,7 +990,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 baselineGeneration: receipt.baselineGeneration,
                 actions: [],
                 count: 0,
-                effectCount: 0
+                effectCount: 0,
+                validationError: nil
             )
             self.editRevision += 1
             self.editingRow = nil
@@ -904,11 +1000,40 @@ package final class TrainerSaveEditorModel: ObservableObject {
         }
     }
 
+    package func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
+        guard allowRunningApply, canApply,
+              client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
+        apply(baseline: consent.baselineGeneration, allowRunning: true)
+    }
+
+    package func cancelRunningApplyConsent() {
+        client.cancelRunningApplyConsent()
+    }
+
     package func close() {
         searchTask?.cancel()
+        started = false
         queryLoading = false
         applying = false
         readyGeneration = nil
+        source = nil
+        sourceSHA256 = ""
+        selectedSourceID = ""
+        selectedTargetID = ""
+        domains = []
+        selectedDomainID = nil
+        search = ""
+        rows = []
+        total = 0
+        offset = 0
+        nextOffset = 0
+        pageHistory = []
+        acceptedPageScope = nil
+        review = .empty
+        failures = [:]
+        activeEdits = []
+        failedDrafts = []
+        receipt = nil
         editingRow = nil
         client.retireAndClose()
     }
@@ -949,6 +1074,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         isOpenCommand: Bool = false,
         isApplyCommand: Bool = false,
         invalidatesReview: Bool = false,
+        onFailureReply: ((BackendFailure) -> Bool)? = nil,
         onFailed: @escaping () -> Void = {},
         onFinished: @escaping () -> Void = {},
         receive: @escaping ([String: Any]) -> Void
@@ -979,6 +1105,9 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 if reply.success, let result = reply.result {
                     receive(result)
                 } else if let failure = reply.failure {
+                    if onFailureReply?(failure) == true {
+                        return
+                    }
                     if !failure.presentation.isEmpty {
                         self.failures[scope] = TrainerTextToken(
                             key: failure.presentation,
@@ -986,9 +1115,6 @@ package final class TrainerSaveEditorModel: ObservableObject {
                         )
                     } else {
                         self.failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                    }
-                    if failure.code == "rollback_failed" {
-                        self.recoveryUnresolved = true
                     }
                     onFailed()
                 } else {

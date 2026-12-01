@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
+import module_support
 import verify_module_build
 
 
@@ -38,31 +39,41 @@ def test_native_library_requires_every_declared_architecture():
                 raise AssertionError("arm64-only library passed a manifest requiring x86_64")
 
 
-def test_shipped_hades_lua_paths_are_verified_against_source():
+def test_shipped_module_lua_paths_are_verified_against_source():
+    hades_manifest = module_support.load_manifest("hades")
+    hades2_manifest = module_support.load_manifest("hades2")
+    assert hades_manifest.requirements.lua_scripts == ("runtime.lua",)
+    assert hades2_manifest.requirements.lua_scripts == ("runtime/hades.lua",)
+    synthetic = SimpleNamespace(
+        id="fixture",
+        requirements=SimpleNamespace(lua_scripts=("custom/resident.lua",)),
+    )
+
     with tempfile.TemporaryDirectory(prefix="mgt-runtime-lua-") as temporary:
         project = Path(temporary)
         observed = []
         original_root = verify_module_build.ROOT
         verify_module_build.ROOT = project
         try:
-            for module_id, relative in verify_module_build.SHIPPED_LUA_RUNTIMES.items():
-                source = project / "Backend/games" / module_id / relative
-                packaged = project / "package/Backend/games" / module_id / relative
-                source.parent.mkdir(parents=True, exist_ok=True)
-                packaged.parent.mkdir(parents=True, exist_ok=True)
-                source.write_text("return { valid = true }\n", encoding="utf-8")
-                packaged.write_bytes(source.read_bytes())
-                module = SimpleNamespace(id=module_id)
+            for module in (hades_manifest, hades2_manifest, synthetic):
+                for relative in module.requirements.lua_scripts:
+                    source = project / "Backend/games" / module.id / relative
+                    packaged = project / "package/Backend/games" / module.id / relative
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    packaged.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text("return { valid = true }\n", encoding="utf-8")
+                    packaged.write_bytes(source.read_bytes())
                 with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
                     verify_module_build._verify_shipped_runtime(module, project / "package/Backend/games")
-                assert observed[-1] == packaged
-                packaged.write_text("return { invalid = true }\n", encoding="utf-8")
+                expected_packaged = project / "package/Backend/games" / module.id / module.requirements.lua_scripts[-1]
+                assert observed[-1] == expected_packaged
+                expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
                 try:
                     verify_module_build._verify_shipped_runtime(module, project / "package/Backend/games")
                 except ValueError as error:
                     assert "differs from source" in str(error)
                 else:
-                    raise AssertionError(f"modified {module_id} resident Lua passed package verification")
+                    raise AssertionError(f"modified {module.id} resident Lua passed package verification")
         finally:
             verify_module_build.ROOT = original_root
 
@@ -114,7 +125,7 @@ def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
 
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
-    test_shipped_hades_lua_paths_are_verified_against_source()
+    test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()
     print("module_build_artifacts_ok")

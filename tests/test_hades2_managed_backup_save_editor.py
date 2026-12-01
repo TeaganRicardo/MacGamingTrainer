@@ -106,10 +106,11 @@ assert source_state["Resources"]["MetaCurrency"] == 20.0
 assert source_state["UnknownFutureField"]["Marker"] == "managed-backup-source"
 workspace.stage("resource:MetaCurrency", "set", 77)
 
-# Neither an active-profile switch nor a still-newer target version rebases the
-# already-open static edit session.
+# An active-profile switch does not rebase the source. A changed target must
+# be explicitly re-selected before the static edit can be applied.
 (saves / "activeProfile").write_bytes(_active_profile("Profile3"))
 (saves / "Profile2.sav").write_bytes(_save_bytes(500, 500, "newer-after-open"))
+workspace.set_target({"rootId": "main", "relativePath": "Profile2.sav"})
 result = workspace.apply()
 assert result["previousSnapshotId"]
 
@@ -129,7 +130,7 @@ base_directory.cleanup()
 # transaction. Runtime transport/preferences remain isolated in this fixture.
 import json
 import os
-from core.save_restore import SaveRestoreError, SaveRollbackError
+from core.save_restore import SaveRestoreError, SaveRollbackError, SaveTargetChangedError
 from save_transaction_fixture import intercept_save_mutations
 from core.save_snapshots import SaveSnapshotError
 from games.hades2.adapter import Hades2Adapter
@@ -321,6 +322,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-backup-recovery-") as temporary:
     latest = _save_bytes(700, 700, "latest-before-hot-write")
     (saves / "Profile3.sav").write_bytes(latest)
     state["running"] = True
+    try:
+        workspace.apply(allow_running=True)
+    except SaveTargetChangedError:
+        pass
+    else:
+        raise AssertionError("Save Editor overwrote an externally changed target")
+    assert (saves / "Profile3.sav").read_bytes() == latest
+    assert workspace.review()["count"] == 1
+    workspace.set_target(identity("Profile3.sav"))
     hot_result = workspace.apply(allow_running=True)
     assert hot_result["hot"] is True
     assert hot_result["runtimeReloaded"] is False

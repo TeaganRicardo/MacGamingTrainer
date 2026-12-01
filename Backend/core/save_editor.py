@@ -6,6 +6,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+import inspect
 import json
 import math
 from typing import TYPE_CHECKING, Any, Generic, Optional, TypeVar
@@ -13,6 +14,8 @@ from urllib.parse import quote
 import uuid
 
 from .structured_save_edit import (
+    _PreparedSaveCandidate,
+    SaveEditorRequestError,
     SaveEditorWorkspaceRegistry,
     StructuredSaveCodec,
     StructuredSaveEditSession,
@@ -35,7 +38,11 @@ _VALID_VALUE_TYPES = frozenset({"boolean", "integer", "number", "string", "enum"
 def require_editor_language(language: object) -> str:
     """Validate and return a supported Save Editor presentation language."""
     if not isinstance(language, str) or language not in SUPPORTED_EDITOR_LANGUAGES:
-        raise ValueError("Unsupported editor language.")
+        raise SaveEditorRequestError(
+            "invalid_request",
+            "host.backend.error.invalidRequest",
+            "Unsupported editor language.",
+        )
     return language
 
 
@@ -299,18 +306,45 @@ def discover_mapping_fields(
 
 @dataclass(frozen=True)
 class SaveEditorSpec(Generic[_Document]):
-    """Complete game configuration needed for Core's generic CatalogSaveWorkspace."""
+    """Complete game configuration needed for Core's generic CatalogSaveWorkspace.
+
+    Candidate validators inspect the codec-normalized document and raise
+    SaveEditorRequestError for correctable drafts.
+    """
 
     codec: StructuredSaveCodec[_Document]
     eligibility: StructuredSaveEligibility
     catalog: SaveFieldCatalog
-    version_pinned: bool = True
     default_target: bool = False
     clone_document: Optional[Callable[[_Document], _Document]] = None
+    finalize_candidate: Optional[Callable[[_Document], _Document]] = None
+    validate_candidate: Optional[Callable[[_Document], None]] = None
 
 
 class CoreSaveWorkspace(Generic[_Document]):
     """Shared base Save Editor workspace owning baseline checks, pending rollback, summary, and Apply."""
+
+    _RECEIPT_RESERVED_FIELDS = frozenset(
+        {
+            "applied",
+            "relativePath",
+            "runtimeReloaded",
+            "replaced",
+            "previousSnapshotId",
+            "fileCount",
+            "hot",
+            "namingWarning",
+            "retention",
+            "maintenanceWarning",
+            "verified",
+            "workspaceId",
+            "baselineGeneration",
+            "source",
+            "target",
+            "sourceSHA256",
+            "installedSHA256",
+        }
+    )
 
     def __init__(
         self,
@@ -355,7 +389,11 @@ class CoreSaveWorkspace(Generic[_Document]):
         if generation != self.baseline_generation:
             if self._stale_baseline_error is not None:
                 raise self._stale_baseline_error()
-            raise ValueError("This control belongs to an earlier document baseline. Refresh the editor before editing.")
+            raise SaveEditorRequestError(
+                "stale_baseline",
+                "host.saveEditor.staleBaseline",
+                "This control belongs to an earlier document baseline. Refresh the editor before editing.",
+            )
 
     def summary_envelope(
         self,
@@ -378,6 +416,11 @@ class CoreSaveWorkspace(Generic[_Document]):
         if review is not None:
             payload["review"] = dict(review)
         if extra:
+            reserved = payload.keys() & extra.keys()
+            if reserved:
+                raise ValueError(
+                    "Save Editor summary extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+                )
             payload.update(extra)
         return payload
 
@@ -390,6 +433,7 @@ class CoreSaveWorkspace(Generic[_Document]):
     ) -> dict[str, Any]:
         self.require_baseline(baseline_generation)
         previous_target = self.session.target
+        previous_target_sha256 = self.session.target_sha256
         self.session.set_target(target)
         summary_fn: Any = getattr(self, "summary")
         try:
@@ -402,11 +446,11 @@ class CoreSaveWorkspace(Generic[_Document]):
             return result
         except Exception:
             try:
-                self.session.restore_target(previous_target)
+                self.session.restore_target(previous_target, previous_target_sha256)
             except Exception:
                 # A previous target that disappeared during confirmation must
                 # never leave the newly selected destination writable.
-                self.session.restore_target(None)
+                self.session.restore_target(None, None)
             raise
 
     def _mutate_pending(
@@ -426,6 +470,22 @@ class CoreSaveWorkspace(Generic[_Document]):
     def clear_pending(self) -> None:
         self._pending.clear()
 
+    @classmethod
+    def _validate_receipt_extra(cls, extra: Optional[Mapping[str, Any]]) -> None:
+        if extra is None:
+            return
+        if not isinstance(extra, Mapping) or any(not isinstance(key, str) for key in extra):
+            raise ValueError("Save Editor receipt extensions must be a string-keyed mapping.")
+        reserved = cls._RECEIPT_RESERVED_FIELDS & extra.keys()
+        if reserved:
+            raise ValueError(
+                "Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+            )
+        try:
+            json.dumps(dict(extra), ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Save Editor receipt extensions must contain strict JSON values.") from error
+
     def commit_candidate(
         self,
         candidate: _Document,
@@ -433,14 +493,18 @@ class CoreSaveWorkspace(Generic[_Document]):
         extra: Optional[Mapping[str, Any]] = None,
         allow_running: bool = False,
     ) -> dict[str, Any]:
+        # Validate module-owned receipt fields before the irreversible save transaction.
+        self._validate_receipt_extra(extra)
         result = self.session.apply(candidate, allow_running=allow_running)
-        self.clear_pending()
-        self.baseline_generation = uuid.uuid4().hex
+        return self._commit_receipt(result, extra)
+
+    def _commit_receipt(self, result: Mapping[str, object], extra: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+        next_generation = uuid.uuid4().hex
         receipt: dict[str, Any] = {
             **result,
             "verified": True,
             "workspaceId": self.identifier,
-            "baselineGeneration": self.baseline_generation,
+            "baselineGeneration": next_generation,
         }
         if hasattr(self.session, "source"):
             receipt["source"] = self.session.source
@@ -448,11 +512,24 @@ class CoreSaveWorkspace(Generic[_Document]):
             receipt["target"] = self.session.target
         if hasattr(self.session, "source_sha256"):
             receipt["sourceSHA256"] = self.session.source_sha256
-        if hasattr(self.session, "original_sha256"):
-            receipt["installedSHA256"] = self.session.original_sha256
+        if getattr(self.session, "target_sha256", None) is not None:
+            receipt["installedSHA256"] = self.session.target_sha256
         if extra:
+            reserved = receipt.keys() & extra.keys()
+            if reserved:
+                raise ValueError(
+                    "Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+                )
             receipt.update(extra)
+        self.clear_pending()
+        self.baseline_generation = next_generation
         return receipt
+
+
+@dataclass(frozen=True)
+class _CatalogSavePlan(Generic[_Document]):
+    candidate: _PreparedSaveCandidate[_Document]
+    actions: tuple[tuple[SaveFieldSpec, dict[str, Any]], ...]
 
 
 class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
@@ -467,6 +544,24 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     ) -> None:
         super().__init__(session, stale_baseline_error=stale_baseline_error)
         self.spec = spec
+        self._reviewed_plan: Optional[_CatalogSavePlan[_Document]] = None
+
+    def clear_pending(self) -> None:
+        super().clear_pending()
+        self._reviewed_plan = None
+
+    def _mutate_pending(
+        self,
+        updater: Callable[[], None],
+        reviewer: Callable[[], dict[str, Any]],
+    ) -> dict[str, Any]:
+        previous_plan = self._reviewed_plan
+        self._reviewed_plan = None
+        try:
+            return super()._mutate_pending(updater, reviewer)
+        except Exception:
+            self._reviewed_plan = previous_plan
+            raise
 
     @staticmethod
     def inventory(
@@ -476,7 +571,8 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     ) -> dict[str, Any]:
         files = service.source_files(snapshot_id)
         sources = eligibility.editor_files(files)
-        targets = eligibility.editor_files(service.resolved_files())
+        target_files_fn = eligibility.target_files if callable(eligibility.target_files) else eligibility.editor_files
+        targets = target_files_fn(service.resolved_files())
         default_source = eligibility.default_source(files) if callable(eligibility.default_source) else None
         source_identities = {(str(row["rootId"]), str(row["relativePath"])) for row in sources}
         if default_source is not None:
@@ -507,7 +603,6 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
             snapshot_id=snapshot_id,
             target=target,
             default_target=spec.default_target,
-            version_pinned=spec.version_pinned,
         )
         return cls(session, spec)
 
@@ -531,6 +626,20 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
             **kwargs,
         )
 
+    @staticmethod
+    def _accepts_domain_kwarg(fn: object) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            signature = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return False
+        parameter = signature.parameters.get("domain")
+        return parameter is not None and parameter.kind in (
+            inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+
     def _effective_fields(self) -> tuple[SaveFieldSpec, ...]:
         curated = self.spec.catalog.fields
         discover = self.spec.catalog.discover_unknown
@@ -542,6 +651,13 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
             if not isinstance(self.document, Mapping):
                 raise TypeError("discover_mapping_fields requires a Mapping document.")
             extras = discover_mapping_fields(
+                self.document,
+                known_paths,
+                domain=self.spec.catalog.unknown_domain_id,
+            )
+        elif self._accepts_domain_kwarg(discover):
+            custom_discover: Any = discover
+            extras = custom_discover(
                 self.document,
                 known_paths,
                 domain=self.spec.catalog.unknown_domain_id,
@@ -606,45 +722,49 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     @staticmethod
     def _coerce_value(field: SaveFieldSpec, value: Any) -> Any:
         kind = field.value_type
+
+        def _invalid(message: str) -> SaveEditorRequestError:
+            return SaveEditorRequestError("invalid_request", "host.saveEditor.invalidValue", message)
+
         if kind == "boolean":
             if type(value) is not bool:
-                raise ValueError(f"Field {field.id!r} requires a boolean value.")
+                raise _invalid(f"Field {field.id!r} requires a boolean value.")
             return value
         if kind == "integer":
             if type(value) is bool or not isinstance(value, int):
-                raise ValueError(f"Field {field.id!r} requires an integer value.")
+                raise _invalid(f"Field {field.id!r} requires an integer value.")
             if field.min_value is not None and value < field.min_value:
-                raise ValueError(f"Field {field.id!r} value is below the minimum ({field.min_value}).")
+                raise _invalid(f"Field {field.id!r} value is below the minimum ({field.min_value}).")
             if field.max_value is not None and value > field.max_value:
-                raise ValueError(f"Field {field.id!r} value exceeds the maximum ({field.max_value}).")
+                raise _invalid(f"Field {field.id!r} value exceeds the maximum ({field.max_value}).")
             return value
         if kind == "number":
             if type(value) is bool or not isinstance(value, (int, float)):
-                raise ValueError(f"Field {field.id!r} requires a finite numeric value.")
+                raise _invalid(f"Field {field.id!r} requires a finite numeric value.")
             try:
                 numeric = float(value)
             except OverflowError as error:
-                raise ValueError(f"Field {field.id!r} requires a finite numeric value.") from error
+                raise _invalid(f"Field {field.id!r} requires a finite numeric value.") from error
             if not math.isfinite(numeric):
-                raise ValueError(f"Field {field.id!r} requires a finite numeric value.")
+                raise _invalid(f"Field {field.id!r} requires a finite numeric value.")
             if field.min_value is not None and numeric < field.min_value:
-                raise ValueError(f"Field {field.id!r} value is below the minimum ({field.min_value}).")
+                raise _invalid(f"Field {field.id!r} value is below the minimum ({field.min_value}).")
             if field.max_value is not None and numeric > field.max_value:
-                raise ValueError(f"Field {field.id!r} value exceeds the maximum ({field.max_value}).")
+                raise _invalid(f"Field {field.id!r} value exceeds the maximum ({field.max_value}).")
             return numeric
         if kind == "string":
             if not isinstance(value, str):
-                raise ValueError(f"Field {field.id!r} requires a string value.")
+                raise _invalid(f"Field {field.id!r} requires a string value.")
             return value
         if kind == "enum":
             for choice in field.choices:
                 if _values_equal(choice.value, value):
                     return deepcopy(choice.value)
-            raise ValueError(f"Field {field.id!r} does not allow choice {value!r}.")
+            raise _invalid(f"Field {field.id!r} does not allow choice {value!r}.")
         try:
             encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"Field {field.id!r} requires a strict JSON value.") from error
+            raise _invalid(f"Field {field.id!r} requires a strict JSON value.") from error
         return json.loads(encoded)
 
     def _clone_document(self) -> _Document:
@@ -653,17 +773,26 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         encoded = self.spec.codec.encode(self.document)
         return self.spec.codec.decode(encoded)
 
-    def _plan(self, language: str) -> tuple[_Document, dict[str, Any]]:
-        lang = require_editor_language(language)
+    def _plan(self) -> _CatalogSavePlan[_Document]:
+        if self._reviewed_plan is not None:
+            return self._reviewed_plan
         candidate = self._clone_document()
         field_map = self._field_map()
         staged: list[tuple[str, SaveFieldSpec, dict[str, Any]]] = []
         for entry_id, intent in self._pending.items():
             field = field_map.get(entry_id)
             if field is None:
-                raise ValueError("Staged entry is no longer present in the document.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.saveEditor.invalidValue",
+                    "Staged entry is no longer present in the document.",
+                )
             if not field.editable:
-                raise ValueError("Save Editor field is read-only.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.saveEditor.invalidValue",
+                    "Save Editor field is read-only.",
+                )
             staged.append((entry_id, field, intent))
 
         for index, (_entry_id, field, _intent) in enumerate(staged):
@@ -676,53 +805,63 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
                     continue
                 shared = min(len(path), len(other_path))
                 if path[:shared] == other_path[:shared]:
-                    raise ValueError("Staged Save Editor fields overlap; review and apply them separately.")
+                    raise SaveEditorRequestError(
+                        "invalid_request",
+                        "host.backend.error.invalidRequest",
+                        "Staged Save Editor fields overlap; review and apply them separately.",
+                    )
 
-        actions: list[dict[str, Any]] = []
-        for entry_id, field, intent in staged:
-            present, before = field.read_value(self.document)
+        for _entry_id, field, intent in staged:
             operation = intent["operation"]
             if operation == "unset":
+                present, _ = field.read_value(self.document)
                 if not field.allow_unset or not present:
-                    raise ValueError("Staged operation no longer matches its entry.")
+                    raise SaveEditorRequestError(
+                        "invalid_request",
+                        "host.saveEditor.invalidValue",
+                        "Staged operation no longer matches its entry.",
+                    )
                 field.delete_value(candidate)
             elif operation == "set":
                 field.write_value(candidate, intent["after"])
             else:
-                raise ValueError("Unsupported Save Editor operation.")
-            actions.append(
-                {
-                    "id": entry_id,
-                    "name": localized_text(field.names, lang, entry_id),
-                    "before": _format_display_value(before, present=present),
-                    "after": None,
-                    "operation": operation,
-                    "valueType": field.value_type,
-                    "value": None,
-                    "effects": [],
-                }
-            )
-
-        encoded = self.spec.codec.encode(candidate)
-        normalized = self.spec.codec.decode(encoded)
-        if self.spec.codec.encode(normalized) != encoded:
-            raise ValueError("Save codec output is not stable after decode; review cannot verify the installed result.")
-        for action, (_entry_id, field, intent) in zip(actions, staged):
-            present, value = field.read_value(normalized)
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.backend.error.invalidRequest",
+                    "Unsupported Save Editor operation.",
+                )
+        if self.spec.finalize_candidate is not None:
+            candidate = self.spec.finalize_candidate(candidate)
+        prepared = self.session._prepare_candidate(candidate)
+        actions: list[tuple[SaveFieldSpec, dict[str, Any]]] = []
+        for entry_id, field, intent in staged:
+            before_present, before = field.read_value(self.document)
+            present, value = field.read_value(prepared.document)
             if intent["operation"] == "unset":
                 if present:
                     raise ValueError("Save codec did not preserve the staged removal.")
             elif not present:
                 raise ValueError("Save codec did not preserve the staged field.")
-            action["after"] = _format_display_value(value, present=present)
-            action["value"] = deepcopy(value) if present else None
+            actions.append(
+                (
+                    field,
+                    {
+                        "id": entry_id,
+                        "before": _format_display_value(before, present=before_present),
+                        "after": _format_display_value(value, present=present),
+                        "operation": intent["operation"],
+                        "valueType": field.value_type,
+                        "value": deepcopy(value) if present else None,
+                        "effects": [],
+                    },
+                )
+            )
+        self._reviewed_plan = _CatalogSavePlan(prepared, tuple(actions))
+        return self._reviewed_plan
 
-        return normalized, {
-            "baselineGeneration": self.baseline_generation,
-            "actions": actions,
-            "count": len(actions),
-            "effectCount": 0,
-        }
+    def _validate_candidate(self, candidate: _PreparedSaveCandidate[_Document]) -> None:
+        if self.spec.validate_candidate is not None:
+            self.spec.validate_candidate(self.spec.codec.decode(candidate.encoded))
 
     def _localized_domains(self, lang: str) -> list[dict[str, str]]:
         return [
@@ -764,11 +903,17 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         lang = require_editor_language(language)
         valid_domains = {spec.id for spec in self.spec.catalog.domains}
         if domain is not None and domain not in valid_domains:
-            raise ValueError("Save Editor domain is unknown.")
+            raise SaveEditorRequestError(
+                "invalid_request", "host.backend.error.invalidRequest", "Save Editor domain is unknown."
+            )
         if not isinstance(query, str) or len(query) > 256:
-            raise ValueError("Save Editor search must be at most 256 characters.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                "Save Editor search must be at most 256 characters.",
+            )
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
-            raise ValueError("Invalid editor page.")
+            raise SaveEditorRequestError("invalid_request", "host.backend.error.invalidRequest", "Invalid editor page.")
         rows: list[dict[str, Any]] = []
         for field in self._effective_fields():
             if domain is not None and field.domain != domain:
@@ -807,10 +952,18 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
     def detail(self, entry_id: str, language: str = "en") -> dict[str, Any]:
         lang = require_editor_language(language)
         if not isinstance(entry_id, str) or not entry_id:
-            raise ValueError("Invalid editor entry identity.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Invalid editor entry identity.",
+            )
         field = self._field_map().get(entry_id)
         if field is None:
-            raise ValueError("Editor entry does not exist.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Editor entry does not exist.",
+            )
         return {"row": self._build_row(field, lang)}
 
     def stage(
@@ -825,18 +978,38 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         self.require_baseline(baseline_generation)
         lang = require_editor_language(language)
         if not isinstance(entry_id, str) or not entry_id:
-            raise ValueError("Invalid editor entry identity.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Invalid editor entry identity.",
+            )
         field = self._field_map().get(entry_id)
         if field is None:
-            raise ValueError("Editor entry does not exist.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Editor entry does not exist.",
+            )
         if not field.editable:
-            raise ValueError("Save Editor field is read-only.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Save Editor field is read-only.",
+            )
         if operation not in ("set", "unset"):
-            raise ValueError("Unsupported Save Editor operation.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                "Unsupported Save Editor operation.",
+            )
         present, before = field.read_value(self.document)
         if operation == "unset":
             if not field.allow_unset or not present:
-                raise ValueError("This operation is unavailable for the selected entry.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.saveEditor.invalidValue",
+                    "This operation is unavailable for the selected entry.",
+                )
             unchanged = False
             coerced = None
         else:
@@ -861,7 +1034,11 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         self.require_baseline(baseline_generation)
         lang = require_editor_language(language)
         if not isinstance(entry_id, str) or not entry_id:
-            raise ValueError("Invalid editor entry identity.")
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Invalid editor entry identity.",
+            )
 
         def update() -> None:
             self._pending.pop(entry_id, None)
@@ -878,12 +1055,58 @@ class CatalogSaveWorkspace(CoreSaveWorkspace[_Document]):
         return self._mutate_pending(update, lambda: self.review(lang))
 
     def review(self, language: str = "en") -> dict[str, Any]:
-        _, review_payload = self._plan(language)
-        return review_payload
+        lang = require_editor_language(language)
+        review: dict[str, Any] = {
+            "baselineGeneration": self.baseline_generation,
+            "actions": [],
+            "count": 0,
+            "effectCount": 0,
+        }
+        if self._pending:
+            plan = self._plan()
+            review["actions"] = [
+                {**deepcopy(action), "name": localized_text(field.names, lang, field.id)}
+                for field, action in plan.actions
+            ]
+            review["count"] = len(plan.actions)
+            try:
+                self._validate_candidate(plan.candidate)
+            except SaveEditorRequestError as error:
+                review["validationError"] = {
+                    "presentation": error.presentation,
+                    "arguments": [str(argument) for argument in error.arguments],
+                }
+        return review
 
-    def apply(self, *, baseline_generation: object, allow_running: bool = False) -> dict[str, Any]:
+    def apply(
+        self,
+        *,
+        baseline_generation: object,
+        allow_running: bool = False,
+        draft_entry_ids: Sequence[object] = (),
+    ) -> dict[str, Any]:
         self.require_baseline(baseline_generation)
+        if not isinstance(draft_entry_ids, (list, tuple)) or any(
+            not isinstance(entry, str) or not entry for entry in draft_entry_ids
+        ):
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Save Editor draft identities are invalid.",
+            )
+        if draft_entry_ids:
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Apply cannot proceed while fields still have unconfirmed drafts.",
+            )
         if not self._pending:
-            raise ValueError("There are no staged changes to apply.")
-        candidate, _ = self._plan("en")
-        return self.commit_candidate(candidate, allow_running=allow_running)
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                "There are no staged changes to apply.",
+            )
+        plan = self._plan()
+        self._validate_candidate(plan.candidate)
+        result = self.session._apply_prepared_candidate(plan.candidate, allow_running=allow_running)
+        return self._commit_receipt(result, {"changeCount": len(plan.actions)})

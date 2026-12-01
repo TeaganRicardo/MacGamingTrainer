@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import patch
 import sys
 import tempfile
 
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_restore import SaveRestoreError, SaveRollbackError
+from core.save_restore import SaveRestoreError, SaveRollbackError, SaveTargetChangedError
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService
 from core.structured_save_edit import StructuredSaveEditSession
@@ -63,13 +64,12 @@ def identity(path):
     return {"rootId": "main", "relativePath": path}
 
 
-def open_session(service, *, target="Profile1.sav", version_pinned=False):
+def open_session(service, *, target="Profile1.sav"):
     return StructuredSaveEditSession.open(
         service,
         identity("Profile1.sav"),
         CODEC,
         target=identity(target) if target else None,
-        version_pinned=version_pinned,
     )
 
 
@@ -99,7 +99,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         # Source identity and source digest stay pinned while the rolling
         # baseline advances after each verified edit to an explicitly chosen target.
         saves, service, original = environment(base / "repeat", two_files=True)
-        session = open_session(service, target="Profile2.sav", version_pinned=True)
+        session = open_session(service, target="Profile2.sav", )
         assert session.source_identity == identity("Profile1.sav")
         assert session.source_sha256 == hashlib.sha256(original).hexdigest()
         assert session.target == identity("Profile2.sav")
@@ -109,7 +109,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         assert (saves / "Profile2.sav").read_bytes() == first
         assert (saves / "Profile1.sav").read_bytes() == original
         assert session.source_sha256 == hashlib.sha256(original).hexdigest()
-        assert session.original_sha256 == hashlib.sha256(first).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(first).hexdigest()
         assert session.document.value == 21
         previous = service.store.load_verified_snapshot(first_result["previousSnapshotId"])
         assert (previous["root"] / "files/main/Profile2.sav").read_bytes() == CODEC.encode(FixtureDocument(20))
@@ -117,7 +117,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         second = CODEC.encode(FixtureDocument(22))
         second_result = session.apply(FixtureDocument(22))
         assert (saves / "Profile2.sav").read_bytes() == second
-        assert session.original_sha256 == hashlib.sha256(second).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(second).hexdigest()
         snapshots = len(service.list_state()["snapshots"])
         rejects(ValueError, lambda: session.apply(FixtureDocument(22)))
         assert len(service.list_state()["snapshots"]) == snapshots
@@ -126,7 +126,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(ValueError, lambda: session.set_target(identity("../outside.sav")))
         assert session.target == identity("Profile2.sav")
 
-        # An unchanged edit, malformed structured candidate, or stale original
+        # An unchanged edit, malformed structured candidate, or stale target
         # digest is rejected before any destructive transaction or backup.
         saves, service, original = environment(base / "unchanged")
         session = open_session(service)
@@ -146,8 +146,49 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(SaveRestoreError, lambda: session.apply(FixtureDocument(11)))
         assert (saves / "Profile1.sav").read_bytes() == external
         assert service.list_state()["snapshots"] == []
-        assert session.original_sha256 == hashlib.sha256(original).hexdigest()
+        assert session.target is None
+        assert session.target_sha256 is None
+        assert session.source_sha256 == hashlib.sha256(original).hexdigest()
         assert session.document.value == 10
+
+        # A no-op relative to the old pin still checks the live target.
+        saves, service, original = environment(base / "stale-no-op")
+        session = open_session(service)
+        (saves / "Profile1.sav").write_bytes(external)
+        rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(10)))
+        assert (saves / "Profile1.sav").read_bytes() == external
+        assert session.target is None
+        assert service.list_state()["snapshots"] == []
+
+        # Replacing a selected file with an alias invalidates its confirmation.
+        saves, service, original = environment(base / "stale-path", two_files=True)
+        session = open_session(service)
+        target = saves / "Profile1.sav"
+        other = saves / "Profile2.sav"
+        target.unlink()
+        target.symlink_to(other)
+        rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(11)))
+        assert target.is_symlink() and CODEC.decode(other.read_bytes()).value == 20
+        assert session.target is None
+        assert service.list_state()["snapshots"] == []
+
+        # A new parent with byte-identical saves is still a different destination.
+        saves, service, original = environment(base / "stale-directory")
+        session = open_session(service)
+        moved = saves.with_name("previous-saves")
+        create_snapshot = service.store.create_snapshot
+
+        def replace_directory_after_snapshot(*args, **kwargs):
+            snapshot = create_snapshot(*args, **kwargs)
+            saves.rename(moved)
+            saves.mkdir()
+            (saves / "Profile1.sav").write_bytes(original)
+            return snapshot
+
+        with patch.object(service.store, "create_snapshot", replace_directory_after_snapshot):
+            rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(11)))
+        assert (saves / "Profile1.sav").read_bytes() == (moved / "Profile1.sav").read_bytes() == original
+        assert session.target is None
 
         # A failed install with a verified rollback remains retryable; the
         # original baseline advances only after the later confirmed success.
@@ -168,7 +209,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         assert len(calls) == 2
         assert (saves / "Profile1.sav").read_bytes() == original
         assert session.recovery_path is None
-        assert session.original_sha256 == hashlib.sha256(original).hexdigest()
+        assert session.target_sha256 == hashlib.sha256(original).hexdigest()
         assert session.document.value == 10
         session.apply(FixtureDocument(13))
         assert CODEC.decode((saves / "Profile1.sav").read_bytes()).value == 13
@@ -235,16 +276,14 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         # inventing a recovery path.
         saves, service, original = environment(base / "recovery-uninspectable")
         session = open_session(service)
-        real_paths = service.recovery_paths
-        path_queries = []
+        real_targets = service.recovery_targets
+        target_queries = []
 
-        def fail_recovery_inspection():
-            path_queries.append(True)
-            if len(path_queries) == 1:
-                return real_paths()
+        def fail_recovery_inspection(target=None):
+            target_queries.append(target)
             raise OSError("synthetic recovery inventory failure")
 
-        service.recovery_paths = fail_recovery_inspection
+        service.recovery_targets = fail_recovery_inspection
         calls = []
 
         def interrupt_uninspectable_rollback(destination, perform):
@@ -260,11 +299,12 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
             rejects(KeyboardInterrupt, lambda: session.apply(FixtureDocument(16)))
         assert session.recovery_unresolved is True
         assert session.recovery_path is None
-        service.recovery_paths = real_paths
+        service.recovery_targets = real_targets
         blocked = rejects(ValueError, lambda: session.apply(FixtureDocument(16)))
         assert blocked.code == "rollback_failed"
         assert blocked.presentation == "host.save.error.recoveryUnresolved"
-        assert len(path_queries) == 2
+        assert len(target_queries) == 1
+        assert target_queries[0].relative_path == "Profile1.sav"
         recovery_paths = service.list_state()["recoveryPaths"]
         assert len(recovery_paths) == 1
         recovery = Path(recovery_paths[0])

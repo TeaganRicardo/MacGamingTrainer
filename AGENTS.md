@@ -59,25 +59,28 @@ A PR that changes only Markdown skips the work in both jobs. A manual run of `Bu
 
 ## Add a game
 
-1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase ID.
-2. Fill in `Backend/games/<id>/module.json`. Add an optional block only when you need it:
+1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase module ID.
+2. Fill in `Backend/games/<id>/module.json`. Add optional blocks only when needed.
 
 | Block | Use it when |
 | --- | --- |
-| `targetApplication` | Always: `processName`, plus `bundleIdentifier`, or `executablePathSuffix` when the game has no bundle ID |
-| `steamAppId` | The App launches the game through Steam |
-| `supportedBuild` | Code depends on one exact game image: offsets, symbols, injected code |
+| `targetApplication` | Always. Declare `processName` and at least one of `bundleIdentifier` or `executablePathSuffix` |
+| `steamAppId` | The App launches the game through Steam. A module with `supportedBuild` also declares `steamBuildID` |
+| `supportedBuild` | Code depends on one exact game image for offsets, symbols or injected code. Use `buildVersion` for non-Steam builds |
 | `nativeLibraries` | The module builds C code that loads into the game |
 | `saveManagement` | The module offers backups and a Save Editor |
-| `commandContract` | Typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
-| `buildRequirements` | The module needs an LLDB bridge, a debugger entitlement or Process Time Warp (`processTimeWarp`) |
-| `appResources` | The App bundles data files. `@supportedBuild/<file>` resolves to the reference directory |
+| `commandContract` | The module declares typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
+| `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
+| `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
-3. Add the ID to `modules` in `app.json`. A normal game needs no edit in `Sources/Core`, `Sources/App.swift`, `Backend/core` or `build.sh`. The build generates the catalog and the bindings.
-4. Frontend files `import TrainerCore` and use only its `package` API. Prefix every `UserDefaults` key with `<id>.`.
-5. Text is bilingual (zh-CN and English). Native game names come from the game's own localization through the module's terminology owner; never invent them. Trainer-owned labels go in the module's string tables.
-6. Add a behavior test `test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`.
-7. Run `python3 Tools/validate_game_module.py --all`, `./build.sh <id>` and `./build.sh`.
+3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Sources/App.swift` or `build.sh`.
+4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
+5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
+6. Add a macOS behavior test `tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
+
+Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` in both the checkout and the built App. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
+
+For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 
 Architectures are separate. The App runs on the `app.json` architectures. The game's architecture belongs in `supportedBuild`, and injected code must match the game. An arm64 App can drive an x86_64 game through Rosetta and LLDB.
 

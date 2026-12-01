@@ -7,10 +7,17 @@ and the Hades presentation-error exit live together here.
 Resident Lua commands are a separate internal interface behind
 Hades2ResidentSession and intentionally do not consume this registry.
 """
-from dataclasses import dataclass
 import copy
 import math
 import subprocess
+
+from core.command_contract import (
+    CommandSpec,
+    command_budget_audit as _core_command_budget_audit,
+    command_metadata as _core_command_metadata,
+    command_spec as _core_spec,
+    save_editor_command_specs,
+)
 
 from . import preparation, save_advanced, save_container
 from .diagnostics import build_diagnostics
@@ -665,19 +672,6 @@ def _stopped_operation(name):
     return invoke
 
 
-@dataclass(frozen=True)
-class CommandSpec:
-    name: str
-    timeout_seconds: float
-    worst_case_inner_seconds: float
-    requires_request_id: bool
-    validate: object
-    invoke: object
-    reply_kind: str
-    requires_trusted_target: bool = True
-    supports_offline_intent: bool = False
-
-
 def _spec(
     name,
     *,
@@ -692,16 +686,16 @@ def _spec(
 ):
     if inner is None:
         inner = MAILBOX_COMMAND_BUDGET_SECONDS if invoke is None else 0.0
-    return CommandSpec(
-        name=name,
-        timeout_seconds=float(timeout),
-        worst_case_inner_seconds=float(inner),
-        requires_request_id=bool(request_id),
+    return _core_spec(
+        name,
+        timeout=timeout,
+        inner=inner,
+        request_id=request_id,
         validate=validate,
         invoke=invoke or _runtime(name),
         reply_kind=reply_kind or ("patch" if invoke is None else "independent"),
-        requires_trusted_target=bool(trusted),
-        supports_offline_intent=bool(offline),
+        trusted=trusted,
+        offline=offline,
     )
 
 
@@ -820,69 +814,40 @@ _COMMAND_SPECS = (
         validate=_trait_mutation("advance_trait_lifecycle"),
     ),
     _spec("open_special_choice", request_id=True, validate=_special_choice),
-    _spec(
-        "save_editor_inventory",
-        timeout=SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        validate=_save_editor_selection,
-        invoke=lambda adapter, params: adapter.save_editor_inventory(params),
-        trusted=False,
+    *save_editor_command_specs(
+        open_timeout=SAVE_EDITOR_OPEN_BUDGET_SECONDS + 5.0,
+        open_inner=SAVE_EDITOR_OPEN_BUDGET_SECONDS,
+        operation_timeout=SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0,
+        operation_inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
+        default_timeout=DEFAULT_COMMAND_TIMEOUT_SECONDS,
+        default_inner=0.0,
+        validators={
+            "save_editor_inventory": _save_editor_selection,
+            "save_editor_open": _save_editor_selection,
+            "save_editor_target": _save_editor_target,
+            "save_editor_query": _save_editor_query,
+            "save_editor_detail": _save_editor_detail,
+            "save_editor_stage": _save_editor_stage,
+            "save_editor_unstage": _save_editor_unstage,
+            "save_editor_review": _save_editor_language,
+            "save_editor_cancel": _save_editor_language,
+            "save_editor_apply": _save_editor_apply,
+            "save_editor_close": _identity,
+        },
+        invokers={
+            "save_editor_inventory": lambda adapter, params: adapter.save_editor_inventory(params),
+            "save_editor_open": lambda adapter, params: adapter.open_save_editor(params),
+            "save_editor_target": lambda adapter, params: adapter.set_save_editor_target(params),
+            "save_editor_query": _save_editor_query_invoke,
+            "save_editor_detail": lambda adapter, params: adapter.detail_save_editor(params),
+            "save_editor_stage": _save_editor_stage_invoke,
+            "save_editor_unstage": lambda adapter, params: adapter.unstage_save_editor(params),
+            "save_editor_review": lambda adapter, params: adapter.review_save_editor(params),
+            "save_editor_cancel": lambda adapter, params: adapter.cancel_save_editor(params),
+            "save_editor_apply": lambda adapter, params: adapter.apply_save_editor(params),
+            "save_editor_close": lambda adapter, params: adapter.close_save_editor(params),
+        },
     ),
-    _spec(
-        "save_editor_open",
-        timeout=SAVE_EDITOR_OPEN_BUDGET_SECONDS + 5.0,
-        inner=SAVE_EDITOR_OPEN_BUDGET_SECONDS,
-        validate=_save_editor_selection,
-        invoke=lambda adapter, params: adapter.open_save_editor(params),
-        trusted=False,
-    ),
-    _spec("save_editor_target", validate=_save_editor_target,
-        invoke=lambda adapter, params: adapter.set_save_editor_target(params), trusted=False),
-    _spec(
-        "save_editor_query",
-        timeout=SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        validate=_save_editor_query,
-        invoke=_save_editor_query_invoke,
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_detail",
-        timeout=SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        validate=_save_editor_detail,
-        invoke=lambda adapter, params: adapter.detail_save_editor(params),
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_stage",
-        validate=_save_editor_stage,
-        invoke=_save_editor_stage_invoke,
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_unstage",
-        validate=_save_editor_unstage,
-        invoke=lambda adapter, params: adapter.unstage_save_editor(params),
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_review",
-        validate=_save_editor_language,
-        invoke=lambda adapter, params: adapter.review_save_editor(params),
-        trusted=False,
-    ),
-    _spec(
-        "save_editor_cancel",
-        validate=_save_editor_language,
-        invoke=lambda adapter, params: adapter.cancel_save_editor(params),
-        trusted=False,
-    ),
-    _spec("save_editor_apply", timeout=SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0,
-        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
-        validate=_save_editor_apply,
-        invoke=lambda adapter, params: adapter.apply_save_editor(params), trusted=False),
-    _spec("save_editor_close", invoke=lambda adapter, params: adapter.close_save_editor(params), trusted=False),
     _spec("list_profiles", invoke=_list_profiles, trusted=False),
     _spec("save_profile", invoke=_save_profile, trusted=False),
     _spec(
@@ -918,27 +883,12 @@ COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
 
 def command_metadata():
     """Stable build metadata for the Swift caller adapter."""
-    return tuple(
-        {
-            "name": spec.name,
-            "timeoutSeconds": spec.timeout_seconds,
-            "requiresTrustedTarget": spec.requires_trusted_target,
-            "supportsOfflineIntent": spec.supports_offline_intent,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_metadata(_COMMAND_SPECS)
 
 
 def command_budget_audit():
     """Per-command outer timeout vs worst-case inner budget table."""
-    return tuple(
-        {
-            "name": spec.name,
-            "timeoutSeconds": spec.timeout_seconds,
-            "worstCaseInnerSeconds": spec.worst_case_inner_seconds,
-        }
-        for spec in _COMMAND_SPECS
-    )
+    return _core_command_budget_audit(_COMMAND_SPECS)
 
 
 class Hades2CommandContract:

@@ -74,6 +74,10 @@ class GameAdapterContext:
         """Resolve the Host's contained session log directory at time of use."""
         return trainer_log_directory(self.game_id, home=self.home)
 
+    def module_resource_path(self, destination: str) -> Path:
+        """Resolve an app resource by its declared packaged destination."""
+        return GameModuleManifest.load(self.module_dir / 'module.json').module_resource_path(destination)
+
 
 class GameAdapter(ABC):
     """Per-game backend contract.

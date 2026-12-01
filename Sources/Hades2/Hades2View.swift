@@ -794,13 +794,7 @@ struct Hades2TrainerView: View {
     }
 
     private var gameSpeedMapping: TrainerSliderMapping {
-        .anchoredLogarithmic(
-            values: [0.1, 0.5, 1.0, 2.0, 5.0],
-            step: 0.1,
-            detents: [0.5, 1.0, 2.0],
-            magnetDistance: 0.10,
-            settleDistance: 0.04
-        )
+        TrainerTimeWarpRow.defaultMapping
     }
 
     private var gameSpeedInputBinding: Binding<String> {
@@ -830,54 +824,31 @@ struct Hades2TrainerView: View {
 
     private var gameSpeedPanel: some View {
         let definition = Hades2CheatCatalog.definition(id: "gameSpeed")!
-        return VStack(alignment: .leading, spacing: 4) {
-            TrainerLabeledControlRow(
-                title: definition.label.resolve(using: localization),
-                icon: definition.icon,
-                tint: model.canEditDesired ? theme.accent : theme.inactive,
-                emphasized: model.canEditDesired,
-                helpText: definition.help?.resolve(using: localization) ?? ""
-            ) {
-                TrainerNumberField(
-                    text: gameSpeedInputBinding,
-                    placeholder: String(Hades2MultiplierKey.gameSpeed.defaultValue),
-                    accessibilityLabel: text("hades2.gameSpeed.a11y"),
-                    width: theme.inlineFieldWidth,
-                    enabled: model.canEditDesired && model.featureSupport["gameSpeed"] == true,
-                    onEditingChanged: tracking(.gameSpeed),
-                    onCommit: completing(.gameSpeed)
-                )
-                Text("×").foregroundStyle(.secondary)
-                TrainerShortcutBadge(text: model.shortcutText(.decreaseGameSpeed))
-                TrainerGamePageVisibilityGate { pageVisible in
-                    TrainerMappedSlider(
-                        value: gameSpeedSliderValue,
-                        mapping: gameSpeedMapping,
-                        accessibilityLabel: text("hades2.gameSpeed.a11y"),
-                        accessibilityHint: text("hades2.gameSpeed.hint"),
-                        enabled: model.canEditDesired && pageVisible && model.featureSupport["gameSpeed"] == true,
-                        onPreviewValue: { preview in
-                            gameSpeedPreview = preview.map(speedNumber)
-                            if preview == nil && focusedField != .gameSpeed {
-                                gameSpeedInput = speedNumber(model.gameSpeed)
-                            }
-                        }
-                    )
-                    .frame(width: 200)
+        return TrainerTimeWarpRow(
+            title: definition.label.resolve(using: localization),
+            icon: definition.icon,
+            helpText: definition.help?.resolve(using: localization) ?? "",
+            input: gameSpeedInputBinding,
+            sliderValue: gameSpeedSliderValue,
+            mapping: gameSpeedMapping,
+            placeholder: String(Hades2MultiplierKey.gameSpeed.defaultValue),
+            accessibilityLabel: text("hades2.gameSpeed.a11y"),
+            accessibilityHint: text("hades2.gameSpeed.hint"),
+            enabled: model.canEditDesired && model.featureSupport["gameSpeed"] == true,
+            emphasized: model.canEditDesired,
+            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
+            increaseShortcut: model.shortcutText(.increaseGameSpeed),
+            actualValue: model.appliedGameSpeed,
+            desiredValue: model.gameSpeed,
+            onEditingChanged: tracking(.gameSpeed),
+            onCommit: completing(.gameSpeed),
+            onPreviewValue: { preview in
+                gameSpeedPreview = preview.map(speedNumber)
+                if preview == nil && focusedField != .gameSpeed {
+                    gameSpeedInput = speedNumber(model.gameSpeed)
                 }
-                TrainerShortcutBadge(text: model.shortcutText(.increaseGameSpeed))
             }
-            if let actual = model.appliedGameSpeed {
-                let key = abs(actual - model.gameSpeed) < 0.000001
-                    ? "host.timeWarp.actual" : "host.timeWarp.pending"
-                Text(localization.presentation(key, arguments: [speedNumber(actual)]))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.rowHorizontalPadding)
-                    .padding(.bottom, theme.inlineRowVerticalPadding)
-            }
-        }
-        .trainerGroupedRows()
+        )
     }
 
     private var presentedContent: some View {

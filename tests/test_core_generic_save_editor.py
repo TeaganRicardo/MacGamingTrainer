@@ -24,13 +24,15 @@ from core.save_editor import (  # noqa: E402
     CatalogSaveWorkspace,
     CoreSaveWorkspace,
     SaveDomainSpec,
+    SaveEditorRequestError,
     SaveEditorSpec,
     SaveFieldCatalog,
     SaveFieldChoice,
     SaveFieldSpec,
     discover_mapping_fields,
 )
-from core.save_restore import SaveBusyError, SaveRestoreTransaction  # noqa: E402
+from core.save_restore import SaveBusyError, SaveRestoreTransaction, SaveTargetChangedError  # noqa: E402
+from core.save_resolution import ResolvedSaveFile  # noqa: E402
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEligibility  # noqa: E402
@@ -314,6 +316,185 @@ def main() -> None:
             save_management=sample_spec,
             home=root / "sample/home",
         )
+
+        # Source and target are independent version pins. A cross-slot edit pins
+        # the selected target, and a later target change is rejected before mutation.
+        target_saves = root / "target-baseline/saves"
+        _write_sample_saves(target_saves)
+        target_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(target_saves)),))
+        target_service = CoreSaveService("target_baseline", target_mgmt, root / "target-baseline/data", lambda: False)
+        source_identity = {"rootId": "main", "relativePath": "Slot1.json"}
+        target_identity = {"rootId": "main", "relativePath": "Slot2.json"}
+        target_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=target_identity
+        )
+        source_digest = sha256((target_saves / "Slot1.json").read_bytes()).hexdigest()
+        target_digest = sha256((target_saves / "Slot2.json").read_bytes()).hexdigest()
+        assert target_editor.session.source_sha256 == source_digest
+        assert target_editor.session.target_sha256 == target_digest
+        assert target_editor.session.source_sha256 != target_editor.session.target_sha256
+
+        summary = target_editor.summary()
+        assert summary["workspaceId"] == target_editor.identifier
+        for reserved in ("workspaceId", "baselineGeneration", "source", "sourceSHA256", "target", "domains",
+                         "recoveryPath", "recoveryPaths", "recoveryUnresolved"):
+            try:
+                target_editor.summary_envelope(domains=[], extra={reserved: "spoofed"})
+            except ValueError as error:
+                assert reserved in str(error)
+            else:
+                raise AssertionError(f"Save Editor summary extension replaced Core-owned field: {reserved}")
+
+        # Invalid module receipt extensions must fail before a successful disk
+        # transaction can be reported as failed or the pending draft is cleared.
+        receipt_generation = target_editor.baseline_generation
+        target_editor.stage("inventory.gold", "set", 76, baseline_generation=receipt_generation)
+        pending_before = deepcopy(target_editor.pending)
+        receipt_before = (target_saves / "Slot2.json").read_bytes()
+        snapshot_count_before = len(target_service.list_state()["snapshots"])
+        receipt_candidate = deepcopy(target_editor.document)
+        receipt_candidate["inventory"]["gold"] = 123
+        try:
+            target_editor.commit_candidate(receipt_candidate, extra={"applied": False})
+        except ValueError as error:
+            assert "applied" in str(error)
+        else:
+            raise AssertionError("Core Save receipt extension replaced the applied flag")
+        assert (target_saves / "Slot2.json").read_bytes() == receipt_before
+        assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
+        assert target_editor.session.document["inventory"]["gold"] != 123
+        assert target_editor.pending == pending_before
+        assert target_editor.baseline_generation == receipt_generation
+
+        try:
+            target_editor.commit_candidate(receipt_candidate, extra={"moduleField": object()})
+        except ValueError as error:
+            assert "strict JSON" in str(error)
+        else:
+            raise AssertionError("Non-JSON receipt extension was accepted")
+        assert (target_saves / "Slot2.json").read_bytes() == receipt_before
+        assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
+        assert target_editor.pending == pending_before
+        target_editor.clear_pending()
+
+        same_file_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=source_identity
+        )
+        assert same_file_editor.session.target_sha256 == same_file_editor.session.source_sha256
+
+        changed_target = json.loads((target_saves / "Slot2.json").read_text(encoding="utf-8"))
+        changed_target["inventory"]["gold"] = 6
+        (target_saves / "Slot2.json").write_text(json.dumps(changed_target, sort_keys=True), encoding="utf-8")
+        changed_target_bytes = (target_saves / "Slot2.json").read_bytes()
+        target_generation = target_editor.baseline_generation
+        # A failed target projection restores both the old identity and its old hash pin.
+        previous_target_digest = target_editor.session.target_sha256
+        with patch.object(target_editor, "summary", side_effect=RuntimeError("summary unavailable")):
+            try:
+                target_editor.set_target(source_identity, baseline_generation=target_generation)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("failed target projection unexpectedly succeeded")
+        assert target_editor.session.target == target_identity
+        assert target_editor.session.target_sha256 == previous_target_digest
+
+        target_editor.stage("inventory.gold", "set", 77, baseline_generation=target_generation)
+        try:
+            target_editor.apply(baseline_generation=target_generation)
+        except SaveTargetChangedError:
+            pass
+        else:
+            raise AssertionError("Save Editor silently replaced a target changed after selection")
+        assert (target_saves / "Slot2.json").read_bytes() == changed_target_bytes
+        assert not target_editor.session.recovery_unresolved
+
+        assert target_editor.session.target is None
+        assert target_editor.session.target_sha256 is None
+        assert target_editor.session.source_sha256 == source_digest
+        assert target_editor.review()["count"] == 1
+
+        target_editor.set_target(target_identity, baseline_generation=target_generation)
+        assert target_editor.session.target_sha256 == sha256(changed_target_bytes).hexdigest()
+        target_editor.cancel(baseline_generation=target_generation)
+
+        deleted_target_editor = CatalogSaveWorkspace.open(
+            target_service, _sample_spec(), source=source_identity, target=target_identity
+        )
+        deleted_generation = deleted_target_editor.baseline_generation
+        deleted_target_editor.stage("inventory.gold", "set", 78, baseline_generation=deleted_generation)
+        (target_saves / "Slot2.json").unlink()
+        try:
+            deleted_target_editor.apply(baseline_generation=deleted_generation)
+        except SaveTargetChangedError:
+            pass
+        else:
+            raise AssertionError("Save Editor did not classify a deleted target as stale")
+        assert not (target_saves / "Slot2.json").exists()
+
+        # Recovery truth is target-scoped and survives a backend restart. A
+        # resolved marker with leftover cleanup residue does not lock the editor.
+        recovery_saves = root / "recovery/saves"
+        _write_sample_saves(recovery_saves)
+        recovery_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(recovery_saves)),))
+        recovery_data = root / "recovery/data"
+        recovery_slot = recovery_saves / "Slot2.json"
+        recovery_baseline = recovery_slot.read_bytes()
+        recovery_digest = sha256(recovery_baseline).hexdigest()
+        changed_recovery = json.loads(recovery_baseline.decode("utf-8"))
+        changed_recovery["inventory"]["gold"] = 900
+        recovery_slot.write_text(json.dumps(changed_recovery, sort_keys=True), encoding="utf-8")
+        recovery_root = recovery_data / "recovery_json/saves/transactions/.rollback-prior-session"
+        recovery_root.mkdir(parents=True)
+        (recovery_root / "unresolved-targets.json").write_text(
+            json.dumps({
+                "schemaVersion": 1,
+                "targets": [{
+                    "rootId": "main",
+                    "relativePath": "Slot2.json",
+                    "path": str(recovery_slot.resolve()),
+                    "sha256": recovery_digest,
+                    "resolved": False,
+                }],
+            }),
+            encoding="utf-8",
+        )
+        restarted_service = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        unrelated_editor = CatalogSaveWorkspace.open(
+            restarted_service, _sample_spec(), source=source_identity, target=source_identity
+        )
+        assert not unrelated_editor.session.recovery_unresolved, "another slot's recovery blocked this target"
+        resumed_editor = CatalogSaveWorkspace.open(
+            restarted_service, _sample_spec(),
+            source={"rootId": "main", "relativePath": "Slot2.json"},
+            target={"rootId": "main", "relativePath": "Slot2.json"},
+        )
+        assert resumed_editor.session.recovery_unresolved
+        assert resumed_editor.session.recovery_path == str(recovery_root.resolve())
+
+        # A new service instance sees the same unresolved record, then recognizes
+        # the restored baseline even when the rollback directory remains on disk.
+        restarted_again = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        assert restarted_again.recovery_targets(
+            ResolvedSaveFile("main", "Slot2.json", recovery_slot.resolve())
+        )
+        recovery_slot.write_bytes(recovery_baseline)
+        resolved_service = CoreSaveService(
+            "recovery_json", recovery_mgmt, recovery_data, lambda: False
+        )
+        resolved_editor = CatalogSaveWorkspace.open(
+            resolved_service, _sample_spec(),
+            source={"rootId": "main", "relativePath": "Slot2.json"},
+            target={"rootId": "main", "relativePath": "Slot2.json"},
+        )
+        assert not resolved_editor.session.recovery_unresolved
+        assert resolved_editor.session.recovery_paths == ()
+        assert str(recovery_root.resolve()) in resolved_service.recovery_paths()
+
         # Generic editing is cold by default even if save backups/restores support hot mode.
         policy_saves = root / "policy/saves"
         _write_sample_saves(policy_saves)
@@ -778,10 +959,22 @@ def main() -> None:
                 raced_reply = router.handle(
                     {"id": "bak-apply-race", "command": "save_editor_apply", "params": {"workspaceId": bak_ws, "baselineGeneration": bak_gen}}
                 )
-            assert raced_reply["ok"] is False and isinstance(raced_reply["error"], dict)
-            # Restore original Slot1 bytes for subsequent recovery test, verifying target stayed at raced value (rolled back from our write).
+            assert raced_reply["ok"] is False and raced_reply["error"]["code"] == "save_target_changed", raced_reply
             assert json.loads((sample_saves / "Slot1.json").read_text(encoding="utf-8")) == {"formatVersion": 1, "raced": True}
             (sample_saves / "Slot1.json").write_bytes(orig_slot1)
+            # Even restoring the exact previous bytes must not restore approval to write.
+            retry = router.handle(
+                {"id": "bak-retry", "command": "save_editor_apply", "params": {"workspaceId": bak_ws, "baselineGeneration": bak_gen}}
+            )
+            assert retry["ok"] is False, retry
+            retry_target = router.handle(
+                {"id": "bak-retarget", "command": "save_editor_target", "params": {
+                    "workspaceId": bak_ws, "baselineGeneration": bak_gen,
+                    "target": {"rootId": "main", "relativePath": "Slot1.json"},
+                }}
+            )
+            assert retry_target["ok"] is True, retry_target
+            assert retry_target["result"]["review"]["count"] == 1, retry_target
 
             # Lost ack + failed rollback locks workspace and refuses replay.
             replace_calls = []
@@ -1062,6 +1255,183 @@ def main() -> None:
             assert Hades2SaveDocument.load(h2_saves / "Profile1.sav").lua_state["GameState"]["Resources"]["MetaCurrency"] == 345.0
         finally:
             h2_router.close()
+
+        # 4. Request error wrapping, empty-pending fast-path, candidate hooks,
+        # target_files / is_source_file, and draftEntryIds / changeCount.
+        req_saves = root / "req/saves"
+        _write_sample_saves(req_saves)
+        req_spec_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(req_saves)),))
+        req_ctx = replace(sample_ctx, game_id="req_json", save_management=req_spec_mgmt, home=root / "req/home")
+
+        class _CountingCodec(_SampleJsonCodec):
+            def __init__(self) -> None:
+                self.encode_calls = 0
+                self.decode_calls = 0
+
+            def encode(self, document: dict) -> bytes:
+                self.encode_calls += 1
+                if document["player"]["heroName"] == "normalize-to-forbidden":
+                    document = deepcopy(document)
+                    document["player"]["heroName"] = "FORBIDDEN"
+                return super().encode(document)
+
+            def decode(self, payload: bytes) -> dict:
+                self.decode_calls += 1
+                return super().decode(payload)
+
+        counting_codec = _CountingCodec()
+        finalization_count = 0
+
+        def _finalize(doc: dict) -> dict:
+            nonlocal finalization_count
+            finalization_count += 1
+            out = deepcopy(doc)
+            out["checksumTag"] = finalization_count
+            return out
+
+        def _validate(doc: dict) -> None:
+            player = doc["player"]
+            if player["heroName"] == "FORBIDDEN":
+                raise SaveEditorRequestError(
+                    "invalid_request", "host.saveEditor.invalidValue", "Hero name is forbidden after normalization."
+                )
+            if (player["heroName"] == "Melinoe") != player["hardcore"]:
+                raise SaveEditorRequestError(
+                    "invalid_request", "host.saveEditor.invalidValue", "Hero name and mode must change together."
+                )
+
+        base_spec = _sample_spec(codec=counting_codec)
+        hooked_eligibility = StructuredSaveEligibility(
+            editor_files=lambda files: [
+                row
+                for row in base_spec.eligibility.editor_files(files)
+                if row["relativePath"] == "Slot1.json"
+            ],
+            is_source=base_spec.eligibility.is_source,
+            target_files=lambda files: [
+                {"rootId": row.root_id, "relativePath": row.relative_path, "label": row.relative_path}
+                for row in files
+                if row.relative_path == "Slot2.json"
+            ],
+            is_source_file=lambda row: row.relative_path == "Slot1.json",
+            default_source=base_spec.eligibility.default_source,
+        )
+        hooked_spec = replace(
+            base_spec,
+            eligibility=hooked_eligibility,
+            finalize_candidate=_finalize,
+            validate_candidate=_validate,
+        )
+        target_running = False
+        hooked_service = CoreSaveService("req_json", req_spec_mgmt, root / "req/data", lambda: target_running)
+        hooked_registry = CatalogSaveWorkspace.registry(lambda: hooked_service, hooked_spec)
+
+        inv = hooked_registry.handle("save_editor_inventory", {})
+        assert [row["relativePath"] for row in inv["sources"]] == ["Slot1.json"]
+        assert [row["relativePath"] for row in inv["targets"]] == ["Slot2.json"]
+        try:
+            hooked_registry.handle("save_editor_open", {"source": {"rootId": "main", "relativePath": "Slot2.json"}})
+        except Exception as err:
+            assert getattr(err, "code", None) in ("save_invalid_source", "invalid_request", None) or "source" in str(err).lower()
+        else:
+            raise AssertionError("is_source_file rejection did not block Slot2.json open")
+
+        # Omitting source opens default_source; missing required params and unexpected query kwargs raise invalid_request.
+        opened = hooked_registry.handle("save_editor_open", {})
+        ws = opened["workspaceId"]
+        gen = opened["baselineGeneration"]
+        encode_after_open = counting_codec.encode_calls
+        decode_after_open = counting_codec.decode_calls
+
+        # Empty-pending review/_plan skips codec encode/decode round-trip.
+        empty_review = hooked_registry.handle("save_editor_review", {"workspaceId": ws, "baselineGeneration": gen})
+        assert empty_review["count"] == 0
+        assert counting_codec.encode_calls == encode_after_open
+        assert counting_codec.decode_calls == decode_after_open
+
+        for bad_cmd, bad_params in (
+            ("save_editor_target", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_detail", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_stage", {"workspaceId": ws, "baselineGeneration": gen, "operation": "set"}),
+            ("save_editor_stage", {"workspaceId": ws, "baselineGeneration": gen, "entryId": "inventory.gold"}),
+            ("save_editor_unstage", {"workspaceId": ws, "baselineGeneration": gen}),
+            ("save_editor_query", {"workspaceId": ws, "bogusFlag": True}),
+        ):
+            try:
+                hooked_registry.handle(bad_cmd, bad_params)
+            except Exception as err:
+                assert getattr(err, "code", None) == "invalid_request", (bad_cmd, err)
+            else:
+                raise AssertionError(f"{bad_cmd} with invalid params was accepted: {bad_params}")
+
+        hooked_registry.handle(
+            "save_editor_target",
+            {"workspaceId": ws, "baselineGeneration": gen, "target": {"rootId": "main", "relativePath": "Slot2.json"}},
+        )
+        owner = {"workspaceId": ws, "baselineGeneration": gen}
+        target_path = req_saves / "Slot2.json"
+        original_bytes = target_path.read_bytes()
+
+        def stage(entry_id, value):
+            return hooked_registry.handle(
+                "save_editor_stage",
+                {**owner, "entryId": entry_id, "operation": "set", "value": value},
+            )
+
+        def assert_apply_refused(message: str) -> None:
+            try:
+                hooked_registry.handle("save_editor_apply", owner)
+            except SaveEditorRequestError as err:
+                assert message in str(err)
+            else:
+                raise AssertionError("Invalid candidate reached Apply")
+            assert target_path.read_bytes() == original_bytes
+            assert hooked_service.list_state()["snapshots"] == []
+
+        # Validation sees the bytes the codec would install, including normalization.
+        rejected = stage("player.heroName", "normalize-to-forbidden")
+        assert rejected["actions"][0]["value"] == "FORBIDDEN"
+        assert rejected["validationError"]["presentation"] == "host.saveEditor.invalidValue"
+        assert_apply_refused("forbidden after normalization")
+
+        # Correctable intermediate drafts remain pending so a second edit can complete the batch.
+        partial = stage("player.heroName", "Melinoe")
+        assert partial["count"] == 1 and "validationError" in partial
+        assert_apply_refused("must change together")
+        ready = stage("player.hardcore", True)
+        assert ready["count"] == 2 and "validationError" not in ready
+        reviewed_checksum = finalization_count
+        translated = hooked_registry.handle("save_editor_review", {**owner, "language": "zh-CN"})
+        assert translated["actions"][0]["name"] == "角色名称"
+        assert finalization_count == reviewed_checksum
+
+        try:
+            hooked_registry.handle(
+                "save_editor_apply",
+                {**owner, "draftEntryIds": ["player.heroName"]},
+            )
+        except Exception as err:
+            assert getattr(err, "code", None) == "invalid_request"
+        else:
+            raise AssertionError("draftEntryIds did not block Apply")
+
+        target_running = True
+        try:
+            hooked_registry.handle("save_editor_apply", owner)
+        except SaveBusyError:
+            pass
+        else:
+            raise AssertionError("Apply wrote to a running target without consent")
+        assert target_path.read_bytes() == original_bytes
+        assert finalization_count == reviewed_checksum
+
+        hooked_apply = hooked_registry.handle("save_editor_apply", {**owner, "allowRunning": True})
+        assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 2 and hooked_apply["hot"] is True
+        written = json.loads(target_path.read_text(encoding="utf-8"))
+        assert written["player"]["heroName"] == "Melinoe" and written["player"]["hardcore"] is True
+        assert written["checksumTag"] == reviewed_checksum == finalization_count
+        hooked_registry.clear()
+        del req_ctx
 
     print("core_generic_save_editor_ok")
 

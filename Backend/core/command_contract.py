@@ -1,0 +1,114 @@
+"""Shared module command-contract descriptors, metadata projection, and budget audits."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Optional, Sequence
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    """Declarative specification for one Host -> module backend command."""
+
+    name: str
+    timeout_seconds: float
+    worst_case_inner_seconds: float
+    requires_trusted_target: bool = True
+    supports_offline_intent: bool = False
+    requires_request_id: bool = False
+    reply_kind: str = "state"
+    validate: Optional[Callable[[Any], Any]] = None
+    invoke: Optional[Callable[[Any, Any], Any]] = None
+
+
+def command_spec(
+    name: str,
+    *,
+    timeout: float,
+    inner: float = 0.0,
+    trusted: bool = True,
+    offline: bool = False,
+    request_id: bool = False,
+    reply_kind: str = "state",
+    validate: Optional[Callable[[Any], Any]] = None,
+    invoke: Optional[Callable[[Any, Any], Any]] = None,
+) -> CommandSpec:
+    """Build a normalized `CommandSpec` with explicit types."""
+    return CommandSpec(
+        name=name,
+        timeout_seconds=float(timeout),
+        worst_case_inner_seconds=float(inner),
+        requires_trusted_target=bool(trusted),
+        supports_offline_intent=bool(offline),
+        requires_request_id=bool(request_id),
+        reply_kind=reply_kind,
+        validate=validate,
+        invoke=invoke,
+    )
+
+
+def command_metadata(specs: Sequence[CommandSpec]) -> tuple[dict[str, object], ...]:
+    """Return Host-consumable command metadata rows from `specs`."""
+    return tuple(
+        {
+            "name": spec.name,
+            "timeoutSeconds": spec.timeout_seconds,
+            "requiresTrustedTarget": spec.requires_trusted_target,
+            "supportsOfflineIntent": spec.supports_offline_intent,
+        }
+        for spec in specs
+    )
+
+
+def command_budget_audit(specs: Sequence[CommandSpec]) -> tuple[dict[str, object], ...]:
+    """Return outer-timeout vs worst-case inner-budget rows for `specs`."""
+    return tuple(
+        {
+            "name": spec.name,
+            "timeoutSeconds": spec.timeout_seconds,
+            "worstCaseInnerSeconds": spec.worst_case_inner_seconds,
+        }
+        for spec in specs
+    )
+
+
+def save_editor_command_specs(
+    *,
+    open_timeout: float,
+    open_inner: float,
+    operation_timeout: float,
+    operation_inner: float,
+    default_timeout: float,
+    default_inner: float = 0.0,
+    reply_kind: str = "independent",
+    validators: Optional[Mapping[str, Callable[[Any], Any]]] = None,
+    invokers: Optional[Mapping[str, Callable[[Any, Any], Any]]] = None,
+) -> tuple[CommandSpec, ...]:
+    """Return standard untrusted `save_editor_*` command specs in canonical order."""
+    validator_map = validators or {}
+    invoker_map = invokers or {}
+    layout = (
+        ("save_editor_inventory", operation_timeout, operation_inner),
+        ("save_editor_open", open_timeout, open_inner),
+        ("save_editor_target", default_timeout, default_inner),
+        ("save_editor_query", operation_timeout, operation_inner),
+        ("save_editor_detail", operation_timeout, operation_inner),
+        ("save_editor_stage", default_timeout, default_inner),
+        ("save_editor_unstage", default_timeout, default_inner),
+        ("save_editor_review", default_timeout, default_inner),
+        ("save_editor_cancel", default_timeout, default_inner),
+        ("save_editor_apply", operation_timeout, operation_inner),
+        ("save_editor_close", default_timeout, default_inner),
+    )
+    return tuple(
+        command_spec(
+            name,
+            timeout=timeout,
+            inner=inner,
+            trusted=False,
+            reply_kind=reply_kind,
+            validate=validator_map.get(name),
+            invoke=invoker_map.get(name),
+        )
+        for name, timeout, inner in layout
+    )

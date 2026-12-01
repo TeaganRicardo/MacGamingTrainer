@@ -166,6 +166,85 @@ if Array(events.suffix(2)) != [.roomTransitionStarted, .roomLoaded] {
     fatalError("Log truncation recovery mismatch: \(events)")
 }
 
+
+// A same-inode truncate followed by rapid regrowth beyond the old offset must
+// restart parsing from byte zero instead of silently skipping the new prefix.
+let rapidDirectory = directory.appendingPathComponent("rapid-regrowth", isDirectory: true)
+try fileManager.createDirectory(at: rapidDirectory, withIntermediateDirectories: true)
+let rapidLog = rapidDirectory.appendingPathComponent("Hades.log")
+try Data(String(repeating: "p", count: 1024).utf8).write(to: rapidLog)
+var rapidEvents: [HadesRunLogEvent] = []
+let rapidWatcher = HadesRunLogWatcher(directoryURL: rapidDirectory) { rapidEvents.append($0) }
+rapidWatcher.start()
+pump(0.3)
+let rapidReplacement = "World::Begin()\nend of postLoadTask\n" + String(repeating: "r", count: 2048)
+let rapidHandle = try FileHandle(forWritingTo: rapidLog)
+try rapidHandle.truncate(atOffset: 0)
+try rapidHandle.seekToEnd()
+try rapidHandle.write(contentsOf: Data(rapidReplacement.utf8))
+try rapidHandle.synchronize()
+try rapidHandle.close()
+let rapidDeadline = Date().addingTimeInterval(2)
+while rapidEvents.count < 2 && Date() < rapidDeadline { pump(0.01) }
+if rapidEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Same-inode rapid regrowth skipped the rewritten prefix: \(rapidEvents)")
+}
+rapidWatcher.stop()
+
+// The same rewrite can happen while the watcher is waiting for the next target
+// lifetime. Catch-up must validate the idle cursor before resuming at its offset.
+let idleRewriteDirectory = directory.appendingPathComponent("idle-rapid-regrowth", isDirectory: true)
+try fileManager.createDirectory(at: idleRewriteDirectory, withIntermediateDirectories: true)
+let idleRewriteLog = idleRewriteDirectory.appendingPathComponent("Hades.log")
+let idleOriginal = Data(repeating: 0x69, count: 4096)
+try idleOriginal.write(to: idleRewriteLog)
+var idleRewriteEvents: [HadesRunLogEvent] = []
+let idleRewriteWatcher = HadesRunLogWatcher(directoryURL: idleRewriteDirectory) { idleRewriteEvents.append($0) }
+idleRewriteWatcher.targetLifetimeChanged(running: false)
+// Change only an unsampled region while preserving inode, file size, and all
+// prefix/middle/suffix sample windows. A full checkpoint digest must catch it.
+var idleReplacement = idleOriginal
+let insertedEvents = Data("\nWorld::Begin()\nend of postLoadTask\n".utf8)
+idleReplacement.replaceSubrange(1023..<(1023 + insertedEvents.count), with: insertedEvents)
+let idleHandle = try FileHandle(forWritingTo: idleRewriteLog)
+try idleHandle.truncate(atOffset: 0)
+try idleHandle.seekToEnd()
+try idleHandle.write(contentsOf: idleReplacement)
+try idleHandle.synchronize()
+try idleHandle.close()
+idleRewriteWatcher.targetLifetimeChanged(running: true)
+pump(0.3)
+if idleRewriteEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Idle cursor accepted an unsampled same-inode rewrite: \(idleRewriteEvents)")
+}
+idleRewriteWatcher.stop()
+
+// A process replacement can be observed as running -> running when the
+// monitor misses the short absence interval. Compare the complete consumed
+// prefix so an unsampled same-inode rewrite still triggers catch-up.
+let replacementDirectory = directory.appendingPathComponent("replacement-without-gap", isDirectory: true)
+try fileManager.createDirectory(at: replacementDirectory, withIntermediateDirectories: true)
+let replacementLog = replacementDirectory.appendingPathComponent("Hades.log")
+let replacementOriginal = Data(repeating: 0x6a, count: 4096)
+try replacementOriginal.write(to: replacementLog)
+var replacementEvents: [HadesRunLogEvent] = []
+let replacementWatcher = HadesRunLogWatcher(directoryURL: replacementDirectory) { replacementEvents.append($0) }
+replacementWatcher.targetLifetimeChanged(running: true)
+var replacementBytes = replacementOriginal
+replacementBytes.replaceSubrange(1023..<(1023 + insertedEvents.count), with: insertedEvents)
+let replacementHandle = try FileHandle(forWritingTo: replacementLog)
+try replacementHandle.truncate(atOffset: 0)
+try replacementHandle.seekToEnd()
+try replacementHandle.write(contentsOf: replacementBytes)
+try replacementHandle.synchronize()
+try replacementHandle.close()
+replacementWatcher.targetLifetimeChanged(running: true)
+pump(0.3)
+if replacementEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Running-to-running process replacement missed a same-inode rewrite: \(replacementEvents)")
+}
+replacementWatcher.stop()
+
 // Epoch cancellation across targetLifetimeChanged.
 let raceDirectory = directory.appendingPathComponent("delivery-race", isDirectory: true)
 try fileManager.createDirectory(at: raceDirectory, withIntermediateDirectories: true)

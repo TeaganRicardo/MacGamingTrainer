@@ -264,7 +264,6 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
             snapshot_id=snapshot_id,
             target=target,
             default_target=False,
-            version_pinned=True,
         )
         return cls(session)
 

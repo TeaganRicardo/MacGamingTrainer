@@ -1,9 +1,8 @@
 import json
-import platform
 import sys
 from pathlib import Path
 
-from core.protocol import APP_BACKEND_VERSION, HOST_PROTOCOL_VERSION
+from core.diagnostics import DiagnosticReportBuilder
 from core.target_probe import bounded_run
 
 from . import localization, preparation, schema
@@ -48,28 +47,8 @@ def _feature_label_key(key):
 
 
 def build_diagnostics(adapter):
-    checks = []
-
-    def add(
-        check_id,
-        name,
-        ok,
-        detail='',
-        *,
-        name_arguments=None,
-        detail_arguments=None,
-    ):
-        row = {
-            'id': str(check_id),
-            'name': name,
-            'ok': bool(ok),
-            'detail': str(detail),
-        }
-        if name_arguments:
-            row['nameArguments'] = [str(arg) for arg in name_arguments]
-        if detail_arguments:
-            row['detailArguments'] = [str(arg) for arg in detail_arguments]
-        checks.append(row)
+    report = DiagnosticReportBuilder()
+    add = report.add
 
     state = {}
     last_known_state = adapter.state if isinstance(getattr(adapter, 'state', None), dict) else {}
@@ -97,15 +76,14 @@ def build_diagnostics(adapter):
     except Exception as error:
         add('runtimeRefresh', 'hades2.diagnostics.check.runtimeRefresh', False, str(error))
 
-    add(
+    report.add_protocol_check(
         'protocolVersion',
         'hades2.diagnostics.check.protocolVersion',
-        True,
         'hades2.diagnostics.detail.protocolVersion',
-        detail_arguments=[HOST_PROTOCOL_VERSION, adapter.module_protocol_version, APP_BACKEND_VERSION],
+        module_protocol_version=adapter.module_protocol_version,
     )
     add('backendProcess', 'hades2.diagnostics.check.backendProcess', True, sys.executable)
-    add('python', 'hades2.diagnostics.check.python', True, f'{sys.version.split()[0]} · {platform.platform()}')
+    report.add_runtime_environment_check('python', 'hades2.diagnostics.check.python', include_executable=False)
 
     game_dir = adapter.install_path() if callable(getattr(adapter, 'install_path', None)) else preparation.resolve_paths()[0]
     identity = None
@@ -271,12 +249,7 @@ def build_diagnostics(adapter):
         bool(fs.get('hexAlwaysReady')),
         json.dumps(hexdiag, ensure_ascii=False, default=str),
     )
-    return {
-        'checks': checks,
-        'passed': sum(1 for item in checks if item['ok']),
-        'total': len(checks),
-        'state': dict(state),
-        'protocolVersion': HOST_PROTOCOL_VERSION,
-        'moduleProtocolVersion': adapter.module_protocol_version,
-        'backendVersion': APP_BACKEND_VERSION,
-    }
+    return report.build(
+        module_protocol_version=adapter.module_protocol_version,
+        state=dict(state),
+    )

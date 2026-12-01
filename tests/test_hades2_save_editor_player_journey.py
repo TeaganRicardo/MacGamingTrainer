@@ -85,7 +85,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-player-journey-") as temporary
     requests = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
     commands = [request["command"] for request in requests]
     assert all(command == "hello" or command.startswith("save_editor_") for command in commands)
-    assert commands.count("save_editor_apply") == 2
+    applies = [index for index, command in enumerate(commands) if command == "save_editor_apply"]
+    assert len(applies) == 3, applies  # Initial write, target conflict, explicit retry.
+    assert commands[applies[1] + 1 : applies[2]].count("save_editor_target") == 1
+    assert len(store.list_snapshots()) == 2  # Only the two committed writes back up the target.
     assert commands.count("save_editor_open") == 2 and commands.count("save_editor_close") == 2
     print(result.stdout.strip())
     print("hades2_save_editor_player_journey_bytes_and_snapshots_ok")

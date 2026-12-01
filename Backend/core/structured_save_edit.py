@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import stat
 import tempfile
 import uuid
 from collections import OrderedDict
@@ -22,12 +23,33 @@ from typing import TYPE_CHECKING, Any, Generic, Optional, Protocol, TypeVar, cas
 
 from .errors import PresentableError
 from .save_resolution import ResolvedSaveFile
+from .save_restore import SaveTargetChangedError
 
 if TYPE_CHECKING:
     from .save_service import CoreSaveService
 
 _Document = TypeVar("_Document")
 _Workspace = TypeVar("_Workspace", bound="SaveEditorWorkspaceProtocol")
+
+
+def _sha256_file(path: Path) -> str:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("Save Editor target is not a regular file.")
+        digest = sha256()
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+        after = os.fstat(handle.fileno())
+        if (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        ):
+            raise ValueError("Save Editor target changed while its version was being captured.")
+        return digest.hexdigest()
 
 
 class StructuredSaveEligibilityProtocol(Protocol):
@@ -88,6 +110,32 @@ class StructuredSaveEditValidationError(PresentableError, ValueError):
         super().__init__("invalid_request", "host.save.error.failed", diagnostic=message, message=message)
 
 
+@dataclass(frozen=True)
+class _PreparedSaveCandidate(Generic[_Document]):
+    document: _Document
+    encoded: bytes
+
+
+class SaveEditorRequestError(PresentableError, ValueError):
+    """Invalid Save Editor request, state, or baseline carrying a Host presentation key."""
+
+    def __init__(
+        self,
+        code: str,
+        presentation: str,
+        diagnostic: str,
+        *,
+        arguments: Sequence[object] = (),
+    ) -> None:
+        super().__init__(
+            code,
+            presentation,
+            diagnostic=diagnostic,
+            arguments=arguments,
+            message=diagnostic,
+        )
+
+
 class StructuredSaveEditRecoveryError(PresentableError, ValueError):
     """A prior uncertain Apply locks this session until recovery is inspected."""
 
@@ -142,6 +190,8 @@ class StructuredSaveEligibility:
     editor_files: Callable[..., list[dict[str, Any]]]
     is_source: Callable[[str], bool]
     default_source: Optional[Callable[[Sequence[ResolvedSaveFile]], Optional[dict[str, str]]]] = None
+    target_files: Optional[Callable[..., list[dict[str, Any]]]] = None
+    is_source_file: Optional[Callable[[ResolvedSaveFile], bool]] = None
 
 
 class StructuredSaveEditSession(Generic[_Document]):
@@ -153,11 +203,10 @@ class StructuredSaveEditSession(Generic[_Document]):
         "_source_file",
         "_source_identity",
         "_target",
-        "_version_pinned",
         "_eligibility",
         "_source_metadata",
         "_source_sha256",
-        "_original_sha256",
+        "_target_sha256",
         "_document",
         "_recovery_paths",
         "_recovery_unresolved",
@@ -169,11 +218,9 @@ class StructuredSaveEditSession(Generic[_Document]):
         codec: StructuredSaveCodec[_Document],
         source_file: ResolvedSaveFile,
         source_identity: dict[str, str],
-        target: Optional[ResolvedSaveFile],
-        original_sha256: str,
+        source_sha256: str,
         document: _Document,
         *,
-        version_pinned: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> None:
@@ -181,12 +228,11 @@ class StructuredSaveEditSession(Generic[_Document]):
         self._codec = codec
         self._source_file = source_file
         self._source_identity = dict(source_identity)
-        self._target = target
-        self._version_pinned = bool(version_pinned)
+        self._target: Optional[ResolvedSaveFile] = None
+        self._target_sha256: Optional[str] = None
         self._eligibility = eligibility
         self._source_metadata = dict(source_metadata) if source_metadata is not None else dict(source_identity)
-        self._source_sha256 = original_sha256
-        self._original_sha256 = original_sha256
+        self._source_sha256 = source_sha256
         self._document = document
         self._recovery_paths: tuple[str, ...] = ()
         self._recovery_unresolved = False
@@ -200,7 +246,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         *,
         snapshot_id: Optional[str] = None,
         target: object = None,
-        version_pinned: bool = False,
         eligibility: Optional[StructuredSaveEligibilityProtocol] = None,
         source_metadata: Optional[Mapping[str, str]] = None,
     ) -> StructuredSaveEditSession[_Document]:
@@ -211,32 +256,39 @@ class StructuredSaveEditSession(Generic[_Document]):
             snapshot_id,
         )
         document = codec.decode(raw)
+        effective_metadata = (
+            dict(source_metadata)
+            if source_metadata is not None
+            else {
+                "kind": "managedBackup" if snapshot_id is not None else "currentFile",
+                **identity,
+            }
+        )
         session = cls(
             save_service,
             codec,
             selected,
             identity,
-            None,
             sha256(raw).hexdigest(),
             document,
-            version_pinned=version_pinned,
             eligibility=eligibility,
-            source_metadata=source_metadata,
+            source_metadata=effective_metadata,
         )
         if target is not None:
-            session.set_target(target)
+            session.set_target(target, use_source_version=True)
         return session
 
     @staticmethod
     def _eligible_target_identities(
         save_service: CoreSaveService, eligibility: StructuredSaveEligibilityProtocol
     ) -> list[dict[str, str]]:
-        editor_files_fn = getattr(eligibility, "editor_files", None)
-        if not callable(editor_files_fn):
-            raise TypeError("Save eligibility must expose callable editor_files.")
+        target_files_fn = getattr(eligibility, "target_files", None)
+        files_fn = target_files_fn if callable(target_files_fn) else getattr(eligibility, "editor_files", None)
+        if not callable(files_fn):
+            raise TypeError("Save eligibility must expose callable editor_files or target_files.")
         return [
             {"rootId": str(row["rootId"]), "relativePath": str(row["relativePath"])}
-            for row in editor_files_fn(save_service.resolved_files())
+            for row in files_fn(save_service.resolved_files())
         ]
 
     @classmethod
@@ -252,7 +304,6 @@ class StructuredSaveEditSession(Generic[_Document]):
         snapshot_id: Optional[str] = None,
         target: Optional[Mapping[str, Any]] = None,
         default_target: bool = False,
-        version_pinned: bool = False,
     ) -> StructuredSaveEditSession[_Document]:
         is_source_fn = getattr(eligibility, "is_source", None)
         if not callable(is_source_fn):
@@ -294,6 +345,13 @@ class StructuredSaveEditSession(Generic[_Document]):
             raise ValueError("Save Editor source is missing or ambiguous.")
 
         matched = matches[0]
+        is_source_file_fn = getattr(eligibility, "is_source_file", None)
+        if callable(is_source_file_fn) and not is_source_file_fn(matched):
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.saveEditor.invalidValue",
+                "Save Editor source is not a supported structured save.",
+            )
         identity = {"rootId": matched.root_id, "relativePath": matched.relative_path}
         source_metadata: dict[str, str] = {"kind": "managedBackup" if snapshot_id is not None else "currentFile"}
         if snapshot_id is not None:
@@ -315,7 +373,6 @@ class StructuredSaveEditSession(Generic[_Document]):
             codec,
             snapshot_id=snapshot_id,
             target=selected_target,
-            version_pinned=version_pinned,
             eligibility=eligibility,
             source_metadata=source_metadata,
         )
@@ -369,8 +426,8 @@ class StructuredSaveEditSession(Generic[_Document]):
         return self._source_sha256
 
     @property
-    def original_sha256(self) -> str:
-        return self._original_sha256
+    def target_sha256(self) -> Optional[str]:
+        return self._target_sha256
 
     @property
     def target(self) -> Optional[dict[str, str]]:
@@ -397,13 +454,57 @@ class StructuredSaveEditSession(Generic[_Document]):
     def recovery_unresolved(self) -> bool:
         return self._recovery_unresolved
 
-    def set_target(self, identity: object) -> Optional[dict[str, str]]:
-        self._target = self._resolve_target(identity)
+    def _read_recovery_paths(self, target: Optional[ResolvedSaveFile]) -> tuple[str, ...]:
+        records = self._save_service.recovery_targets(target)
+        if not isinstance(records, (list, tuple)):
+            raise RuntimeError("Core Save returned invalid recovery evidence.")
+        paths: set[str] = set()
+        for record in records:
+            if not isinstance(record, Mapping):
+                raise RuntimeError("Core Save returned invalid recovery evidence.")
+            path = record.get("recoveryPath")
+            if not isinstance(path, str) or not path:
+                raise RuntimeError("Core Save returned invalid recovery evidence.")
+            paths.add(path)
+        return tuple(sorted(paths))
+
+    def set_target(self, identity: object, *, use_source_version: bool = False) -> Optional[dict[str, str]]:
+        target = self._resolve_target(identity)
+        if (
+            use_source_version
+            and self._source_metadata.get("kind") == "currentFile"
+            and (target.root_id, target.relative_path)
+            == (
+                self._source_identity["rootId"],
+                self._source_identity["relativePath"],
+            )
+        ):
+            target_sha256 = self._source_sha256
+        else:
+            target_sha256 = _sha256_file(target.source_path)
+        recovery_paths = self._read_recovery_paths(target)
+        self._target = target
+        self._target_sha256 = target_sha256
+        self._recovery_paths = recovery_paths
+        self._recovery_unresolved = bool(recovery_paths)
         return self.target
 
-    def restore_target(self, identity: Optional[Mapping[str, str]]) -> None:
-        """Restore a previously confirmed target after a failed target projection."""
-        self._target = None if identity is None else self._resolve_target(identity)
+    def restore_target(self, identity: Optional[Mapping[str, str]], target_sha256: Optional[str]) -> None:
+        """Restore the previously confirmed target and its original version pin."""
+        if identity is None:
+            self._target = None
+            self._target_sha256 = None
+            self._recovery_paths = ()
+            self._recovery_unresolved = False
+            return
+        target = self._resolve_target(identity)
+        if not isinstance(target_sha256, str) or len(target_sha256) != 64:
+            raise ValueError("Previous Save Editor target version is invalid.")
+        recovery_paths = self._read_recovery_paths(target)
+        self._target = target
+        self._target_sha256 = target_sha256
+        self._recovery_paths = recovery_paths
+        self._recovery_unresolved = bool(recovery_paths)
 
     def _encode(self, document: _Document) -> bytes:
         payload = self._codec.encode(document)
@@ -411,54 +512,76 @@ class StructuredSaveEditSession(Generic[_Document]):
             raise TypeError("Structured save codec must return bytes.")
         return payload
 
-    def _recovery_snapshot(self) -> frozenset[str]:
-        paths = self._save_service.recovery_paths()
-        if not isinstance(paths, (list, tuple)) or any(not isinstance(path, str) for path in paths):
-            raise RuntimeError("Core Save returned invalid recovery evidence.")
-        return frozenset(paths)
-
     def _record_recovery(self, paths: Iterable[str]) -> None:
         self._recovery_paths = tuple(sorted(set(paths)))
         self._recovery_unresolved = True
 
-    def _capture_recovery_after_failure(self, error: BaseException, before: frozenset[str]) -> None:
-        if isinstance(error, PresentableError) and error.recovery_path is not None:
-            self._record_recovery((error.recovery_path,))
-            return
+    def _capture_recovery_after_failure(self, error: BaseException) -> None:
+        inspected = False
         try:
-            after = self._recovery_snapshot()
+            paths = self._read_recovery_paths(self._target)
+            self._recovery_paths = paths
+            self._recovery_unresolved = bool(paths)
+            inspected = True
         except BaseException:
             # If terminal evidence cannot be inspected after a transaction
             # interruption, the session must not permit another Apply.
             self._record_recovery(())
-            return
-        added = after - before
-        if added:
-            self._record_recovery(added)
+        if not inspected and isinstance(error, PresentableError) and error.recovery_path is not None:
+            self._record_recovery((error.recovery_path,))
 
     def _require_resolved(self) -> None:
         if self._recovery_unresolved:
             raise StructuredSaveEditRecoveryError(self._recovery_paths)
 
-    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+    def _require_apply_target(self, allow_running: bool) -> ResolvedSaveFile:
         if type(allow_running) is not bool:
             raise ValueError("allow_running must be boolean.")
         self._require_resolved()
-        if self._target is None:
+        if self._target is None or self._target_sha256 is None:
             raise ValueError("Save Editor requires an explicitly selected physical write target.")
+        return self._target
 
+    def _prepare_candidate(self, candidate: _Document) -> _PreparedSaveCandidate[_Document]:
         encoded = self._encode(candidate)
-        # The game codec validates the entire candidate before Core begins a
-        # filesystem transaction. No caller-supplied raw-byte write is exposed.
-        self._codec.decode(encoded)
+        normalized = self._codec.decode(encoded)
+        if self._encode(normalized) != encoded:
+            raise StructuredSaveEditValidationError(
+                "Save codec output is not stable after decode; review cannot verify the installed result."
+            )
+        return _PreparedSaveCandidate(normalized, encoded)
+
+    def apply(self, candidate: _Document, *, allow_running: bool = False) -> dict[str, object]:
+        target = self._require_apply_target(allow_running)
+        prepared = self._prepare_candidate(candidate)
+        return self._install_candidate(prepared.document, prepared.encoded, target, allow_running=allow_running)
+
+    def _apply_prepared_candidate(
+        self, candidate: _PreparedSaveCandidate[_Document], *, allow_running: bool
+    ) -> dict[str, object]:
+        target = self._require_apply_target(allow_running)
+        return self._install_candidate(candidate.document, candidate.encoded, target, allow_running=allow_running)
+
+    def _install_candidate(
+        self, candidate: _Document, encoded: bytes, target: ResolvedSaveFile, *, allow_running: bool
+    ) -> dict[str, object]:
         encoded_sha256 = sha256(encoded).hexdigest()
-        if encoded_sha256 == self._original_sha256:
+        target_sha256 = self._target_sha256
+        if target_sha256 is None:
+            raise ValueError("Save Editor requires an explicitly selected physical write target.")
+        if encoded_sha256 == target_sha256:
+            try:
+                current = self._resolve_target(self.target)
+                unchanged = current == target and _sha256_file(current.source_path) == target_sha256
+            except (FileNotFoundError, ValueError):
+                unchanged = False
+            if not unchanged:
+                self.restore_target(None, None)
+                raise SaveTargetChangedError("Save target changed after it was selected for editing.")
             raise ValueError("Save Editor document has no changes to apply.")
 
-        target_path = Path(self._target.source_path)
-        key = (self._target.root_id, self._target.relative_path)
-        recovery_before = self._recovery_snapshot()
-
+        target_path = Path(target.source_path)
+        key = (target.root_id, target.relative_path)
         temporary = tempfile.TemporaryDirectory(prefix="mgt-structured-save-edit-")
         try:
             staged = Path(temporary.name) / target_path.name
@@ -468,8 +591,8 @@ class StructuredSaveEditSession(Generic[_Document]):
                 os.fsync(handle.fileno())
 
             replacement = ResolvedSaveFile(
-                self._target.root_id,
-                self._target.relative_path,
+                target.root_id,
+                target.relative_path,
                 staged,
             )
 
@@ -480,7 +603,7 @@ class StructuredSaveEditSession(Generic[_Document]):
                         "Installed structured save did not round-trip to the edited document."
                     )
 
-            expected_hashes = None if self._version_pinned else {key: self._original_sha256}
+            expected_hashes = {key: target_sha256}
             try:
                 result = self._save_service.replace_files(
                     (replacement,),
@@ -489,10 +612,13 @@ class StructuredSaveEditSession(Generic[_Document]):
                     expected_paths={key: target_path},
                     allow_running=allow_running,
                 )
-            except BaseException as error:
-                self._capture_recovery_after_failure(error, recovery_before)
+            except SaveTargetChangedError:
+                self.restore_target(None, None)
                 raise
-            self._original_sha256 = encoded_sha256
+            except BaseException as error:
+                self._capture_recovery_after_failure(error)
+                raise
+            self._target_sha256 = encoded_sha256
             self._document = candidate
         except BaseException:
             try:
@@ -507,7 +633,7 @@ class StructuredSaveEditSession(Generic[_Document]):
             result['maintenanceWarning'] = 'staging_cleanup_failed'
         return {
             "applied": True,
-            "relativePath": self._target.relative_path,
+            "relativePath": target.relative_path,
             "runtimeReloaded": False,
             **result,
         }
@@ -564,11 +690,25 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
         self._open_workspace = open_workspace
         self._max_open = max_open
         self._unavailable_error = unavailable_error or (
-            lambda: ValueError("Save Editor save management is unavailable.")
+            lambda: SaveEditorRequestError(
+                "save_management_unavailable",
+                "host.save.error.failed",
+                "Save Editor save management is unavailable.",
+            )
         )
-        self._not_open_error = not_open_error or (lambda _identifier: ValueError("Save Editor workspace is not open."))
+        self._not_open_error = not_open_error or (
+            lambda _identifier: SaveEditorRequestError(
+                "invalid_request",
+                "host.save.error.workspaceExpired",
+                "Save Editor workspace is not open.",
+            )
+        )
         self._stale_baseline_error = stale_baseline_error or (
-            lambda: ValueError("Save Editor document baseline is stale; refresh before editing.")
+            lambda: SaveEditorRequestError(
+                "stale_baseline",
+                "host.saveEditor.staleBaseline",
+                "Save Editor document baseline is stale; refresh before editing.",
+            )
         )
         self._workspaces: OrderedDict[str, _Workspace] = OrderedDict()
 
@@ -706,6 +846,39 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             return True
         return any(item.kind is inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values())
 
+    @staticmethod
+    def _require_param(payload: Mapping[str, Any], key: str) -> Any:
+        if key not in payload:
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                f"Save Editor request is missing required parameter {key!r}.",
+            )
+        return payload[key]
+
+    @staticmethod
+    def _validate_query_params(fn: object, query_params: Mapping[str, Any]) -> None:
+        if not callable(fn):
+            return
+        try:
+            signature = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return
+        if any(item.kind is inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values()):
+            return
+        allowed = {
+            param_name
+            for param_name, param in signature.parameters.items()
+            if param.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        }
+        unknown = sorted(key for key in query_params if key not in allowed)
+        if unknown:
+            raise SaveEditorRequestError(
+                "invalid_request",
+                "host.backend.error.invalidRequest",
+                "Unexpected Save Editor query parameter(s): " + ", ".join(unknown),
+            )
+
     def target(
         self,
         params: Mapping[str, Any],
@@ -715,6 +888,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
     ) -> dict[str, Any]:
         identifier = params.get("workspaceId")
         baseline = params.get("baselineGeneration")
+        target_value = self._require_param(params, "target")
         if require_baseline:
             workspace = self.require_baseline(identifier, baseline)
         else:
@@ -724,7 +898,7 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             kwargs["baseline_generation"] = baseline
         if language is not None and self._accepts_kwarg(workspace.set_target, "language"):
             kwargs["language"] = language
-        return _as_dict_result(workspace.set_target(params["target"], **kwargs), "target")
+        return _as_dict_result(workspace.set_target(target_value, **kwargs), "target")
 
     def handle(
         self,
@@ -758,10 +932,12 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                 and self._accepts_kwarg(workspace.query, "language")
             ):
                 query_params["language"] = language
+            self._validate_query_params(workspace.query, query_params)
             return _as_dict_result(workspace.query(**query_params), name)
         if name == "detail":
             workspace = cast(FullSaveEditorWorkspaceProtocol, self.require(identifier))
-            return _as_dict_result(workspace.detail(payload["entryId"], resolved_language), name)
+            entry_id = self._require_param(payload, "entryId")
+            return _as_dict_result(workspace.detail(entry_id, resolved_language), name)
         if name == "review":
             workspace = cast(FullSaveEditorWorkspaceProtocol, self.require(identifier))
             return _as_dict_result(workspace.review(resolved_language), name)
@@ -770,11 +946,13 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             self.require_baseline(identifier, baseline) if require_baseline else self.require(identifier),
         )
         if name == "stage":
+            entry_id = self._require_param(payload, "entryId")
+            operation = self._require_param(payload, "operation")
             if self._accepts_kwarg(workspace.stage, "baseline_generation"):
                 return _as_dict_result(
                     workspace.stage(
-                        payload["entryId"],
-                        payload["operation"],
+                        entry_id,
+                        operation,
                         payload.get("value"),
                         resolved_language,
                         baseline_generation=baseline,
@@ -782,16 +960,17 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
                     name,
                 )
             return _as_dict_result(
-                workspace.stage(payload["entryId"], payload["operation"], payload.get("value"), resolved_language),
+                workspace.stage(entry_id, operation, payload.get("value"), resolved_language),
                 name,
             )
         if name == "unstage":
+            entry_id = self._require_param(payload, "entryId")
             if self._accepts_kwarg(workspace.unstage, "baseline_generation"):
                 return _as_dict_result(
-                    workspace.unstage(payload["entryId"], resolved_language, baseline_generation=baseline),
+                    workspace.unstage(entry_id, resolved_language, baseline_generation=baseline),
                     name,
                 )
-            return _as_dict_result(workspace.unstage(payload["entryId"], resolved_language), name)
+            return _as_dict_result(workspace.unstage(entry_id, resolved_language), name)
         if name == "cancel":
             if self._accepts_kwarg(workspace.cancel, "baseline_generation"):
                 return _as_dict_result(workspace.cancel(resolved_language, baseline_generation=baseline), name)
@@ -800,14 +979,26 @@ class SaveEditorWorkspaceRegistry(Generic[_Workspace]):
             apply_kwargs: dict[str, Any] = {}
             allow_running = payload.get("allowRunning", False)
             if type(allow_running) is not bool:
-                raise ValueError("allowRunning must be boolean.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.backend.error.invalidRequest",
+                    "allowRunning must be boolean.",
+                )
             if self._accepts_kwarg(workspace.apply, "allow_running"):
                 apply_kwargs["allow_running"] = allow_running
             elif allow_running:
-                raise ValueError("This Save Editor does not support running-game writes.")
+                raise SaveEditorRequestError(
+                    "invalid_request",
+                    "host.backend.error.invalidRequest",
+                    "This Save Editor does not support running-game writes.",
+                )
             if self._accepts_kwarg(workspace.apply, "baseline_generation"):
                 apply_kwargs["baseline_generation"] = baseline
             if self._accepts_kwarg(workspace.apply, "draft_entry_ids"):
                 apply_kwargs["draft_entry_ids"] = payload.get("draftEntryIds", ())
             return _as_dict_result(workspace.apply(**apply_kwargs), name)
-        raise ValueError("Unknown standard Save Editor operation.")
+        raise SaveEditorRequestError(
+            "unknown_command",
+            "host.backend.error.invalidRequest",
+            "Unknown standard Save Editor operation.",
+        )

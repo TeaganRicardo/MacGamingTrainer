@@ -1497,6 +1497,9 @@ struct Main {
               namedNativeControl(window.contentView!, role: "AXStaticText", name: localization.string(recovery)) != nil else {
             fail("A successful target change hid the native Apply recovery notice")
         }
+        if model.recoveryUnresolved || !model.canApply {
+            fail("Recovery for the previous target blocked Apply to an unrelated target")
+        }
         model.selectTarget("main/Profile1.sav")
         pumpUntil { !model.busy && model.selectedTargetID == "main/Profile1.sav" }
         model.cancel(baseline: model.baselineGeneration)
