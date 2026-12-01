@@ -140,10 +140,16 @@ func pump(_ seconds: TimeInterval) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func wait(_ timeout: TimeInterval = 4, message: String = "synthetic backend did not reach expected state", _ condition: () -> Bool) {
+func wait(
+    _ timeout: TimeInterval = 4,
+    message: String = "synthetic backend did not reach expected state",
+    file: StaticString = #fileID,
+    line: UInt = #line,
+    _ condition: () -> Bool
+) {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition(), Date() < deadline { pump(0.02) }
-    check(condition(), message)
+    check(condition(), "\(message) [\(file):\(line)]")
 }
 
 func findScroll(_ view: NSView) -> NSScrollView? {
@@ -690,8 +696,15 @@ struct Main {
         func nextNotice(_ expectedKey: String) -> TrainerFeedbackNotice {
             let previousID = model.feedbackNotice?.id
             let eventCount = feedbackEvents.count
-            model.openSellTraits()
-            wait { !model.busy && model.feedbackNotice?.id != previousID && model.feedbackNotice != nil }
+            check(
+                model.openSellTraits(),
+                "openSellTraits was rejected for \(expectedKey): connected=\(model.connected), canOpen=\(model.canOpenSellTraits), busy=\(model.busy), status=\(model.status), notice=\(model.feedbackNotice?.text.key ?? "none")"
+            )
+            wait(
+                message: "missing \(expectedKey): connected=\(model.connected), canOpen=\(model.canOpenSellTraits), busy=\(model.busy), status=\(model.status), notice=\(model.feedbackNotice?.text.key ?? "none")"
+            ) {
+                !model.busy && model.feedbackNotice?.id != previousID && model.feedbackNotice != nil
+            }
             let notice = model.feedbackNotice!
             check(notice.text.key == expectedKey, "receipt meaning changed: \(notice.text.key)")
             check(feedbackEvents.count == eventCount + 1, "one reply produced duplicate feedback events")
