@@ -995,6 +995,9 @@ if phase ~= "exception" then
       replacementDoor = { ObjectId = 1, Room = { Name = "F_Combat01", ChosenRewardType = "RoomMoneyDrop" } }
       MapState.OfferedExitDoors[1] = replacementDoor
       callbacksAtChange = callbacks
+    elseif phase == "reroll" and stage == "prompt" then
+      target.Room.ChosenRewardType = "Boon"
+      callbacksAtChange = callbacks
     end
   end
   RefreshUseButton = function() native("prompt") end
@@ -1027,11 +1030,14 @@ else
   assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true),
     "explicit partial restoration was reported as success or a known refusal")
   assert(M.terminalActionUnknown, "restoration failure lost terminal evidence")
-  if kind == "reward" then assert(target.Room.ChosenRewardType == "RoomMoneyDrop")
+  if kind == "reward" then assert(target.Room.ChosenRewardType == (phase == "reroll" and "Boon" or "RoomMoneyDrop"))
   elseif kind == "cage" then assert(target.Room.CageRewards[1].RewardType == "RoomMoneyDrop")
   elseif kind == "wheel" then assert(target.ChosenRewardType == "RoomMoneyDrop") end
   if phase == "exception" then
     assert(target.PartialPreview or target.PartialAlpha == 1, "native callback did not cross its effect")
+  elseif phase == "reroll" then
+    assert(calls.preview == 0 and callbacksAtChange == callbacks,
+      "restoration kept presenting an exit after an in-place native reroll")
   elseif phase == "door" then
     assert(replacementDoor ~= nil and MapState.OfferedExitDoors[1] == replacementDoor,
       "replacement reapplied an old door after the native target changed")
@@ -1081,7 +1087,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
         ("reward", "prompt"), ("route", "preview"), ("cage", "preview"),
         ("wheel", "preview"), ("cage-route", "alpha"), ("cage-route", "preview"),
     ) for command in ("cleanup", "disable_all", "cancel_world_exit"))
-    release_cases.extend(("reward", "apply_world_exit", phase) for phase in ("prompt", "door", "missing"))
+    release_cases.extend(("reward", "apply_world_exit", phase) for phase in ("prompt", "door", "reroll", "missing"))
     for kind, command, phase in release_cases:
         result = subprocess.run(
             [LUA, str(script), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),

@@ -10600,7 +10600,11 @@ if __MacGamingTrainerV1 == nil then
 
     local function callPresentation(operation, callback, ...)
       if operation then operation.enter() end
+      local identityBefore = operation and operation.presentationIdentity and operation.presentationIdentity()
       callback(...)
+      if identityBefore and operation.presentationIdentity() ~= identityBefore then
+        error("World exit changed during native restoration")
+      end
       -- A native presentation can replace an owner without throwing. Stop
       -- before any remaining restoration work reaches that replacement.
       if operation then operation.enter() end
@@ -12216,8 +12220,15 @@ if __MacGamingTrainerV1 == nil then
             end
             error("World exit changed during native restoration")
           end
+          local function presentationIdentity()
+            if target.wheel then return wheelSignature(object) end
+            if target.slotIndex then return cageSlotSignature(object, target.slotIndex) end
+            return routeSignature(object)
+          end
           requireExactExit()
-          releaseExitLease(target, previous, { enter = requireExactExit })
+          releaseExitLease(target, previous, {
+            enter = requireExactExit, presentationIdentity = presentationIdentity,
+          })
           requireExactExit()
         end, { "session", "run", "hero", "room", "map" })
       end
