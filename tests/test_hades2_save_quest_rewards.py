@@ -1,5 +1,6 @@
 """Explicit offline rewards survive the complete temporary Save transaction."""
 import hashlib
+import json
 import unittest
 from unittest.mock import patch
 
@@ -164,6 +165,66 @@ class QuestRewardTests(SaveTransactionFixture):
         self.work.stage("questClaim:QuestCatchFish", "set", True)
         self.work.stage("quest:QuestHelpDora", "setEnum", "Complete")
         self.assertEqual(self.work.review()["actionCount"], 1)
+
+    def test_dialogue_and_reward_fields_stay_editable_with_unverified_scripts(self):
+        scene = "HecatePostTrueEnding01"
+        self.state["TextLinesRecord"] = table({scene: True, "Keep": True})
+        self.state["TextLinesChoiceRecord"] = table({scene: "ChoiceA"})
+        binary = b"Unknown\xff".decode("utf-8", "surrogateescape")
+        self.state["TextLinesRecord"][binary] = True
+        self.state["TextLinesChoiceRecord"]["OtherScene"] = binary
+        self.state["LifetimeResourcesGained"][binary] = 1
+        self.state["GiftTextLinesOrderRecord"] = table({})
+        self.state["UnviewedLastResourceGained"] = "GiftPoints"
+        self.current["TextLinesRecord"] = table({scene: True})
+        self.write()
+        self.work = self.open()
+        (self.scripts / "QuestLogLogic.lua").write_text("-- changed quest owner\n")
+        (self.scripts / "StoryResetData.lua").write_text("-- changed dialogue owner\n")
+        original = self.path.read_bytes()
+        story = self.work.query(domain="entities", scope="story", search=scene, language="en")
+        visible = {row["id"]: row for group in story["entities"] for row in group["items"]}
+        self.assertTrue(visible["dialogue:" + scene]["editable"])
+        self.assertTrue(visible["dialogueChoice:" + scene]["editable"])
+        self.assertNotIn("dialogueReset:" + scene, visible)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.work.stage("dialogueReset:" + scene, "set", False)
+        for section in ("story", "resources"):
+            payload = self.work.query(domain="entities", scope=section, language="en")
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.work.stage("dialogue:" + scene, "set", False)
+        self.work.stage("dialogueChoice:" + scene, "set", "ChoiceB")
+        with self.assertRaises(ValueError):
+            self.work.stage("questClaim:QuestHelpDora", "set", True)
+
+        resources = self.work.query(domain="entities", scope="resources", search="reward", language="en")
+        fields = {tuple(row["path"]): row for group in resources["entities"] for row in group["items"]
+                  if all(isinstance(key, str) for key in row["path"])}
+        changes = {
+            ("GameState", "LifetimeResourcesGained", "GiftPoints"): 111,
+            ("CurrentRun", "ResourcesGained", "GiftPoints"): 9,
+            ("GameState", "UnviewedLastResourceGained"): "MetaCurrency",
+        }
+        for path, value in changes.items():
+            row = fields[path]
+            self.assertTrue(row["editable"])
+            self.work.stage(row["id"], "set", value)
+        self.assertEqual(self.work.review()["actionCount"], 5)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.work.apply()
+        saved = Hades2SaveDocument.load(self.path).lua_state
+        self.assertFalse(saved["GameState"]["TextLinesRecord"][scene])
+        self.assertEqual(saved["GameState"]["TextLinesChoiceRecord"][scene], "ChoiceB")
+        self.assertTrue(saved["GameState"]["TextLinesRecord"]["Keep"])
+        self.assertTrue(saved["CurrentRun"]["TextLinesRecord"][scene])
+        self.assertEqual(saved["GameState"]["Resources"]["GiftPoints"], 20)
+        self.assertEqual(saved["GameState"]["QuestStatus"]["QuestHelpDora"], "Complete")
+        for path, value in changes.items():
+            owner = saved
+            for key in path:
+                owner = owner[key]
+            self.assertEqual(owner, value)
+        self.assertEqual(saved["CurrentRun"]["KeepRun"], "unchanged")
 
     def test_mixed_workflows_keep_the_original_source_and_explicit_target(self):
         self.state["MetaUpgradeState"] = table({})

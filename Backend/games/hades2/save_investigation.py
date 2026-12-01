@@ -598,6 +598,10 @@ class NativeDialogueInvestigation:
                     values[key] = value
         return values, ambiguous
 
+    def reset_source_mismatches(self):
+        self._refresh()
+        return self.native['status'] == 'mismatch'
+
     def quest_rows(self, save_root, language, *, include_absent=False):
         """Read lifecycle companions beside the existing physical quest action."""
         self._refresh()
