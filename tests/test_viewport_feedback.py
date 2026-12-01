@@ -113,6 +113,8 @@ for raw in sys.stdin:
             reply['ok'] = False
             reply['error'] = {'code': 'action_observation_failed',
                               'presentation': 'hades2.error.actionObservationFailed'}
+    elif req['command'] == 'observe_status':
+        payload.update(status='restart_required', recovery={'outcome': 'unknown'})
     elif req['command'] == 'status':
         status_count += 1
         if status_count == 1 and not issues_path.exists():
@@ -794,10 +796,22 @@ struct Main {
         pump(0.1)
         check(model.feedbackNotice == nil, "expired feedback reappeared during an incidental render")
 
+        check(model.canRefreshFromHost && !model.hostActionsEnabled,
+              "unknown outcome did not allow refresh independently of runtime actions")
+        model.refreshFromHost()
+        wait(message: "read-only refresh did not project the retained recovery marker") {
+            !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
+        }
+        check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
+              "read-only refresh released recovery or announced a successful operation")
+
         // A definite new target releases the earlier one-shot uncertainty.
         // Reconnecting the healthy worker alone cannot establish that trust.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1))
         session.targetLifetimeChanged()
         wait { model.backendAvailable && !model.busy }
+        check(model.status == "disconnected" && model.recoveryText == nil && model.hostActionsEnabled,
+              "replacement process did not release recovery")
         model.refreshFromHost()
         wait { !model.busy && model.feedbackNotice != nil }
         let routine = model.feedbackNotice!
