@@ -257,6 +257,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             connected: model.connected,
             backendAvailable: backendStatus.backendAvailable,
             actionsEnabled: model.hostActionsEnabled,
+            refreshEnabled: model.canRefreshFromHost,
             restartEnabled: backendRestartAllowed,
             onRefresh: { [weak self] in self?.performCardRefreshAction() },
             onPrimary: perform,
@@ -287,7 +288,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private func performCardRefreshAction() {
-        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled else { return }
+        guard !terminationRequested, backendStatus.backendAvailable, model.canRefreshFromHost else { return }
         if session.targetOwnershipIssue != nil {
             session.refreshTargetOwnership()
             feedback.syncCurrentIssues()

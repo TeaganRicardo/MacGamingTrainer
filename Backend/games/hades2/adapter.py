@@ -222,11 +222,14 @@ class Hades2Adapter(GameAdapter):
     def _default_preferences():
         return Hades2PreferenceStore.defaults()
 
-    def _sync_recovery(self):
+    def _recovery_observation(self, lifetime=None):
         try:
-            pending = self.recovery.describe()
+            return self.recovery.describe() if lifetime is None else self.recovery.describe(lifetime)
         except AdapterError as error:
-            pending = {'outcome': 'unavailable', 'presentation': error.presentation}
+            return {'outcome': 'unavailable', 'presentation': error.presentation}
+
+    def _sync_recovery(self):
+        pending = self._recovery_observation()
         if pending is None:
             # Full status snapshots retain sparse-field semantics in the UI.
             # Explicit null retires a recovery notice from an earlier snapshot.
@@ -829,9 +832,10 @@ class Hades2Adapter(GameAdapter):
             self.state[key] = [dict(row, count=None, locked=False) for row in self.state[key]]
         self._overlay_preferences()
 
-    def scan(self):
+    @staticmethod
+    def _locate_target():
         try:
-            located = locate_target(MODULE_MANIFEST, timeout=PROCESS_QUERY_TIMEOUT_SECONDS)
+            return locate_target(MODULE_MANIFEST, timeout=PROCESS_QUERY_TIMEOUT_SECONDS)
         except AmbiguousTargetError as error:
             raise Hades2RuntimeError(
                 'hades2.error.multipleProcesses',
@@ -860,6 +864,40 @@ class Hades2Adapter(GameAdapter):
                 (DISPLAY_NAME, code, detail),
             ) from error
 
+    def observe_status(self):
+        """Read process presence, cached observations and recovery without a resident call."""
+        located = self._locate_target()
+        pid = located.pid if located is not None else None
+        identity = None
+        if pid is not None:
+            try:
+                identity = self.recovery.identity_provider(pid)
+            except BoundedCommandTimeoutError:
+                pass
+        lifetime = ProcessLifetime(pid, identity) if pid is not None else None
+        cached_lifetime = self.recovery.lifetime
+        if (lifetime is not None and cached_lifetime is not None
+                and lifetime.same(ProcessLifetime(*cached_lifetime)) and pid == self.state.get('pid')):
+            state = {
+                key: value for key, value in self.state.items()
+                if key not in (*ACTION_RESULT_FIELDS, 'lastAction')
+            }
+        else:
+            state = {
+                'pid': pid, 'connected': False, 'scene': 'unknown',
+                'status': 'not_running' if pid is None else 'disconnected',
+                'capabilities': disconnected_capabilities(),
+            }
+        pending = self._recovery_observation(lifetime)
+        if pending is not None and pending.get('pid', pid) == pid:
+            state['recovery'] = {key: value for key, value in pending.items() if key != 'receipt'}
+            state['status'] = 'restart_required'
+        else:
+            state['recovery'] = None
+        return state
+
+    def scan(self):
+        located = self._locate_target()
         pid = located.pid if located is not None else None
         running_bundle = located.bundle_path if located is not None else None
         try:
