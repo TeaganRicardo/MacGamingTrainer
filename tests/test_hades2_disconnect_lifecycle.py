@@ -510,6 +510,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-runtime-image-refusal-") as tempora
         else:
             raise AssertionError("unsupported image connected")
         assert adapter.state_for_error()["runtimeImageRequired"] is True
+        try:
+            adapter.connect()
+        except AdapterError as error:
+            assert error.code == "incompatible" and error.presentation == "hades2.error.unsupportedBuild"
+        else:
+            raise AssertionError("unsupported image attach was retried for the same process lifetime")
+        assert sidecar.calls.count("transport.attach") == 1
         for identity in ("first-process", None):
             birth = identity
             status = adapter.scan()
