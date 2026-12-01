@@ -56,6 +56,14 @@
 "host.save.createBackup" = "Create Backup";
 "host.clearStatus" = "Clear Status";
 "host.cancel" = "Cancel";
+"host.profile.newerFormat" = "Newer format {0}";
+"host.profile.newerData" = "Newer settings format {0}";
+"host.profile.newerExplanation" = "Open or apply this preset in a Trainer version that supports its format.";
+"host.profile.exportOriginal" = "Export Original";
+"host.profile.saveCopy" = "Save a Copy";
+"host.profile.copyHelp" = "Enter a new preset name above to save a separate copy.";
+"host.profile.deleteNewer" = "Delete this newer-format preset?";
+"host.profile.exportFailed" = "Could not export the original preset.";
 "host.save.recoveryCopiesWarning" = "Recovery copies from an interrupted restore were found. Inspect these files before deciding whether to restore again.";
 "host.show" = "Show";
 "host.save.history" = "Backup History";

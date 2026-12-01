@@ -170,12 +170,6 @@ struct ElementCount: Identifiable, Equatable {
     var locked: Bool
 }
 
-struct TrainerProfile: Identifiable {
-    let id: String
-    let name: String
-    let updatedAt: String
-}
-
 struct Hades2DiagnosticCheck: Identifiable, Equatable {
     let id: String
     let name: String

@@ -8,7 +8,10 @@ newer-schema write/read refusal.
 
 from __future__ import annotations
 
+from base64 import b64encode
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import logging
@@ -24,7 +27,7 @@ SHORTCUT_MODIFIER_MASK = (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12)
 _SHORTCUT_ACTION_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
-def atomic_write_text(path, text, *, encoding="utf-8", before_replace=None):
+def atomic_write_text(path, text, *, encoding="utf-8", before_replace=None, exclusive=False):
     """Replace *path* with private, fsynced text staged in its own directory.
 
     A failed write/flush/file sync/replacement leaves the old destination intact.
@@ -50,8 +53,11 @@ def atomic_write_text(path, text, *, encoding="utf-8", before_replace=None):
             os.fsync(stream.fileno())
         if before_replace is not None:
             before_replace()
-        os.replace(str(temporary), str(path))
-        temporary = None
+        if exclusive:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+            temporary = None
         fsync_directory(path.parent)
     finally:
         # Cleanup also runs for interruption and fdopen failure. A cleanup error
@@ -404,7 +410,7 @@ class ProfileStore:
         trimmed = value.strip()
         if "/" in trimmed or "\\" in trimmed:
             raise fail("separator")
-        if not 1 <= len(trimmed) <= 64 or any(ord(ch) < 32 for ch in trimmed):
+        if not 1 <= len(trimmed) <= 64 or any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in trimmed):
             raise fail("length")
         return trimmed
 
@@ -480,7 +486,7 @@ class ProfileStore:
                 not isinstance(updated_at, str)
                 or not updated_at
                 or len(updated_at) > 128
-                or any(ord(ch) < 32 for ch in updated_at)
+                or any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in updated_at)
             ):
                 raise ValueError("Invalid profile updatedAt")
 
@@ -542,6 +548,103 @@ class ProfileStore:
         except _UnsupportedProfileSchema as wrapper:
             raise wrapper.error
 
+    def _newer_format(self, raw: dict[str, Any]) -> dict[str, str]:
+        version = raw.get("schemaVersion")
+        if type(version) is not int or version < self.compatibility_floor:
+            return {}
+        if version > self.schema_version:
+            return {"newerSchemaVersion": str(version)}
+        if self.payload_version_key is not None and self.payload_schema_version is not None:
+            payload_version = raw.get(self.payload_version_key)
+            if type(payload_version) is int and payload_version > self.payload_schema_version:
+                return {"newerPayloadVersion": str(payload_version)}
+        return {}
+
+    @contextmanager
+    def _lock_writers(self):
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            with (self.root / ".profiles.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+        except OSError as exc:
+            mapped = self._write_error(exc)
+            if mapped is exc:
+                raise
+            raise mapped from exc
+
+    def manage_newer(self, action: str, identifier: str, name: str | None = None) -> dict[str, Any]:
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or "/" in identifier
+            or "\\" in identifier
+            or "\0" in identifier
+        ):
+            raise self._invalid_name_error("separator")
+        source = self.root / (identifier + ".json")
+        if action == "export":
+            original, _ = self._read_newer(source, identifier)
+            return {"profileBytes": b64encode(original).decode("ascii")}
+        with self._lock_writers():
+            _, text = self._read_newer(source, identifier)
+            if action == "copy":
+                safe_name = self.sanitize_name(name)
+                # Only the top-level name belongs to the new file's identity.
+                copy = self._rename_profile_text(text, safe_name)
+                atomic_write_text(self.path(safe_name), copy, exclusive=True)
+            elif action == "delete":
+                source.unlink()
+                fsync_directory(source.parent)
+            else:
+                raise self._invalid_name_error("non_string")
+        return {"profiles": self.list()}
+
+    def _read_newer(self, source: Path, identifier: str) -> tuple[bytes, str]:
+        if source.is_symlink():
+            raise self._not_found_error(identifier)
+        try:
+            original = source.read_bytes()
+        except FileNotFoundError as exc:
+            raise self._not_found_error(identifier) from exc
+        except OSError as exc:
+            raise self._read_error(exc) from exc
+        try:
+            text = original.decode("utf-8")
+            raw = json.loads(text)
+        except ValueError as exc:
+            raise self._corrupt_error("invalid_json", exc) from exc
+        if not isinstance(raw, dict) or not self._newer_format(raw):
+            raise self._not_found_error(identifier)
+        return original, text
+
+    @staticmethod
+    def _rename_profile_text(text: str, name: str) -> str:
+        decoder = json.JSONDecoder()
+        whitespace = re.compile(r"\s*")
+        opening = text.index("{")
+        position = opening + 1
+        spans = []
+        while True:
+            position = whitespace.match(text, position).end()
+            if text[position] == "}":
+                break
+            key, end = decoder.raw_decode(text, position)
+            start = whitespace.match(text, text.index(":", end) + 1).end()
+            _, end = decoder.raw_decode(text, start)
+            if key == "name":
+                spans.append((start, end))
+            position = whitespace.match(text, end).end()
+            if text[position] == "}":
+                break
+            position += 1
+        encoded = json.dumps(name, ensure_ascii=False)
+        if not spans:
+            return text[: opening + 1] + '"name":' + encoded + "," + text[opening + 1 :]
+        for start, end in reversed(spans):
+            text = text[:start] + encoded + text[end:]
+        return text
+
     def list(self) -> list[dict[str, Any]]:
         try:
             paths = sorted(self.root.glob("*.json"))
@@ -550,7 +653,27 @@ class ProfileStore:
         rows = []
         for path in paths:
             try:
+                path.stem.encode("utf-8")
                 raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
+                newer = self._newer_format(raw)
+                if newer and not path.is_symlink():
+                    display_name = raw.get("name")
+                    try:
+                        display_name = self.sanitize_profile_name(display_name)
+                    except ValueError:
+                        display_name = path.stem
+                    updated = raw.get("updatedAt")
+                    rows.append(
+                        {
+                            "id": path.stem,
+                            "name": display_name,
+                            "updatedAt": updated
+                            if isinstance(updated, str) and len(updated) <= 128 and updated.isprintable()
+                            else "",
+                            **newer,
+                        }
+                    )
+                    continue
                 envelope = self._validate_envelope(path, raw, quarantine=self._quarantine_corrupt)
                 # Filenames identify exact UTF-8 names without normalizing
                 # display names or rewriting existing records.
@@ -606,25 +729,17 @@ class ProfileStore:
         if isinstance(shortcuts, dict):
             document["shortcuts"] = normalize_shortcut_map(shortcuts, retired_actions=self._retired_shortcut_actions)
         text = self._serialize(document)
-        try:
+        with self._lock_writers():
             atomic_write_text(path, text, before_replace=lambda: self.protect_future_overwrite(path))
-        except Exception as exc:
-            mapped = self._write_error(exc)
-            if mapped is exc:
-                raise
-            raise mapped from exc
         return self.list()
 
     def delete(self, name: str) -> tuple[str, list[dict[str, Any]]]:
         safe_name = self.sanitize_name(name)
         path = self.path(safe_name)
-        if not path.is_file():
-            raise self._delete_not_found_error(safe_name)
-        try:
+        with self._lock_writers():
+            if not path.is_file():
+                raise self._delete_not_found_error(safe_name)
+            self.protect_future_overwrite(path)
             path.unlink()
-        except OSError as exc:
-            mapped = self._write_error(exc)
-            if mapped is exc:
-                raise
-            raise mapped from exc
+            fsync_directory(path.parent)
         return safe_name, self.list()

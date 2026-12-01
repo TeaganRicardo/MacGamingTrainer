@@ -271,7 +271,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     /// durable identifier the runtime has not proven.
     @Published var currentRunTraitScope: CurrentRunTraitScope = .currentRun
     @Published var elements: [ElementCount] = []
-    @Published var profiles: [TrainerProfile] = []
+    @Published var profiles: [TrainerProfileEntry] = []
     @Published var diagnostics: [TrainerDiagnosticCheck] = []
     @Published var diagnosticsPassed = 0
     @Published var diagnosticsTotal = 0
@@ -1736,6 +1736,12 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func listProfiles() { send(.listProfiles, title: "hades2.op.listProfiles") }
+    func manageNewerProfile(_ action: TrainerNewerProfileAction, _ id: String, _ name: String?,
+                            _ completion: @escaping (String?, Bool) -> Void) {
+        let command = Hades2Command.manageNewerProfile
+        backendSession.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
+                                          timeout: command.timeout, completion: completion)
+    }
     func runDiagnostics() { send(.diagnostics, title: "hades2.op.runDiagnostics") }
     func exportDiagnostics() {
         backendSession.flushDiagnostics()

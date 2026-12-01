@@ -86,6 +86,9 @@ class HadesProfileStore:
     def list(self):
         return self._store.list()
 
+    def manage_newer(self, action, identifier, name=None):
+        return self._store.manage_newer(action, identifier, name)
+
     def load_record(self, name):
         return self._store.load(name)
 
