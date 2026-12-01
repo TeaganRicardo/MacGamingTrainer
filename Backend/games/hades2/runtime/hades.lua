@@ -10518,11 +10518,11 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
-    local function hasAnyCageLease(door)
+    local function hasAnyCageLease(door, excludedSlot)
       local cageRewards = doorCageRewards(door)
       if cageRewards == nil then return false end
       for slotIndex = 1, #cageRewards do
-        if activeCageLease(door, slotIndex) ~= nil then return true end
+        if slotIndex ~= excludedSlot and activeCageLease(door, slotIndex) ~= nil then return true end
       end
       return false
     end
@@ -10600,7 +10600,11 @@ if __MacGamingTrainerV1 == nil then
 
     local function callPresentation(operation, callback, ...)
       if operation then operation.enter() end
+      local identityBefore = operation and operation.presentationIdentity and operation.presentationIdentity()
       callback(...)
+      if identityBefore and operation.presentationIdentity() ~= identityBefore then
+        error("World exit changed during native restoration")
+      end
       -- A native presentation can replace an owner without throwing. Stop
       -- before any remaining restoration work reaches that replacement.
       if operation then operation.enter() end
@@ -11929,11 +11933,15 @@ if __MacGamingTrainerV1 == nil then
       end
     end
 
-    local function installRouteHooks()
+    local function requireRouteFunctions()
       requireFunctions("exact world exit route", {
         "CreateDoorRewardPreview", "LeaveRoom", "CreateRoom", "AssignRoomToExitDoor",
         "GetRandomValue", "IsRoomEligible", "IsRoomForced",
       })
+    end
+
+    local function installRouteHooks()
+      requireRouteFunctions()
       if not owns("CreateDoorRewardPreview") then
         installHook("CreateDoorRewardPreview", function(original, door, ...)
           local lease = activeLease(door)
@@ -12124,6 +12132,29 @@ if __MacGamingTrainerV1 == nil then
       return lease
     end
 
+    local function releaseExitLease(target, lease, operation)
+      if lease.kind == "shipWheel" then
+        wheelLeases[target.wheel] = nil
+        restoreShipWheelReward(target.wheel, lease, operation)
+        return
+      end
+      local door = target.door
+      if lease.kind == "cageReward" then
+        local doorSlots = cageLeases[door]
+        if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
+        restoreCageReward(door, lease.slotIndex, lease, operation)
+      else
+        leases[door] = nil
+        if lease.kind == "reward" then
+          restoreReward(door, lease, operation)
+        else
+          if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
+          refreshPreview(door, operation)
+        end
+      end
+      releaseDoorHooksIfUnused()
+    end
+
     -- One Apply carries a room type and an optional reward (#832). A reward
     -- for the room type the door already leads to edits that room in place;
     -- any other room type is a reservation built when the player walks
@@ -12134,19 +12165,19 @@ if __MacGamingTrainerV1 == nil then
       if type(roomID) ~= "string" or roomID == "" then error("World exit target is invalid") end
       if target.kind == "shipWheel" then
         local wheel = target.wheel
-        if activeWheelLease(wheel) ~= nil then error("World exit already has an active lease") end
         if roomID ~= "current" or type(rewardID) ~= "string" or rewardID == "" then
           error("World exit target is invalid")
         end
         local reward = rewardCandidateForWheel(wheel, rewardID)
         if reward == nil then error("World exit reward is unavailable") end
-        return target, "shipWheel", reward
+        return target, "shipWheel", reward, activeWheelLease(wheel)
       end
       local door = target.door
-      if activeLease(door) ~= nil then error("World exit already has an active lease") end
-      if target.kind == "cageSlot" and activeCageLease(door, target.slotIndex) ~= nil then
+      local previous = activeLease(door)
+      if previous ~= nil and previous.doorToken ~= params.doorToken then
         error("World exit already has an active lease")
       end
+      if target.kind == "cageSlot" then previous = previous or activeCageLease(door, target.slotIndex) end
       local reward = nil
       if rewardID ~= nil then
         reward = type(rewardID) == "string" and rewardCandidate(door, rewardID, target.slotIndex) or nil
@@ -12154,21 +12185,53 @@ if __MacGamingTrainerV1 == nil then
       end
       if reward ~= nil and (roomID == "current" or roomID == door.Room.Name
           or roomID == routeKind(door.Room.Name)) then
-        if target.kind == "cageSlot" then return target, "cageReward", reward end
-        return target, "reward", reward
+        if target.kind == "cageSlot" then
+          requireFunctions("exact world exit commit", { "LeaveRoom" })
+          return target, "cageReward", reward, previous
+        end
+        requireFunctions("exact world exit reward", { "AssignRoomToExitDoor" })
+        return target, "reward", reward, previous
       end
       if roomID == "current" then error("World exit target is invalid") end
-      if target.kind == "cageSlot" and hasAnyCageLease(door) then
+      if target.kind == "cageSlot" and hasAnyCageLease(door, target.slotIndex) then
         error("World exit already has an active lease")
       end
       local routes = routeCandidates(door)
       local rooms = routeRooms(type(routes) == "table" and routes[roomID] or nil)
       if type(rooms) ~= "table" or #rooms == 0 then error("World exit room type is unavailable") end
-      return target, "roomCategory", reward
+      requireRouteFunctions()
+      return target, "roomCategory", reward, previous
     end
 
     local function apply(params)
-      local target, mode, reward = preflightApply(params)
+      local target, mode, reward, previous = preflightApply(params)
+      -- Restore the native baseline only after B has passed preflight. Undo
+      -- for B then restores the original exit, including an absent map entry.
+      -- The one-shot ledger classifies a failure after this boundary as unknown.
+      if previous ~= nil then
+        runtimeState.protectMutation(function(operation)
+          local object = target.wheel or target.door
+          local room = object.Room
+          local collection = target.wheel and "ShipWheels" or "OfferedExitDoors"
+          local function requireExactExit()
+            operation.enter()
+            for _, candidate in pairs(MapState[collection] or {}) do
+              if candidate == object and candidate.Room == room then return end
+            end
+            error("World exit changed during native restoration")
+          end
+          local function presentationIdentity()
+            if target.wheel then return wheelSignature(object) end
+            if target.slotIndex then return cageSlotSignature(object, target.slotIndex) end
+            return routeSignature(object)
+          end
+          requireExactExit()
+          releaseExitLease(target, previous, {
+            enter = requireExactExit, presentationIdentity = presentationIdentity,
+          })
+          requireExactExit()
+        end, { "session", "run", "hero", "room", "map" })
+      end
       if mode == "shipWheel" then
         local wheel = target.wheel
         applyShipWheelReward(wheel, reward, tokenForWheel(wheel), params.room)
@@ -12215,27 +12278,7 @@ if __MacGamingTrainerV1 == nil then
       return runtimeState.protectMutation(function(operation)
         local target, lease = preflightCancel(params)
         operation.enter()
-        if lease.kind == "shipWheel" then
-          wheelLeases[target.wheel] = nil
-          restoreShipWheelReward(target.wheel, lease, operation)
-          return
-        end
-        if lease.kind == "cageReward" then
-          local doorSlots = cageLeases[target.door]
-          if type(doorSlots) == "table" then doorSlots[lease.slotIndex] = nil end
-          restoreCageReward(target.door, lease.slotIndex, lease, operation)
-          releaseDoorHooksIfUnused()
-          return
-        end
-        local door = target.door
-        leases[door] = nil
-        if lease.kind == "reward" then
-          restoreReward(door, lease, operation)
-        else
-          if doorCageRewards(door) ~= nil then setExtraCagePreviewAlpha(door, 1, operation) end
-          refreshPreview(door, operation)
-        end
-        releaseDoorHooksIfUnused()
+        releaseExitLease(target, lease, operation)
       end, { "session", "run", "hero", "room", "map" })
     end
 

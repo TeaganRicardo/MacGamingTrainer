@@ -1433,9 +1433,8 @@ struct Hades2TrainerView: View {
     /// One choice sets the room type and the reward together (#832).
     private func worldExitTargetMenu(_ exit: Hades2WorldExit?) -> some View {
         let title: TrainerPopupLabel
-        if let exit, let lease = exit.activeLease {
-            title = worldExitChoiceLabel(lease.choice, in: exit)
-        } else if let exit, let choice = model.selectedWorldExitChoice, exit.isEnabled(choice) {
+        if let exit, let choice = model.selectedWorldExitChoice,
+           exit.isEnabled(choice) || model.selectedWorldExitWillUndo {
             title = worldExitChoiceLabel(choice, in: exit)
         } else {
             title = TrainerPopupLabel(primary: text("hades2.worldActions.noTarget"))
@@ -1508,12 +1507,12 @@ struct Hades2TrainerView: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.applyWorldExit))
         } action: {
             TrainerSecondaryActionButton(
-                title: text(model.selectedWorldExitLease != nil ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
+                title: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
                 enabled: model.selectedWorldExitActionAvailable,
-                latched: model.selectedWorldExitLease != nil,
+                latched: model.selectedWorldExitWillUndo,
                 subduedLatched: true,
                 widthRole: .compactRow,
-                helpText: text(model.selectedWorldExitLease != nil ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                helpText: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
