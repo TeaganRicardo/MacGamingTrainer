@@ -620,6 +620,7 @@ class SaveRestoreTransaction:
         expected_paths=None,
         owned_keys=None,
         snapshot_origin="preRestore",
+        record_previous_snapshot=None,
     ):
         # Recovery evidence can preserve the whole save set. Mutation authority
         # is narrower for a selected replacement: unrelated live files must not
@@ -657,6 +658,8 @@ class SaveRestoreTransaction:
                     origin=snapshot_origin,
                 )
                 previous_snapshot_id = previous['id']
+                if record_previous_snapshot is not None:
+                    record_previous_snapshot(previous_snapshot_id)
 
             self._verify_pre_mutation_state(baseline_hashes, owned_keys, target_running)
             if require_idle and self.busy_probe is not None:
@@ -897,7 +900,7 @@ class SaveRestoreTransaction:
             snapshot_origin="automaticPreEdit",
         )
 
-    def restore(self, snapshot_id, preserve_current=False, target_running=False):
+    def restore(self, snapshot_id, preserve_current=False, target_running=False, *, record_previous_snapshot=None):
         if type(preserve_current) is not bool or type(target_running) is not bool:
             raise ValueError('Restore options must be boolean.')
         verified = self.store.load_verified_snapshot(snapshot_id)
@@ -913,4 +916,5 @@ class SaveRestoreTransaction:
             target_running=target_running,
             success={'restored': True, 'snapshotId': snapshot_id},
             operation_name='Restore',
+            record_previous_snapshot=record_previous_snapshot,
         )
