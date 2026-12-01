@@ -68,15 +68,7 @@ class HadesAdapter(GameAdapter):
         self._connected_game_version = ''
         self.preferences = preferences or HadesPreferenceStore(context.data_dir / 'preferences.json')
         self.profiles = HadesProfileStore(self.preferences.path.parent / 'profiles')
-        self.features = default_preferences()
-        self._preferences_error = None
-        try:
-            self.features = self.preferences.load()
-        except AdapterError as error:
-            # Keep the backend available. Edits that merge into the unread
-            # document are refused (see _require_known_desired_state) so the
-            # durable file is never replaced by defaults plus one change.
-            self._preferences_error = error
+        self._load_preferences()
         self._game_speed_actual = None
         self._game_speed_error = None
         self.save_workspaces = SaveEditorWorkspaceRegistry(
@@ -132,6 +124,9 @@ class HadesAdapter(GameAdapter):
         return HadesSaveWorkspace.open(save_service, snapshot_id=snapshot_id, source=source, target=target)
 
     def dispatch(self, command, params, request_id):
+        if command == 'reload_preferences':
+            self._load_preferences()
+            return self._observe({**self._offline(), 'features': self.features})
         if command.startswith('save_editor_'):
             return self._save_editor(command[len('save_editor_'):], params)
         if command == 'list_profiles':
@@ -523,6 +518,15 @@ class HadesAdapter(GameAdapter):
             # Re-read: raises the typed failure while the document stays unreadable.
             self.features = self.preferences.load()
             self._preferences_error = None
+
+    def _load_preferences(self):
+        self._preferences_error = None
+        try:
+            self.features = self.preferences.load()
+        except AdapterError as error:
+            # Refuse partial merges into an unreadable durable document.
+            self.features = default_preferences()
+            self._preferences_error = error
 
     @staticmethod
     def _observed_locks(state):

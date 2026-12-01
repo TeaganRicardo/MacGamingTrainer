@@ -718,6 +718,7 @@ _COMMAND_SPECS = (
         inner=STATUS_COMMAND_BUDGET_SECONDS,
         reply_kind="snapshot",
     ),
+    _spec("reload_preferences", invoke=_direct("reload_preferences"), reply_kind="snapshot", trusted=False),
     _spec(
         "connect",
         timeout=CONNECT_OPERATION_BUDGET_SECONDS + CONNECT_ATTACH_HEADROOM_SECONDS,

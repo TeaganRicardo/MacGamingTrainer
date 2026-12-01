@@ -975,6 +975,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         rows = []
         if scope in ("all", "resources"):
             rows.extend(self._resource_rows(language))
+            rows.extend(save_quest_rewards.direct_field_rows(root, language, self._game_path))
         if scope in ("all", "records"):
             rows.extend(self._player_stat_rows(language))
             rows.extend(save_history.rows(root, language, game_path=self._game_path))
@@ -1078,9 +1079,6 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                         continue
                     self._present_dialogue_row(row, scene, language)
                     row["_search"] = (search,)
-        rows = [row for row in rows if row["domain"] != "dialogue"
-                or (scenes.get(row["rawId"], {}).get("content")
-                    and scenes[row["rawId"]]["playbackKnown"])]
         page = entity_page(rows, search=search, offset=offset, limit=limit,
                            aliases=aliases)
         return {
@@ -1192,6 +1190,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows = self._overview_rows(language)
         elif domain == "resources":
             rows = self._resource_rows(language)
+            rows.extend(save_quest_rewards.direct_field_rows(self.document.lua_state, language, self._game_path))
         elif domain == "playerStats":
             rows = self._player_stat_rows(language)
         elif domain in ("flags", "dialogue", "progression", "quests", "arcana"):
@@ -1323,6 +1322,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             semantic = save_quest_rewards.descriptor(self.document.lua_state, entry_id, self._narrative_investigation())
             if semantic is not None:
                 return semantic
+        if prefix == "dialogueReset" and self._narrative_investigation().reset_source_mismatches():
+            raise Hades2ValueError("hades2.saveEditor.error.evidenceUnavailable",
+                                   "Installed StoryResetData does not match the supported source.")
         semantic = save_history.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic
@@ -1365,9 +1367,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         elif prefix in ("flag", "dialogue", "dialogueReset", "dialogueChoice", "quest", "questObservation", "speech"):
             rows = [save_narrative.entry_row(root, entry_id, language, self._game_path)]
             if prefix in ("dialogue", "dialogueReset", "dialogueChoice"):
-                scene = self._narrative_investigation().scene_row(
-                    root, rows[0]["rawId"], language, self._dialogue_write_decisions())
-                self._present_dialogue_row(rows[0], scene, language)
+                investigation = self._narrative_investigation(required=prefix == "dialogueReset")
+                if investigation is not None:
+                    scene = investigation.scene_row(
+                        root, rows[0]["rawId"], language, self._dialogue_write_decisions())
+                    self._present_dialogue_row(rows[0], scene, language)
             elif prefix == "speech":
                 scenes = self._narrative_investigation().query(
                     root, search=rows[0]["rawId"], offset=0, limit=100000,

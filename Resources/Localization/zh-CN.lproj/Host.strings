@@ -190,11 +190,9 @@
 "host.feedback.currentIssues" = "当前问题";
 "host.feedback.closeDetails" = "关闭";
 
-"host.startup.alreadyRunning" = "另一个修改器实例已在运行";
-"host.startup.useExisting" = "请使用已打开的修改器窗口。如果找不到窗口，请退出另一个修改器实例后重新打开。无需重启游戏。";
-"host.startup.ownershipUnavailable" = "无法确认修改器运行所有权";
-"host.startup.ownershipRecovery" = "请退出修改器并检查下方文件访问错误，然后重新打开。";
-"host.startup.quit" = "退出";
+"host.liveSession.unavailable" = "实时功能不可用";
+"host.liveSession.occupied" = "另一个修改器实例正在控制此游戏。请退出该实例，然后刷新重试。";
+"host.liveSession.lockUnavailable" = "无法打开实时会话锁。请解决文件访问错误后刷新。{0}";
 "host.save.operation.retention" = "更新自动备份规则";
 "host.save.operation.protection" = "更新备份保护";
 "host.save.notice.retentionSaved" = "自动备份规则已保存，将在下次成功编辑后整理。";

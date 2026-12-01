@@ -4,6 +4,7 @@ import Foundation
 enum Hades2Command: String {
     case scan = "scan"
     case status = "status"
+    case reloadPreferences = "reload_preferences"
     case connect = "connect"
     case disconnect = "disconnect"
     case launch = "launch"
@@ -93,7 +94,7 @@ enum Hades2Command: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .scan, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile: return false
+        case .scan, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile: return false
         default: return true
         }
     }
