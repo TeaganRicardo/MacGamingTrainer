@@ -423,9 +423,33 @@ if scenario == "forced-equipment" then
   eq(keepsakeUnlocked, false, "forced Keepsake changed unlock")
   KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
   check(hasTrait("AthenaEncounterKeepsake"), "closing native menu without a choice removed the forced keepsake")
+
+  -- The previous run's close hook must remain usable after a new run starts.
+  -- A forced keepsake can remain equipped for the whole run without ever
+  -- opening the native rack, so the hook must not be stranded on that run.
+  local previousRun = CurrentRun
+  CurrentRun = ShallowCopyTable(previousRun)
+  CurrentRun.Hero = ShallowCopyTable(previousRun.Hero)
+  CurrentRun.Hero.Traits = {}
+  CurrentRun.Hero.TraitDictionary = {}
+  CurrentRun.KeepsakeCache = {}
+  CurrentRun.BlockedKeepsakes = { "AthenaEncounterKeepsake" }
+  resetTraits({ Name = "DoraKeepsake" })
+  GameState.LastAwardTrait = "DoraKeepsake"
+  local nextRunKeepsake = M.dispatch("spawn_reward", {
+    reward = "keepsake:AthenaEncounterKeepsake",
+    requestId = "force-keepsake-next-run",
+    force = true,
+  })
+  check(nextRunKeepsake.applied and hasTrait("AthenaEncounterKeepsake")
+    and not hasTrait("DoraKeepsake"), "next-run forced Keepsake readback")
+  eq(GameState.LastAwardTrait, "DoraKeepsake", "next-run forced Keepsake changed persistent selection")
+  KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
+  check(hasTrait("AthenaEncounterKeepsake"), "next-run no-choice close removed the forced keepsake")
   GameState.LastAwardTrait = "NativeSwapKeepsake"
   KeepsakeScreenClose({ LastTrait = "DoraKeepsake" })
-  check(hasTrait("NativeSwapKeepsake") and not hasTrait("AthenaEncounterKeepsake"), "native swap kept stale forced effect")
+  check(hasTrait("NativeSwapKeepsake") and not hasTrait("AthenaEncounterKeepsake"),
+    "next-run native swap kept stale forced effect")
   resetTraits({ Name = "DoraKeepsake" })
   GameState.LastAwardTrait = "DoraKeepsake"
   UnequipKeepsake = function(_, name) RemoveWeaponTrait(name) end
@@ -493,7 +517,7 @@ if scenario == "forced-equipment" then
   eq(GameState.WeaponsUnlocked.StaffAspectTrait, nil, "forced Aspect changed unlock")
   eq(GameState.LastWeaponUpgradeName.WeaponStaffSwing, nil, "forced Aspect changed persistent choice")
 
-  GameState.MetaUpgradeState.DoorHealCard = nil
+  GameState.MetaUpgradeState.DoorHealCard = { Unlocked = false, Level = 0 }
   GameState.FatedStatus = "Fated"
   FatedDisableMetaUpgrades = { DoorHealCard = true }
   MetaUpgradeCardData.DoorHealCard.OnGrantedFunctionName = "GrantMetaUpgradeCurrency"
@@ -510,7 +534,10 @@ if scenario == "forced-equipment" then
   check(arcana.applied and hasTrait("DoorHealMetaUpgrade"), "forced Arcana readback")
   eq(GameState.Resources.Money, 125, "forced Arcana grant did not add current-run obols")
   eq(GameState.LifetimeResourcesGained.Money, nil, "forced Arcana updated lifetime obols")
-  eq(GameState.MetaUpgradeState.DoorHealCard, nil, "forced Arcana created an unlock or loadout record")
+  eq(GameState.MetaUpgradeState.DoorHealCard.Unlocked, false, "forced Arcana changed the unlock state")
+  eq(GameState.MetaUpgradeState.DoorHealCard.Level, 0, "forced Arcana changed the saved level")
+  eq(GameState.MetaUpgradeState.DoorHealCard.Equipped, nil, "forced Arcana created a native loadout record")
+  eq(CurrentRun.Hero.Traits[#CurrentRun.Hero.Traits].Rarity, "Common", "locked Arcana did not use its base rarity")
   eq(CurrentRun.TemporaryMetaUpgrades.DoorHealCard, nil, "forced Arcana created a native loadout mutation")
   check(GameState.TraitsTaken == priorTraits and priorTraits.Original, "forced effects replaced durable trait progression")
   for key, value in pairs(priorTraits) do eq(value, nativeTraitsTaken[key], "forced effects entered durable trait progression") end
