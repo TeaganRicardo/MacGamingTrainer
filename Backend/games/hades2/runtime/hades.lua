@@ -13520,7 +13520,7 @@ if __MacGamingTrainerV1 == nil then
         local plan = { mode = "arcana", grant = grant,
           card = card, state = state, gameState = GameState, arcanaStates = states, force = force }
         local rarities = type(TraitRarityData) == "table" and TraitRarityData.RarityUpgradeOrder or nil
-        local level = type(state) == "table" and GetMetaUpgradeLevel(entry.sourceId) or 1
+        local level = type(state) == "table" and state.Unlocked == true and GetMetaUpgradeLevel(entry.sourceId) or 1
         local rarity = type(rarities) == "table" and rarities[level] or nil
         validateAcquisitionOwner(entry, plan)
         if type(rarity) ~= "string" then error("Selected boon is not currently eligible") end
@@ -13905,7 +13905,7 @@ if __MacGamingTrainerV1 == nil then
               releaseHook("KeepsakeScreenClose")
             end
             return table.unpack(reply, 1, reply.n)
-          end)
+          end, "session")
         else
           M.forcedKeepsake = nil
           releaseHook("KeepsakeScreenClose")
