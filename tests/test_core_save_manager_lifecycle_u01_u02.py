@@ -88,6 +88,13 @@ for raw in sys.stdin:
         time.sleep(0.45 if snapshot_id == 'b' else 0.05)
         result['operation']={'deleted': True, 'id': snapshot_id}
     elif command == 'core.save.apply_staged':
+        if params == {'snapshotId': 'rollback-retry'}:
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                'error':{'code':'rollback_failed','presentation':'host.save.error.restoreFailed'},
+            }), flush=True)
+            continue
         if params:
             assert params == {'snapshotId': 'queued-restore'}
             result['operation']={'applied': True, 'restore': {'restored': True, 'hot': True}}
@@ -120,7 +127,7 @@ for raw in sys.stdin:
             }), flush=True)
             continue
         assert params.get('preserveCurrent') is True
-        if snapshot_id == 'queued-restore':
+        if snapshot_id in ('queued-restore', 'rollback-retry'):
             result['operation']={'staged': True}
             result['pendingRestore']={'snapshotId': snapshot_id, 'preserveCurrent': True, 'canRetryWhileRunning': True}
         else:
@@ -485,6 +492,15 @@ struct Runner {
         model.applyStagedIfPossible(snapshotID: "queued-restore")
         if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.pendingApplied" || model.pendingRestore != nil {
             fail("manual retry did not finish and clear the pending restore: \(model.notice)")
+        }
+        model.restore(id: "rollback-retry", preserveCurrent: true)
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
+            fail("restore did not expose the queued rollback fixture")
+        }
+        model.applyStagedIfPossible(snapshotID: "rollback-retry")
+        if !waitUntil(2.0, { !model.busy }) || model.error != "host.save.error.restoreFailed" ||
+            model.pendingRestore?.indeterminate != true || model.pendingRestore?.canRetryWhileRunning != false {
+            fail("manual retry did not expose the indeterminate restore: \(model.error)")
         }
         model.restore(id: "rollback-with-path", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy }) ||

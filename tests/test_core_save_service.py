@@ -432,6 +432,17 @@ previous = provider_service.store.load_verified_snapshot(applied['restore']['pre
 assert (previous['root'] / 'files/main/Profile1.sav').read_bytes() == b'provider-current'
 assert len(provider_service.list_state()['snapshots']) == 3
 
+# A new explicit Restore replaces a queued request, even for the same backup.
+for new_target in (provider_target, explicit_provider_target):
+    (saves / 'Profile1.sav').write_bytes(b'provider-current')
+    provider.busy = True
+    assert provider_service.restore(provider_target['id'])['staged'] is True
+    provider.busy = False
+    restored = provider_service.restore(new_target['id'], preserve_current=False)
+    assert restored['restored'] and restored['hot'] and restored['snapshotId'] == new_target['id']
+    assert provider_service.pending_restore() is None
+    assert provider_service.apply_staged() == {'applied': False}
+
 # Provider naming is evaluated inside the successful hot-snapshot attempt.
 # If the save changes after the first description, the retry must describe the
 # bytes that are actually committed rather than keeping stale naming metadata.

@@ -156,9 +156,16 @@ final class TrainerSaveManagerModel: ObservableObject {
             operation: "host.save.operation.applyPending",
             successNotice: nil
         ) { [weak self] reply in
+            guard let self else { return }
+            if reply.failure?.code == "rollback_failed", let pending = self.pendingRestore, let id = pending.snapshotID {
+                self.pendingRestore = TrainerPendingRestore(row: [
+                    "snapshotId": id, "stagedAt": pending.stagedAt, "indeterminate": true,
+                ])
+                return
+            }
             guard let operation = reply.result?["operation"] as? [String: Any],
                   operation["applied"] as? Bool == true else { return }
-            self?.setNotice("host.save.notice.pendingApplied")
+            self.setNotice("host.save.notice.pendingApplied")
         }
     }
 

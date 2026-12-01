@@ -412,6 +412,9 @@ class CoreSaveService:
         if running and self.spec.restore_policy == 'stoppedOnly':
             return self._stage(snapshot_id, preserve_current)
 
+        # An explicit Restore supersedes the ordinary queued request. Clear it
+        # before writing so an interrupted new restore cannot leave it armed.
+        self._staged_path().unlink(missing_ok=True)
         try:
             return self._transaction().restore(
                 snapshot_id,
