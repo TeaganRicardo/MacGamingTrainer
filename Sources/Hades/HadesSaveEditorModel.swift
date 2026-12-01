@@ -322,7 +322,6 @@ final class HadesSaveEditorModel: ObservableObject {
     var busy: Bool { client.busy }
     var recoveryPath: String? { client.recoveryPath }
     var recoveryUnresolved: Bool { client.recoveryUnresolved }
-    var runningApplyConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent? { client.runningApplyConsent }
     private struct PageScope: Equatable {
         let domain: String
         let language: String
@@ -373,7 +372,6 @@ final class HadesSaveEditorModel: ObservableObject {
         let key = draftKey(id, baseline)
         if active {
             guard baseline == baselineGeneration, canEditRows else { return }
-            client.cancelRunningApplyConsent()
             activeEdits.insert(key)
         } else { activeEdits.remove(key) }
     }
@@ -520,7 +518,6 @@ final class HadesSaveEditorModel: ObservableObject {
     func dismissDetail() { client.invalidate(.detail); editingRow = nil; editingTyped = false }
     func updateTextDraft(_ text: String?, for entryID: String, baseline: String? = nil) {
         if let baseline, baseline != baselineGeneration { return }
-        if textDrafts[entryID] != text { client.cancelRunningApplyConsent() }
         if let text {
             textDrafts[entryID] = text
         } else {
@@ -530,7 +527,6 @@ final class HadesSaveEditorModel: ObservableObject {
 
     func discardDraft(_ row: HadesSaveEditorRow, workspace captured: String?) {
         if captured == workspaceID, row.baselineGeneration == baselineGeneration {
-            client.cancelRunningApplyConsent()
             failedDrafts.remove(draftKey(row.id, row.baselineGeneration))
             textDrafts.removeValue(forKey: row.id)
             activeEdits.remove(draftKey(row.id, row.baselineGeneration))
@@ -612,32 +608,19 @@ final class HadesSaveEditorModel: ObservableObject {
             _ = self?.applyReview(result, scope: "review")
         }
     }
-    func cancelRunningApplyConsent() {
-        client.cancelRunningApplyConsent()
-    }
-    func confirmRunningApply(_ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent) {
-        guard canApply, client.consumeRunningApplyConsent(consent, targetID: selectedTargetID) else { return }
-        apply(baseline: consent.baselineGeneration, allowRunning: true)
-    }
     func apply(baseline: String?) {
-        apply(baseline: baseline, allowRunning: false)
-    }
-    private func apply(baseline: String?, allowRunning: Bool) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
         let target = selectedTargetID
         applying = true; readyGeneration = nil; receipt = nil; searchTask?.cancel()
         client.invalidate(.query); client.invalidate(.detail)
         queryLoading = false
         let sentDrafts = textDrafts
-        perform("apply", params: ["draftEntryIds": Array(sentDrafts.keys).sorted(), "allowRunning": allowRunning], scope: "apply", workspace: workspaceID, baseline: baseline,
+        perform("apply", params: ["draftEntryIds": Array(sentDrafts.keys).sorted()], scope: "apply", workspace: workspaceID, baseline: baseline,
                 failed: { [weak self] failure in
                     guard let self else { return }
                     self.readyGeneration = baseline
                     if failure?.code == "save_target_changed", self.selectedTargetID == target {
                         self.selectedTargetID = ""
-                        self.client.cancelRunningApplyConsent()
-                    } else if !allowRunning, failure?.code == "save_target_running", self.selectedTargetID == target {
-                        self.client.offerRunningApplyConsent(targetID: target)
                     }
                 },
                 finished: { [weak self] in self?.applying = false }) { [weak self] result in

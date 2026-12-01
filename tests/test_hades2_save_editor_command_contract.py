@@ -148,7 +148,7 @@ expected_calls = [
     ("unstage", {"entryId": "resource:MetaCurrency", "language": "en"}),
     ("review", {"language": "zh-CN"}),
     ("cancel", {"language": "en"}),
-    ("apply", {"draftEntryIds": [], "allowRunning": False}),
+    ("apply", {"draftEntryIds": [], "allowRunning": True}),
 ]
 assert probe.calls == [(name, dict(params, workspaceId="selected-document") if name != "open" else params)
                        for name, params in expected_calls]

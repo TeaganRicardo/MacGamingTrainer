@@ -311,50 +311,11 @@ private struct TrainerSaveEditorWindowModifier: ViewModifier {
     }
 }
 
-private struct TrainerSaveEditorRunningApplyModifier: ViewModifier {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    let consent: TrainerStructuredSaveEditorClient.RunningApplyConsent?
-    let onConfirm: (TrainerStructuredSaveEditorClient.RunningApplyConsent) -> Void
-    let onCancel: () -> Void
-    @State private var presentedConsent: TrainerStructuredSaveEditorClient.RunningApplyConsent?
-
-    func body(content: Content) -> some View {
-        content
-            .alert(
-                localization.localized("host.saveEditor.runningApply.title"),
-                isPresented: Binding(
-                    get: { presentedConsent != nil },
-                    set: { if !$0 { presentedConsent = nil } }
-                ),
-                presenting: presentedConsent
-            ) { captured in
-                Button(localization.localized("host.saveEditor.runningApply.confirm"), role: .destructive) {
-                    onConfirm(captured)
-                }
-                Button(localization.localized("host.cancel"), role: .cancel, action: onCancel)
-            } message: { _ in
-                Text(localization.localized("host.saveEditor.runningApply.message"))
-            }
-            .onChange(of: consent?.id, initial: true) { _, _ in
-                // Native alert dismissal owns presentation only. The client
-                // consumes the captured permission in the chosen action.
-                presentedConsent = consent
-            }
-    }
-}
-
 extension View {
     package func trainerSaveEditorWindow() -> some View {
         modifier(TrainerSaveEditorWindowModifier())
     }
 
-    package func trainerSaveEditorRunningApplyConsent(
-        _ consent: TrainerStructuredSaveEditorClient.RunningApplyConsent?,
-        onConfirm: @escaping (TrainerStructuredSaveEditorClient.RunningApplyConsent) -> Void,
-        onCancel: @escaping () -> Void
-    ) -> some View {
-        modifier(TrainerSaveEditorRunningApplyModifier(consent: consent, onConfirm: onConfirm, onCancel: onCancel))
-    }
 }
 
 package enum TrainerSaveEditorAccessibility {

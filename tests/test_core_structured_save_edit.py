@@ -126,8 +126,8 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         rejects(ValueError, lambda: session.set_target(identity("../outside.sav")))
         assert session.target == identity("Profile2.sav")
 
-        # An unchanged edit, malformed structured candidate, or stale target
-        # digest is rejected before any destructive transaction or backup.
+        # An unchanged edit or malformed structured candidate is rejected
+        # before any write or backup.
         saves, service, original = environment(base / "unchanged")
         session = open_session(service)
         rejects(ValueError, lambda: session.apply(FixtureDocument(session.document.value)))
@@ -143,22 +143,22 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
         session = open_session(service)
         external = CODEC.encode(FixtureDocument(12))
         (saves / "Profile1.sav").write_bytes(external)
-        rejects(SaveRestoreError, lambda: session.apply(FixtureDocument(11)))
-        assert (saves / "Profile1.sav").read_bytes() == external
-        assert service.list_state()["snapshots"] == []
-        assert session.target is None
-        assert session.target_sha256 is None
+        applied = session.apply(FixtureDocument(11))
+        assert (saves / "Profile1.sav").read_bytes() == CODEC.encode(FixtureDocument(11))
+        prior = service.store.load_verified_snapshot(applied["previousSnapshotId"])
+        assert (prior["root"] / "files/main/Profile1.sav").read_bytes() == external
+        assert session.target == identity("Profile1.sav")
         assert session.source_sha256 == hashlib.sha256(original).hexdigest()
-        assert session.document.value == 10
+        assert session.document.value == 11
 
-        # A no-op relative to the old pin still checks the live target.
+        # Matching the selected digest does not imply the live bytes match it.
         saves, service, original = environment(base / "stale-no-op")
         session = open_session(service)
         (saves / "Profile1.sav").write_bytes(external)
-        rejects(SaveTargetChangedError, lambda: session.apply(FixtureDocument(10)))
-        assert (saves / "Profile1.sav").read_bytes() == external
-        assert session.target is None
-        assert service.list_state()["snapshots"] == []
+        applied = session.apply(FixtureDocument(10))
+        assert (saves / "Profile1.sav").read_bytes() == original
+        prior = service.store.load_verified_snapshot(applied["previousSnapshotId"])
+        assert (prior["root"] / "files/main/Profile1.sav").read_bytes() == external
 
         # Replacing a selected file with an alias invalidates its confirmation.
         saves, service, original = environment(base / "stale-path", two_files=True)

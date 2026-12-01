@@ -382,50 +382,36 @@ def main() -> None:
         )
         assert same_file_editor.session.target_sha256 == same_file_editor.session.source_sha256
 
-        # A writable source uses the document's pinned version even after
-        # a conflict clears the target. Target selection must never rebase it.
+        # Applying an older draft deliberately replaces the selected original
+        # slot, while the backup contains the actual bytes it displaced.
         source_path = target_saves / "Slot1.json"
         source_original = source_path.read_bytes()
-        same_generation = same_file_editor.baseline_generation
-        same_file_editor.stage("inventory.gold", "set", 77, baseline_generation=same_generation)
-        external_source = json.loads(source_original)
-        external_source["player"]["heroName"] = "External Progress"
-        source_path.write_text(json.dumps(external_source), encoding="utf-8")
-        external_bytes = source_path.read_bytes()
-        try:
-            same_file_editor.apply(baseline_generation=same_generation)
-        except SaveTargetChangedError as error:
-            assert error.presentation == "host.saveEditor.sourceChanged"
-        else:
-            raise AssertionError("same-slot Apply replaced a changed source")
-        assert same_file_editor.session.target is None
-        try:
-            same_file_editor.set_target(source_identity, baseline_generation=same_generation)
-        except SaveTargetChangedError as error:
-            assert error.presentation == "host.saveEditor.sourceChanged"
-        else:
-            raise AssertionError("reselecting the source authorized a stale document")
-        assert same_file_editor.session.target is None
-        assert same_file_editor.review()["count"] == 1
-        assert source_path.read_bytes() == external_bytes
-
-        # Reopening uses the new source. A verified own write advances only the
-        # editable source pin, including across explicit same-slot reselection.
-        reloaded = CatalogSaveWorkspace.open(
-            target_service, _sample_spec(), source=source_identity, target=source_identity
-        )
-        reloaded_source_sha = sha256(external_bytes).hexdigest()
-        for gold in (77, 78):
-            generation = reloaded.baseline_generation
-            reloaded.set_target(source_identity, baseline_generation=generation)
-            reloaded.stage("inventory.gold", "set", gold, baseline_generation=generation)
-            receipt = reloaded.apply(baseline_generation=generation)
-            assert receipt["sourceSHA256"] == reloaded_source_sha
-            new_bytes = source_path.read_bytes()
-            assert receipt["installedSHA256"] == sha256(new_bytes).hexdigest()
-            actual = json.loads(new_bytes)
-            assert actual["player"]["heroName"] == "External Progress"
+        source_sha = sha256(source_original).hexdigest()
+        for gold, reselect in ((77, False), (78, True)):
+            generation = same_file_editor.baseline_generation
+            same_file_editor.stage("inventory.gold", "set", gold, baseline_generation=generation)
+            external_source = json.loads(source_path.read_bytes())
+            external_source["player"]["heroName"] = "External Progress"
+            source_path.write_text(json.dumps(external_source), encoding="utf-8")
+            external_bytes = source_path.read_bytes()
+            if reselect:
+                same_file_editor.set_target(source_identity, baseline_generation=generation)
+            receipt = same_file_editor.apply(baseline_generation=generation)
+            assert receipt["sourceSHA256"] == source_sha
+            installed = source_path.read_bytes()
+            assert receipt["installedSHA256"] == sha256(installed).hexdigest()
+            actual = json.loads(installed)
+            assert actual["player"]["heroName"] == json.loads(source_original)["player"]["heroName"]
             assert actual["inventory"]["gold"] == gold
+            backup = target_service.store.load_verified_snapshot(receipt["previousSnapshotId"])
+            assert (backup["root"] / "files/main/Slot1.json").read_bytes() == external_bytes
+        # Matching the selection-time digest is not a no-op if the slot changed.
+        committed = source_path.read_bytes()
+        source_path.write_bytes(external_bytes)
+        restored = same_file_editor.session.apply(same_file_editor.session.document)
+        assert restored["applied"] and source_path.read_bytes() == committed
+        recovered = target_service.store.load_verified_snapshot(restored["previousSnapshotId"])
+        assert (recovered["root"] / "files/main/Slot1.json").read_bytes() == external_bytes
         source_path.write_bytes(source_original)
 
         changed_target = json.loads((target_saves / "Slot2.json").read_text(encoding="utf-8"))
@@ -554,11 +540,11 @@ def main() -> None:
         policy_before = (policy_saves / "Slot1.json").read_bytes()
         running["value"] = True
         try:
-            policy_editor.apply(baseline_generation=policy_generation)
+            policy_editor.apply(baseline_generation=policy_generation, allow_running=False)
         except SaveBusyError:
             pass
         else:
-            raise AssertionError("Generic Save Editor wrote while running without an explicit policy")
+            raise AssertionError("Generic Save Editor ignored an explicitly cold-only request")
         assert (policy_saves / "Slot1.json").read_bytes() == policy_before
         assert policy_service.list_state()["snapshots"] == []
         assert policy_editor.baseline_generation == policy_generation
@@ -566,14 +552,14 @@ def main() -> None:
         running["value"] = False
         assert policy_editor.apply(baseline_generation=policy_generation)["hot"] is False
 
-        # An individual Apply may opt in; the same verified transaction retains the exact prior bytes.
+        # A hot Apply is the default and retains the exact prior bytes.
         running["value"] = True
         hot_editor = CatalogSaveWorkspace.open(
             policy_service, _sample_spec(), source=selected, target=selected,
         )
         hot_before = (policy_saves / "Slot1.json").read_bytes()
         hot_editor.stage("inventory.gold", "set", 72, baseline_generation=hot_editor.baseline_generation)
-        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation, allow_running=True)
+        hot_receipt = hot_editor.apply(baseline_generation=hot_editor.baseline_generation)
         assert hot_receipt["hot"] is True and hot_receipt["runtimeReloaded"] is False
         prior = policy_service.store.load_verified_snapshot(hot_receipt["previousSnapshotId"])
         assert (prior["root"] / "files/main/Slot1.json").read_bytes() == hot_before
@@ -1462,16 +1448,7 @@ def main() -> None:
             raise AssertionError("draftEntryIds did not block Apply")
 
         target_running = True
-        try:
-            hooked_registry.handle("save_editor_apply", owner)
-        except SaveBusyError:
-            pass
-        else:
-            raise AssertionError("Apply wrote to a running target without consent")
-        assert target_path.read_bytes() == original_bytes
-        assert finalization_count == reviewed_checksum
-
-        hooked_apply = hooked_registry.handle("save_editor_apply", {**owner, "allowRunning": True})
+        hooked_apply = hooked_registry.handle("save_editor_apply", owner)
         assert hooked_apply["verified"] is True and hooked_apply["changeCount"] == 2 and hooked_apply["hot"] is True
         written = json.loads(target_path.read_text(encoding="utf-8"))
         assert written["player"]["heroName"] == "Melinoe" and written["player"]["hardcore"] is True

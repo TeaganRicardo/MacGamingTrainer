@@ -550,7 +550,7 @@ def _save_editor_apply(raw):
     if not isinstance(entries, list) or any(
             not isinstance(entry, str) or not entry for entry in entries):
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor draft identities are invalid.")
-    allow_running = params.get("allowRunning", False)
+    allow_running = params.get("allowRunning", True)
     if type(allow_running) is not bool:
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "allowRunning must be boolean.")
     return {"draftEntryIds": list(dict.fromkeys(entries)), "allowRunning": allow_running}
