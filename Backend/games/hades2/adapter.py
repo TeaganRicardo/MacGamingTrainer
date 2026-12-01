@@ -403,6 +403,14 @@ class Hades2Adapter(GameAdapter):
         self._overlay_preferences()
 
     def _attach_runtime(self,pid,recover_lost_attach=False):
+        refusal = self._runtime_image_refusal
+        if refusal is not None and refusal.pid == pid:
+            self.state['runtimeImageRequired'] = True
+            raise Hades2RuntimeError(
+                'hades2.error.unsupportedBuild',
+                'The current Hades II process was already rejected for this runtime image.',
+                code='incompatible',
+            )
         try:
             self.recovery.bind(pid)
             if recover_lost_attach:
