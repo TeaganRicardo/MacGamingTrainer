@@ -84,7 +84,7 @@ for raw in sys.stdin:
     req = json.loads(raw)
     with pathlib.Path(__file__).with_suffix('.commands.jsonl').open('a') as log:
         log.write(json.dumps(req) + '\n')
-    payload = {'connected': True, 'status': 'ready', 'scene': 'run',
+    payload = {'connected': True, 'status': 'ready', 'scene': 'run', 'health': 73,
                'capabilities': {'sellTraits': True}}
     issues_path = pathlib.Path(__file__).with_name('issues.json')
     if issues_path.exists():
@@ -113,6 +113,9 @@ for raw in sys.stdin:
             reply['ok'] = False
             reply['error'] = {'code': 'action_observation_failed',
                               'presentation': 'hades2.error.actionObservationFailed'}
+    elif req['command'] == 'observe_status':
+        payload = {'connected': False, 'status': 'restart_required', 'scene': 'unknown',
+                   'hasCurrentRuntimeObservations': False, 'recovery': {'outcome': 'unknown'}}
     elif req['command'] == 'status':
         status_count += 1
         if status_count == 1 and not issues_path.exists():
@@ -140,10 +143,16 @@ func pump(_ seconds: TimeInterval) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func wait(_ timeout: TimeInterval = 4, message: String = "synthetic backend did not reach expected state", _ condition: () -> Bool) {
+func wait(
+    _ timeout: TimeInterval = 4,
+    message: String = "synthetic backend did not reach expected state",
+    file: StaticString = #fileID,
+    line: UInt = #line,
+    _ condition: () -> Bool
+) {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition(), Date() < deadline { pump(0.02) }
-    check(condition(), message)
+    check(condition(), "\(message) [\(file):\(line)]")
 }
 
 func findScroll(_ view: NSView) -> NSScrollView? {
@@ -690,8 +699,15 @@ struct Main {
         func nextNotice(_ expectedKey: String) -> TrainerFeedbackNotice {
             let previousID = model.feedbackNotice?.id
             let eventCount = feedbackEvents.count
-            model.openSellTraits()
-            wait { !model.busy && model.feedbackNotice?.id != previousID && model.feedbackNotice != nil }
+            check(
+                model.openSellTraits(),
+                "openSellTraits was rejected for \(expectedKey): connected=\(model.connected), canOpen=\(model.canOpenSellTraits), busy=\(model.busy), status=\(model.status), notice=\(model.feedbackNotice?.text.key ?? "none")"
+            )
+            wait(
+                message: "missing \(expectedKey): connected=\(model.connected), canOpen=\(model.canOpenSellTraits), busy=\(model.busy), status=\(model.status), notice=\(model.feedbackNotice?.text.key ?? "none")"
+            ) {
+                !model.busy && model.feedbackNotice?.id != previousID && model.feedbackNotice != nil
+            }
             let notice = model.feedbackNotice!
             check(notice.text.key == expectedKey, "receipt meaning changed: \(notice.text.key)")
             check(feedbackEvents.count == eventCount + 1, "one reply produced duplicate feedback events")
@@ -781,10 +797,24 @@ struct Main {
         pump(0.1)
         check(model.feedbackNotice == nil, "expired feedback reappeared during an incidental render")
 
+        check(model.canRefreshFromHost && !model.hostActionsEnabled,
+              "unknown outcome did not allow refresh independently of runtime actions")
+        check(model.health == 73, "fixture did not start with a previous runtime observation")
+        model.refreshFromHost()
+        wait(message: "read-only refresh did not project the retained recovery marker") {
+            !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
+        }
+        check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
+              "read-only refresh released recovery or announced a successful operation")
+        check(model.health == nil, "unverified process identity retained a previous runtime observation")
+
         // A definite new target releases the earlier one-shot uncertainty.
         // Reconnecting the healthy worker alone cannot establish that trust.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1))
         session.targetLifetimeChanged()
         wait { model.backendAvailable && !model.busy }
+        check(model.status == "disconnected" && model.recoveryText == nil && model.hostActionsEnabled,
+              "replacement process did not release recovery")
         model.refreshFromHost()
         wait { !model.busy && model.feedbackNotice != nil }
         let routine = model.feedbackNotice!

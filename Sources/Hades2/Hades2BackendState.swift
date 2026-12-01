@@ -205,6 +205,7 @@ struct Hades2WorldActionsSnapshot: Equatable {
 /// through the ObservableObject and Views.
 struct Hades2StatePatch {
     let connected: Bool?
+    let hasCurrentRuntimeObservations: Bool?
     let pid: Hades2FieldPatch<Int>
     let version: String?
     let status: String?
@@ -272,6 +273,7 @@ struct Hades2StatePatch {
 
     init(_ payload: [String: Any]) {
         connected = payload["connected"] as? Bool
+        hasCurrentRuntimeObservations = payload["hasCurrentRuntimeObservations"] as? Bool
         pid = Self.field(payload, "pid", Int.self)
         version = payload["version"] as? String
         status = payload["status"] as? String

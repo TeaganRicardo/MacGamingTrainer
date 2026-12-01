@@ -196,6 +196,7 @@ package protocol TrainerHostModel: ObservableObject {
     var statusTitle: TrainerTextToken { get }
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
+    var canRefreshFromHost: Bool { get }
     var canAcceptManagementActionsFromHost: Bool { get }
     /// Connection / auto-attach policy declared for the Host sidebar card and
     /// lifecycle coordinator.
@@ -240,6 +241,7 @@ extension TrainerHostModel {
     package func prepareForTermination(completion: @escaping () -> Void) { completion() }
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
     package var canAcceptManagementActionsFromHost: Bool { true }
+    package var canRefreshFromHost: Bool { hostActionsEnabled }
     package var connectionMode: TrainerHostConnectionMode { .attachable }
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
