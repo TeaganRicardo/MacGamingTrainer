@@ -201,18 +201,19 @@ struct TrainerSaveManagerView: View {
     }
 
     private var selectionActions: some View {
-        HStack(spacing: 10) {
+        let deletable = selectedIDs.subtracting(model.pendingRestoreSnapshotIDs)
+        return HStack(spacing: 10) {
             Text(localization.localized("host.selectedCount", arguments: [String(selectedIDs.count)]))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
             Button(role: .destructive) {
-                deleteIDs = selectedIDs
+                deleteIDs = deletable
                 confirmDelete = true
             } label: {
                 Label(localization.localized("host.deleteSelected"), systemImage: TrainerSemanticIcon.Action.remove)
             }
-            .disabled(model.busy)
+            .disabled(model.busy || deletable.isEmpty)
         }
         .trainerPanel(padding: 14)
     }
@@ -329,6 +330,7 @@ struct TrainerSaveManagerView: View {
                     } label: {
                         Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
                     }
+                    .disabled(model.pendingRestoreSnapshotIDs.contains(snapshot.id))
                 }
             }
         }

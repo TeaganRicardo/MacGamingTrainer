@@ -2,7 +2,6 @@ import datetime
 import json
 import logging
 import os
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import Callable, Optional, Union
 
 from .errors import CoreSaveError
 from .module_manifest import SaveManagementSpec
+from .persistence import atomic_write_text
 from .save_resolution import (
     ResolvedSaveFile,
     SaveProvider,
@@ -212,9 +212,6 @@ class CoreSaveService:
         root = self.store.ensure_storage_root()
         return sorted(root.glob('.staged-restore-applying-*.json'))
 
-    def _ensure_data_root(self):
-        return self.store.ensure_storage_root()
-
     def _recovery_paths(self):
         root = self.store.ensure_storage_root()
         transactions = root / 'transactions'
@@ -237,22 +234,11 @@ class CoreSaveService:
             paths.append(str(resolved))
         return paths
 
-    def _write_staged(self, payload):
-        path = self._staged_path()
-        self._ensure_data_root()
-        fd, temp_name = tempfile.mkstemp(prefix='.staged-restore-', suffix='.json', dir=str(path.parent))
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
-                json.dump(payload, handle, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
-                handle.write('\n')
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_name, path)
-        finally:
-            try:
-                Path(temp_name).unlink()
-            except FileNotFoundError:
-                pass
+    def _write_staged(self, path, payload):
+        self.store.ensure_storage_root()
+        atomic_write_text(
+            path, json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + '\n'
+        )
 
     def _quarantine_staged(self, path):
         stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
@@ -263,12 +249,30 @@ class CoreSaveService:
         except OSError:
             return None
 
-    def _read_staged_marker(self, path):
+    @staticmethod
+    def _read_staged_payload(path):
         if path.is_symlink() or not path.is_file():
             raise ValueError('Staged restore marker is unsafe.')
         payload = json.loads(path.read_text(encoding='utf-8'))
         if not isinstance(payload, dict):
             raise ValueError('Staged restore marker must be an object.')
+        return payload
+
+    def _staged_snapshot_ids(self):
+        ids = set()
+        for path in (self._staged_path(), *self._staged_applying_paths()):
+            try:
+                payload = self._read_staged_payload(path)
+            except (OSError, ValueError):
+                continue
+            for key in ('snapshotId', 'previousSnapshotId'):
+                snapshot_id = payload.get(key)
+                if isinstance(snapshot_id, str) and snapshot_id:
+                    ids.add(snapshot_id)
+        return ids
+
+    def _read_staged_marker(self, path):
+        payload = self._read_staged_payload(path)
         snapshot_id = payload.get('snapshotId')
         preserve_current = payload.get('preserveCurrent')
         staged_at = payload.get('stagedAt')
@@ -332,7 +336,7 @@ class CoreSaveService:
             'preserveCurrent': preserve_current,
             'stagedAt': datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
         }
-        self._write_staged(payload)
+        self._write_staged(self._staged_path(), payload)
         return {'staged': True, **payload}
 
     def recovery_paths(self):
@@ -358,6 +362,7 @@ class CoreSaveService:
             'snapshots': snapshots,
             'namingWarning': 'provider_invalid' if any(row['namingWarning'] for row in snapshots) else '',
             'pendingRestore': self.pending_restore(),
+            'pendingRestoreSnapshotIds': sorted(self._staged_snapshot_ids()),
             'recoveryPaths': recovery_paths,
             **self.retention.state(snapshots, recovery_paths),
         }
@@ -389,10 +394,7 @@ class CoreSaveService:
 
     def delete(self, snapshot_id):
         self._require_supported()
-        pending = self.pending_restore()
-        if pending is not None and pending.get('indeterminate'):
-            raise ValueError('Backups cannot be deleted while a staged restore outcome is unconfirmed.')
-        if pending is not None and pending['snapshotId'] == snapshot_id:
+        if snapshot_id in self._staged_snapshot_ids():
             raise ValueError('Pending restore snapshot cannot be deleted.')
         return self.store.delete_snapshot(snapshot_id)
 
@@ -452,9 +454,23 @@ class CoreSaveService:
         path = self._staged_path()
         claimed = path.with_name('.staged-restore-applying-{}.json'.format(uuid.uuid4().hex))
         os.replace(path, claimed)
+
+        def record_previous_snapshot(snapshot_id):
+            # Preserve the link before mutation, including if acknowledgement is lost after commit.
+            self._write_staged(
+                claimed,
+                {
+                    'snapshotId': pending['snapshotId'],
+                    'preserveCurrent': pending['preserveCurrent'],
+                    'stagedAt': pending['stagedAt'],
+                    'previousSnapshotId': snapshot_id,
+                },
+            )
+
         try:
             result = self._transaction().restore(
                 pending['snapshotId'],
+                record_previous_snapshot=record_previous_snapshot,
                 preserve_current=pending['preserveCurrent'],
                 target_running=running,
             )

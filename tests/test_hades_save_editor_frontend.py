@@ -544,7 +544,7 @@ func commands(at url: URL) -> [[String: Any]] {
                 editor.review.actions.contains(where: { $0.id == "row:container" })
         }
 
-        // Recovery failure while typed sheet is open: explicit Cancel is still safe.
+        // An unresolved write still allows typed drafts and removal from Review.
         guard let recoveryTypedBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.editTyped")),
               recoveryTypedBtn.enabled, recoveryTypedBtn.press() else {
             fail("Edit Typed Value button missing before recovery check")
@@ -554,12 +554,24 @@ func commands(at url: URL) -> [[String: Any]] {
         recoverySheet.layoutSubtreeIfNeeded(); pump()
         editor.search = "fail-query"
         editor.query()
-        wait("recovery failure observed while sheet open") { !editor.queryLoading && editor.recoveryPath != nil && !editor.canEditRows }
-        guard let cancelBtn = namedNativeControl(recoverySheet, role: "AXButton", name: text("host.cancel")),
-              cancelBtn.enabled, cancelBtn.press() else {
-            fail("HadesSaveTypedEditor Cancel button missing or disabled during recovery failure")
+        wait("recovery failure observed while sheet open") { !editor.queryLoading && editor.recoveryPath != nil }
+        check(editor.canEditRows && !editor.canApply, "unresolved recovery blocked typed editing or unlocked Apply")
+        let recoveryJSON = textViews(in: recoverySheet).first { $0.isEditable && !$0.isFieldEditor }!
+        check(window.attachedSheet!.makeFirstResponder(recoveryJSON), "failed to focus the typed draft during recovery")
+        recoveryJSON.selectAll(nil)
+        recoveryJSON.insertText("{\"luaType\":\"string\",\"value\":\"draft during recovery\"}", replacementRange: recoveryJSON.selectedRange())
+        pump()
+        guard let doneDuringRecovery = namedNativeControl(recoverySheet, role: "AXButton", name: text("host.done")),
+              doneDuringRecovery.enabled, doneDuringRecovery.press() else {
+            fail("HadesSaveTypedEditor Done button missing or disabled during recovery failure")
         }
-        wait("HadesSaveTypedEditor Cancel dismissed when canEditRows became false") { window.attachedSheet == nil }
+        wait("HadesSaveTypedEditor staged the draft during recovery") {
+            window.attachedSheet == nil && !editor.busy && editor.recoveryUnresolved && !editor.canApply
+        }
+        editor.unstage("row:container", baseline: editor.baselineGeneration!)
+        wait("typed draft was removed during recovery") {
+            !editor.busy && !editor.canApply && !editor.review.actions.contains(where: { $0.id == "row:container" })
+        }
         stateCheck: do {
             editor.openSelection()
             wait("reopened clean save document after recovery test") { !editor.busy && !editor.queryLoading && editor.canEditRows }

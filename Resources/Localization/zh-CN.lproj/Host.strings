@@ -111,7 +111,7 @@
 "host.save.error.writeUnconfirmed" = "此次存档操作的结果尚未确认。请先检查存档状态，再决定是否重复操作。";
 "host.save.error.failed" = "存档操作失败。";
 "host.save.error.rollbackFailed" = "存档恢复失败，且回滚无法完成。恢复副本保留在：{0}";
-"host.save.error.recoveryUnresolved" = "上一次结构化存档编辑的恢复状态尚未确认。由于无法检查恢复状态，当前编辑会话已锁定。";
+"host.save.error.recoveryUnresolved" = "上一次存档编辑的恢复状态尚未确认。应用修改前，请检查恢复状态或选择其他存档槽。";
 "host.save.error.workspaceLimit" = "过多存档编辑器窗口包含未应用的修改或未处理的恢复记录。请先关闭现有存档编辑器窗口后再打开新窗口。";
 "host.save.error.busy" = "存档当前正在使用，请稍后重试。";
 "host.save.error.targetRunning" = "游戏正在运行。请退出游戏后再写入此存档。";

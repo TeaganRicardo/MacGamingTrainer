@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
@@ -289,7 +290,7 @@ assert rollback_failed_service.cancel_staged()['cancelled'] is True
 (saves / 'Profile1.sav').write_bytes(b'indeterminate-target')
 indeterminate_service = CoreSaveService('indeterminate-stage', no_hot_spec, data, is_running)
 indeterminate_target = indeterminate_service.backup()
-indeterminate_recovery = indeterminate_service.backup(display_name='Recovery option')
+indeterminate_other = indeterminate_service.backup(display_name='Unrelated backup')
 (saves / 'Profile1.sav').write_bytes(b'indeterminate-current')
 running = True
 indeterminate_service.restore(indeterminate_target['id'], preserve_current=False)
@@ -305,12 +306,15 @@ assert indeterminate_apply['applied'] is False
 assert indeterminate_apply['indeterminate'] is True
 assert indeterminate_service.apply_staged(expected_snapshot_id=indeterminate_target['id']) == indeterminate_apply
 assert (saves / 'Profile1.sav').read_bytes() == b'indeterminate-current'
+assert indeterminate_service.list_state()['pendingRestoreSnapshotIds'] == [indeterminate_target['id']]
 try:
-    indeterminate_service.delete(indeterminate_recovery['id'])
+    indeterminate_service.delete(indeterminate_target['id'])
 except ValueError:
     pass
 else:
-    raise AssertionError('backup deletion remained enabled during indeterminate restore recovery')
+    raise AssertionError('the snapshot used by an indeterminate restore could be deleted')
+assert indeterminate_service.delete(indeterminate_other['id'])['deleted'] is True
+assert indeterminate_claim.exists()
 # Staging a new restore while the prior outcome is unresolved is unsafe.
 running = True
 try:
@@ -350,6 +354,36 @@ assert cleanup_service.pending_restore() is None
 cleanup_dir = cleanup_service._staged_path().parent
 assert not list(cleanup_dir.glob('.staged-restore-applying-*.json'))
 assert len(list(cleanup_dir.glob('.staged-restore-applied-*.json'))) == 1
+
+# If the write committed but the acknowledgement could not be persisted, the
+# source and the verified copy of displaced bytes both belong to the claim.
+lost_ack_service = CoreSaveService('lost-restore-ack', no_hot_spec, data, is_running)
+lost_ack_source = lost_ack_service.backup()['id']
+(saves / 'Profile1.sav').write_bytes(b'live-before-lost-ack')
+running = True
+assert lost_ack_service.restore(lost_ack_source)['staged'] is True
+running = False
+real_replace = os.replace
+
+def fail_restore_ack(source, destination, *args, **kwargs):
+    if Path(destination).name.startswith('.staged-restore-applied-'):
+        raise PermissionError('simulated staged restore acknowledgement failure')
+    return real_replace(source, destination, *args, **kwargs)
+
+with patch.object(save_service_module.os, 'replace', fail_restore_ack):
+    lost_ack_result = lost_ack_service.apply_staged()
+assert lost_ack_result['applied'] is True
+lost_ack_previous = lost_ack_result['restore']['previousSnapshotId']
+assert lost_ack_service.pending_restore()['indeterminate'] is True
+assert set(lost_ack_service.list_state()['pendingRestoreSnapshotIds']) == {lost_ack_source, lost_ack_previous}
+lost_ack_backup = lost_ack_service.store.load_verified_snapshot(lost_ack_previous)
+assert (lost_ack_backup['root'] / 'files/main/Profile1.sav').read_bytes() == b'live-before-lost-ack'
+try:
+    lost_ack_service.delete(lost_ack_previous)
+except ValueError:
+    pass
+else:
+    raise AssertionError('the pre-restore snapshot could be deleted after acknowledgement was lost')
 
 # hotPreferred busy provider falls back to staged restore without mutation.
 class Provider(DefaultSaveProvider):

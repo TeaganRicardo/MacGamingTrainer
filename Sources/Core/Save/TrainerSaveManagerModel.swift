@@ -11,6 +11,7 @@ final class TrainerSaveManagerModel: ObservableObject {
 
     @Published private(set) var snapshots: [TrainerSaveSnapshot] = []
     @Published private(set) var pendingRestore: TrainerPendingRestore?
+    @Published private(set) var pendingRestoreSnapshotIDs: Set<String> = []
     @Published private(set) var recoveryPaths: [String] = []
     @Published private(set) var retention: TrainerSaveRetention?
     @Published private(set) var storageUsage: TrainerSaveStorageUsage?
@@ -87,7 +88,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func delete(ids: Set<String>) {
-        let ordered = ids.filter { !$0.isEmpty }.sorted()
+        let ordered = ids.subtracting(pendingRestoreSnapshotIDs).filter { !$0.isEmpty }.sorted()
         guard !ordered.isEmpty else { return }
         deleteNext(ordered, deleted: 0)
     }
@@ -312,6 +313,9 @@ final class TrainerSaveManagerModel: ObservableObject {
         }
         if let pending = result["pendingRestore"] {
             pendingRestore = (pending as? [String: Any]).flatMap(TrainerPendingRestore.init(row:))
+        }
+        if let ids = result["pendingRestoreSnapshotIds"] as? [String] {
+            pendingRestoreSnapshotIDs = Set(ids)
         }
     }
 }
