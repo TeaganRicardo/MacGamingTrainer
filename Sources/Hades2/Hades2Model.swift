@@ -538,6 +538,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         send(connected ? .status : .scan, title: "host.refreshStatus")
     }
 
+    func targetOwnershipAcquiredFromHost() {
+        send(.reloadPreferences, title: "host.refreshStatus", announceSuccess: false)
+    }
+
     func hostDidBecomeActive() {
         guard connected,
               status == "waiting",

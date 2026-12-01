@@ -213,6 +213,7 @@ package protocol TrainerHostModel: ObservableObject {
     func connectFromHost(reason: TrainerHostConnectReason)
     func disconnectFromHost()
     func refreshFromHost()
+    func targetOwnershipAcquiredFromHost()
     func hostDidBecomeActive()
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation)
     /// Initial module reads follow the Context's worker startup.
@@ -243,6 +244,7 @@ extension TrainerHostModel {
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}
+    package func targetOwnershipAcquiredFromHost() { refreshFromHost() }
     package func backendWillRestart() {}
     package func backendDidStop() {}
     package func applyBackendPayload(_ payload: [String: Any]) {}
