@@ -342,7 +342,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     }
 
     private func digest(of hasher: SHA256) -> Data {
-        var copy = hasher
+        let copy = hasher
         return Data(copy.finalize())
     }
 

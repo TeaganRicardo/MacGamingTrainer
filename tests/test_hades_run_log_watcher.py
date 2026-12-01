@@ -241,7 +241,7 @@ try replacementHandle.close()
 replacementWatcher.targetLifetimeChanged(running: true)
 pump(0.3)
 if replacementEvents != [.roomTransitionStarted, .roomLoaded] {
-    fatalError("Running-to-running process replacement missed a same-inode rewrite: \\(replacementEvents)")
+    fatalError("Running-to-running process replacement missed a same-inode rewrite: \(replacementEvents)")
 }
 replacementWatcher.stop()
 
