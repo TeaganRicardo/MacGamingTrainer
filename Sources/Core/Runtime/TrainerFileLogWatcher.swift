@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -18,7 +19,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private struct Cursor {
         let identity: UInt64?
         let size: UInt64
-        let fingerprint: Fingerprint
+        let digest: Data
     }
 
     private let queue: DispatchQueue
@@ -124,9 +125,9 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             if let idleCursor,
                current.identity == idleCursor.identity,
                current.size >= idleCursor.size,
-               fingerprint(at: idleCursor.size) == idleCursor.fingerprint {
+               digest(at: idleCursor.size) == idleCursor.digest {
                 offset = idleCursor.size
-                cursorFingerprint = idleCursor.fingerprint
+                cursorFingerprint = fingerprint(at: idleCursor.size)
             } else {
                 offset = 0
                 cursorFingerprint = fingerprint(at: 0)
@@ -254,9 +255,9 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         return FileMetadata(identity: identity, size: size)
     }
 
-    /// Samples fixed-size windows from the consumed prefix. Appends leave these
-    /// bytes unchanged; a truncate-and-regrow at the same inode changes one or
-    /// more anchors even when the new file has already grown past the old offset.
+    /// Samples fixed-size windows for inexpensive checks while the game is
+    /// actively appending. The stopped-process checkpoint uses a full SHA-256
+    /// digest so an unsampled in-place rewrite cannot be mistaken for an append.
     private func fingerprint(at position: UInt64) -> Fingerprint? {
         guard let metadata = metadata(), metadata.size >= position,
               let handle = try? FileHandle(forReadingFrom: logURL) else { return nil }
@@ -286,9 +287,29 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
     }
 
+    private func digest(at position: UInt64) -> Data? {
+        guard let metadata = metadata(), metadata.size >= position,
+              let handle = try? FileHandle(forReadingFrom: logURL) else { return nil }
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        var remaining = position
+        do {
+            while remaining > 0 {
+                let count = Int(min(remaining, 1024 * 1024))
+                guard let data = try handle.read(upToCount: count), data.count == count else { return nil }
+                hasher.update(data: data)
+                remaining -= UInt64(data.count)
+            }
+            return Data(hasher.finalize())
+        } catch {
+            return nil
+        }
+    }
+
     private func cursorAtEnd() -> Cursor? {
-        guard let metadata = metadata(), let fingerprint = fingerprint(at: metadata.size) else { return nil }
-        return Cursor(identity: metadata.identity, size: metadata.size, fingerprint: fingerprint)
+        guard let metadata = metadata(), let digest = digest(at: metadata.size) else { return nil }
+        return Cursor(identity: metadata.identity, size: metadata.size, digest: digest)
     }
 
     private func primeCursorToEnd() {

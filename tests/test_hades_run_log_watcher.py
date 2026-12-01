@@ -196,21 +196,26 @@ rapidWatcher.stop()
 let idleRewriteDirectory = directory.appendingPathComponent("idle-rapid-regrowth", isDirectory: true)
 try fileManager.createDirectory(at: idleRewriteDirectory, withIntermediateDirectories: true)
 let idleRewriteLog = idleRewriteDirectory.appendingPathComponent("Hades.log")
-try Data(String(repeating: "i", count: 1024).utf8).write(to: idleRewriteLog)
+let idleOriginal = Data(repeating: 0x69, count: 4096)
+try idleOriginal.write(to: idleRewriteLog)
 var idleRewriteEvents: [HadesRunLogEvent] = []
 let idleRewriteWatcher = HadesRunLogWatcher(directoryURL: idleRewriteDirectory) { idleRewriteEvents.append($0) }
 idleRewriteWatcher.targetLifetimeChanged(running: false)
-let idleReplacement = "World::Begin()\nend of postLoadTask\n" + String(repeating: "n", count: 2048)
+// Change only an unsampled region while preserving inode, file size, and all
+// prefix/middle/suffix sample windows. A full checkpoint digest must catch it.
+var idleReplacement = idleOriginal
+let insertedEvents = Data("\nWorld::Begin()\nend of postLoadTask\n".utf8)
+idleReplacement.replaceSubrange(1023..<(1023 + insertedEvents.count), with: insertedEvents)
 let idleHandle = try FileHandle(forWritingTo: idleRewriteLog)
 try idleHandle.truncate(atOffset: 0)
 try idleHandle.seekToEnd()
-try idleHandle.write(contentsOf: Data(idleReplacement.utf8))
+try idleHandle.write(contentsOf: idleReplacement)
 try idleHandle.synchronize()
 try idleHandle.close()
 idleRewriteWatcher.targetLifetimeChanged(running: true)
 pump(0.3)
 if idleRewriteEvents != [.roomTransitionStarted, .roomLoaded] {
-    fatalError("Idle cursor accepted a same-inode rapid rewrite: \(idleRewriteEvents)")
+    fatalError("Idle cursor accepted an unsampled same-inode rewrite: \(idleRewriteEvents)")
 }
 idleRewriteWatcher.stop()
 
