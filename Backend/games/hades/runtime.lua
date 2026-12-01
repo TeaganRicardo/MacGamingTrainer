@@ -2964,8 +2964,14 @@ world = (function()
     end
     table.sort(doors, function(a, b) return a.number < b.number end)
     local objects = array()
+    local objectReasons = {}
     for _, kind in ipairs({ "trove", "well", "purge" }) do
-      if inspectChamberObject(room, kind) then objects[#objects + 1] = kind end
+      local owner, reason = inspectChamberObject(room, kind)
+      if owner then
+        objects[#objects + 1] = kind
+      else
+        objectReasons[kind] = reason
+      end
     end
     local occurrenceList = array()
     for _, id in ipairs(occurrenceTargetOrder) do
@@ -2984,7 +2990,8 @@ world = (function()
       roomId = roomId(room), doors = doors,
       canFish = fishOk, fishingReason = fishReason,
       canChaos = chaosOk, chaosReason = chaosReason,
-      objects = objects, occurrenceTargets = occurrenceList, occurrence = occurrence,
+      objects = objects, objectReasons = objectReasons,
+      occurrenceTargets = occurrenceList, occurrence = occurrence,
     }
   end
   function runtime.gain_resource(params)

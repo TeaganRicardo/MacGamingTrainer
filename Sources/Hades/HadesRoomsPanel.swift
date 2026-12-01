@@ -476,7 +476,8 @@ struct HadesRoomsPanel: View {
     }
 
     private var chamberObjectRow: some View {
-        let objects = model.world?.objects ?? []
+        let objects = model.world?.chamberObjectChoices ?? []
+        let help = text(model.world?.objectReasons?[model.selectedChamberObject] ?? "hades.chamberObject.help")
         let selection = Binding<String>(
             get: { objects.contains(model.selectedChamberObject) ? model.selectedChamberObject : "" },
             set: { if !$0.isEmpty { model.selectedChamberObject = $0 } }
@@ -486,6 +487,7 @@ struct HadesRoomsPanel: View {
             icon: HadesWorkbenchIcon.chamberObject,
             tint: model.canSelectChamberObject ? theme.accent : theme.inactive,
             emphasized: false,
+            helpText: help,
             layout: .pickerAction
         ) {
             Picker(text("hades.chamberObject"), selection: selection) {
@@ -496,12 +498,13 @@ struct HadesRoomsPanel: View {
             }
             .labelsHidden()
             .trainerPicker(.rowAction, state: model.canSelectChamberObject ? .interactive : .unavailable)
+            .help(help)
             .accessibilityIdentifier("hades.chamberObject.selection")
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberObject))
             TrainerSecondaryActionButton(
                 title: text("hades.generate"),
                 enabled: model.chamberObjectActionAvailable,
-                helpText: text("hades.chamberObject.help"),
+                helpText: help,
                 accessibilityLabel: text("hades.chamberObject")
             ) {
                 _ = model.generateSelectedChamberObject()

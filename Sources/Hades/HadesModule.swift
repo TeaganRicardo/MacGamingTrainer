@@ -173,7 +173,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         return worldOccurrenceTargets.contains { $0.id == selectedWorldOccurrenceTarget }
     }
     var canSelectChamberObject: Bool {
-        canMutate && world?.objects.isEmpty == false
+        canMutate && world?.chamberObjectChoices.isEmpty == false
     }
     var chamberObjectActionAvailable: Bool {
         guard canMutate && canAcceptRuntimeAction else { return false }
@@ -707,9 +707,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             selectedWorldOccurrenceTarget = worldOccurrenceTargets.first?.id ?? ""
         }
 
-        let objects = world?.objects ?? []
-        if !objects.contains(selectedChamberObject) {
-            selectedChamberObject = objects.first ?? "trove"
+        if world?.chamberObjectChoices.contains(selectedChamberObject) != true {
+            selectedChamberObject = world?.objects.first ?? world?.chamberObjectChoices.first ?? "trove"
         }
     }
 

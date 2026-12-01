@@ -1018,14 +1018,20 @@ assert(originalRoom.WellShop.ObjectId == 801 and originalRoom.WellShop.ReadyToUs
 assert(originalRoom.WellShopChanceSuccess == nil)
 local purgeTemplate = ObstacleData.SellTraitShop
 ObstacleData.SellTraitShop = nil
+assert(world().objectReasons.purge == "hades.error.chamberObjectData")
 fails("chamberObjectData", function() runtime.generate_chamber_object(params({ object = "purge" })) end)
 assert(not originalRoom.SellTraitShop)
 ObstacleData.SellTraitShop = purgeTemplate
+local oldPedestals = pedestalIds
+pedestalIds = {}
+assert(world().objectReasons.purge == "hades.error.chamberObjectPlacement")
+pedestalIds = oldPedestals
 runtime.generate_chamber_object(params({ object = "purge" }))
 assert(originalRoom.SellTraitShop.ObjectId == 802 and originalRoom.SellTraitShop.ReadyToUse)
 runtime.generate_chamber_object(params({ object = "trove" }))
 assert(originalRoom.ChallengeSwitch.ObjectId == 803 and originalRoom.ChallengeSwitch.ReadyToUse)
 assert(#world().objects == 0 and IsShrinePointDoorEligible(CurrentRun, originalRoom))
+assert(world().objectReasons.well == "hades.error.chamberObjectExists")
 assert(not IsWellShopEligible(CurrentRun, originalRoom) and not IsSellTraitShopEligible(CurrentRun, originalRoom))
 fails("chamberObjectExists", function() runtime.generate_chamber_object(params({ object = "well" })) end)
 runtime.apply_world_occurrence({
