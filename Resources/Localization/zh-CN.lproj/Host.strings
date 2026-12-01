@@ -56,6 +56,14 @@
 "host.save.createBackup" = "创建备份";
 "host.clearStatus" = "清除状态";
 "host.cancel" = "取消";
+"host.profile.newerFormat" = "较新格式 {0}";
+"host.profile.newerData" = "较新的设置格式 {0}";
+"host.profile.newerExplanation" = "请使用支持此格式的修改器版本打开或应用此预设。";
+"host.profile.exportOriginal" = "导出原件";
+"host.profile.saveCopy" = "保存副本";
+"host.profile.copyHelp" = "在上方输入新的预设名称，将其保存为独立副本。";
+"host.profile.deleteNewer" = "删除此较新格式的预设？";
+"host.profile.exportFailed" = "无法导出预设原件。";
 "host.save.recoveryCopiesWarning" = "检测到上次恢复中断后保留的恢复副本。请先检查这些文件，再决定是否继续恢复。";
 "host.show" = "显示";
 "host.save.history" = "备份历史";

@@ -70,11 +70,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-feature-identity-") as td:
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files.
     compile_swift_test(
-        modules=[SwiftModule("Hades2", [
-            ROOT / "Sources/Hades2/Generated/Hades2Feature.generated.swift",
-            ROOT / "Sources/Hades2/Hades2Types.swift",
-            ROOT / "Sources/Hades2/Hades2BackendState.swift",
-        ])],
+        modules=[
+            SwiftModule("TrainerCore", [ROOT / "Sources/Core/UI/Components/TrainerProfileSelection.swift"]),
+            SwiftModule("Hades2", [
+                ROOT / "Sources/Hades2/Generated/Hades2Feature.generated.swift",
+                ROOT / "Sources/Hades2/Hades2Types.swift",
+                ROOT / "Sources/Hades2/Hades2BackendState.swift",
+            ], dependencies=("TrainerCore",)),
+        ],
         harness_sources=[main], output=binary, flags=(), swiftc=swiftc, cwd=ROOT,
     )
     subprocess.run([str(binary)], check=True)

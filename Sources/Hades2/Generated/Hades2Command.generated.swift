@@ -56,6 +56,7 @@ enum Hades2Command: String {
     case saveEditorApply = "save_editor_apply"
     case saveEditorClose = "save_editor_close"
     case listProfiles = "list_profiles"
+    case manageNewerProfile = "manage_newer_profile"
     case saveProfile = "save_profile"
     case loadProfile = "load_profile"
     case deleteProfile = "delete_profile"
@@ -93,7 +94,7 @@ enum Hades2Command: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .scan, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .saveProfile, .deleteProfile: return false
+        case .scan, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile: return false
         default: return true
         }
     }

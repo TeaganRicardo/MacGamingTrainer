@@ -119,15 +119,23 @@ else:
     raise AssertionError('non-object shortcuts were silently discarded')
 assert not service.path('invalid-shortcuts').exists()
 
-# Future schemas remain protected from implicit read/overwrite, but explicit
-# delete is a deliberate user action and does not require schema interpretation.
+# The ordinary name-based action must protect a future document. Explicit
+# delete of a row identified as newer can remove it without interpreting it.
 future_path = service.path('future')
 future_doc = {
     'schemaVersion':PROFILE_SCHEMA_VERSION + 1,
     'name':'future','updatedAt':'2026-09-18T00:00:00+0000','desired':desired,
 }
 future_path.write_text(json.dumps(future_doc, sort_keys=True), encoding='utf-8')
-assert service.delete('future')['deleted'] is True
+try:
+    service.delete('future')
+except UnsupportedSchemaVersionError:
+    assert future_path.exists()
+else:
+    raise AssertionError('name-based delete removed a newer profile')
+row = next(row for row in service.list() if row['name'] == 'future')
+assert row['newerSchemaVersion'] == str(PROFILE_SCHEMA_VERSION + 1)
+assert all(row['name'] != 'future' for row in service.manage_newer('delete', row['id'])['profiles'])
 assert not future_path.exists()
 
 print('profile_envelope_contract_v0180_ok')

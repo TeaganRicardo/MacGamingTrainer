@@ -1,4 +1,5 @@
 """Profile selection follows acknowledged inventories without losing name drafts."""
+from base64 import b64decode
 from pathlib import Path
 import json
 import shutil
@@ -10,9 +11,9 @@ from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_te
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 from games.hades.profiles import HadesProfileStore
-from games.hades.schema import DEFAULT_PREFERENCES
+from games.hades.schema import DEFAULT_PREFERENCES, PREFERENCE_SCHEMA_VERSION
 from games.hades2.preferences import Hades2PreferenceStore
-from games.hades2.profile_service import Hades2ProfileService
+from games.hades2.profile_service import Hades2ProfileService, PROFILE_SCHEMA_VERSION
 
 SOURCE = ROOT / "Sources/Core/UI/Components/TrainerProfileSelection.swift"
 swiftc = shutil.which("swiftc")
@@ -196,6 +197,36 @@ print("profile_selection_workflow_ok")
         assert not store.path(removed["name"]).exists()
         store.delete(survivor["name"])
         assert store.list() == []
+    for game, store in stores.items():
+        version = (PREFERENCE_SCHEMA_VERSION if game == "hades" else PROFILE_SCHEMA_VERSION) + 1
+        original = ('{\r\n  "schemaVersion": ' + str(version)
+                    + ', "name": "Original", "future": {"precise": 4.1234567890123456789, "name":"Nested"}\r\n}\r\n').encode()
+        source = store.path("Original")
+        source.write_bytes(original)
+        row, = store.list()
+        assert row["newerSchemaVersion"] == str(version) and row["name"] == "Original"
+        assert row["id"] == source.stem and source.read_bytes() == original
+        assert b64decode(store.manage_newer("export", row["id"])["profileBytes"]) == original
+        copied = store.manage_newer("copy", row["id"], "Other")["profiles"]
+        assert source.read_bytes() == original
+        copy = store.path("Other")
+        assert copy.read_bytes() == original.replace(b'"Original"', b'"Other"')
+        assert next(item for item in copied if item["name"] == "Other")["id"] == copy.stem
+        try:
+            store.manage_newer("copy", row["id"], "Other")
+        except Exception:
+            pass
+        else:
+            raise AssertionError("copy replaced an existing identity")
+        for name in ("Original", "Other"):
+            try:
+                store.load(name)
+            except Exception:
+                pass
+            else:
+                raise AssertionError("a newer format was loaded for use")
+        remaining = store.manage_newer("delete", row["id"])["profiles"]
+        assert not source.exists() and len(remaining) == 1 and remaining[0]["id"] == copy.stem
     print("profile_store_unicode_identity_ok")
 
 # Both modules bind the same workflow. Contents, transport and shortcut

@@ -16,14 +16,15 @@ struct Hades2ProfileManagerView: View {
             labels: .init(title: text("hades2.manage.profiles"), explanation: text("hades2.profile.explanation"),
                 name: text("hades2.profile.namePlaceholder"), picker: text("hades2.profile.picker"),
                 save: text("hades2.profile.saveCurrent"), load: text("hades2.profile.load"), empty: text("hades2.profile.empty")),
-            entries: model.profiles.map { .init(id: $0.id, name: $0.name, updatedAt: $0.updatedAt) },
+            entries: model.profiles,
             busy: model.busy,
             enabled: model.backendAvailable && model.protocolCompatible && !model.exiting && model.canAcceptRuntimeAction,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: hades2ManagementError(model, localization: localization),
             actions: .init(refresh: model.listProfiles,
                 save: { name, completion in model.saveProfile(name, completion: completion) }, load: model.loadProfile,
-                delete: model.deleteProfile, dismiss: { isPresented = false })
+                delete: model.deleteProfile, manageNewer: model.manageNewerProfile,
+                dismiss: { isPresented = false })
         )
         .onDisappear { model.clearProfileShortcutWarning() }
     }

@@ -130,6 +130,9 @@ class Hades2ProfileService:
     def list(self):
         return self._store.list()
 
+    def manage_newer(self, action, identifier, name=None):
+        return self._store.manage_newer(action, identifier, name)
+
     def save(self, name, preferences, shortcuts=None):
         profiles = self._store.save(name, preferences, shortcuts)
         return {'saved':True,'name':self.sanitize_name(name),'profiles':profiles}

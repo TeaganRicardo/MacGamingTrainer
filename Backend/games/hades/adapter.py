@@ -131,6 +131,8 @@ class HadesAdapter(GameAdapter):
             return self._save_editor(command[len('save_editor_'):], params)
         if command == 'list_profiles':
             return {'profiles': self.profiles.list()}
+        if command == 'manage_newer_profile':
+            return self.profiles.manage_newer(params.get('action'), params.get('profileId'), params.get('name'))
         if command == 'save_profile':
             return {'profiles': self.profiles.save(params.get('name'), self.preferences.load(), params.get('shortcuts'))}
         if command == 'delete_profile':

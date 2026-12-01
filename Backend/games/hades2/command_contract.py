@@ -625,6 +625,10 @@ def _list_profiles(adapter, params):
     return {"profiles": adapter.list_profiles()}
 
 
+def _manage_newer_profile(adapter, params):
+    return adapter.profile_service.manage_newer(params.get("action"), params.get("profileId"), params.get("name"))
+
+
 def _save_profile(adapter, params):
     return adapter.save_profile(params.get("name"), params.get("shortcuts"))
 
@@ -850,6 +854,7 @@ _COMMAND_SPECS = (
         },
     ),
     _spec("list_profiles", invoke=_list_profiles, trusted=False),
+    _spec("manage_newer_profile", invoke=_manage_newer_profile, trusted=False),
     _spec("save_profile", invoke=_save_profile, trusted=False),
     _spec(
         "load_profile",
