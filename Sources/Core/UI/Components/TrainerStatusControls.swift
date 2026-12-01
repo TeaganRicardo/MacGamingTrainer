@@ -7,6 +7,7 @@ struct TrainerConnectionStatusCard: View {
     let backendAvailable: Bool
     /// Module request gate for connect/disconnect/launch/refresh.
     let actionsEnabled: Bool
+    let refreshEnabled: Bool
     /// Host-owned recovery eligibility used while the backend is unavailable.
     let restartEnabled: Bool
     let onRefresh: () -> Void
@@ -22,6 +23,7 @@ struct TrainerConnectionStatusCard: View {
         connected: Bool,
         backendAvailable: Bool,
         actionsEnabled: Bool,
+        refreshEnabled: Bool? = nil,
         restartEnabled: Bool,
         onRefresh: @escaping () -> Void,
         onPrimary: @escaping @MainActor () -> Void,
@@ -35,6 +37,7 @@ struct TrainerConnectionStatusCard: View {
         self.connected = connected
         self.backendAvailable = backendAvailable
         self.actionsEnabled = actionsEnabled
+        self.refreshEnabled = refreshEnabled ?? actionsEnabled
         self.restartEnabled = restartEnabled
         self.onRefresh = onRefresh
         self.onPrimary = onPrimary
@@ -132,7 +135,7 @@ struct TrainerConnectionStatusCard: View {
                 Button(action: onRefresh) { Image(systemName: TrainerSemanticIcon.Tool.refreshStatus) }
                     .help(localization.localized("host.refreshStatusHelp"))
                     .accessibilityLabel(localization.localized("host.refreshStatus"))
-                    .disabled(!backendAvailable || !actionsEnabled)
+                    .disabled(!backendAvailable || !refreshEnabled)
             }
             if let unavailableReasonToken {
                 Text(localization.string(unavailableReasonToken))

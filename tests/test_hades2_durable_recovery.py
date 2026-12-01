@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError
+from core.target_probe import LocatedTarget
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.resident_session import ResidentConnectionError
 from games.hades2.preferences import Hades2PreferenceStore
@@ -109,6 +110,66 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(restarted.calls, [], 'backend restart submitted a mutation after unknown outcome')
         self.assertEqual(adapter.state['status'], 'restart_required')
         self.assertEqual(adapter.state['recovery']['method'], 'spawn_reward')
+
+    def test_host_observation_keeps_unknown_receipt_without_runtime_work(self):
+        transport = FixtureTransport(observation(health=37))
+        adapter = self.adapter(transport, identity=lambda pid: 'original')
+        adapter.observe_runtime()
+        transport.result = AdapterError('outcome_unknown', 'hades2.error.outcomeUnknownGeneric')
+        with self.assertRaises(AdapterError):
+            adapter.execute('spawn_reward', {'reward': 'Money', 'requestId': 'uncertain'})
+        journal = self.context.data_dir / 'runtime-recovery.json'
+        stored = journal.read_bytes()
+        transport.calls.clear()
+        target = LocatedTarget(transport.pid, Path('/synthetic/game'), Path('/synthetic'))
+
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch('games.hades2.adapter.preparation.compatibility', side_effect=AssertionError('prepared runtime')),
+        ):
+            state = adapter.dispatch('observe_status', {}, 'observe')
+            self.assertEqual(state['pid'], target.pid)
+            self.assertEqual(state['health'], 37)
+            self.assertEqual(state['status'], 'restart_required')
+            self.assertEqual(state['recovery']['outcome'], 'unknown')
+            self.assertEqual(state['recovery']['requestId'], 'uncertain')
+            self.assertNotIn('receipt', state['recovery'])
+            self.assertFalse({'lastAction', 'applied', 'actionOutcome'} & state.keys())
+            with self.assertRaises(AdapterError):
+                adapter.execute('set_rerolls', {'amount': 2, 'requestId': 'blocked'})
+            self.assertEqual(transport.calls, [])
+            self.assertEqual(journal.read_bytes(), stored)
+            restarted_transport = FixtureTransport()
+            restarted = self.adapter(restarted_transport, identity=lambda pid: 'original')
+            snapshot = restarted.dispatch('observe_status', {}, 'after-worker-restart')
+            self.assertEqual(snapshot['recovery']['outcome'], 'unknown')
+            self.assertFalse(snapshot['connected'])
+            self.assertEqual(restarted_transport.calls, [])
+
+        replacement = target._replace(pid=target.pid + 1)
+        with patch('games.hades2.adapter.locate_target', return_value=replacement):
+            fresh = adapter.dispatch('observe_status', {}, 'replacement')
+        self.assertEqual(fresh['pid'], replacement.pid)
+        self.assertEqual(fresh['status'], 'disconnected')
+        self.assertNotIn('health', fresh)
+        self.assertIsNone(fresh['recovery'])
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value='replacement-with-reused-pid'),
+        ):
+            reused_pid = adapter.dispatch('observe_status', {}, 'reused-pid')
+        self.assertEqual(reused_pid['pid'], target.pid)
+        self.assertEqual(reused_pid['status'], 'disconnected')
+        self.assertNotIn('health', reused_pid)
+        self.assertIsNone(reused_pid['recovery'])
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value=None),
+        ):
+            unverified = adapter.dispatch('observe_status', {}, 'unverified')
+        self.assertEqual(unverified['recovery']['outcome'], 'unknown')
+        self.assertNotIn('health', unverified)
+        self.assertEqual(journal.read_bytes(), stored)
 
     def test_post_execution_journal_read_failure_survives_backend_restart(self):
         recovery_path = self.context.data_dir / 'runtime-recovery.json'
