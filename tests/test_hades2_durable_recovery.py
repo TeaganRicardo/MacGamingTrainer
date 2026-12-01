@@ -82,6 +82,21 @@ class DurableRecoveryTests(unittest.TestCase):
         kwargs = {'identity': identity} if identity is not None else {}
         return Hades2Adapter(context=self.context, transport=transport, **kwargs)
 
+    def test_owner_handoff_reads_latest_desired_without_resetting_worker(self):
+        store = Hades2PreferenceStore(self.context.data_dir / 'desired-state.json')
+        store.save({'invincibility': True})
+        transport = FixtureTransport()
+        contender = self.adapter(transport)
+        self.assertTrue(contender.preferences['invincibility'])
+        store.save({'invincibility': False, 'infiniteMana': True})
+
+        state = contender.dispatch('reload_preferences', {}, 'acquired')
+
+        self.assertFalse(state['desiredFeatures']['invincibility'])
+        self.assertTrue(state['desiredFeatures']['infiniteMana'])
+        self.assertTrue(contender.preference_dirty)
+        self.assertEqual(transport.calls, [])
+
     def test_unknown_reply_survives_backend_restart(self):
         failed = FixtureTransport(AdapterError('outcome_unknown', 'hades2.error.outcomeUnknownGeneric'))
         with self.assertRaises(AdapterError):

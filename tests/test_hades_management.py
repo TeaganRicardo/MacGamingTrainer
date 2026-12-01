@@ -117,6 +117,15 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert adapter.profiles.load('战斗') == desired
     assert HadesProfileStore(root / 'hades2/profiles').list() == [], 'profiles crossed the game boundary'
 
+    adapter.dispatch('reload_preferences', {}, 'acquired')
+    assert adapter.features['invincibility'] is True
+    preferences.save({**desired, 'invincibility': False})
+    adapter.dispatch('reload_preferences', {}, 'acquired-after-owner-update')
+    adapter.dispatch('set_feature', {'feature': 'infiniteMoney', 'value': True}, 'detached-edit')
+    assert preferences.load()['invincibility'] is False
+    assert preferences.load()['infiniteMoney'] is True
+    assert runtime.calls == [], 'ownership handoff must not attach or probe native state'
+
     preferences.save(DEFAULT_PREFERENCES)
     offline = adapter.dispatch('load_profile', {'name': '战斗'}, 'load-offline')
     assert not offline['connected'] and preferences.load() == desired

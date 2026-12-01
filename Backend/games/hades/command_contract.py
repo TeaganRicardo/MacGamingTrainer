@@ -46,6 +46,7 @@ def _spec(
 
 _COMMAND_SPECS = (
     _spec("status"),
+    _spec("reload_preferences", inner=0.0, trusted=False),
     _spec(
         "connect",
         timeout=CONNECT_COMMAND_TIMEOUT_SECONDS,

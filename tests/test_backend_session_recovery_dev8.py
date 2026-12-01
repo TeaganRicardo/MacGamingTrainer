@@ -482,6 +482,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-dev8-session-') as td:
                 ROOT / 'Sources/Core/Runtime/TrainerJSON.swift', ROOT / 'Sources/Core/Runtime/BackendProcess.swift',
                 ROOT / 'Sources/Core/Runtime/BackendClient.swift',
                 ROOT / 'Sources/Core/Runtime/TrainerBackendSession.swift',
+                ROOT / 'Sources/Core/Host/TrainerTargetOwnership.swift',
                 stub_path,
             ]),
             SwiftModule('Hades2', [
