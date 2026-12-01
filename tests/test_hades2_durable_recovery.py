@@ -138,6 +138,22 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(fresh['status'], 'disconnected')
         self.assertNotIn('health', fresh)
         self.assertIsNone(fresh['recovery'])
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value='replacement-with-reused-pid'),
+        ):
+            reused_pid = adapter.dispatch('observe_status', {}, 'reused-pid')
+        self.assertEqual(reused_pid['pid'], target.pid)
+        self.assertEqual(reused_pid['status'], 'disconnected')
+        self.assertNotIn('health', reused_pid)
+        self.assertIsNone(reused_pid['recovery'])
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value=None),
+        ):
+            unverified = adapter.dispatch('observe_status', {}, 'unverified')
+        self.assertEqual(unverified['recovery']['outcome'], 'unknown')
+        self.assertNotIn('health', unverified)
         self.assertEqual(journal.read_bytes(), stored)
 
     def test_post_execution_journal_read_failure_survives_backend_restart(self):

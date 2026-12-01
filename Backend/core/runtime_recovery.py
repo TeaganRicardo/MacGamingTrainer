@@ -246,9 +246,9 @@ class RuntimeRecoveryJournal:
             if document is not None:
                 self._write(None)
 
-    def describe(self) -> dict[str, Any] | None:
+    def describe(self, observing: ProcessLifetime | None = None) -> dict[str, Any] | None:
         document = self.read()
-        if document is None:
+        if document is None or observing is not None and observing.replaces(document.lifetime):
             return None
         request = next((row for row in document.requests if row['outcome'] == 'unknown'), document.requests[-1])
         result = {key: request[key] for key in ('method', 'requestId', 'outcome', 'receipt')}

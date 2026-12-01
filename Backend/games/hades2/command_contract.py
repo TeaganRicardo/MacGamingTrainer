@@ -717,7 +717,8 @@ _COMMAND_SPECS = (
     ),
     _spec(
         "observe_status",
-        inner=PROCESS_QUERY_TIMEOUT_SECONDS,
+        timeout=2 * PROCESS_QUERY_TIMEOUT_SECONDS + 3.0,
+        inner=2 * PROCESS_QUERY_TIMEOUT_SECONDS,
         invoke=_direct("observe_status"),
         trusted=False,
     ),

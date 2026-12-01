@@ -9,6 +9,7 @@ from typing import Any
 
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
 from core.process_time_warp import ProcessTimeWarpError, time_warp_helper_path
+from core.runtime_recovery import ProcessLifetime
 from core.save_resolution import SaveProviderContext
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, locate_target
@@ -210,9 +211,9 @@ class Hades2Adapter(GameAdapter):
     def _default_preferences():
         return Hades2PreferenceStore.defaults()
 
-    def _recovery_observation(self):
+    def _recovery_observation(self, lifetime=None):
         try:
-            return self.recovery.describe()
+            return self.recovery.describe() if lifetime is None else self.recovery.describe(lifetime)
         except AdapterError as error:
             return {'outcome': 'unavailable', 'presentation': error.presentation}
 
@@ -842,7 +843,16 @@ class Hades2Adapter(GameAdapter):
         """Read process presence, cached observations and recovery without a resident call."""
         located = self._locate_target()
         pid = located.pid if located is not None else None
-        if pid is not None and pid == self.state.get('pid'):
+        identity = None
+        if pid is not None:
+            try:
+                identity = self.recovery.identity_provider(pid)
+            except BoundedCommandTimeoutError:
+                pass
+        lifetime = ProcessLifetime(pid, identity) if pid is not None else None
+        cached_lifetime = self.recovery.lifetime
+        if (lifetime is not None and cached_lifetime is not None
+                and lifetime.same(ProcessLifetime(*cached_lifetime)) and pid == self.state.get('pid')):
             state = {
                 key: value for key, value in self.state.items()
                 if key not in (*ACTION_RESULT_FIELDS, 'lastAction')
@@ -853,7 +863,7 @@ class Hades2Adapter(GameAdapter):
                 'status': 'not_running' if pid is None else 'disconnected',
                 'capabilities': disconnected_capabilities(),
             }
-        pending = self._recovery_observation()
+        pending = self._recovery_observation(lifetime)
         if pending is not None and pending.get('pid', pid) == pid:
             state['recovery'] = {key: value for key, value in pending.items() if key != 'receipt'}
             state['status'] = 'restart_required'
