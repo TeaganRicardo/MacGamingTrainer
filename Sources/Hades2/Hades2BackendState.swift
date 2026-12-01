@@ -1,5 +1,6 @@
 import Foundation
 import CoreFoundation
+import TrainerCore
 
 struct Hades2FieldPatch<Value> {
     let isPresent: Bool
@@ -241,7 +242,7 @@ struct Hades2StatePatch {
     let statSupport: [String: Bool]?
     let statAvailable: [String: Bool]?
     let stats: [String: Hades2StatSnapshot]?
-    let profiles: [TrainerProfile]?
+    let profiles: [TrainerProfileEntry]?
     let diagnostics: [Hades2DiagnosticCheck]?
     let diagnosticsPassed: Int?
     let diagnosticsTotal: Int?
@@ -591,9 +592,11 @@ struct Hades2StatePatch {
         )
     }
 
-    private static func decodeProfile(_ row: [String: Any]) -> TrainerProfile? {
+    private static func decodeProfile(_ row: [String: Any]) -> TrainerProfileEntry? {
         guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
-        return TrainerProfile(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "")
+        return TrainerProfileEntry(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "",
+            newerSchemaVersion: row["newerSchemaVersion"] as? String,
+            newerPayloadVersion: row["newerPayloadVersion"] as? String)
     }
 
     private static func decodeCurrentRunTrait(_ row: [String: Any]) -> CurrentRunTrait? {

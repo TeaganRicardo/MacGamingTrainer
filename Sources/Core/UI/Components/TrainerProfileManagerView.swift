@@ -1,4 +1,25 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension TrainerBackendSession {
+    package func manageNewerProfile(
+        _ action: TrainerNewerProfileAction, id: String, name: String?, command: String,
+        timeout: TimeInterval, completion: @escaping (String?, Bool) -> Void
+    ) {
+        let operation: String
+        switch action {
+        case .export: operation = "host.profile.exportOriginal"
+        case .copy: operation = "host.profile.saveCopy"
+        case .delete: operation = "host.delete"
+        }
+        var encoded: String?
+        send(command, params: action.parameters(id: id, name: name), operation: operation,
+             announceSuccess: action != .export, timeout: timeout, requiresTrustedTarget: false,
+             reply: { encoded = $0.result?["profileBytes"] as? String },
+             completion: { completion(encoded, $0) })
+    }
+}
 
 package struct TrainerProfileManagerLabels {
     let title: String
@@ -21,10 +42,12 @@ package struct TrainerProfileManagerLabels {
 }
 
 package struct TrainerProfileManagerActions {
+    package typealias ManageNewerProfile = (TrainerNewerProfileAction, String, String?, @escaping (String?, Bool) -> Void) -> Void
     let refresh: () -> Void
     let save: (String, @escaping (Bool) -> Void) -> Void
     let load: (String) -> Void
     let delete: (String) -> Void
+    let manageNewer: ManageNewerProfile?
     let dismiss: () -> Void
 
     package init(
@@ -32,12 +55,14 @@ package struct TrainerProfileManagerActions {
         save: @escaping (String, @escaping (Bool) -> Void) -> Void,
         load: @escaping (String) -> Void,
         delete: @escaping (String) -> Void,
+        manageNewer: ManageNewerProfile? = nil,
         dismiss: @escaping () -> Void
     ) {
         self.refresh = refresh
         self.save = save
         self.load = load
         self.delete = delete
+        self.manageNewer = manageNewer
         self.dismiss = dismiss
     }
 }
@@ -50,6 +75,8 @@ package struct TrainerProfileManagerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = TrainerProfileSelection()
     @State private var lifetime = TrainerSheetLifetime()
+    @State private var newerToDelete: TrainerProfileEntry?
+    @State private var exportError = false
 
     let labels: TrainerProfileManagerLabels
     let entries: [TrainerProfileEntry]
@@ -110,32 +137,60 @@ package struct TrainerProfileManagerView: View {
                     TrainerEmptyState(text: labels.empty).transition(.opacity)
                 } else {
                     Picker(labels.picker, selection: $selection.selectedID) {
-                        ForEach(entries) { entry in Text(entry.title).tag(entry.id) }
+                        ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
                     }
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
                     HStack {
                         TrainerPrimaryActionButton(title: labels.load,
-                            enabled: canUseSelection,
+                            enabled: canUseSelection && selectedEntry?.isNewer == false,
                             widthRole: .sheet) {
-                            guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
+                            guard lifetime.accepts(presentationID), canUseSelection,
+                                  let selectedEntry, !selectedEntry.isNewer else { return }
                             actions.load(selectedEntry.name)
                         }
                         Button(role: .destructive) {
                             guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
-                            actions.delete(selectedEntry.name)
+                            if selectedEntry.isNewer { newerToDelete = selectedEntry }
+                            else { actions.delete(selectedEntry.name) }
                         } label: {
                             Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
                         }.disabled(!canUseSelection)
                         Spacer()
                     }
+                    if let entry = selectedEntry, entry.isNewer, let manage = actions.manageNewer {
+                        HStack {
+                            Button(localization.localized("host.profile.exportOriginal")) {
+                                guard lifetime.accepts(presentationID), canAct else { return }
+                                exportError = false
+                                manage(.export, entry.id, nil) { encoded, success in
+                                    guard lifetime.accepts(presentationID), success else { return }
+                                    exportOriginal(encoded, entry: entry)
+                                }
+                            }
+                            .disabled(!canAct)
+                            Button(localization.localized("host.profile.saveCopy")) {
+                                guard lifetime.accepts(presentationID), canAct,
+                                      let request = selection.beginSave() else { return }
+                                manage(.copy, entry.id, request.name) { _, success in
+                                    selection.completeSave(request, succeeded: success)
+                                }
+                            }
+                            .help(localization.localized("host.profile.copyHelp"))
+                            .disabled(!canAct || selection.trimmedName.isEmpty
+                                      || entry.name.utf8.elementsEqual(selection.trimmedName.utf8))
+                        }
+                        Text(localization.localized("host.profile.newerExplanation"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .frame(minHeight: 104, alignment: .topLeading)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: entries.isEmpty)
-            Text(error).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
+            let message = exportError ? localization.localized("host.profile.exportFailed") : error
+            Text(message).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(minHeight: 18, alignment: .leading)
-                .accessibilityHidden(error.isEmpty)
+                .accessibilityHidden(message.isEmpty)
                 .contentTransition(.opacity)
                 .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: error)
         } footer: {
@@ -156,6 +211,40 @@ package struct TrainerProfileManagerView: View {
         .onChange(of: selection.savedNameToSelect) { _, _ in reconcileSelection() }
         .onAppear { lifetime.appear() }
         .onDisappear { lifetime.invalidate(); selection.invalidateSave() }
+        .confirmationDialog(localization.localized("host.profile.deleteNewer"), isPresented: Binding(
+            get: { newerToDelete != nil }, set: { if !$0 { newerToDelete = nil } }
+        ), titleVisibility: .visible, presenting: newerToDelete) { entry in
+            Button(localization.localized("host.delete"), role: .destructive) {
+                guard lifetime.accepts(presentationID), canAct,
+                      entries.contains(where: { $0.id == entry.id && $0.isNewer }) else { return }
+                actions.manageNewer?(.delete, entry.id, nil) { _, _ in }
+            }
+            Button(localization.localized("host.cancel"), role: .cancel) {}
+        } message: { entry in
+            Text(entry.name)
+        }
+    }
+
+    private func profileTitle(_ entry: TrainerProfileEntry) -> String {
+        if let version = entry.newerSchemaVersion {
+            return entry.title + " · " + localization.localized("host.profile.newerFormat", arguments: [version])
+        }
+        if let version = entry.newerPayloadVersion {
+            return entry.title + " · " + localization.localized("host.profile.newerData", arguments: [version])
+        }
+        return entry.title
+    }
+
+    private func exportOriginal(_ encoded: String?, entry: TrainerProfileEntry) {
+        guard let encoded, let bytes = Data(base64Encoded: encoded) else { exportError = true; return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = entry.name.replacingOccurrences(of: ":", with: "-") + ".json"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try bytes.write(to: url, options: .atomic) }
+            catch { exportError = true }
+        }
     }
 
     private func reconcileSelection() {

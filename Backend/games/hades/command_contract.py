@@ -61,6 +61,7 @@ _COMMAND_SPECS = (
     _spec("catalog", inner=0.0, trusted=False),
     _spec("diagnostics"),
     _spec("list_profiles", inner=0.0, trusted=False),
+    _spec("manage_newer_profile", inner=0.0, trusted=False),
     _spec("save_profile", inner=0.0, trusted=False),
     _spec(
         "load_profile",

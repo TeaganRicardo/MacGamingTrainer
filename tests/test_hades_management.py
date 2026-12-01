@@ -247,8 +247,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         path.write_text(json.dumps(malformed))
         rejected('profile_read_failed', lambda: adapter.profiles.load('战斗'))
         assert json.loads(path.read_text()) == malformed, 'reading modified an invalid profile'
-    # A Profile from a newer Trainer is refused, skipped by listing and never
-    # replaced by saving the same name; deleting it stays an explicit choice.
+    # A newer Profile stays visible and can be managed by its stored identity.
     newer = json.dumps({**document, 'schemaVersion': 7, 'features': {'futureFeature': True}})
     path.write_text(newer)
     try:
@@ -263,10 +262,12 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         listed = adapter.dispatch('list_profiles', {}, 'list-with-newer')['profiles']
     finally:
         logging.disable(logging.NOTSET)
-    assert [row['name'] for row in listed] == ['恢复'], listed
+    assert [row['name'] for row in listed] == ['恢复', '战斗'], listed
+    assert listed[1]['newerSchemaVersion'] == '7'
+    assert 'shortcuts' not in listed[1]
     assert path.read_text() == newer, 'a Profile from a newer Trainer was modified'
     path.write_text(json.dumps(document))
-    # One unreadable Profile (truncated write or a newer format) is skipped:
+    # A truncated Profile is skipped:
     # it neither hides the others nor fails a save/delete that completed.
     damaged = adapter.profiles.root / ('0' * 64 + '.json')
     damaged.write_text('{"schemaVersion": 1, "gameID": "hades"')

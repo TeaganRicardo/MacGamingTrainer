@@ -166,7 +166,8 @@ for envelope_version in range(PROFILE_COMPATIBILITY_FLOOR, PROFILE_SCHEMA_VERSIO
         name=older_future_name,
     ), sort_keys=True).encode("utf-8")
     older_future_path.write_bytes(older_future_bytes)
-    assert older_future_name not in {row["name"] for row in service.list()}
+    row = next(row for row in service.list() if row["name"] == older_future_name)
+    assert row["newerPayloadVersion"] == str(DESIRED_STATE_SCHEMA_VERSION + 1)
     for operation in (
         lambda: service.load(older_future_name),
         lambda: service.save(older_future_name, {"invincibility": False}, {}),

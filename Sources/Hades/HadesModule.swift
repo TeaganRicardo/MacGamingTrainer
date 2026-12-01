@@ -86,7 +86,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published var numericControlsExpanded = false
     @Published var profilesPresented = false
     @Published var diagnosticsPresented = false
-    @Published private(set) var profiles: [HadesSettingsProfile] = []
+    @Published private(set) var profiles: [TrainerProfileEntry] = []
     @Published private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     @Published private(set) var profileShortcutWarning: TrainerTextToken?
     private var diagnosticsReport: [String: Any]?
@@ -924,6 +924,12 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         send(.loadProfile(name: name), operation: "hades.profile.load")
     }
     func deleteProfile(_ name: String) { send(.deleteProfile(name: name), operation: "host.delete") }
+    func manageNewerProfile(_ action: TrainerNewerProfileAction, _ id: String, _ name: String?,
+                            _ completion: @escaping (String?, Bool) -> Void) {
+        let command = HadesCommand.manageNewerProfile
+        session.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
+                                   timeout: command.timeout, completion: completion)
+    }
     func runDiagnostics() { send(.diagnostics, operation: "hades.manage.diagnostics", announceSuccess: false) }
     func exportDiagnostics() {
         session.flushDiagnostics()
@@ -1218,7 +1224,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool) throws {
         let data = try JSONSerialization.data(withJSONObject: payload)
         if let rows = payload["profiles"] {
-            profiles = try JSONDecoder().decode([HadesSettingsProfile].self,
+            profiles = try JSONDecoder().decode([TrainerProfileEntry].self,
                 from: JSONSerialization.data(withJSONObject: rows))
         }
         if let profileShortcuts = payload["shortcuts"] as? [String: Any] {

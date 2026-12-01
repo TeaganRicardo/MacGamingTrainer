@@ -200,7 +200,7 @@ try:
     }
     future_profile_path.write_text(json.dumps(future_profile, sort_keys=True), encoding='utf-8')
     future_profile_bytes = future_profile_path.read_bytes()
-    assert 'future' not in [row['name'] for row in profiles.list()]
+    assert next(row for row in profiles.list() if row['name'] == 'future')['newerSchemaVersion']
     try:
         profiles.load('future')
     except UnsupportedSchemaVersionError as error:
@@ -282,7 +282,7 @@ try:
     assert legacy_marker.read_bytes() == marker_bytes
     assert (mig_context.data_dir / 'desired-state.json').is_file()
     assert not (legacy_root / 'profiles').exists()
-    assert [row['name'] for row in mig_adapter.profile_service.list()] == ['migrated-preset']
+    assert [row['name'] for row in mig_adapter.profile_service.list()] == ['future-root', 'migrated-preset']
     assert (mig_context.data_dir / 'backups/sig-1/manifest.json').is_file()
     assert (mig_context.data_dir / 'diagnostics/report.json').is_file()
     for refused_name in ('old-root-v1', 'future-root'):

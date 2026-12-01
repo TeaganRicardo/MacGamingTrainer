@@ -4,15 +4,20 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
     package let id: String
     package let name: String
     package let updatedAt: String
+    package let newerSchemaVersion: String?
+    package let newerPayloadVersion: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, updatedAt
+        case id, name, updatedAt, newerSchemaVersion, newerPayloadVersion
     }
 
-    package init(id: String, name: String, updatedAt: String) {
+    package init(id: String, name: String, updatedAt: String,
+                 newerSchemaVersion: String? = nil, newerPayloadVersion: String? = nil) {
         self.id = id
         self.name = name
         self.updatedAt = updatedAt
+        self.newerSchemaVersion = newerSchemaVersion
+        self.newerPayloadVersion = newerPayloadVersion
     }
 
     package init(from decoder: Decoder) throws {
@@ -26,9 +31,22 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
             self.id = decodedName
         }
         self.updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        newerSchemaVersion = try container.decodeIfPresent(String.self, forKey: .newerSchemaVersion)
+        newerPayloadVersion = try container.decodeIfPresent(String.self, forKey: .newerPayloadVersion)
     }
 
     package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
+    var isNewer: Bool { newerSchemaVersion != nil || newerPayloadVersion != nil }
+}
+
+package enum TrainerNewerProfileAction: String {
+    case export, copy, delete
+
+    package func parameters(id: String, name: String?) -> [String: Any] {
+        var values: [String: Any] = ["action": rawValue, "profileId": id]
+        if let name { values["name"] = name }
+        return values
+    }
 }
 
 /// The draft is independent of the selected stored profile. A save's own
