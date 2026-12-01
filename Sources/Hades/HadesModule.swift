@@ -1150,13 +1150,16 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         var payload = request.params
         for (key, value) in extraParams { payload[key] = value }
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
+        // A worker that never held the lease has no runtime to diagnose. Its
+        // diagnostics route still reports local installation and file checks.
+        let offlineDiagnostics = request.command == .diagnostics && !session.hasTargetOwnership
         let restartGeneration = backendRestartGeneration
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command.rawValue, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
-                     requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
+                     requiresTrustedTarget: !offlineDiagnostics && request.command.requiresTrustedTarget(connected: connected),
                      startsLiveSession: request.command == .launch,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {

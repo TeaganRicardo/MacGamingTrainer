@@ -39,6 +39,7 @@ package final class TrainerBackendSession {
     private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     private var targetOwnership: TrainerTargetOwnership?
     private(set) var targetOwnershipIssue: TrainerTextToken?
+    package var hasTargetOwnership: Bool { targetOwnershipIssue == nil }
     private var status = TrainerBackendStatus()
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
     package private(set) var lifecycleID = UUID() {

@@ -300,6 +300,8 @@ final class Hades2API {
         if let saveWorkspaceID { params["workspaceId"] = saveWorkspaceID }
         if let saveBaselineGeneration { params["baselineGeneration"] = saveBaselineGeneration }
         if let saveDraftEntryIDs { params["draftEntryIds"] = saveDraftEntryIDs }
+        // Diagnostics skips its runtime probe when the worker has never attached.
+        let offlineDiagnostics = request.command == .diagnostics && !session.hasTargetOwnership
         session.send(
             request.command.rawValue,
             params: params,
@@ -307,7 +309,7 @@ final class Hades2API {
             operationArguments: operationArguments,
             announceSuccess: announceSuccess,
             timeout: request.command.timeout,
-            requiresTrustedTarget: request.command.requiresTrustedTarget(connected: runtimeConnected),
+            requiresTrustedTarget: !offlineDiagnostics && request.command.requiresTrustedTarget(connected: runtimeConnected),
             startsLiveSession: request.command == .launch,
             started: started,
             reply: reply,
