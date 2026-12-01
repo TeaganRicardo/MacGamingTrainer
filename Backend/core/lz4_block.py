@@ -83,7 +83,7 @@ def compress(payload, max_input_bytes):
     """
 
     if len(payload) > max_input_bytes:
-        raise LZ4BlockError("luabins payload exceeds size limit")
+        raise LZ4BlockError("compressed block payload exceeds size limit")
 
     output = bytearray()
     size = len(payload)

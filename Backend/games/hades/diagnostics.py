@@ -2,35 +2,10 @@
 
 from datetime import datetime, timezone
 import json
-import platform
-import sys
 
 from core.adapter import AdapterError
-from core.protocol import APP_BACKEND_VERSION, HOST_PROTOCOL_VERSION
+from core.diagnostics import DiagnosticReportBuilder
 from . import config
-
-
-def _add_check(
-    checks,
-    check_id,
-    name,
-    ok,
-    detail='',
-    *,
-    name_arguments=None,
-    detail_arguments=None,
-):
-    row = {
-        'id': str(check_id),
-        'name': name,
-        'ok': bool(ok),
-        'detail': str(detail),
-    }
-    if name_arguments:
-        row['nameArguments'] = [str(arg) for arg in name_arguments]
-    if detail_arguments:
-        row['detailArguments'] = [str(arg) for arg in detail_arguments]
-    checks.append(row)
 
 
 def _format_speed_detail(adapter):
@@ -47,7 +22,7 @@ def _format_speed_detail(adapter):
 
 def build_diagnostics(adapter, state):
     manifest = json.loads((adapter.context.module_dir / 'module.json').read_text(encoding='utf-8'))
-    checks = []
+    report = DiagnosticReportBuilder()
 
     located = None
     locate_error = None
@@ -67,25 +42,16 @@ def build_diagnostics(adapter, state):
     install = config.inspect_install(located_exe)
 
     # 1. protocol
-    _add_check(
-        checks,
+    report.add_protocol_check(
         'protocol',
         'hades.diagnostics.protocol',
-        True,
         'hades.diagnostics.detail.protocolVersion',
-        detail_arguments=[HOST_PROTOCOL_VERSION, adapter.module_protocol_version, APP_BACKEND_VERSION],
+        module_protocol_version=adapter.module_protocol_version,
     )
     # 2. backend
-    _add_check(
-        checks,
-        'backend',
-        'hades.diagnostics.backend',
-        True,
-        f'{sys.version.split()[0]} · {platform.platform()} · {sys.executable}',
-    )
+    report.add_runtime_environment_check('backend', 'hades.diagnostics.backend', include_executable=True)
     # 3. install
-    _add_check(
-        checks,
+    report.add(
         'install',
         'hades.diagnostics.check.install',
         install['installed'],
@@ -94,16 +60,14 @@ def build_diagnostics(adapter, state):
     )
     # 4. gameBuild
     if not install['installed']:
-        _add_check(
-            checks,
+        report.add(
             'gameBuild',
             'hades.diagnostics.check.gameBuild',
             False,
             'hades.diagnostics.detail.notInstalled',
         )
     elif install['compatible']:
-        _add_check(
-            checks,
+        report.add(
             'gameBuild',
             'hades.diagnostics.check.gameBuild',
             True,
@@ -115,8 +79,7 @@ def build_diagnostics(adapter, state):
             ],
         )
     else:
-        _add_check(
-            checks,
+        report.add(
             'gameBuild',
             'hades.diagnostics.check.gameBuild',
             False,
@@ -131,8 +94,7 @@ def build_diagnostics(adapter, state):
         symbols_map = symbols_data.get('symbols') if isinstance(symbols_data, dict) else None
         if isinstance(symbols_map, dict) and symbols_map:
             symbol_detail = 'hades.diagnostics.detail.symbolCount'
-            _add_check(
-                checks,
+            report.add(
                 'symbols',
                 'hades.diagnostics.check.symbols',
                 True,
@@ -140,13 +102,12 @@ def build_diagnostics(adapter, state):
                 detail_arguments=[len(symbols_map)],
             )
         else:
-            _add_check(checks, 'symbols', 'hades.diagnostics.check.symbols', False, symbol_detail)
+            report.add('symbols', 'hades.diagnostics.check.symbols', False, symbol_detail)
     except (OSError, ValueError) as error:
-        _add_check(checks, 'symbols', 'hades.diagnostics.check.symbols', False, str(error))
+        report.add('symbols', 'hades.diagnostics.check.symbols', False, str(error))
     # 6. nativeMailbox
     mailbox_ok, mailbox_mode, mailbox_detail = config.probe_native_mailbox()
-    _add_check(
-        checks,
+    report.add(
         'nativeMailbox',
         'hades.diagnostics.check.nativeMailbox',
         mailbox_ok,
@@ -157,8 +118,7 @@ def build_diagnostics(adapter, state):
     saves_path = config.saves_dir()
     if saves_path.is_dir():
         save_count = sum(1 for _ in saves_path.glob('Profile*.sav'))
-        _add_check(
-            checks,
+        report.add(
             'saves',
             'hades.diagnostics.check.saves',
             True,
@@ -166,21 +126,20 @@ def build_diagnostics(adapter, state):
             detail_arguments=[save_count, str(saves_path)],
         )
     else:
-        _add_check(checks, 'saves', 'hades.diagnostics.check.saves', False, str(saves_path))
+        report.add('saves', 'hades.diagnostics.check.saves', False, str(saves_path))
     # 8. lldb
     lldb_ok, lldb_detail = config.probe_lldb()
-    _add_check(checks, 'lldb', 'hades.diagnostics.check.lldb', lldb_ok, lldb_detail)
+    report.add('lldb', 'hades.diagnostics.check.lldb', lldb_ok, lldb_detail)
     # 9. lldbPython
     lldb_py_ok, lldb_py_detail = config.probe_lldb_python()
-    _add_check(checks, 'lldbPython', 'hades.diagnostics.check.lldbPython', lldb_py_ok, lldb_py_detail)
+    report.add('lldbPython', 'hades.diagnostics.check.lldbPython', lldb_py_ok, lldb_py_detail)
     # 10. rosetta
     rosetta_ok, rosetta_detail = config.probe_rosetta()
-    _add_check(checks, 'rosetta', 'hades.diagnostics.check.rosetta', rosetta_ok, rosetta_detail)
+    report.add('rosetta', 'hades.diagnostics.check.rosetta', rosetta_ok, rosetta_detail)
     # 11. process
     proc_pid = state.get('pid') or (located[0] if located is not None else None)
     if locate_error is not None and getattr(locate_error, 'code', None) == 'ambiguous_target':
-        _add_check(
-            checks,
+        report.add(
             'process',
             'hades.diagnostics.check.process',
             False,
@@ -188,8 +147,7 @@ def build_diagnostics(adapter, state):
             name_arguments=[config.DISPLAY_NAME],
         )
     elif proc_pid:
-        _add_check(
-            checks,
+        report.add(
             'process',
             'hades.diagnostics.check.process',
             True,
@@ -198,8 +156,7 @@ def build_diagnostics(adapter, state):
             detail_arguments=[proc_pid, str(located[1]) if located is not None else config.EXECUTABLE_SUFFIX],
         )
     else:
-        _add_check(
-            checks,
+        report.add(
             'process',
             'hades.diagnostics.check.process',
             False,
@@ -208,8 +165,7 @@ def build_diagnostics(adapter, state):
         )
     # 12. connection (preserve legacy name)
     connected = bool(state.get('connected'))
-    _add_check(
-        checks,
+    report.add(
         'connection',
         'hades.diagnostics.connection',
         connected,
@@ -218,8 +174,7 @@ def build_diagnostics(adapter, state):
     )
     # 13. luaRevision
     revision = state.get('runtimeRevision')
-    _add_check(
-        checks,
+    report.add(
         'luaRevision',
         'hades.diagnostics.check.luaRevision',
         bool(revision),
@@ -232,8 +187,7 @@ def build_diagnostics(adapter, state):
     room_name = state.get('roomName')
     scene_ok = connected and scene in ('house', 'courtyard', 'run')
     if room_name:
-        _add_check(
-            checks,
+        report.add(
             'currentScene',
             'hades.diagnostics.check.currentScene',
             scene_ok,
@@ -241,8 +195,7 @@ def build_diagnostics(adapter, state):
             detail_arguments=[f'hades.scene.{scene}', room_name],
         )
     else:
-        _add_check(
-            checks,
+        report.add(
             'currentScene',
             'hades.diagnostics.check.currentScene',
             scene_ok,
@@ -251,8 +204,7 @@ def build_diagnostics(adapter, state):
     # 15. hero (preserve legacy name)
     hero_ready = bool(state.get('heroReady'))
     hero_id = str((state.get('target') or {}).get('heroId', '') or '')
-    _add_check(
-        checks,
+    report.add(
         'hero',
         'hades.diagnostics.hero',
         hero_ready,
@@ -260,8 +212,7 @@ def build_diagnostics(adapter, state):
     )
     # 16. speed (preserve legacy name, structured localized summary — zero json.dumps)
     speed_detail, speed_args = _format_speed_detail(adapter)
-    _add_check(
-        checks,
+    report.add(
         'speed',
         'hades.diagnostics.speed',
         adapter._game_speed_actual is not None and adapter._game_speed_error is None,
@@ -277,10 +228,9 @@ def build_diagnostics(adapter, state):
     except AdapterError as error:
         pref_error = error
     if pref_error is None:
-        _add_check(checks, 'preferences', 'hades.diagnostics.check.preferences', True, str(adapter.preferences.path))
+        report.add('preferences', 'hades.diagnostics.check.preferences', True, str(adapter.preferences.path))
     else:
-        _add_check(
-            checks,
+        report.add(
             'preferences',
             'hades.diagnostics.check.preferences',
             False,
@@ -289,8 +239,7 @@ def build_diagnostics(adapter, state):
     # 18. profiles
     try:
         profile_rows = adapter.profiles.list()
-        _add_check(
-            checks,
+        report.add(
             'profiles',
             'hades.diagnostics.check.profiles',
             True,
@@ -298,8 +247,7 @@ def build_diagnostics(adapter, state):
             detail_arguments=[len(profile_rows)],
         )
     except Exception as error:
-        _add_check(
-            checks,
+        report.add(
             'profiles',
             'hades.diagnostics.check.profiles',
             False,
@@ -308,24 +256,21 @@ def build_diagnostics(adapter, state):
     # 19. recovery
     recovery = state.get('recovery') if 'recovery' in state else adapter._describe_recovery()
     if recovery is None:
-        _add_check(
-            checks,
+        report.add(
             'recovery',
             'hades.diagnostics.check.recovery',
             True,
             'hades.diagnostics.detail.recoveryClean',
         )
     elif recovery.get('outcome') == 'unavailable':
-        _add_check(
-            checks,
+        report.add(
             'recovery',
             'hades.diagnostics.check.recovery',
             False,
             recovery.get('presentation') or 'hades.error.recoveryFailed',
         )
     else:
-        _add_check(
-            checks,
+        report.add(
             'recovery',
             'hades.diagnostics.check.recovery',
             False,
@@ -337,16 +282,11 @@ def build_diagnostics(adapter, state):
             ],
         )
 
-    return {
-        'generatedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'gameID': 'hades',
-        'supportedBuild': manifest['supportedBuild'],
-        'checks': checks,
-        'passed': sum(1 for item in checks if item['ok']),
-        'total': len(checks),
-        'protocolVersion': HOST_PROTOCOL_VERSION,
-        'moduleProtocolVersion': adapter.module_protocol_version,
-        'backendVersion': APP_BACKEND_VERSION,
-        'state': state,
-        'desired': desired,
-    }
+    return report.build(
+        module_protocol_version=adapter.module_protocol_version,
+        generatedAt=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        gameID='hades',
+        supportedBuild=manifest['supportedBuild'],
+        state=state,
+        desired=desired,
+    )

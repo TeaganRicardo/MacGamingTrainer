@@ -251,10 +251,9 @@ for entry_id, operation, value in (
     else:
         raise AssertionError("unsupported Save Editor mutation was accepted")
 
-# Version-pinned sessions can Apply while Hades is running. A newer
-# game-authored target written after opening is deliberate overwrite input:
-# preserve it as recovery evidence, then install the edited originally-read
-# document without claiming that the running game reloaded those bytes.
+# Running-game Apply still uses the originally-read source document. A newer
+# target version requires explicit re-selection before the transaction captures
+# its pre-write backup and installs the edited document.
 _base, pinned_saves, pinned_service = _environment(
     "pinned",
     running=True,
@@ -273,6 +272,8 @@ newer = _save_bytes(
 )
 pinned_path = pinned_saves / "Profile1.sav"
 pinned_path.write_bytes(newer)
+# Confirm the newer target version explicitly while retaining the originally-read source.
+pinned.set_target({"rootId": "main", "relativePath": "Profile1.sav"})
 applied = pinned.apply(allow_running=True)
 assert applied["applied"] is True
 assert applied["hot"] is True

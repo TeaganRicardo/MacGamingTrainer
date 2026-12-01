@@ -24,7 +24,10 @@
     "lldbPython": true,
     "processTimeWarp": true,
     "debuggerEntitlement": true,
-    "entitlements": "Backend/games/hades2/trainer-entitlements.plist"
+    "entitlements": "Backend/games/hades2/trainer-entitlements.plist",
+    "luaScripts": [
+      "runtime/hades.lua"
+    ]
   },
   "nativeLibraries": [
     {

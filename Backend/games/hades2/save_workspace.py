@@ -221,7 +221,6 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             snapshot_id=snapshot_id,
             target=target,
             default_target=default_target,
-            version_pinned=True,
         )
         identity = profile_file_identity(session.source["relativePath"])
         if identity is None:

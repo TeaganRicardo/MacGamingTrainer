@@ -241,24 +241,49 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// The sidebar connection card's single production composition. The module
     /// request gate governs connect/launch/refresh; restart uses Host eligibility.
     func connectionStatusCard(onLaunch: (@MainActor () -> Void)?) -> TrainerConnectionStatusCard {
-        TrainerConnectionStatusCard(
+        let perform: @MainActor () -> Void = { [weak self] in self?.performCardPrimaryAction(onLaunch: onLaunch) }
+        return TrainerConnectionStatusCard(
             connected: model.connected,
             backendAvailable: backendStatus.backendAvailable,
             actionsEnabled: model.hostActionsEnabled,
             restartEnabled: backendRestartAllowed,
-            onRefresh: { [targetMonitor, model] in
-                targetMonitor.refresh()
-                model.refreshFromHost()
-            },
-            onPrimary: performConnectionAction,
+            onRefresh: { [weak self] in self?.performCardRefreshAction() },
+            onPrimary: perform,
             onRestart: restartBackend,
             targetRunning: services.targetObservation.isRunning,
-            onLaunch: onLaunch
+            onLaunch: onLaunch == nil ? nil : perform,
+            connectionMode: model.connectionMode,
+            primaryActionOverride: model.primaryConnectionAction,
+            onPrimaryOverride: perform
         )
     }
 
+    private func performCardPrimaryAction(onLaunch: (@MainActor () -> Void)?) {
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
+              model.connectionMode != .offlineOnly else { return }
+        if let override = model.primaryConnectionAction {
+            guard case .action(_, true, _, let perform) = override else { return }
+            if let perform {
+                perform()
+                return
+            }
+        }
+        if !model.connected && !services.targetObservation.isRunning, let onLaunch {
+            onLaunch()
+        } else {
+            performConnectionAction()
+        }
+    }
+
+    private func performCardRefreshAction() {
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled else { return }
+        targetMonitor.refresh()
+        model.refreshFromHost()
+    }
+
     func performConnectionAction() {
-        guard !terminationRequested else { return }
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
+              model.connectionMode != .offlineOnly else { return }
         if model.connected {
             connectionPolicy.userWillDisconnect()
             model.disconnectFromHost()
@@ -420,7 +445,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             foreground: NSApp?.isActive == true,
             backendAvailable: status.backendAvailable, busy: status.busy,
             connected: model.connected, actionsEnabled: model.hostActionsEnabled,
-            recoveryAllowed: backendRestartAllowed, requiresTargetRestart: status.requiresTargetRestart
+            recoveryAllowed: backendRestartAllowed, requiresTargetRestart: status.requiresTargetRestart,
+            connectionMode: model.connectionMode
         ) {
         case .refreshAfterTargetExit:
             model.refreshFromHost()

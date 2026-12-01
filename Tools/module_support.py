@@ -3,7 +3,6 @@ import math
 import plistlib
 import re
 import sys
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -15,7 +14,7 @@ if str(BACKEND) not in sys.path:
 
 from core.module_manifest import GameModuleManifest, ManifestError
 from core.protocol import HOST_PROTOCOL_VERSION
-from supported_build import validate_supported_build, resolved_resource_source
+from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
 _SWIFT_TYPE_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
@@ -55,12 +54,7 @@ class BuildRequirements:
     entitlements: str
     test_prerequisites: tuple = ()
     process_time_warp: bool = False
-
-
-@dataclass(frozen=True)
-class AppResource:
-    source: str
-    destination: str
+    lua_scripts: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -167,7 +161,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     runtime.validate_backend_layout(ROOT / 'Backend')
     raw = json.loads(path.read_text(encoding='utf-8'))
     try:
-        supported = validate_supported_build(path, root=ROOT)
+        validate_supported_build(path, root=ROOT)
     except (ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
 
@@ -243,37 +237,42 @@ def load_manifest(game_id: str) -> BuildManifest:
         if not (ROOT / 'Tools' / 'ci_prerequisites' / f'{prereq}.sh').is_file():
             raise ManifestError(f'buildRequirements.testPrerequisites references unknown prerequisite: {prereq!r}.')
         test_prerequisites.append(prereq)
+    raw_lua_scripts = req.get('luaScripts', [])
+    if not isinstance(raw_lua_scripts, list):
+        raise ManifestError('buildRequirements.luaScripts must be a list of unique relative Lua script paths.')
+    lua_scripts = []
+    seen_lua_scripts = set()
+    module_dir = path.parent.resolve()
+    for raw_lua in raw_lua_scripts:
+        lua_rel = _safe_relative_path(raw_lua, 'buildRequirements.luaScripts')
+        if '\\' in lua_rel or Path(lua_rel).suffix != '.lua':
+            raise ManifestError(f'buildRequirements.luaScripts entries must be .lua files: {lua_rel!r}.')
+        if lua_rel in seen_lua_scripts:
+            raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
+        seen_lua_scripts.add(lua_rel)
+        lua_candidate = module_dir / lua_rel
+        cursor = module_dir
+        for part in Path(lua_rel).parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise ManifestError(f'buildRequirements.luaScripts file must not use symlinks: {lua_rel!r}.')
+        lua_path = lua_candidate.resolve()
+        if not lua_path.is_file() or module_dir not in lua_path.parents:
+            raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
+        lua_scripts.append(lua_rel)
     requirements = BuildRequirements(
         lldb_python,
         debugger_entitlement,
         entitlements,
         tuple(test_prerequisites),
         process_time_warp=process_time_warp,
+        lua_scripts=tuple(lua_scripts),
     )
 
-    resources_value = raw.get('appResources', [])
-    if not isinstance(resources_value, list):
-        raise ManifestError('appResources must be a list.')
-    app_resources = []
-    destinations = set()
-    for index, item in enumerate(resources_value):
-        field = f'appResources[{index}]'
-        if not isinstance(item, dict) or set(item) != {'source', 'destination'}:
-            raise ManifestError(f'{field} must contain exactly source and destination.')
-        source = _safe_relative_path(
-            resolved_resource_source(item.get('source', ''), supported), f'{field}.source'
-        )
-        destination = _safe_relative_path(item.get('destination'), f'{field}.destination')
-        source_path = (ROOT / source).resolve()
+    for index, resource in enumerate(runtime.app_resources):
+        source_path = (ROOT / resource.source).resolve()
         if not source_path.is_file() or ROOT.resolve() not in source_path.parents:
-            raise ManifestError(f'{field}.source must exist inside the project root.')
-        key = unicodedata.normalize('NFC', destination).casefold()
-        if key in destinations:
-            raise ManifestError(f'appResources has duplicate destination: {destination}.')
-        if any(key.startswith(other + '/') or other.startswith(key + '/') for other in destinations):
-            raise ManifestError(f'appResources has overlapping file/directory destinations: {destination}.')
-        destinations.add(key)
-        app_resources.append(AppResource(source, destination))
+            raise ManifestError(f'appResources[{index}].source must exist inside the project root.')
 
     frontend_path = (ROOT / source_directory).resolve()
     if not frontend_path.is_dir() or (ROOT / 'Sources').resolve() not in frontend_path.parents:
@@ -342,7 +341,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         frontend_spec,
         app_spec,
         requirements,
-        tuple(app_resources),
+        runtime.app_resources,
         tuple(native_libraries),
         raw,
         command_contract=command_contract,
@@ -377,6 +376,7 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'processTimeWarp': manifest.requirements.process_time_warp,
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
             'entitlements': manifest.requirements.entitlements,
+            **({'luaScripts': list(manifest.requirements.lua_scripts)} if manifest.requirements.lua_scripts else {}),
         },
         'appResources': [
             {'source': resource.source, 'destination': resource.destination}

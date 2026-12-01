@@ -1,11 +1,19 @@
 """Load and install the universal x86_64/arm64 Hades I command mailbox."""
 from dataclasses import dataclass
 from pathlib import Path
-import struct
 import sys
 import time
 
 from core.adapter import AdapterError
+from core.macho import (
+    CPU_TYPE_ARM64,
+    CPU_TYPE_X86_64,
+    FAT_MAGIC,
+    LC_UUID,
+    MH_DYLIB,
+    MH_MAGIC_64,
+    macho_slice_uuid,
+)
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,
     PROCESS_CONTROL_TIMEOUT_SECONDS,
@@ -17,54 +25,19 @@ INSTALL_SUCCESS = 0
 INSTALL_FAILURE = -1
 INSTALL_RESTART_REQUIRED = -2
 
-FAT_MAGIC = 0xCAFEBABE
-MH_MAGIC_64 = 0xFEEDFACF
-CPU_TYPE_X86_64 = 0x01000007
-CPU_TYPE_ARM64 = 0x0100000C
-MH_DYLIB = 6
-LC_UUID = 0x1B
-
 # Instruction boundary immediately after `subq $0x58, %rsp` in sgg::HadesApp::Update(float),
 # outside the verified 16-byte entry prologue so the stack frame is established.
 HADES_APP_UPDATE_RENDEZVOUS_OFFSET = 0x11
 
 
-def _macho64_uuid(data, *, target_cputype):
-    if len(data) < 32:
-        raise ValueError('Incomplete native Mach-O slice')
-    magic, cpu, _, kind, count, size, _, _ = struct.unpack_from('<8I', data)
-    if magic != MH_MAGIC_64 or cpu != target_cputype or kind != MH_DYLIB or size > len(data) - 32:
-        raise ValueError(f'Native slice is not a 64-bit Mach-O dylib for cputype 0x{target_cputype:x}')
-    cursor, end = 32, 32 + size
-    for _ in range(count):
-        if cursor + 8 > end:
-            break
-        command, length = struct.unpack_from('<II', data, cursor)
-        if length < 8 or cursor + length > end:
-            break
-        if command == LC_UUID and length == 24:
-            return data[cursor + 8:cursor + 24].hex().upper()
-        cursor += length
-    raise ValueError('Native Mach-O slice has no valid LC_UUID')
-
-
 def slice_uuid(path, *, target_cputype=CPU_TYPE_X86_64):
     """Return the uppercase hex UUID (without dashes) of a Mach-O slice in a thin or Fat dylib."""
-    data = Path(path).read_bytes()
-    if len(data) < 8:
-        raise ValueError('Incomplete native image')
-    be_magic, nfat_arch = struct.unpack_from('>II', data)
-    if be_magic == FAT_MAGIC:
-        if nfat_arch == 0 or nfat_arch > 16 or 8 + nfat_arch * 20 > len(data):
-            raise ValueError('Invalid universal Mach-O header')
-        for index in range(nfat_arch):
-            cputype, _, offset, size, _ = struct.unpack_from('>5I', data, 8 + index * 20)
-            if cputype == target_cputype:
-                if size < 32 or offset > len(data) or size > len(data) - offset:
-                    raise ValueError('Truncated universal Mach-O slice')
-                return _macho64_uuid(data[offset:offset + size], target_cputype=target_cputype)
-        raise ValueError(f'Universal Mach-O does not contain required slice 0x{target_cputype:x}')
-    return _macho64_uuid(data, target_cputype=target_cputype)
+    return macho_slice_uuid(
+        path,
+        target_cputype=target_cputype,
+        require_filetype=MH_DYLIB,
+        dashed=False,
+    )
 
 
 def _check_install_status(status, message, mailbox, transport):

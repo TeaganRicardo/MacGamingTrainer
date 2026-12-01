@@ -21,6 +21,7 @@ package enum TrainerWorkbenchSearch {
 
 /// Transient presentation never owns the query or a game action. The module
 /// keeps its input when hidden and supplies a navigation-only destination handler.
+/// Selection tracks only IDs that the current results allow the user to open.
 struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     var resultsPresented = false
     private(set) var selectedID: ID?
@@ -64,14 +65,17 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     @discardableResult
     mutating func select<Entry>(
         _ id: ID, query: String, pageVisible: Bool, search: (String) -> [Entry],
-        identifier: (Entry) -> ID, navigate: (Entry) -> Void
+        identifier: (Entry) -> ID,
+        isAvailable: (Entry) -> Bool = { _ in true },
+        navigate: (Entry) -> Void
     ) -> Bool {
         // A removed row can still have a queued native action. Resolve its
         // identity against today's query and current page before navigating.
         guard resultsPresented, canSearch(query, pageVisible: pageVisible) else {
             dismiss(); return false
         }
-        guard let entry = search(query).first(where: { identifier($0) == id }) else { return false }
+        guard let entry = search(query).first(where: { identifier($0) == id }),
+              isAvailable(entry) else { return false }
         dismiss()
         navigate(entry)
         return true
@@ -80,16 +84,24 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     @discardableResult
     mutating func submit<Entry>(
         query: String, pageVisible: Bool, search: (String) -> [Entry],
-        identifier: (Entry) -> ID, navigate: (Entry) -> Void
+        identifier: (Entry) -> ID,
+        isAvailable: (Entry) -> Bool = { _ in true },
+        navigate: (Entry) -> Void
     ) -> Bool {
         // Re-read the current input. The clear button submits before SwiftUI
         // recomputes its body, so a captured result array could navigate stale input.
         guard canSearch(query, pageVisible: pageVisible) else { dismiss(); return false }
         let results = search(query)
+        guard !results.isEmpty else { dismiss(); return false }
+        let available = results.filter(isAvailable)
+        guard let firstAvailable = available.first else {
+            resultsPresented = true
+            selectedID = nil
+            return false
+        }
         let selected = resultsPresented ? selectedID : nil
-        let entry = selected.flatMap { id in results.first { identifier($0) == id } } ?? results.first
+        let entry = selected.flatMap { id in available.first { identifier($0) == id } } ?? firstAvailable
         dismiss()
-        guard let entry else { return false }
         navigate(entry)
         return true
     }

@@ -111,8 +111,8 @@ assert fallback['error']['presentation'] == 'host.backend.error.protocolError'
 assert fallback['error']['diagnostic'] == 'backend reply could not be serialized as strict JSON'
 router.close(); assert adapter.closed
 
-# Runtime manifest parses backend identity only; extra build/frontend keys are
-# deliberately ignored by Backend/core and belong to Tools/ validation.
+# Runtime consumes backend identity and declared app resources. Build and
+# frontend configuration still belong to Tools/ validation.
 project = Path(tempfile.mkdtemp(prefix='mgt-core-module-'))
 backend = project/'Backend'; games = backend/'games'; module_dir = games/'other'
 module_dir.mkdir(parents=True)
@@ -133,6 +133,9 @@ class NameFromModuleDirectory(DefaultSaveProvider):
     def describe_snapshot(self, files, created_at):
         return {"defaultName": (self.context.module_dir / "backup-name.txt").read_text()}
 ''')
+resource_source = project / 'Resources' / 'fixture-manual.txt'
+resource_source.parent.mkdir()
+resource_source.write_text('Fixture manual', encoding='utf-8')
 (module_dir/'module.json').write_text(json.dumps({
     'id':'other','displayName':'Other Game','protocolVersion':11,
     'backend':{'adapter':'games.other.adapter:OtherAdapter'},
@@ -140,6 +143,7 @@ class NameFromModuleDirectory(DefaultSaveProvider):
     'frontend':{'sourceDirectory':'Sources/Other','moduleType':'OtherModule'},
     'app':{'bundleIdentifier':'com.example.other'},
     'buildRequirements':{'lldbPython':False},
+    'appResources':[{'source':'Resources/fixture-manual.txt','destination':'manual.txt'}],
 }))
 manifest = GameModuleManifest.load(module_dir/'module.json')
 manifest.validate_backend_layout(backend)
@@ -161,6 +165,9 @@ try:
     }]
     other = create_adapter('other', games)
     assert other.dispatch('ping', {}, 'x') == {'command':'ping'}
+    manual = other.context.module_resource_path('manual.txt')
+    assert manual == resource_source.resolve()
+    assert manual.read_text(encoding='utf-8') == 'Fixture manual'
     malformed = JsonlRequestRouter(other).handle({'id': 'bad-command', 'command': None})
     assert 'state' not in malformed
     other.close()
@@ -267,12 +274,11 @@ core_text = '\n'.join(path.read_text() for path in (root/'Backend/core').glob('*
 for token in ('Hades II','WeaponCast','CurrentRun','TraitData','1145350','import lldb','SteamSpec'):
     assert token not in core_text, token
 
-# The runtime manifest is the backend's view of a module. Build, frontend and
-# app-identity metadata are interpreted by Tools/module_support.py, so the
-# runtime dataclass must not grow into a universal build/UI schema again.
+# The runtime manifest carries only fields consumed by the backend. Tools owns
+# frontend compilation, build requirements, and app identity.
 from dataclasses import fields
 assert {field.name for field in fields(GameModuleManifest)} == {
     'id', 'display_name', 'module_protocol_version', 'adapter', 'process_name',
-    'bundle_identifier', 'source_path', 'save_management', 'executable_path_suffix', 'steam_app_id',
+    'bundle_identifier', 'source_path', 'save_management', 'executable_path_suffix', 'steam_app_id', 'app_resources',
 }
 print('backend_core_round12_ok')

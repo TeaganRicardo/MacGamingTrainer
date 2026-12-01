@@ -20,7 +20,10 @@
   "buildRequirements": {
     "lldbPython": true,
     "debuggerEntitlement": true,
-    "entitlements": "Backend/games/hades/trainer-entitlements.plist"
+    "entitlements": "Backend/games/hades/trainer-entitlements.plist",
+    "luaScripts": [
+      "runtime.lua"
+    ]
   },
   "targetApplication": {
     "processName": "Game.macOS",

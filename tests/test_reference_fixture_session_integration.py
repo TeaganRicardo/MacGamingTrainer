@@ -100,6 +100,61 @@ for (card, title) in [
 if selectedActions != ["launch", "connect", "disconnect", "restart", "connect"] {
     fail("connection card routed to the wrong module/Host action: \(selectedActions)")
 }
+
+// Exercise universal connectionMode + primaryActionOverride + !backendAvailable precedence
+// plus TrainerProfileEntry decoding.
+let decodedProfiles = try JSONDecoder().decode(
+    [TrainerProfileEntry].self,
+    from: Data(#"[{"name":"Alpha","updatedAt":"Now"},{"id":"explicit","name":"Beta"}]"#.utf8)
+)
+if decodedProfiles != [
+    TrainerProfileEntry(id: "Alpha", name: "Alpha", updatedAt: "Now"),
+    TrainerProfileEntry(id: "explicit", name: "Beta", updatedAt: ""),
+] {
+    fail("TrainerProfileEntry decoding mismatch: \(decodedProfiles)")
+}
+
+var overrides: [String] = []
+let overrideActionCard = TrainerConnectionStatusCard(
+    connected: false,
+    backendAvailable: true,
+    actionsEnabled: true,
+    restartEnabled: true,
+    onRefresh: {},
+    onPrimary: { overrides.append("primary") },
+    onRestart: { overrides.append("restart") },
+    targetRunning: false,
+    onLaunch: nil,
+    connectionMode: .launchOwned,
+    primaryActionOverride: .action(title: TrainerTextToken(key: "host.connectGame"), enabled: true),
+    onPrimaryOverride: { overrides.append("override") }
+)
+overrideActionCard.performPrimaryAction()
+
+let backendDownOverridesOverride = TrainerConnectionStatusCard(
+    connected: false,
+    backendAvailable: false,
+    actionsEnabled: false,
+    restartEnabled: true,
+    onRefresh: {},
+    onPrimary: { overrides.append("primary") },
+    onRestart: { overrides.append("restart") },
+    targetRunning: false,
+    onLaunch: nil,
+    connectionMode: .offlineOnly,
+    primaryActionOverride: .unavailable(
+        title: TrainerTextToken(key: "host.connectGame"),
+        reason: TrainerTextToken(key: "host.gameLibrary")
+    ),
+    onPrimaryOverride: { overrides.append("override") }
+)
+if backendDownOverridesOverride.primaryActionTitleKey != "host.restartBackend" {
+    fail("!backendAvailable did not keep host.restartBackend title precedence")
+}
+backendDownOverridesOverride.performPrimaryAction()
+if overrides != ["override", "restart"] {
+    fail("unexpected override/restart dispatch order: \(overrides)")
+}
 let backendPythonURL = URL(fileURLWithPath: args[2])
 
 guard let temporaryHome = ProcessInfo.processInfo.environment["HOME"] else { fail("HOME is not set") }
@@ -339,6 +394,19 @@ let localizationContractPassed = MainActor.assumeIsolated {
           localization.string("referenceFixture.section.management") == "Management & Diagnostics" else {
         return false
     }
+    guard model.connectionMode == .attachable, model.primaryConnectionAction == nil else {
+        return false
+    }
+    model.searchQuery = " "
+    guard let searchCatalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else {
+        return false
+    }
+    let items = searchCatalog.search("", localization)
+    guard items.map(\.id) == ["referenceFixture.search.toggleFeature", "referenceFixture.search.diagnostics"],
+          items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
+        return false
+    }
+    model.searchQuery = ""
     let groups = context.managementGroups(localization: localization)
     guard groups.map(\.id) == ["daily", "settings", "maintenance"],
           groups.flatMap(\.actions).map(\.id) == [
@@ -446,6 +514,8 @@ guard waitUntil(2.0, { !model.busy && model.profiles.isEmpty }) else {
 
 var exportedBundleData: Data? = nil
 var exportedFilename: String? = nil
+let searchLocalization = TrainerLocalizationStore(defaults: localizationDefaults)
+context.registerPresentation(searchLocalization)
 func rejectStaleDiagnosticsExport(_ stage: String) {
     let gate = URL(fileURLWithPath: temporaryHome).appendingPathComponent("hold-reference-diagnostics")
     let ready = URL(fileURLWithPath: temporaryHome).appendingPathComponent("reference-diagnostics-ready")
@@ -457,6 +527,21 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     guard waitUntil(2.0, { FileManager.default.fileExists(atPath: ready.path) }) else {
         fail("diagnostics export reply was not held (\(stage))")
     }
+    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model),
+          context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics?.isEnabled == false else {
+        fail("busy diagnostics control could not be resolved (\(stage))")
+    }
+    for (language, reason) in [
+        (TrainerPresentationLanguage.en, "Wait for the backend to finish the current operation."),
+        (.zhCN, "请等待后端完成当前操作。"),
+    ] {
+        searchLocalization.language = language
+        let items = catalog.search("", searchLocalization)
+        guard items.count == 2, items.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
+            fail("busy search availability or reason differs from the controls (\(stage))")
+        }
+    }
+    searchLocalization.language = .en
     fixtureTarget = TrainerTargetObservation(isRunning: true,
         launchGeneration: fixtureTarget.launchGeneration + 1,
         processIdentifier: (fixtureTarget.processIdentifier ?? 1000) + 1)
@@ -504,6 +589,30 @@ guard waitUntil(2.0, { !model.connected && !model.busy }) else {
 model.refreshFromHost()
 guard waitUntil(2.0, { !model.connected && !model.enabled && !model.busy }) else {
     fail("status refresh did not preserve backend truth")
+}
+
+// Both the offline toggle and read-only diagnostics remain available
+// while the backend is idle and the fixture target is disconnected.
+let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
+    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { return false }
+    let results = catalog.search("", searchLocalization)
+    guard let toggleItem = results.first(where: { $0.id == "referenceFixture.search.toggleFeature" }),
+          let diagItem = results.first(where: { $0.id == "referenceFixture.search.diagnostics" }),
+          let diagnostics = context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics else {
+        return false
+    }
+    guard toggleItem.isAvailable, toggleItem.unavailableReason == nil,
+          diagnostics.isEnabled, diagItem.isAvailable, diagItem.unavailableReason == nil,
+          diagItem.title == diagnostics.title else {
+        return false
+    }
+    let navigatedBefore = model.detailsExpanded
+    toggleItem.onNavigate()
+    diagItem.onNavigate()
+    return !navigatedBefore && model.detailsExpanded && model.diagnosticsPresented
+}
+guard disconnectedSearchPassed, waitUntil(2.0, { !model.busy && !model.connected }) else {
+    fail("workbench search disagreed with offline controls or did not open diagnostics")
 }
 
 var canTerminate: Bool? = nil

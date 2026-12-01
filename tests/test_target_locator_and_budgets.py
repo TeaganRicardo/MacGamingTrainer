@@ -144,6 +144,34 @@ with tempfile.TemporaryDirectory(prefix="mgt-wp33-locate-") as tmp:
         long_found = locate_target(long_manifest, executable_probe=lambda pid: str(long_exe) if pid == 201 else None)
     assert long_found == LocatedTarget(201, long_exe.resolve(), None), long_found
 
+    # Absolute ps comm paths can be used as a fallback if proc_pidpath fails.
+    absolute_manifest = SimpleNamespace(
+        process_name="Hades II",
+        bundle_identifier="com.supergiantgames.macos.hades2",
+        executable_path_suffix=good_exe.relative_to(root).as_posix(),
+    )
+    with patch(
+        "core.target_probe.subprocess.run",
+        return_value=SimpleNamespace(returncode=0, stdout=f"202 {good_exe}\n", stderr=""),
+    ):
+        absolute_found = locate_target(absolute_manifest, executable_probe=lambda _pid: None)
+    assert absolute_found == LocatedTarget(202, good_exe.resolve(), good_bundle.resolve()), absolute_found
+
+    # Relative ps comm paths are relative to the target's cwd, not the Host's.
+    # Without proc_pidpath the Host cannot resolve them safely and must fail closed.
+    relative_manifest = SimpleNamespace(
+        process_name="Hades II",
+        bundle_identifier="",
+        executable_path_suffix="RelativeGame.app/Contents/MacOS/Hades II",
+    )
+    with patch(
+        "core.target_probe.subprocess.run",
+        return_value=SimpleNamespace(
+            returncode=0, stdout="./RelativeGame.app/Contents/MacOS/Hades II\n", stderr=""
+        ),
+    ):
+        assert locate_target(relative_manifest, executable_probe=lambda _pid: None) is None
+
     # Imposter CFBundleIdentifier must be rejected even when both bundle_identifier and executable_path_suffix are declared.
     both_manifest = SimpleNamespace(
         process_name="Hades II",

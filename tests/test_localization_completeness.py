@@ -78,7 +78,7 @@ for namespace, tables in TABLES.items():
 #    defaults keys, section IDs, profile phases, file names) are skipped.
 KEY = re.compile(r"(" + "|".join(map(re.escape, TABLES)) + r")\.[A-Za-z][A-Za-z0-9_.]*")
 NOT_A_KEY_CONTEXT = re.compile(
-    r"(?:(?:accessibilityIdentifier|forKey|\bid)\s*:|(?:accessibilityIdentifier|trainerSectionTarget|\.emit)\s*\()\s*$")
+    r"(?:(?:accessibilityIdentifier|forKey|\bid|\bsectionID)\s*:|(?:accessibilityIdentifier|trainerSectionTarget|\.emit)\s*\()\s*$")
 FILE_NAME = re.compile(r"\.(?:json|log|lua|py|strings|swift)$")
 SWIFT_TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
 LUA_TOKENS = re.compile(r'--\[\[[\s\S]*?\]\]|--[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')

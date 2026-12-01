@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.errors import PresentableError
+from core.steam_install import launch_steam_app
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import (
     AmbiguousTargetError,
@@ -175,10 +176,12 @@ class HadesAdapter(GameAdapter):
             except ValueError as error:
                 raise invalid_value() from error
         if command == 'launch':
-            url = self.context.steam_launch_url
-            if url is None:
-                raise RuntimeError('Hades module manifest is missing a valid steamAppId.')
-            bounded_run(['/usr/bin/open', url], LAUNCH_TIMEOUT_SECONDS, check=True)
+            launch_steam_app(
+                self.context.steam_launch_url,
+                timeout_seconds=LAUNCH_TIMEOUT_SECONDS,
+                missing_message='Hades module manifest is missing a valid steamAppId.',
+                run=bounded_run,
+            )
             return self.dispatch('status', {}, request_id)
         if command == 'connect':
             target = self.locate_process()

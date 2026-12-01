@@ -182,13 +182,7 @@ struct HadesTrainerView: View {
     }
 
     private var gameSpeedMapping: TrainerSliderMapping {
-        .anchoredLogarithmic(
-            values: [0.1, 0.5, 1.0, 2.0, 5.0],
-            step: 0.1,
-            detents: [0.5, 1.0, 2.0],
-            magnetDistance: 0.10,
-            settleDistance: 0.04
-        )
+        TrainerTimeWarpRow.defaultMapping
     }
 
     private func speedNumber(_ value: Double) -> String { String(format: "%.1f", value) }
@@ -219,70 +213,47 @@ struct HadesTrainerView: View {
     private var gameSpeedPanel: some View {
         let definition = HadesFeature.gameSpeed.cheatDefinition
         let title = definition.label.resolve(using: localization)
-        return VStack(alignment: .leading, spacing: 4) {
-            TrainerLabeledControlRow(
-                title: title,
-                icon: definition.icon,
-                tint: model.canEditIntent ? theme.accent : theme.inactive,
-                emphasized: model.canEditIntent,
-                helpText: localization.localized("host.timeWarp.hint")
-            ) {
-                TrainerNumberField(
-                    text: gameSpeedInputBinding,
-                    placeholder: "1.0",
-                    accessibilityLabel: title,
-                    width: theme.inlineFieldWidth,
-                    enabled: model.canEditIntent,
-                    onEditingChanged: { active in
-                        gameSpeedEditing = active
-                        if !active { gameSpeedPreview = nil }
-                    },
-                    onCommit: { completed in
-                        guard completed.changed else { return completed.text }
-                        guard let value = Double(completed.text), value.isFinite, (0...10).contains(value) else {
-                            model.rejectInvalidValue()
-                            return completed.rejected(message: text("hades.error.invalidValue"))
-                        }
-                        let normalized = speedNumber((value * 10).rounded() / 10)
-                        gameSpeedInput = normalized
-                        model.setFeature(.gameSpeed, value: (value * 10).rounded() / 10)
-                        return normalized
-                    }
-                )
-                Text("×").foregroundStyle(.secondary)
-                TrainerShortcutBadge(text: model.shortcutText(.decreaseGameSpeed))
-                TrainerGamePageVisibilityGate { pageVisible in
-                    TrainerMappedSlider(
-                        value: gameSpeedSliderValue,
-                        mapping: gameSpeedMapping,
-                        accessibilityLabel: title,
-                        accessibilityHint: localization.localized("host.timeWarp.hint"),
-                        enabled: model.canEditIntent && pageVisible,
-                        onPreviewValue: { preview in
-                            gameSpeedPreview = preview
-                            if preview == nil && !gameSpeedEditing {
-                                gameSpeedInput = speedNumber(model.number(.gameSpeed))
-                            }
-                        }
-                    )
-                    .frame(width: 200)
+        return TrainerTimeWarpRow(
+            title: title,
+            icon: definition.icon,
+            helpText: localization.localized("host.timeWarp.hint"),
+            input: gameSpeedInputBinding,
+            sliderValue: gameSpeedSliderValue,
+            mapping: gameSpeedMapping,
+            placeholder: "1.0",
+            accessibilityLabel: title,
+            accessibilityHint: localization.localized("host.timeWarp.hint"),
+            enabled: model.canEditIntent,
+            emphasized: model.canEditIntent,
+            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
+            increaseShortcut: model.shortcutText(.increaseGameSpeed),
+            actualValue: model.features[HadesFeature.gameSpeed.rawValue]?.actualNumber,
+            desiredValue: model.number(.gameSpeed),
+            onEditingChanged: { active in
+                gameSpeedEditing = active
+                if !active { gameSpeedPreview = nil }
+            },
+            onCommit: { completed in
+                guard completed.changed else { return completed.text }
+                guard let value = Double(completed.text), value.isFinite, (0...10).contains(value) else {
+                    model.rejectInvalidValue()
+                    return completed.rejected(message: text("hades.error.invalidValue"))
                 }
-                TrainerShortcutBadge(text: model.shortcutText(.increaseGameSpeed))
+                let normalized = speedNumber((value * 10).rounded() / 10)
+                gameSpeedInput = normalized
+                model.setFeature(.gameSpeed, value: (value * 10).rounded() / 10)
+                return normalized
+            },
+            onPreviewValue: { preview in
+                gameSpeedPreview = preview
+                if preview == nil && !gameSpeedEditing {
+                    gameSpeedInput = speedNumber(model.number(.gameSpeed))
+                }
             }
-            if let actual = model.features[HadesFeature.gameSpeed.rawValue]?.actualNumber {
-                let key = abs(actual - model.number(.gameSpeed)) < 0.000001
-                    ? "host.timeWarp.actual" : "host.timeWarp.pending"
-                Text(localization.presentation(key, arguments: [speedNumber(actual)]))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.rowHorizontalPadding)
-                    .padding(.bottom, theme.inlineRowVerticalPadding)
-            }
-        }
+        )
         .onChange(of: model.number(.gameSpeed), initial: true) { _, value in
             if !gameSpeedEditing && gameSpeedPreview == nil { gameSpeedInput = speedNumber(value) }
         }
-        .trainerGroupedRows()
     }
 
     private var boonRarityPanel: some View {

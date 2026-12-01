@@ -69,6 +69,15 @@ class SaveRestoreError(CoreSaveError):
     presentation_key = 'host.save.error.restoreFailed'
 
 
+class SaveTargetChangedError(SaveRestoreError):
+    code = 'save_target_changed'
+    presentation_key = 'host.saveEditor.targetChanged'
+
+
+class _SaveDirectoryChangedError(SaveRestoreError):
+    """The live directory no longer matches the one captured by the transaction."""
+
+
 class SaveRollbackError(SaveRestoreError):
     code = 'rollback_failed'
     presentation_key = 'host.save.error.rollbackFailed'
@@ -358,8 +367,23 @@ class SaveRestoreTransaction:
                 unresolved.append((None, recovery_root))
         return unresolved
 
+    def unresolved_recovery_targets(self, keys=None):
+        """Return authoritative unresolved recovery records, optionally scoped to physical targets."""
+        requested = None if keys is None else {self._physical_target_path(key) for key in keys}
+        records = []
+        for unresolved_path, recovery_root in self._unresolved_recovery_targets():
+            if requested is not None and unresolved_path is not None and unresolved_path not in requested:
+                continue
+            records.append(
+                {
+                    'targetPath': None if unresolved_path is None else str(unresolved_path),
+                    'recoveryPath': str(recovery_root),
+                }
+            )
+        return tuple(records)
+
     def has_unresolved_recovery(self):
-        return bool(self._unresolved_recovery_targets())
+        return bool(self.unresolved_recovery_targets())
 
     def _require_targets_recovered(self, keys, *, exclude_root=None):
         requested = {self._physical_target_path(key) for key in keys}
@@ -402,10 +426,18 @@ class SaveRestoreTransaction:
         current = self._current_files(owned_keys)
         if [self._key(row) for row in current] != sorted(expected_hashes):
             return False
-        for row in current:
-            if _sha256(row.source_path) != expected_hashes[self._key(row)]:
-                return False
-        return True
+        try:
+            return all(_sha256(row.source_path) == expected_hashes[self._key(row)] for row in current)
+        except FileNotFoundError:
+            return False
+
+    def _verify_pre_mutation_state(self, baseline_hashes, owned_keys, target_running):
+        if not self._verify_state(baseline_hashes, owned_keys):
+            message = 'Save changed before mutation could begin.'
+            if owned_keys is not None:
+                raise SaveTargetChangedError(message)
+            self._raise_race(target_running, message)
+        self._ensure_cold_target_still_stopped(target_running)
 
     def _destination(self, root_id, relative):
         root = self.roots.get(root_id)
@@ -480,10 +512,14 @@ class SaveRestoreTransaction:
 
     def _verify_destinations(self, destinations):
         for key, (destination, descriptor) in destinations.items():
-            current = self._destination(*key).resolve()
-            before, now = os.fstat(descriptor), current.parent.stat()
+            try:
+                current = self._destination(*key).resolve()
+                now = current.parent.stat()
+            except (FileNotFoundError, SaveRestoreError) as error:
+                raise _SaveDirectoryChangedError('Save transaction physical directory changed.') from error
+            before = os.fstat(descriptor)
             if current != destination or (before.st_dev, before.st_ino) != (now.st_dev, now.st_ino):
-                raise SaveRestoreError('Save transaction physical directory changed.')
+                raise _SaveDirectoryChangedError('Save transaction physical directory changed.')
 
     def _file_changes(self, destinations, baseline_hashes, target_hashes):
         changes = {}
@@ -549,7 +585,7 @@ class SaveRestoreTransaction:
                     metadata_fd=metadata_fds.get(key),
                 )
             if not change.directory_is_current():
-                raise SaveRestoreError('Save directory changed while preparing a file update.')
+                raise _SaveDirectoryChangedError('Save directory changed while preparing a file update.')
             self._ensure_cold_target_still_stopped(target_running)
             try:
                 change.install(key, progress)
@@ -622,16 +658,12 @@ class SaveRestoreTransaction:
                 )
                 previous_snapshot_id = previous['id']
 
-            if not self._verify_state(baseline_hashes, owned_keys):
-                self._raise_race(target_running, 'Save changed before mutation could begin.')
-            self._ensure_cold_target_still_stopped(target_running)
+            self._verify_pre_mutation_state(baseline_hashes, owned_keys, target_running)
             if require_idle and self.busy_probe is not None:
                 current = list(self.resolver())
                 if self.busy_probe(tuple(current)):
                     raise SaveBusyError('Save files are currently busy.')
-                if not self._verify_state(baseline_hashes, owned_keys):
-                    self._raise_race(target_running, 'Save changed before mutation could begin.')
-                self._ensure_cold_target_still_stopped(target_running)
+                self._verify_pre_mutation_state(baseline_hashes, owned_keys, target_running)
 
             self._verify_target_paths(expected_paths)
             self._verify_destinations(destinations)
@@ -681,6 +713,8 @@ class SaveRestoreTransaction:
                     raise SaveRestorePreparationInterrupted() from error
                 if not isinstance(error, Exception):
                     raise
+                if expected_paths is not None and isinstance(error, _SaveDirectoryChangedError):
+                    raise SaveTargetChangedError(str(error)) from error
                 if isinstance(error, (SaveBusyError, SaveSnapshotError, SaveRestoreError, ValueError)):
                     raise
                 raise SaveRestoreError('{} failed before mutation.'.format(operation_name)) from error
@@ -739,7 +773,10 @@ class SaveRestoreTransaction:
             if not isinstance(error, Exception):
                 raise
             if newer_live_preserved:
-                raise SaveRestoreError('{} failed; a newer live save was preserved.'.format(operation_name)) from error
+                message = '{} failed; a newer live save was preserved.'.format(operation_name)
+                if owned_keys is not None:
+                    raise SaveTargetChangedError(message) from error
+                raise SaveRestoreError(message) from error
             raise SaveRestoreError('{} failed; previous saves were rolled back.'.format(operation_name)) from error
         finally:
             if cleanup_rollback:
@@ -785,9 +822,14 @@ class SaveRestoreTransaction:
         return entries
 
     def _verify_target_paths(self, expected_paths):
+        message = 'Selected save target physical path changed after it was chosen.'
         for (root_id, relative), expected in (expected_paths or {}).items():
-            if self._destination(root_id, relative).resolve() != expected:
-                raise SaveRestoreError('Save replacement physical target changed.')
+            try:
+                current = self._destination(root_id, relative).resolve()
+            except (SaveRestoreError, FileNotFoundError) as error:
+                raise SaveTargetChangedError(message) from error
+            if current != expected:
+                raise SaveTargetChangedError(message)
 
     def replace_files(
         self,
@@ -816,16 +858,21 @@ class SaveRestoreTransaction:
                 raise ValueError('Expected save paths must be captured absolute identities.')
             self._verify_target_paths(expected_paths)
 
-        rollback_root, rollback_rows, baseline_hashes = self._capture_rollback(
-            target_running,
-            require_idle=True,
-        )
+        try:
+            rollback_root, rollback_rows, baseline_hashes = self._capture_rollback(
+                target_running,
+                require_idle=True,
+            )
+        except (SaveBusyError, SaveRestoreError, FileNotFoundError) as error:
+            if expected_hashes is not None and not self._verify_state(expected_hashes, replacement_keys):
+                raise SaveTargetChangedError('Save target changed while preparing the pre-write copy.') from error
+            raise
         try:
             for key in replacement_keys:
                 if key not in baseline_hashes:
-                    raise SaveRestoreError('Save replacement target is not part of the current save set.')
+                    raise SaveTargetChangedError('Selected save target is no longer present in the current save set.')
                 if expected_hashes is not None and expected_hashes[key] != baseline_hashes[key]:
-                    raise SaveRestoreError('Save changed since the edit was prepared.')
+                    raise SaveTargetChangedError('Save target changed after it was selected for editing.')
             target_hashes = dict(baseline_hashes)
             for key, _source, digest in entries:
                 target_hashes[key] = digest

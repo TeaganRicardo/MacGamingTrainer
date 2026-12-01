@@ -132,6 +132,8 @@ package struct TrainerWorkbenchSearchCatalog {
         package let detail: String
         package let icon: String
         package let sectionID: String
+        package let isAvailable: Bool
+        package let unavailableReason: String?
         package let onNavigate: @MainActor () -> Void
 
         package init(
@@ -140,6 +142,8 @@ package struct TrainerWorkbenchSearchCatalog {
             detail: String,
             icon: String,
             sectionID: String,
+            isAvailable: Bool = true,
+            unavailableReason: String? = nil,
             onNavigate: @escaping @MainActor () -> Void
         ) {
             self.id = id
@@ -147,6 +151,8 @@ package struct TrainerWorkbenchSearchCatalog {
             self.detail = detail
             self.icon = icon
             self.sectionID = sectionID
+            self.isAvailable = isAvailable
+            self.unavailableReason = unavailableReason
             self.onNavigate = onNavigate
         }
     }
@@ -169,6 +175,15 @@ package struct TrainerWorkbenchSearchCatalog {
     }
 }
 
+package enum TrainerHostPrimaryActionState {
+    /// When the module supplies no operation, the Host handles manual connect and disconnect.
+    case action(
+        title: TrainerTextToken, enabled: Bool, help: TrainerTextToken? = nil,
+        perform: (@MainActor () -> Void)? = nil
+    )
+    case unavailable(title: TrainerTextToken, reason: TrainerTextToken)
+}
+
 /// The App owns application lifecycle. A game model only prepares its own
 /// runtime for committed termination after the Host has drained all contexts.
 @MainActor
@@ -182,6 +197,13 @@ package protocol TrainerHostModel: ObservableObject {
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
     var canAcceptManagementActionsFromHost: Bool { get }
+    /// Connection / auto-attach policy declared for the Host sidebar card and
+    /// lifecycle coordinator.
+    var connectionMode: TrainerHostConnectionMode { get }
+    /// Optional module-supplied override for the sidebar primary button when the
+    /// backend is available. Its `enabled` state narrows the Host request gate;
+    /// the Host also rechecks `hostActionsEnabled` when the action is invoked.
+    var primaryConnectionAction: TrainerHostPrimaryActionState? { get }
     /// Module-owned unresolved current issues projected into the Host's
     /// persistent feedback center; Core appends active backend failures.
     var hostCurrentIssues: [TrainerCurrentIssue] { get }
@@ -217,6 +239,8 @@ extension TrainerHostModel {
     package func prepareForTermination(completion: @escaping () -> Void) { completion() }
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
     package var canAcceptManagementActionsFromHost: Bool { true }
+    package var connectionMode: TrainerHostConnectionMode { .attachable }
+    package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}
     package func backendWillRestart() {}
