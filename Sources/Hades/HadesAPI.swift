@@ -135,7 +135,7 @@ enum HadesRequest {
             return ["instanceId": instanceID, "uses": uses]
         case .addChaosPair(let blessing, let curse, let rarity, let encounters):
             return ["blessing": blessing, "curse": curse, "rarity": rarity, "encounters": encounters]
-        case .status, .connect, .disconnect, .launch, .catalog, .diagnostics, .listProfiles,
+        case .status, .reloadPreferences, .connect, .disconnect, .launch, .catalog, .diagnostics, .listProfiles,
              .disableAll, .generateFishing, .generateChaosGate, .openSellTraits:
             return [:]
         }

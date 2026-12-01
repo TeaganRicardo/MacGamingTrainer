@@ -112,6 +112,7 @@ precondition(rarityReq.params["multiplier"] == nil)
                         ROOT / "Sources/Core/Runtime/BackendProcess.swift",
                         ROOT / "Sources/Core/Runtime/BackendClient.swift",
                         ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift",
+                        ROOT / "Sources/Core/Host/TrainerTargetOwnership.swift",
                         stub,
                     ],
                 ),

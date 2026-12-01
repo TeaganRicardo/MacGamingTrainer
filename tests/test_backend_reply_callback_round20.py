@@ -269,6 +269,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reply-round20-") as td:
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift", ROOT / "Sources/Core/Runtime/BackendProcess.swift",
             ROOT / "Sources/Core/Runtime/BackendClient.swift",
             ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift",
+            ROOT / "Sources/Core/Host/TrainerTargetOwnership.swift",
             stub_path,
         ])],
         harness_sources=[main_path], output=binary, swiftc=SWIFTC, cwd=ROOT,

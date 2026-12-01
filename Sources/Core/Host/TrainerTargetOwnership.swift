@@ -23,18 +23,6 @@ final class TrainerTargetOwnership {
         close(descriptor)
     }
 
-    static func acquire(for target: GameModuleDescriptor) throws -> Acquisition {
-        let support = try FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true
-        )
-        return try acquire(
-            directory: support.appendingPathComponent("MacGamingTrainer/TargetOwners", isDirectory: true),
-            processName: target.targetProcessName, bundleIdentifier: target.targetBundleIdentifier,
-            executablePathSuffix: target.targetExecutablePathSuffix
-        )
-    }
-
     static func acquire(directory: URL, processName: String, bundleIdentifier: String, executablePathSuffix: String = "") throws -> Acquisition {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,

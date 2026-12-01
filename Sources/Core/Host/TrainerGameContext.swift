@@ -89,7 +89,14 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 
     package convenience init() {
         self.init(session: TrainerBackendSession(acquireTargetOwnership: {
-            try TrainerTargetOwnership.acquire(for: Module.descriptor)
+            let target = Module.descriptor
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: true)
+            return try TrainerTargetOwnership.acquire(
+                directory: support.appendingPathComponent("MacGamingTrainer/TargetOwners", isDirectory: true),
+                processName: target.targetProcessName, bundleIdentifier: target.targetBundleIdentifier,
+                executablePathSuffix: target.targetExecutablePathSuffix
+            )
         }))
     }
 
