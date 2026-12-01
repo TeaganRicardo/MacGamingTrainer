@@ -219,6 +219,32 @@ if idleRewriteEvents != [.roomTransitionStarted, .roomLoaded] {
 }
 idleRewriteWatcher.stop()
 
+// A process replacement can be observed as running -> running when the
+// monitor misses the short absence interval. Compare the complete consumed
+// prefix so an unsampled same-inode rewrite still triggers catch-up.
+let replacementDirectory = directory.appendingPathComponent("replacement-without-gap", isDirectory: true)
+try fileManager.createDirectory(at: replacementDirectory, withIntermediateDirectories: true)
+let replacementLog = replacementDirectory.appendingPathComponent("Hades.log")
+let replacementOriginal = Data(repeating: 0x6a, count: 4096)
+try replacementOriginal.write(to: replacementLog)
+var replacementEvents: [HadesRunLogEvent] = []
+let replacementWatcher = HadesRunLogWatcher(directoryURL: replacementDirectory) { replacementEvents.append($0) }
+replacementWatcher.targetLifetimeChanged(running: true)
+var replacementBytes = replacementOriginal
+replacementBytes.replaceSubrange(1023..<(1023 + insertedEvents.count), with: insertedEvents)
+let replacementHandle = try FileHandle(forWritingTo: replacementLog)
+try replacementHandle.truncate(atOffset: 0)
+try replacementHandle.seekToEnd()
+try replacementHandle.write(contentsOf: replacementBytes)
+try replacementHandle.synchronize()
+try replacementHandle.close()
+replacementWatcher.targetLifetimeChanged(running: true)
+pump(0.3)
+if replacementEvents != [.roomTransitionStarted, .roomLoaded] {
+    fatalError("Running-to-running process replacement missed a same-inode rewrite: \\(replacementEvents)")
+}
+replacementWatcher.stop()
+
 // Epoch cancellation across targetLifetimeChanged.
 let raceDirectory = directory.appendingPathComponent("delivery-race", isDirectory: true)
 try fileManager.createDirectory(at: raceDirectory, withIntermediateDirectories: true)

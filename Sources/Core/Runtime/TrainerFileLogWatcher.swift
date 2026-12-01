@@ -20,6 +20,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         let identity: UInt64?
         let size: UInt64
         let digest: Data
+        let hasher: SHA256
     }
 
     private let queue: DispatchQueue
@@ -43,6 +44,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private var fileIdentity: UInt64?
     private var offset: UInt64 = 0
     private var cursorFingerprint: Fingerprint?
+    private var cursorHasher = SHA256()
     private var lineBuffer = Data()
 
     package init(
@@ -99,10 +101,26 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         deliveryEpoch = UUID()
         let epoch = deliveryEpoch
         queue.sync {
+            let wasObserving = directorySource != nil || fileSource != nil
+            let previousIdentity = fileIdentity
+            let previousOffset = offset
+            let previousDigest = digest(of: cursorHasher)
             stopLocked()
             sourceEpoch = epoch
             if running {
-                let catchUp = catchUpOnTargetStart && waitingForTarget
+                let changedWhileObserved: Bool
+                if catchUpOnTargetStart, wasObserving {
+                    if let current = metadata() {
+                        changedWhileObserved = current.identity != previousIdentity
+                            || current.size < previousOffset
+                            || digest(at: previousOffset) != previousDigest
+                    } else {
+                        changedWhileObserved = true
+                    }
+                } else {
+                    changedWhileObserved = false
+                }
+                let catchUp = catchUpOnTargetStart && (waitingForTarget || changedWhileObserved)
                 waitingForTarget = false
                 startLocked(catchUp: catchUp)
                 idleCursor = nil
@@ -128,9 +146,11 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                digest(at: idleCursor.size) == idleCursor.digest {
                 offset = idleCursor.size
                 cursorFingerprint = fingerprint(at: idleCursor.size)
+                cursorHasher = idleCursor.hasher
             } else {
                 offset = 0
                 cursorFingerprint = fingerprint(at: 0)
+                cursorHasher = SHA256()
                 lineBuffer.removeAll(keepingCapacity: false)
                 resetParser()
             }
@@ -171,6 +191,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 self.fileIdentity = metadata.identity
                 self.offset = 0
                 self.cursorFingerprint = nil
+                self.cursorHasher = SHA256()
                 self.lineBuffer.removeAll(keepingCapacity: false)
                 self.resetParser()
                 self.installFileSourceLocked(readExisting: true)
@@ -184,9 +205,20 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private func installFileSourceLocked(readExisting: Bool) {
         guard fileSource == nil, let metadata = metadata() else { return }
 
+        var shouldReadExisting = readExisting
         if fileIdentity != metadata.identity {
             fileIdentity = metadata.identity
-            offset = readExisting ? 0 : metadata.size
+            if readExisting {
+                offset = 0
+                cursorHasher = SHA256()
+            } else if let hasher = hasher(at: metadata.size) {
+                offset = metadata.size
+                cursorHasher = hasher
+            } else {
+                offset = 0
+                cursorHasher = SHA256()
+                shouldReadExisting = true
+            }
             cursorFingerprint = fingerprint(at: offset)
             lineBuffer.removeAll(keepingCapacity: false)
             resetParser()
@@ -215,6 +247,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 self.fileIdentity = nil
                 self.offset = 0
                 self.cursorFingerprint = nil
+                self.cursorHasher = SHA256()
                 self.lineBuffer.removeAll(keepingCapacity: false)
                 self.resetParser()
 
@@ -229,7 +262,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         fileSource = next
         next.resume()
 
-        if readExisting {
+        if shouldReadExisting {
             readNewContentLocked()
         }
     }
@@ -244,6 +277,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         fileIdentity = nil
         offset = 0
         cursorFingerprint = nil
+        cursorHasher = SHA256()
         lineBuffer.removeAll(keepingCapacity: false)
         resetParser()
     }
@@ -287,7 +321,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
     }
 
-    private func digest(at position: UInt64) -> Data? {
+    private func hasher(at position: UInt64) -> SHA256? {
         guard let metadata = metadata(), metadata.size >= position,
               let handle = try? FileHandle(forReadingFrom: logURL) else { return nil }
         defer { try? handle.close() }
@@ -297,19 +331,34 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         do {
             while remaining > 0 {
                 let count = Int(min(remaining, 1024 * 1024))
-                guard let data = try handle.read(upToCount: count), data.count == count else { return nil }
+                guard let data = try handle.read(upToCount: count), !data.isEmpty else { return nil }
                 hasher.update(data: data)
                 remaining -= UInt64(data.count)
             }
-            return Data(hasher.finalize())
+            return hasher
         } catch {
             return nil
         }
     }
 
+    private func digest(of hasher: SHA256) -> Data {
+        var copy = hasher
+        return Data(copy.finalize())
+    }
+
+    private func digest(at position: UInt64) -> Data? {
+        guard let hasher = hasher(at: position) else { return nil }
+        return digest(of: hasher)
+    }
+
     private func cursorAtEnd() -> Cursor? {
-        guard let metadata = metadata(), let digest = digest(at: metadata.size) else { return nil }
-        return Cursor(identity: metadata.identity, size: metadata.size, digest: digest)
+        guard let metadata = metadata(), let hasher = hasher(at: metadata.size) else { return nil }
+        return Cursor(
+            identity: metadata.identity,
+            size: metadata.size,
+            digest: digest(of: hasher),
+            hasher: hasher
+        )
     }
 
     private func primeCursorToEnd() {
@@ -318,11 +367,13 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             fileIdentity = nil
             offset = 0
             cursorFingerprint = nil
+            cursorHasher = SHA256()
             return
         }
         fileIdentity = cursor.identity
         offset = cursor.size
         cursorFingerprint = fingerprint(at: cursor.size)
+        cursorHasher = cursor.hasher
     }
 
     private func readNewContentLocked() {
@@ -331,6 +382,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             fileIdentity = metadata.identity
             offset = 0
             cursorFingerprint = fingerprint(at: 0)
+            cursorHasher = SHA256()
             lineBuffer.removeAll(keepingCapacity: false)
             resetParser()
         } else {
@@ -338,6 +390,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             if currentFingerprint != cursorFingerprint {
                 offset = 0
                 cursorFingerprint = fingerprint(at: 0)
+                cursorHasher = SHA256()
                 lineBuffer.removeAll(keepingCapacity: false)
                 resetParser()
             }
@@ -350,6 +403,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             try handle.seek(toOffset: offset)
             let count = Int(min(metadata.size - offset, UInt64(Int.max)))
             guard count > 0, let data = try handle.read(upToCount: count), !data.isEmpty else { return }
+            cursorHasher.update(data: data)
             offset += UInt64(data.count)
             cursorFingerprint = fingerprint(at: offset)
             consumeLines(data)
