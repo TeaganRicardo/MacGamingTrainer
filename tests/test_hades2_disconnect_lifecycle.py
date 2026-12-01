@@ -498,7 +498,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-runtime-image-refusal-") as tempora
     }), patch(
         "games.hades2.adapter.locate_target",
         return_value=LocatedTarget(4242, Path(temporary) / "Hades II", Path(temporary)),
-    ):
+    ) as locate_target_mock:
         adapter = Hades2Adapter(
             context=hades2_adapter_context(Path(temporary) / "data"),
             transport=Hades2LuaTransport(), identity=lambda _pid: birth,
@@ -515,6 +515,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-runtime-image-refusal-") as tempora
             status = adapter.scan()
             assert status["pid"] == 4242 and not status["connected"]
             assert status["runtimeImageRequired"] is True and status["steamBuild"] == "fixture"
+
+        # A missing process observation is not positive evidence of a new
+        # lifetime. Hide the warning while no target is present, then restore
+        # it if the same PID reappears without an identity.
+        locate_target_mock.return_value = None
+        missing = adapter.scan()
+        assert missing["pid"] is None and missing["runtimeImageRequired"] is False
+        locate_target_mock.return_value = LocatedTarget(
+            4242, Path(temporary) / "Hades II", Path(temporary),
+        )
+        birth = None
+        same_lifetime = adapter.scan()
+        assert same_lifetime["pid"] == 4242 and same_lifetime["runtimeImageRequired"] is True
+
         assert sidecar.calls.count("transport.attach") == 1
         assert native.native_entries == 0
         birth = "second-process"
