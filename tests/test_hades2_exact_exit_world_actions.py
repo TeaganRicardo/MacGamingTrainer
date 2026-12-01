@@ -295,9 +295,26 @@ assert(door2.Room == originalRoom2 and door2.Room.ChosenRewardType == "MaxManaDr
 assert(exitByObject(1).doorToken == first.doorToken,
   "reward-field mutation changed stable exact-exit identity")
 
+local rejected, rejection = pcall(M.dispatch, "apply_world_exit", {
+  doorToken = first.doorToken, room = "current", reward = "MissingReward",
+  requestId = "invalid-replacement", includeCatalogs = true,
+})
+assert(not rejected and tostring(rejection):find("World exit reward is unavailable", 1, true))
+assert(exitByObject(1).activeLease.leaseToken == rewardLease.leaseToken
+    and door1.Room.ChosenRewardType == "MaxHealthDrop",
+  "failed replacement retired the undo state for the prior choice")
+local replacementReply = M.dispatch("apply_world_exit", {
+  doorToken = first.doorToken, room = "current", reward = "MaxManaDrop",
+  requestId = "replace-reward-exit-1", includeCatalogs = true,
+})
+local replacementLease = replacementReply.worldActions.exits[1].activeLease
+assert(replacementLease.reward == "MaxManaDrop" and replacementLease.leaseToken ~= rewardLease.leaseToken
+    and door1.Room.ChosenRewardType == "MaxManaDrop",
+  "replacement did not become the observed reward and active undo owner")
+
 M.dispatch("cancel_world_exit", {
   doorToken = first.doorToken,
-  leaseToken = rewardLease.leaseToken,
+  leaseToken = replacementLease.leaseToken,
   requestId = "cancel-reward-exit-1",
   includeCatalogs = true,
 })
@@ -547,6 +564,12 @@ local ok = pcall(function()
   })
 end)
 assert(not ok, "stale lease cancelled a replacement native target")
+local replaced, staleError = pcall(M.dispatch, "apply_world_exit", {
+  doorToken = beforeReroll.doorToken, room = "current", reward = "MaxHealthDrop",
+  requestId = "stale-replacement", includeCatalogs = true,
+})
+assert(not replaced and tostring(staleError):find("World exit token is invalid or stale", 1, true)
+    and rerollDoor.Room == replacement and rerollDoor.Room.ChosenRewardType == "MaxManaDrop")
 
 -- An in-place native reroll keeps the physical Room table, but revokes its
 -- formerly observed token. Returning to the same descriptor must not revive
@@ -943,8 +966,23 @@ local applied = M.dispatch("apply_world_exit", { doorToken = row.doorToken, room
   reward = route == nil and "MaxHealthDrop" or nil, requestId = "release-failure" })
 local params = command == "cancel_world_exit" and { doorToken = row.doorToken,
   leaseToken = applied.worldActions.exits[1].activeLease.leaseToken, requestId = "cancel-release" } or {}
+if command == "apply_world_exit" then
+  params = { doorToken = applied.worldActions.exits[1].doorToken, room = "current",
+    reward = "MaxManaDrop", requestId = "replace-release" }
+end
+if phase == "missing" then
+  CreateRoom = nil
+  params.room, params.reward = "shop", nil
+  local ok, message = pcall(M.dispatch, command, params)
+  assert(not ok and tostring(message):find("missing CreateRoom", 1, true), tostring(message))
+  assert(not M.terminalActionUnknown and target.Room.ChosenRewardType == "MaxHealthDrop")
+  assert(M.dispatch("status", {}).worldActions.exits[1].activeLease ~= nil)
+  print("hades2_world_release_failure_ok")
+  return
+end
 local callbacks = 0
 local replacementMap, replacementWrites, callbacksAtChange = {}, 0, nil
+local replacementDoor
 local calls = { prompt = 0, preview = 0, alpha = 0 }
 if phase ~= "exception" then
   local function native(stage)
@@ -952,6 +990,13 @@ if phase ~= "exception" then
     if MapState == replacementMap then replacementWrites = replacementWrites + 1 end
     if stage == phase then
       MapState = replacementMap
+      callbacksAtChange = callbacks
+    elseif phase == "door" and stage == "prompt" then
+      replacementDoor = { ObjectId = 1, Room = { Name = "F_Combat01", ChosenRewardType = "RoomMoneyDrop" } }
+      MapState.OfferedExitDoors[1] = replacementDoor
+      callbacksAtChange = callbacks
+    elseif phase == "reroll" and stage == "prompt" then
+      target.Room.ChosenRewardType = "Boon"
       callbacksAtChange = callbacks
     end
   end
@@ -985,11 +1030,18 @@ else
   assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true),
     "explicit partial restoration was reported as success or a known refusal")
   assert(M.terminalActionUnknown, "restoration failure lost terminal evidence")
-  if kind == "reward" then assert(target.Room.ChosenRewardType == "RoomMoneyDrop")
+  if kind == "reward" then assert(target.Room.ChosenRewardType == (phase == "reroll" and "Boon" or "RoomMoneyDrop"))
   elseif kind == "cage" then assert(target.Room.CageRewards[1].RewardType == "RoomMoneyDrop")
   elseif kind == "wheel" then assert(target.ChosenRewardType == "RoomMoneyDrop") end
   if phase == "exception" then
     assert(target.PartialPreview or target.PartialAlpha == 1, "native callback did not cross its effect")
+  elseif phase == "reroll" then
+    assert(calls.preview == 0 and callbacksAtChange == callbacks,
+      "restoration kept presenting an exit after an in-place native reroll")
+  elseif phase == "door" then
+    assert(replacementDoor ~= nil and MapState.OfferedExitDoors[1] == replacementDoor,
+      "replacement reapplied an old door after the native target changed")
+    assert(calls.preview == 0, "restoration kept presenting an invalidated door")
   else
     assert(MapState == replacementMap and callbacksAtChange ~= nil, "native callback did not replace its owner")
     assert(replacementWrites == 0 and callbacks == callbacksAtChange,
@@ -1035,6 +1087,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
         ("reward", "prompt"), ("route", "preview"), ("cage", "preview"),
         ("wheel", "preview"), ("cage-route", "alpha"), ("cage-route", "preview"),
     ) for command in ("cleanup", "disable_all", "cancel_world_exit"))
+    release_cases.extend(("reward", "apply_world_exit", phase) for phase in ("prompt", "door", "reroll", "missing"))
     for kind, command, phase in release_cases:
         result = subprocess.run(
             [LUA, str(script), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),

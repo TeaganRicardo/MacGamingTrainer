@@ -406,13 +406,17 @@ struct Main {
               && applyParams?["reward"] as? String == reward.id
               && applyParams?["kind"] == nil && applyParams?["target"] == nil,
               "Apply did not carry the room type and reward together: \(String(describing: applyParams))")
-        check(model.selectedWorldExitTargetLocked && model.selectedWorldExitActionAvailable,
-              "latched exact-exit lease did not lock the target while keeping Apply cancellable")
-        check(!model.canSelectWorldExitTarget,
-              "latched exit lease did not lock its target picker")
+        check(model.selectedWorldExitWillUndo && model.selectedWorldExitActionAvailable && model.canSelectWorldExitTarget,
+              "active exit did not expose Undo and a replacement choice")
 
-        // The same control means Cancel while latched; no separate switch or
-        // cancellation control owns this product state.
+        model.selectedWorldExitTarget = "story"
+        check(!model.selectedWorldExitWillUndo && model.selectedWorldExitActionAvailable,
+              "a different choice did not offer Apply while the prior choice was active")
+        model.performShortcut(.applyWorldExit)
+        waitForIdle(model, logURL: logURL, phase: "exact-exit replacement")
+        check(model.selectedWorldExitLease?.room == "story" && model.selectedWorldExitWillUndo,
+              "replacement did not become the active undo owner")
+
         model.performShortcut(.applyWorldExit)
         waitForIdle(model, logURL: logURL, phase: "exact-exit cancel")
         let worldExitCancels = loggedCommands(at: logURL).filter {
@@ -420,7 +424,7 @@ struct Main {
         }
         check(worldExitCancels.count == 1,
               "second Apply press did not cancel the exact active lease")
-        check(model.selectedWorldExitLease == nil && !model.selectedWorldExitTargetLocked,
+        check(model.selectedWorldExitLease == nil && !model.selectedWorldExitWillUndo,
               "backend cancellation observation did not release the pressed state")
         check(model.canSelectWorldExitTarget,
               "native cancellation did not restore target-picker selection")
