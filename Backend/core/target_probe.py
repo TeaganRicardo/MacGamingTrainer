@@ -195,7 +195,15 @@ def locate_target(
                 continue
 
         resolved = probe(pid)
-        if resolved is None and executable_path_suffix and command.endswith('/' + executable_path_suffix):
+        # A relative ps comm path is relative to the target process working
+        # directory, which is unavailable here. Resolving it against the Host
+        # cwd can fabricate an executable path and misidentify the process.
+        if (
+            resolved is None
+            and command.startswith('/')
+            and executable_path_suffix
+            and command.endswith('/' + executable_path_suffix)
+        ):
             resolved = str(Path(command).resolve())
         if not resolved:
             continue
