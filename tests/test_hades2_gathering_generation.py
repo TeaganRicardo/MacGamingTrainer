@@ -78,7 +78,9 @@ SetupHarvestPoints = function(room)
           OverwriteTableKeys(object, room[chosenKey])
         end
         Activate({ Id = id }); SetupObstacle(object)
-        room[definition.num] = room[definition.num] + 1; room[definition.usable] = true
+        room[definition.num] = room[definition.num] + 1
+        if definition.tool and not HasAccessToTool(definition.tool) then object.Unusable = true
+        else room[definition.usable] = true end
         if family ~= 'flora' then CurrentRun.BiomeHarvestPointsSeen[definition.point] = 1 end
         if family == 'shades' then ExorcismGenerateMoveSequence(object) end
       end
@@ -210,7 +212,18 @@ for family, definition in pairs(definitions) do
  local saved = _G[definition.callback]; _G[definition.callback] = nil
  assert(not M.dispatch('status', { includeCatalogs = false }).gatheringTargets[family].available, 'missing native callback accepted')
  _G[definition.callback] = saved
- if definition.tool then GameState.WeaponsUnlocked[definition.tool] = nil; assert(not M.dispatch('status', { includeCatalogs = false }).gatheringTargets[family].available); GameState.WeaponsUnlocked[definition.tool] = true end
+ if definition.tool then
+   GameState.WeaponsUnlocked[definition.tool] = nil
+   local target = M.dispatch('status', { includeCatalogs = false }).gatheringTargets[family]
+   assert(target.available, family .. ' was blocked by a missing tool')
+   local spawned = M.dispatch('generate_gathering', {
+      requestId = 'without-tool-' .. family, family = family, scopeToken = target.scopeToken,
+   })
+   local id = CurrentRun.CurrentRoom[definition.cache][1]
+   assert(spawned.applied and MapState.ActiveObstacles[id].Unusable)
+   assert(not CurrentRun.CurrentRoom[definition.usable] and not GameState.WeaponsUnlocked[definition.tool])
+   GameState.WeaponsUnlocked[definition.tool] = true
+ end
  for _, blocked in ipairs({ function() CurrentRun.CurrentRoom[definition.num] = 1 end,
    function() CurrentRun.CurrentRoom[definition.cache] = { 999 } end,
    function() MapState.ActiveObstacles[999] = { Name = definition.point, Used = true } end }) do

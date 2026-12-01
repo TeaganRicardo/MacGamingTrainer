@@ -21,11 +21,13 @@ struct Hades2ChamberFacilityPanel: View {
     }
 
     var body: some View {
+        let help = text(model.selectedFacility?.reason ?? "hades2.facility.help")
         TrainerLabeledControlRow(
             title: text("hades2.facility.title"),
             icon: TrainerSemanticIcon.Action.generate,
             tint: model.canGenerateFacility ? theme.accent : theme.inactive,
             emphasized: false,
+            helpText: help,
             layout: .pickerAction
         ) {
             Picker(text("hades2.facility.title"), selection: $model.selectedFacilityID) {
@@ -39,14 +41,15 @@ struct Hades2ChamberFacilityPanel: View {
             .labelsHidden()
             .trainerPicker(
                 .rowAction,
-                state: model.canGenerateFacility ? .interactive : .unavailable
+                state: model.connected && !model.facilityOptions.isEmpty ? .interactive : .unavailable
             )
+            .help(help)
             .accessibilityIdentifier("hades2.facility.selection")
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),
                 enabled: model.canGenerateFacility,
-                helpText: text("hades2.facility.help"),
+                helpText: help,
                 accessibilityLabel: text("hades2.facility.title")
             ) { _ = model.generateChamberFacility() }
         }

@@ -915,7 +915,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if patch.facilityOptions.isPresent {
             facilityOptions = patch.facilityOptions.value ?? []
             if !facilityOptions.contains(where: { $0.id == selectedFacilityID }) {
-                selectedFacilityID = facilityOptions.first?.id ?? ""
+                selectedFacilityID = facilityOptions.first(where: { $0.scopeToken != nil })?.id ?? facilityOptions.first?.id ?? ""
             }
         }
         if patch.facilityReason.isPresent {
@@ -1534,13 +1534,13 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
 
     var canGenerateFacility: Bool {
         connected && canAcceptRuntimeAction && !exiting && protocolCompatible
-            && selectedFacility != nil
+            && selectedFacility?.scopeToken != nil
     }
 
     @discardableResult
     func generateChamberFacility(completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard canGenerateFacility, let facility = selectedFacility else { return false }
-        send(.generateChamberFacility(facility: facility.id, scopeToken: facility.scopeToken),
+        guard canGenerateFacility, let facility = selectedFacility, let token = facility.scopeToken else { return false }
+        send(.generateChamberFacility(facility: facility.id, scopeToken: token),
              title: "hades2.facility.title", announceSuccess: false, completion: completion)
         return true
     }
