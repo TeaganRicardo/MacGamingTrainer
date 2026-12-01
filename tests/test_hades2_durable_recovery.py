@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError
-from core.target_probe import LocatedTarget
+from core.protocol import JsonlRequestRouter
+from core.target_probe import AmbiguousTargetError, LocatedTarget
 from games.hades2.adapter import Hades2Adapter, ProcessLifetime
 from games.hades2.resident_session import ResidentConnectionError
 from games.hades2.preferences import Hades2PreferenceStore
@@ -162,6 +163,7 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(reused_pid['status'], 'disconnected')
         self.assertNotIn('health', reused_pid)
         self.assertIsNone(reused_pid['recovery'])
+        self.assertFalse(reused_pid['hasCurrentRuntimeObservations'])
         with (
             patch('games.hades2.adapter.locate_target', return_value=target),
             patch.object(adapter.recovery, 'identity_provider', return_value=None),
@@ -169,7 +171,32 @@ class DurableRecoveryTests(unittest.TestCase):
             unverified = adapter.dispatch('observe_status', {}, 'unverified')
         self.assertEqual(unverified['recovery']['outcome'], 'unknown')
         self.assertNotIn('health', unverified)
+        self.assertFalse(unverified['hasCurrentRuntimeObservations'])
         self.assertEqual(journal.read_bytes(), stored)
+
+    def test_failed_host_observation_does_not_return_an_earlier_action_receipt(self):
+        receipt = {'requestId': 'earlier', 'command': 'open_sell_traits', 'outcome': 'completed', 'duplicate': False}
+        transport = FixtureTransport(observation(lastAction=receipt))
+        adapter = self.adapter(transport, identity=lambda pid: 'original')
+        adapter.execute('open_sell_traits', {'requestId': 'earlier'})
+        transport.result = AdapterError('outcome_unknown', 'hades2.error.outcomeUnknownGeneric')
+        with self.assertRaises(AdapterError):
+            adapter.execute('spawn_reward', {'reward': 'Money', 'requestId': 'uncertain'})
+        self.assertEqual(adapter.state['lastAction'], receipt)
+        transport.calls.clear()
+        router = JsonlRequestRouter(adapter)
+
+        with (
+            patch('games.hades2.adapter.locate_target', side_effect=AmbiguousTargetError('fixture')),
+            self.assertLogs(level='ERROR'),
+        ):
+            reply = router.handle({'id': 'failed-observation', 'command': 'observe_status'})
+
+        self.assertFalse(reply['ok'])
+        self.assertEqual(reply['error']['presentation'], 'hades2.error.multipleProcesses')
+        self.assertNotIn('state', reply)
+        self.assertEqual(adapter.state_for_error()['recovery']['outcome'], 'unknown')
+        self.assertEqual(transport.calls, [])
 
     def test_host_observation_reconciles_runtime_image_refusal_lifetime(self):
         transport = FixtureTransport()
@@ -198,7 +225,7 @@ class DurableRecoveryTests(unittest.TestCase):
         ):
             replacement = adapter.dispatch('observe_status', {}, 'replacement-image-lifetime')
         self.assertFalse(replacement['runtimeImageRequired'])
-        self.assertIsNone(adapter._runtime_image_refusal)
+        self.assertEqual(adapter._runtime_image_refusal, ProcessLifetime(target.pid, 'birth-A'))
         self.assertEqual(transport.calls, [])
 
     def test_post_execution_journal_read_failure_survives_backend_restart(self):

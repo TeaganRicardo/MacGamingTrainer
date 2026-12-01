@@ -849,6 +849,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
 
     func applyBackendPayload(_ payload: [String: Any]) {
         let patch = Hades2StatePatch(payload)
+        if patch.hasCurrentRuntimeObservations == false { resetTargetObservation() }
         let runtimeDiagnostics = payload["runtimeDiagnostics"] as? [String: Any]
         logSink.updateCurrentSessionRuntimeIdentity(
             gameVersion: patch.version,

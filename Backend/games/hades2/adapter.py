@@ -5,7 +5,7 @@ import math
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
 from core.process_time_warp import ProcessTimeWarpError, time_warp_helper_path
@@ -126,6 +126,7 @@ class Hades2Adapter(GameAdapter):
         super().__init__(context)
         self.recovery = Hades2RecoveryJournal(self.context.data_dir / 'runtime-recovery.json', identity=identity)
         self._runtime_image_refusal: ProcessLifetime | None = None
+        self._observation_failed = False
         if resident_session is None:
             if transport is None:
                 from .transport_client import Hades2LuaTransport
@@ -894,6 +895,7 @@ class Hades2Adapter(GameAdapter):
                 'pid': pid, 'connected': False, 'scene': 'unknown',
                 'status': 'not_running' if pid is None else 'disconnected',
                 'capabilities': disconnected_capabilities(),
+                'hasCurrentRuntimeObservations': False,
             }
         pending = self._recovery_observation(lifetime)
         if pending is not None and pending.get('pid', pid) == pid:
@@ -902,14 +904,9 @@ class Hades2Adapter(GameAdapter):
         else:
             state['recovery'] = None
         refusal = self._runtime_image_refusal
-        if refusal is not None:
-            if pid is not None and pid != refusal.pid:
-                self._runtime_image_refusal = None
-            elif lifetime is not None and lifetime.replaces(refusal):
-                self._runtime_image_refusal = None
         state['runtimeImageRequired'] = (
-            self._runtime_image_refusal is not None
-            and pid == self._runtime_image_refusal.pid
+            refusal is not None and lifetime is not None
+            and pid == refusal.pid and not lifetime.replaces(refusal)
         )
         return state
 
@@ -1340,7 +1337,12 @@ class Hades2Adapter(GameAdapter):
             params["draftEntryIds"], allow_running=params["allowRunning"]
         )
 
-    def state_for_error(self) -> dict[str, Any]:
+    def state_for_error(self) -> Optional[dict[str, Any]]:
+        if self._observation_failed:
+            self._observation_failed = False
+            # A failed read-only probe cannot certify the live snapshot or
+            # publish a receipt left over from a previous operation.
+            return None
         return self.state
 
     def install_path(self) -> Path:
@@ -1358,9 +1360,11 @@ class Hades2Adapter(GameAdapter):
         self.reply_projection.invalidate()
 
     def dispatch(self, command, params, request_id):
+        self._observation_failed = False
         try:
             reply=self.command_contract.dispatch(command, params, request_id)
         except Exception:
+            self._observation_failed = command == 'observe_status'
             # Core may publish the complete error state. A later success must
             # reconstruct the Host rather than diff against an older reply.
             self.reply_projection.invalidate()

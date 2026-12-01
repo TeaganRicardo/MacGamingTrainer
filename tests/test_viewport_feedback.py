@@ -84,7 +84,7 @@ for raw in sys.stdin:
     req = json.loads(raw)
     with pathlib.Path(__file__).with_suffix('.commands.jsonl').open('a') as log:
         log.write(json.dumps(req) + '\n')
-    payload = {'connected': True, 'status': 'ready', 'scene': 'run',
+    payload = {'connected': True, 'status': 'ready', 'scene': 'run', 'health': 73,
                'capabilities': {'sellTraits': True}}
     issues_path = pathlib.Path(__file__).with_name('issues.json')
     if issues_path.exists():
@@ -114,7 +114,8 @@ for raw in sys.stdin:
             reply['error'] = {'code': 'action_observation_failed',
                               'presentation': 'hades2.error.actionObservationFailed'}
     elif req['command'] == 'observe_status':
-        payload.update(status='restart_required', recovery={'outcome': 'unknown'})
+        payload = {'connected': False, 'status': 'restart_required', 'scene': 'unknown',
+                   'hasCurrentRuntimeObservations': False, 'recovery': {'outcome': 'unknown'}}
     elif req['command'] == 'status':
         status_count += 1
         if status_count == 1 and not issues_path.exists():
@@ -798,12 +799,14 @@ struct Main {
 
         check(model.canRefreshFromHost && !model.hostActionsEnabled,
               "unknown outcome did not allow refresh independently of runtime actions")
+        check(model.health == 73, "fixture did not start with a previous runtime observation")
         model.refreshFromHost()
         wait(message: "read-only refresh did not project the retained recovery marker") {
             !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
         }
         check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
               "read-only refresh released recovery or announced a successful operation")
+        check(model.health == nil, "unverified process identity retained a previous runtime observation")
 
         // A definite new target releases the earlier one-shot uncertainty.
         // Reconnecting the healthy worker alone cannot establish that trust.
