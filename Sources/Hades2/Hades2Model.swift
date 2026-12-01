@@ -307,10 +307,12 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         worldActionExits.first { $0.doorToken == selectedWorldExitToken }
     }
     var selectedWorldExitLease: Hades2WorldActionLease? { selectedWorldExit?.activeLease }
-    var selectedWorldExitTargetLocked: Bool { selectedWorldExitLease != nil }
+    var selectedWorldExitWillUndo: Bool {
+        guard let lease = selectedWorldExitLease else { return false }
+        return selectedWorldExitChoice == lease.choice
+    }
     var canSelectWorldExitTarget: Bool {
-        guard canSelectWorldExit, !selectedWorldExitTargetLocked,
-              let exit = selectedWorldExit else { return false }
+        guard canSelectWorldExit, let exit = selectedWorldExit else { return false }
         return exit.defaultChoice != nil
     }
     /// The Target menu's current room type + reward choice.
@@ -326,7 +328,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
     var selectedWorldExitActionAvailable: Bool {
         guard canApplyWorldExit, let exit = selectedWorldExit else { return false }
-        if exit.activeLease != nil { return true }
+        if selectedWorldExitWillUndo { return true }
         return selectedWorldExitChoice.map(exit.isEnabled) ?? false
     }
     var occurrenceActionAvailable: Bool {
@@ -896,9 +898,11 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             repairOccurrenceSelection()
         }
         if patch.worldActions.isPresent {
+            let previousExit = selectedWorldExit
             worldActionExits = patch.worldActions.value?.exits ?? []
             worldOccurrence = patch.worldActions.value?.occurrence
-            repairWorldActionSelection()
+            repairWorldActionSelection(retainDraft: previousExit?.doorToken == selectedWorldExit?.doorToken
+                && previousExit?.activeLease == selectedWorldExitLease)
             repairOccurrenceSelection()
         }
         if patch.biomeTime.isPresent { biomeTime = patch.biomeTime.value }
@@ -1628,7 +1632,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
 
-    func repairWorldActionSelection() {
+    func repairWorldActionSelection(retainDraft: Bool = false) {
         if !worldActionExits.contains(where: { $0.doorToken == selectedWorldExitToken }) {
             selectedWorldExitToken = worldActionExits.first?.doorToken ?? ""
         }
@@ -1636,11 +1640,12 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             selectedWorldExitTarget = ""
             return
         }
-        if let lease = exit.activeLease {
+        let draftAvailable = selectedWorldExitChoice.map(exit.isEnabled) ?? false
+        if let lease = exit.activeLease, !retainDraft || !draftAvailable {
             selectedWorldExitTarget = lease.choice.id
             return
         }
-        if !(selectedWorldExitChoice.map(exit.isEnabled) ?? false) {
+        if !draftAvailable {
             selectedWorldExitTarget = exit.defaultChoice?.id ?? ""
         }
     }
@@ -1656,7 +1661,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @discardableResult
     func toggleSelectedWorldExit(completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canApplyWorldExit, let exit = selectedWorldExit else { return false }
-        if let lease = exit.activeLease {
+        if let lease = exit.activeLease, selectedWorldExitWillUndo {
             send(
                 .cancelWorldExit(doorToken: exit.doorToken, leaseToken: lease.leaseToken),
                 title: "hades2.worldActions.modifyExit",
@@ -1669,7 +1674,13 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         send(
             .applyWorldExit(doorToken: exit.doorToken, room: choice.room, reward: choice.reward),
             title: "hades2.worldActions.modifyExit",
-            completion: completion
+            completion: { [weak self] success in
+                if !success, let self, self.selectedWorldExitToken == exit.doorToken,
+                   self.selectedWorldExitChoice == choice, let lease = self.selectedWorldExitLease {
+                    self.selectedWorldExitTarget = lease.choice.id
+                }
+                completion?(success)
+            }
         )
         return true
     }

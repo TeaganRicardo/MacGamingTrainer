@@ -209,6 +209,9 @@ REGISTRY = [
     {'match': 'literal', 'message': 'No eligible special blessings are available', 'key': 'hades2.error.noEligibleSpecialRewards', 'runtime': {'commands': ['open_special_choice'], 'producer': {'kind': 'helper', 'name': 'fixedPlan'}}},
     {'match': 'regex', 'pattern': '^Unsupported (?P<purpose>.+?): missing (?P<missing>.+)$', 'key': 'hades2.error.nativeFunctionMissing', 'argument': 'groups', 'runtime': {'commands': '*', 'producer': {'kind': 'helper', 'name': 'requireFunctions'}, 'sample': 'Unsupported sample-purpose: missing SampleFunction'}},
     {'match': 'literal', 'message': 'Unsupported next occurrence target', 'key': 'hades2.error.invalidNextOccurrence', 'runtime': {'commands': ['apply_world_occurrence'], 'producer': {'kind': 'command', 'name': 'apply_world_occurrence'}}},
+    {'match': 'literal', 'message': 'World exit token is invalid or stale', 'key': 'hades2.error.worldExitChanged', 'runtime': {'commands': ['apply_world_exit', 'cancel_world_exit'], 'producer': {'kind': 'helper', 'name': 'findTarget'}}},
+    {'match': 'literal', 'message': 'World exit reward is unavailable', 'key': 'hades2.error.worldExitRewardUnavailable', 'runtime': {'commands': ['apply_world_exit'], 'producer': {'kind': 'helper', 'name': 'preflightApply'}}},
+    {'match': 'literal', 'message': 'World exit room type is unavailable', 'key': 'hades2.error.worldExitRoomUnavailable', 'runtime': {'commands': ['apply_world_exit'], 'producer': {'kind': 'helper', 'name': 'preflightApply'}}},
 ]
 
 RUNTIME_FALLBACK_KEY = 'hades2.error.runtimeActionFailed'

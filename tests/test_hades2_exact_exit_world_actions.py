@@ -295,9 +295,26 @@ assert(door2.Room == originalRoom2 and door2.Room.ChosenRewardType == "MaxManaDr
 assert(exitByObject(1).doorToken == first.doorToken,
   "reward-field mutation changed stable exact-exit identity")
 
+local rejected, rejection = pcall(M.dispatch, "apply_world_exit", {
+  doorToken = first.doorToken, room = "current", reward = "MissingReward",
+  requestId = "invalid-replacement", includeCatalogs = true,
+})
+assert(not rejected and tostring(rejection):find("World exit reward is unavailable", 1, true))
+assert(exitByObject(1).activeLease.leaseToken == rewardLease.leaseToken
+    and door1.Room.ChosenRewardType == "MaxHealthDrop",
+  "failed replacement retired the undo state for the prior choice")
+local replacementReply = M.dispatch("apply_world_exit", {
+  doorToken = first.doorToken, room = "current", reward = "MaxManaDrop",
+  requestId = "replace-reward-exit-1", includeCatalogs = true,
+})
+local replacementLease = replacementReply.worldActions.exits[1].activeLease
+assert(replacementLease.reward == "MaxManaDrop" and replacementLease.leaseToken ~= rewardLease.leaseToken
+    and door1.Room.ChosenRewardType == "MaxManaDrop",
+  "replacement did not become the observed reward and active undo owner")
+
 M.dispatch("cancel_world_exit", {
   doorToken = first.doorToken,
-  leaseToken = rewardLease.leaseToken,
+  leaseToken = replacementLease.leaseToken,
   requestId = "cancel-reward-exit-1",
   includeCatalogs = true,
 })
@@ -547,6 +564,12 @@ local ok = pcall(function()
   })
 end)
 assert(not ok, "stale lease cancelled a replacement native target")
+local replaced, staleError = pcall(M.dispatch, "apply_world_exit", {
+  doorToken = beforeReroll.doorToken, room = "current", reward = "MaxHealthDrop",
+  requestId = "stale-replacement", includeCatalogs = true,
+})
+assert(not replaced and tostring(staleError):find("World exit token is invalid or stale", 1, true)
+    and rerollDoor.Room == replacement and rerollDoor.Room.ChosenRewardType == "MaxManaDrop")
 
 -- An in-place native reroll keeps the physical Room table, but revokes its
 -- formerly observed token. Returning to the same descriptor must not revive
