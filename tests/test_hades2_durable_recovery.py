@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError
 from core.target_probe import LocatedTarget
-from games.hades2.adapter import Hades2Adapter
+from games.hades2.adapter import Hades2Adapter, ProcessLifetime
 from games.hades2.resident_session import ResidentConnectionError
 from games.hades2.preferences import Hades2PreferenceStore
 from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
@@ -170,6 +170,36 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(unverified['recovery']['outcome'], 'unknown')
         self.assertNotIn('health', unverified)
         self.assertEqual(journal.read_bytes(), stored)
+
+    def test_host_observation_reconciles_runtime_image_refusal_lifetime(self):
+        transport = FixtureTransport()
+        adapter = self.adapter(transport, identity=lambda pid: 'birth-A')
+        target = LocatedTarget(4242, Path('/synthetic/game'), Path('/synthetic'))
+        adapter._runtime_image_refusal = ProcessLifetime(target.pid, 'birth-A')
+
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value='birth-A'),
+        ):
+            same = adapter.dispatch('observe_status', {}, 'same-image-lifetime')
+        self.assertTrue(same['runtimeImageRequired'])
+
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value=None),
+        ):
+            unknown = adapter.dispatch('observe_status', {}, 'unknown-image-lifetime')
+        self.assertTrue(unknown['runtimeImageRequired'])
+        self.assertIsNotNone(adapter._runtime_image_refusal)
+
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch.object(adapter.recovery, 'identity_provider', return_value='birth-B'),
+        ):
+            replacement = adapter.dispatch('observe_status', {}, 'replacement-image-lifetime')
+        self.assertFalse(replacement['runtimeImageRequired'])
+        self.assertIsNone(adapter._runtime_image_refusal)
+        self.assertEqual(transport.calls, [])
 
     def test_post_execution_journal_read_failure_survives_backend_restart(self):
         recovery_path = self.context.data_dir / 'runtime-recovery.json'
