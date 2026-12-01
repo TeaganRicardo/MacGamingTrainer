@@ -324,6 +324,14 @@ class SaveEditorSpec(Generic[_Document]):
 class CoreSaveWorkspace(Generic[_Document]):
     """Shared base Save Editor workspace owning baseline checks, pending rollback, summary, and Apply."""
 
+    _RECEIPT_RESERVED_FIELDS = frozenset({
+        "applied", "relativePath", "runtimeReloaded", "replaced",
+        "previousSnapshotId", "fileCount", "hot", "namingWarning",
+        "retention", "maintenanceWarning", "verified", "workspaceId",
+        "baselineGeneration", "source", "target", "sourceSHA256",
+        "installedSHA256",
+    })
+
     def __init__(
         self,
         session: StructuredSaveEditSession[_Document],
@@ -448,6 +456,22 @@ class CoreSaveWorkspace(Generic[_Document]):
     def clear_pending(self) -> None:
         self._pending.clear()
 
+    @classmethod
+    def _validate_receipt_extra(cls, extra: Optional[Mapping[str, Any]]) -> None:
+        if extra is None:
+            return
+        if not isinstance(extra, Mapping) or any(not isinstance(key, str) for key in extra):
+            raise ValueError("Save Editor receipt extensions must be a string-keyed mapping.")
+        reserved = cls._RECEIPT_RESERVED_FIELDS & extra.keys()
+        if reserved:
+            raise ValueError(
+                "Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
+            )
+        try:
+            json.dumps(dict(extra), ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Save Editor receipt extensions must contain strict JSON values.") from error
+
     def commit_candidate(
         self,
         candidate: _Document,
@@ -455,17 +479,18 @@ class CoreSaveWorkspace(Generic[_Document]):
         extra: Optional[Mapping[str, Any]] = None,
         allow_running: bool = False,
     ) -> dict[str, Any]:
+        # Validate module-owned receipt fields before the irreversible save transaction.
+        self._validate_receipt_extra(extra)
         result = self.session.apply(candidate, allow_running=allow_running)
         return self._commit_receipt(result, extra)
 
     def _commit_receipt(self, result: Mapping[str, object], extra: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-        self.clear_pending()
-        self.baseline_generation = uuid.uuid4().hex
+        next_generation = uuid.uuid4().hex
         receipt: dict[str, Any] = {
             **result,
             "verified": True,
             "workspaceId": self.identifier,
-            "baselineGeneration": self.baseline_generation,
+            "baselineGeneration": next_generation,
         }
         if hasattr(self.session, "source"):
             receipt["source"] = self.session.source
@@ -482,6 +507,8 @@ class CoreSaveWorkspace(Generic[_Document]):
                     "Save Editor receipt extensions cannot override reserved fields: " + ", ".join(sorted(reserved))
                 )
             receipt.update(extra)
+        self.clear_pending()
+        self.baseline_generation = next_generation
         return receipt
 
 

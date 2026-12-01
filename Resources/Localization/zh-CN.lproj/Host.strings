@@ -263,5 +263,5 @@
 "host.saveEditor.invalidValue" = "请输入符合该字段类型与范围的合法值。";
 "host.saveEditor.invalidResponse" = "Save Editor 后端返回了无法识别的响应。";
 "host.saveEditor.staleBaseline" = "该控件属于较早的文档基线，请刷新后再编辑。";
-"host.saveEditor.targetChanged" = "所选写入目标在选择后发生了变化。请重新选择目标，确认其最新版本后再应用。";
+"host.saveEditor.targetChanged" = "所选写入目标在选择后发生了变化。再次选择该目标，即表示确认使用当前已加载的来源及暂存修改覆盖其最新版本。";
 "host.saveEditor.error" = "存档编辑器错误：{0}";

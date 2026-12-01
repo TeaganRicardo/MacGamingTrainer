@@ -263,5 +263,5 @@
 "host.saveEditor.invalidValue" = "Enter a valid value within this field's allowed type and range.";
 "host.saveEditor.invalidResponse" = "Received an unexpected response from the Save Editor backend.";
 "host.saveEditor.staleBaseline" = "This field belongs to an earlier document baseline. Refresh before editing.";
-"host.saveEditor.targetChanged" = "The selected save target changed after you chose it. Select the target again to review its latest version before applying.";
+"host.saveEditor.targetChanged" = "The selected save target changed after you chose it. Selecting it again confirms that you want to overwrite its latest version with edits based on the currently loaded source.";
 "host.saveEditor.error" = "Save Editor error: {0}";

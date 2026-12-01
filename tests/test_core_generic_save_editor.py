@@ -345,6 +345,31 @@ def main() -> None:
             else:
                 raise AssertionError(f"Save Editor summary extension replaced Core-owned field: {reserved}")
 
+        # Invalid module receipt extensions must fail before a successful disk
+        # transaction can be reported as failed or the pending draft is cleared.
+        receipt_before = (target_saves / "Slot2.json").read_bytes()
+        snapshot_count_before = len(target_service.list_state()["snapshots"])
+        receipt_candidate = deepcopy(target_editor.document)
+        receipt_candidate["inventory"]["gold"] = 123
+        try:
+            target_editor.commit_candidate(receipt_candidate, extra={"applied": False})
+        except ValueError as error:
+            assert "applied" in str(error)
+        else:
+            raise AssertionError("Core Save receipt extension replaced the applied flag")
+        assert (target_saves / "Slot2.json").read_bytes() == receipt_before
+        assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
+        assert target_editor.session.document["inventory"]["gold"] != 123
+
+        try:
+            target_editor.commit_candidate(receipt_candidate, extra={"moduleField": object()})
+        except ValueError as error:
+            assert "strict JSON" in str(error)
+        else:
+            raise AssertionError("Non-JSON receipt extension was accepted")
+        assert (target_saves / "Slot2.json").read_bytes() == receipt_before
+        assert len(target_service.list_state()["snapshots"]) == snapshot_count_before
+
         same_file_editor = CatalogSaveWorkspace.open(
             target_service, _sample_spec(), source=source_identity, target=source_identity
         )
