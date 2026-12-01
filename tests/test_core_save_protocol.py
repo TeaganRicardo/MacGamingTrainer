@@ -122,6 +122,7 @@ assert len(router.save_service.store.list_snapshots()) == before_committed_backu
 
 # Invalid interrupted claims remain observable alongside the inventory and
 # explicit recovery controls; observing them never changes or replays them.
+unrelated = router.save_service.backup(display_name='Unrelated to interrupted restore')['id']
 claim = router.save_service.store.ensure_storage_root() / '.staged-restore-applying-malformed.json'
 claim.write_text('{interrupted', encoding='utf-8')
 logging.disable(logging.CRITICAL)
@@ -132,8 +133,9 @@ try:
     assert interrupted['result']['snapshots']
     assert claim.read_text(encoding='utf-8') == '{interrupted'
     assert router.save_service.apply_staged() == {'applied': False, 'indeterminate': True}
-    blocked = router.handle({'id':'invalid-claim-delete','command':'core.save.delete','params':{'snapshotId':snapshot_id}})
-    assert blocked['ok'] is False
+    deleted = router.handle({'id':'invalid-claim-delete','command':'core.save.delete','params':{'snapshotId':unrelated}})
+    assert deleted['ok'] is True and deleted['result']['operation']['deleted'] is True
+    assert deleted['result']['pendingRestoreSnapshotIds'] == [] and claim.exists()
     cleared = router.handle({'id':'invalid-claim-clear','command':'core.save.cancel_staged','params':{}})
 finally:
     logging.disable(logging.NOTSET)

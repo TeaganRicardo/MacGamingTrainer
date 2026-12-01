@@ -360,9 +360,9 @@ final class HadesSaveEditorModel: ObservableObject {
         client.documentCurrent && readyGeneration == baselineGeneration && !applying
     }
     var canSelectTarget: Bool { canMutateDocument && !busy && source != nil }
-    var canEditRows: Bool { canMutateDocument && !recoveryUnresolved }
+    var canEditRows: Bool { canMutateDocument }
     var canApply: Bool {
-        canEditRows && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
+        canEditRows && !recoveryUnresolved && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
             && review.count > 0 && review.baselineGeneration == baselineGeneration
     }
     func canEdit(_ row: HadesSaveEditorRow) -> Bool { canEditRows && row.baselineGeneration == baselineGeneration }

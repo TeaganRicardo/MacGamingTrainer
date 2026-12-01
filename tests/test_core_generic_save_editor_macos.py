@@ -603,14 +603,23 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("rollback failure surfaced") { !model.busy && model.recoveryPath != nil }
         try? FileManager.default.removeItem(at: rollbackFlag)
         root.layoutSubtreeIfNeeded(); pump()
-        check(!model.canEditRows && !model.canApply && model.recoveryUnresolved,
-              "recovery failure did not lock edits/Apply")
+        check(model.canEditRows && !model.canApply && model.recoveryUnresolved,
+              "recovery failure did not keep drafting available while locking Apply")
         check(namedNativeControl(root, role: "AXStaticText", name: localization.localized("host.saveEditor.recovery")) != nil,
               "recovery banner missing in SwiftUI hierarchy")
         model.apply(baseline: model.baselineGeneration)
         pump(0.05)
         check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count == applyBeforeFail + 1,
               "unresolved recovery state replayed Apply")
+        let hardcore = model.rows.first { $0.id == "player.hardcore" }!.displayValue == "true"
+        let unresolvedTarget = savesDir.appendingPathComponent("Slot2.json")
+        let beforeDraft = try Data(contentsOf: unresolvedTarget)
+        model.stage("player.hardcore", operation: "set", value: !hardcore, workspace: model.workspaceID, baseline: gen2)
+        wait("draft staged while recovery was unresolved") { !model.busy && model.review.count == 2 }
+        model.unstage("player.hardcore", baseline: gen2)
+        wait("draft unstaged while recovery was unresolved") { !model.busy && model.review.count == 1 }
+        let afterDraft = try Data(contentsOf: unresolvedTarget)
+        check(beforeDraft == afterDraft, "drafting during recovery touched the target file")
 
         // Recovery belongs to the write target. Permit selecting a different
         // one in this workspace without losing the staged edit or the source.
@@ -767,7 +776,7 @@ func readCommands(at url: URL) -> [[String: Any]] {
         }
         try? FileManager.default.removeItem(at: emptyRecoveryRollbackFlag)
         root4.layoutSubtreeIfNeeded(); pump()
-        check(!model4.canEditRows && !model4.canApply, "recoveryUnresolved without path did not lock edits/Apply")
+        check(model4.canEditRows && !model4.canApply, "recoveryUnresolved without path did not lock only Apply")
         check(namedNativeControl(root4, role: "AXStaticText", name: localization.localized("host.save.error.recoveryUnresolved")) != nil,
               "recoveryUnresolved notice missing when recoveryPath is empty")
 

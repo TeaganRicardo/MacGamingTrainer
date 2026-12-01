@@ -392,11 +392,12 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package var canEditRows: Bool {
-        canMutateDocument && !recoveryUnresolved
+        canMutateDocument
     }
 
     package var canApply: Bool {
         canEditRows
+            && !recoveryUnresolved
             && !hasWorkspaceLock
             && !busy
             && activeEdits.isEmpty
