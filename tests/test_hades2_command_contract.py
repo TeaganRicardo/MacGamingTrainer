@@ -139,6 +139,7 @@ timeouts = {row["name"]: row["timeoutSeconds"] for row in metadata}
 assert {name: value for name, value in timeouts.items() if value != budgets.DEFAULT_COMMAND_TIMEOUT_SECONDS} == {
     "scan": budgets.POST_PREPARATION_SCAN_BUDGET_SECONDS + 5.0,
     "status": budgets.STATUS_COMMAND_BUDGET_SECONDS + 3.0,
+    "observe_status": 2 * budgets.PROCESS_QUERY_TIMEOUT_SECONDS + 3.0,
     "connect": float(budgets.CONNECT_OPERATION_BUDGET_SECONDS + budgets.CONNECT_ATTACH_HEADROOM_SECONDS),
     "disconnect": float(budgets.DISCONNECT_OPERATION_BUDGET_SECONDS + 4.0),
     "launch": float(budgets.LAUNCH_OPERATION_BUDGET_SECONDS + 5.0),
