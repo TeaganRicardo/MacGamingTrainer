@@ -317,8 +317,7 @@ def main() -> None:
             home=root / "sample/home",
         )
 
-        # Source and target are independent version pins. A cross-slot edit pins
-        # the selected target, and a later target change is rejected before mutation.
+        # A cross-slot edit tracks the source digest and the chosen destination separately.
         target_saves = root / "target-baseline/saves"
         _write_sample_saves(target_saves)
         target_mgmt = replace(sample_spec, roots=(replace(sample_spec.roots[0], path=str(target_saves)),))
@@ -416,8 +415,11 @@ def main() -> None:
 
         changed_target = json.loads((target_saves / "Slot2.json").read_text(encoding="utf-8"))
         changed_target["inventory"]["gold"] = 6
-        (target_saves / "Slot2.json").write_text(json.dumps(changed_target, sort_keys=True), encoding="utf-8")
-        changed_target_bytes = (target_saves / "Slot2.json").read_bytes()
+        target_path = target_saves / "Slot2.json"
+        changed_target_bytes = json.dumps(changed_target, sort_keys=True).encode("utf-8")
+        external_target = target_saves / "replacement.json"
+        external_target.write_bytes(changed_target_bytes)
+        external_target.replace(target_path)
         target_generation = target_editor.baseline_generation
         # A failed target projection restores both the old identity and its old hash pin.
         previous_target_digest = target_editor.session.target_sha256
@@ -432,23 +434,17 @@ def main() -> None:
         assert target_editor.session.target_sha256 == previous_target_digest
 
         target_editor.stage("inventory.gold", "set", 77, baseline_generation=target_generation)
-        try:
-            target_editor.apply(baseline_generation=target_generation)
-        except SaveTargetChangedError:
-            pass
-        else:
-            raise AssertionError("Save Editor silently replaced a target changed after selection")
-        assert (target_saves / "Slot2.json").read_bytes() == changed_target_bytes
+        receipt = target_editor.apply(baseline_generation=target_generation)
+        installed = target_path.read_bytes()
+        assert json.loads(installed)["inventory"]["gold"] == 77
+        assert source_path.read_bytes() == source_original
+        backup = target_service.store.load_verified_snapshot(receipt["previousSnapshotId"])
+        assert (backup["root"] / "files/main/Slot2.json").read_bytes() == changed_target_bytes
         assert not target_editor.session.recovery_unresolved
-
-        assert target_editor.session.target is None
-        assert target_editor.session.target_sha256 is None
+        assert target_editor.session.target == target_identity
+        assert target_editor.session.target_sha256 == sha256(installed).hexdigest()
         assert target_editor.session.source_sha256 == source_digest
-        assert target_editor.review()["count"] == 1
-
-        target_editor.set_target(target_identity, baseline_generation=target_generation)
-        assert target_editor.session.target_sha256 == sha256(changed_target_bytes).hexdigest()
-        target_editor.cancel(baseline_generation=target_generation)
+        assert target_editor.review()["count"] == 0
 
         deleted_target_editor = CatalogSaveWorkspace.open(
             target_service, _sample_spec(), source=source_identity, target=target_identity

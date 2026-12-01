@@ -79,15 +79,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-player-journey-") as temporary
     for key, amount, marker in (("firstSnapshot", 900, "initial-target"),
                                 ("lastSnapshot", 999, "external-newer-target")):
         verified = store.load_verified_snapshot(report[key])
-        previous = state(verified["root"] / "files/main/Profile2.sav")
+        backup = verified["root"] / "files/main/Profile2.sav"
+        previous = state(backup)
         assert previous["Resources"]["MetaCurrency"] == amount
         assert previous["UnknownFutureField"]["Marker"] == marker
+        if key == "lastSnapshot":
+            assert backup.read_bytes() == (base / "target-newer.sav").read_bytes()
     requests = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
     commands = [request["command"] for request in requests]
     assert all(command == "hello" or command.startswith("save_editor_") for command in commands)
     applies = [index for index, command in enumerate(commands) if command == "save_editor_apply"]
-    assert len(applies) == 3, applies  # Initial write, target conflict, explicit retry.
-    assert commands[applies[1] + 1 : applies[2]].count("save_editor_target") == 1
+    assert len(applies) == 2, applies
+    assert "save_editor_target" not in commands[applies[0] + 1 : applies[1]]
     assert len(store.list_snapshots()) == 2  # Only the two committed writes back up the target.
     assert commands.count("save_editor_open") == 2 and commands.count("save_editor_close") == 2
     print(result.stdout.strip())
