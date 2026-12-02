@@ -17,7 +17,7 @@ from games.hades2.preferences import DESIRED_STATE_SCHEMA_VERSION, Hades2Prefere
 from games.hades2.profile_service import PROFILE_SCHEMA_VERSION, Hades2ProfileService
 from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
 
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 
 base = Path(tempfile.mkdtemp(prefix='mgt-hades2-damage-intent-'))
 context = hades2_adapter_context(base)
