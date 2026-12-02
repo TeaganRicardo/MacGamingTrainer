@@ -1012,7 +1012,13 @@ struct Hades2TrainerView: View {
         if !newValue.olympianIDs.contains(model.selectedOlympianReward) { model.selectedOlympianReward = newValue.olympianIDs.first ?? "" }
         if !newValue.pickupIDs.contains(model.selectedPickupReward) { model.selectedPickupReward = newValue.pickupIDs.first ?? "" }
         if !newValue.specialIDs.contains(model.selectedSpecialReward) { model.selectedSpecialReward = newValue.specialIDs.first ?? "" }
-        if !newValue.exactIDs.contains(model.selectedExactBoon) { model.selectedExactBoon = newValue.exactIDs.first ?? "" }
+        let keepingManualExactSource = model.selectedExactBoon.isEmpty
+            && !exactSourceSelection.isEmpty
+            && model.genericExactBoonOptions.contains(where: { exactSourceGroupID($0) == exactSourceSelection })
+        if !keepingManualExactSource && !newValue.exactIDs.contains(model.selectedExactBoon) {
+            exactSourceSelection = ""
+            model.selectedExactBoon = newValue.exactIDs.first ?? ""
+        }
         if !newValue.filteredResourceIDs.contains(selectedMaterial) {
             selectedMaterial = search.isEmpty && newValue.filteredResourceIDs.contains("MetaCurrency")
                 ? "MetaCurrency"
@@ -1663,6 +1669,7 @@ struct Hades2TrainerView: View {
                 }
             }
             .labelsHidden()
+            .accessibilityIdentifier("hades2.acquisition.rarity")
             .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
 
             if model.acquisitionRarityAdjustment != .none {
