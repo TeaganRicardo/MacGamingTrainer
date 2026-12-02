@@ -60,6 +60,7 @@ function ApplyProjectilePropertyChanges(weaponNames, projectileChanges)
   if not weaponNames or weaponNames.WeaponCast then
     fuses.FuseStart, fuses.Fuse = 3 * naturalMultiplier, 3 * naturalMultiplier
   end
+  if projectileFault then error("native projectile rebuild failure") end
 end
 
 function GetDerivedPropertyChangeValues(args)
