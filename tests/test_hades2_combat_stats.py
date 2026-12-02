@@ -97,6 +97,7 @@ function ApplyProjectilePropertyChanges(names)
   end
 end
 function OrderAndApplyPropertyChanges(names)
+  if rebuildFault then error("native rebuild failure") end
   if hermes and (not names or names.WeaponBlink) then
     nativeChange("WeaponBlink", "ClipRegenInterval", 0.8, "Multiply")
   end
