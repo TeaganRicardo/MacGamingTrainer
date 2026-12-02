@@ -41,6 +41,18 @@ EXPECTED_DEFAULTS = {
     "gameSpeed": 1.0,
 }
 
+combat_stat_locks = {
+    "castRadius": 200,
+    "castDuration": 6.5,
+    "dashInterval": 0.74,
+    "manaCost": 50,
+    "enemyProjectileSpeed": 30,
+    "attackRange": 200,
+    "specialRange": 150,
+}
+assert Hades2PreferenceStore.normalize({"statLocks": combat_stat_locks})["statLocks"] == combat_stat_locks
+assert Hades2PreferenceStore.normalize({"statLocks": {**combat_stat_locks, "unknown": 100}})["statLocks"] == combat_stat_locks
+
 defaults = desired_feature_defaults()
 assert defaults == EXPECTED_DEFAULTS
 assert set(defaults) == set(TOGGLES) | set(MULTIPLIERS)
