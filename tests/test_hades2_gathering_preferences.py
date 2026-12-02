@@ -19,7 +19,7 @@ from games.hades2.profile_service import Hades2ProfileService, PROFILE_SCHEMA_VE
 from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
 
 FAMILIES = ('flora', 'mining', 'digging', 'shades', 'fishing')
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 assert PROFILE_SCHEMA_VERSION == 7
 assert Hades2PreferenceStore.defaults()['gatheringProbabilities'] == {}
 valid = dict(zip(FAMILIES, (0, 100, 32.5, 1, 99)))

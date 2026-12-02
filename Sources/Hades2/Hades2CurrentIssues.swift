@@ -43,21 +43,23 @@ extension Hades2TrainerModel {
     private var pendingLockIssues: [TrainerCurrentIssue] {
         var issues: [TrainerCurrentIssue] = []
         func number(_ value: Double) -> String { String(format: "%g", value) }
-        func append(_ id: String, title: TrainerTextToken, value: String) {
+        func append(_ id: String, title: TrainerTextToken, value: String, key: String = "hades2.lock.pendingValue") {
             issues.append(TrainerCurrentIssue(
                 id: "pendingLock.\(id)",
-                text: TrainerTextToken(key: "hades2.lock.pendingValue", arguments: [value]),
+                text: TrainerTextToken(key: key, arguments: [value]),
                 title: title
             ))
         }
-        let activeStats = ["grasp": graspLocked, "dodge": dodgeLocked, "crit": critLocked,
-            "chargeSpeed": chargeSpeedLocked, "moveSpeed": moveSpeedLocked, "sprintSpeed": sprintSpeedLocked,
-            "dashSpeed": dashSpeedLocked, "attackSpeed": attackSpeedLocked, "manaRegen": manaRegenLocked,
-            "enemyDamage": enemyDamageLocked, "enemyHealth": enemyHealthLocked]
         for (id, target) in desiredLocks.stats.sorted(by: { $0.key < $1.key }) {
-            if connected && activeStats[id] == true && observedStatTargets[id] == target { continue }
-            let suffix = id == "grasp" ? "" : (id == "manaRegen" ? "/s" : "%")
-            append("stat.\(id)", title: TrainerTextToken(key: "hades2.stat.\(id)"), value: number(target) + suffix)
+            let stat = Hades2BoonStat(rawValue: id)
+            if connected && isStatLocked(id) && observedStatTargets[id] == target { continue }
+            let title = TrainerTextToken(key: "hades2.stat.\(id)")
+            if stat?.usesSeconds == true {
+                append("stat.\(id)", title: title, value: number(target), key: "hades2.lock.pendingSeconds")
+            } else {
+                let suffix = id == "grasp" ? "" : (id == "manaRegen" ? "/s" : "%")
+                append("stat.\(id)", title: title, value: number(target) + suffix)
+            }
         }
         let vitals: [String: (Bool, Double?, Double?)] = [
             "health": (healthLocked, health, maxHealth), "mana": (manaLocked, mana, maxMana),

@@ -50,12 +50,16 @@ struct Hades2GameModule: TrainerGameModule {
                         localization.string(key, language: $0)
                     }
                 }.map { entry in
-                    TrainerWorkbenchSearchCatalog.Result(
+                    let boonStat = entry.boonStat
+                    let isAvailable = boonStat.map { model.canEditStat($0.rawValue) } ?? true
+                    return TrainerWorkbenchSearchCatalog.Result(
                         id: entry.id,
                         title: localization.string(entry.titleKey),
                         detail: localization.string(entry.section.titleKey),
                         icon: entry.icon,
                         sectionID: entry.section.id,
+                        isAvailable: isAvailable,
+                        unavailableReason: isAvailable ? nil : boonStat.map { localization.string($0.unavailableKey) },
                         onNavigate: {
                             model.showWorkbenchSection(entry.section)
                         }

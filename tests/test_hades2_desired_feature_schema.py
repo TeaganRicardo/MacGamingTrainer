@@ -1,4 +1,6 @@
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +21,7 @@ from games.hades2.schema import (
     validate_desired_feature_value,
 )
 
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 
 EXPECTED_DEFAULTS = {
     "invincibility": False,
@@ -40,6 +42,26 @@ EXPECTED_DEFAULTS = {
     "resourceMultiplier": 2.0,
     "gameSpeed": 1.0,
 }
+
+combat_stat_locks = {
+    "castRadius": 200,
+    "castDuration": 6.5,
+    "dashInterval": 0.74,
+    "manaCost": 50,
+    "enemyProjectileSpeed": 30,
+    "attackRange": 200,
+    "specialRange": 150,
+}
+assert Hades2PreferenceStore.normalize({"statLocks": combat_stat_locks})["statLocks"] == combat_stat_locks
+assert Hades2PreferenceStore.normalize({"statLocks": {**combat_stat_locks, "unknown": 100}})["statLocks"] == combat_stat_locks
+with tempfile.TemporaryDirectory(prefix="mgt-hades2-stat-lock-schema-") as temporary:
+    path = Path(temporary) / "desired-state.json"
+    store = Hades2PreferenceStore(path)
+    store.save({"statLocks": combat_stat_locks})
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["schemaVersion"] == DESIRED_STATE_SCHEMA_VERSION
+    loaded, initialized = store.load()
+    assert initialized is True and loaded["statLocks"] == combat_stat_locks
 
 defaults = desired_feature_defaults()
 assert defaults == EXPECTED_DEFAULTS
@@ -166,12 +188,31 @@ assert "damageEnabled" not in current_veto_ignored
 current_enable_ignored = Hades2PreferenceStore.normalize({"damageEnabled": True})
 assert current_enable_ignored["damageMultiplier"] == 1.0
 assert "damageEnabled" not in current_enable_ignored
-current_v13 = normalize_persisted_desired(
+current_v14 = normalize_persisted_desired(
     {"schemaVersion": DESIRED_STATE_SCHEMA_VERSION, "damageEnabled": False, "damageMultiplier": 4.0},
     DESIRED_STATE_SCHEMA_VERSION,
 )
-assert current_v13["damageMultiplier"] == 4.0
-assert "damageEnabled" not in current_v13
+assert current_v14["damageMultiplier"] == 4.0
+assert "damageEnabled" not in current_v14
+
+# Pre-v14 documents keep pre-v14 statLocks while stripping v14 combat stat lock keys.
+migrated_v13 = normalize_persisted_desired(
+    {
+        "schemaVersion": 13,
+        "damageMultiplier": 3.0,
+        "statLocks": {"dodge": 25.0, "grasp": 30, **combat_stat_locks},
+    },
+    13,
+)
+assert migrated_v13["statLocks"] == {"dodge": 25.0, "grasp": 30}
+current_v14_locks = normalize_persisted_desired(
+    {
+        "schemaVersion": DESIRED_STATE_SCHEMA_VERSION,
+        "statLocks": {"dodge": 25.0, **combat_stat_locks},
+    },
+    DESIRED_STATE_SCHEMA_VERSION,
+)
+assert current_v14_locks["statLocks"] == {"dodge": 25.0, **combat_stat_locks}
 
 # Future desired schema versions must be refused rather than coerced.
 try:

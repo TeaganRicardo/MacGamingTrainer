@@ -276,6 +276,13 @@ def _build_catalog() -> CheatCatalog:
                 "dashSpeed",
                 "attackSpeed",
                 "manaRegen",
+                "castRadius",
+                "castDuration",
+                "attackRange",
+                "specialRange",
+                "dashInterval",
+                "manaCost",
+                "enemyProjectileSpeed",
             )
         ),
     )
