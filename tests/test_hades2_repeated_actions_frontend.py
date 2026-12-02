@@ -123,11 +123,13 @@ for line in sys.stdin:
         exits_payload = []
     else:
         exits_payload = [exit_row]
-    observed = {
+    observed = {"connected": False, "hasCurrentRuntimeObservations": False, "status": "disconnected"} if world_mode == "disconnected" else {
         "connected": True,
         "capabilities": {
             "spawnReward": True,
             "specialChoice": True,
+            "acquireExactReward": True,
+            "acquireChaosPair": True,
             "worldActions": world_mode != "no_world_cap",
         },
         "occurrenceTargets": [{"id": "charon", "kind": "shop", "sourceId": "charon"}],
@@ -181,6 +183,7 @@ for line in sys.stdin:
 harness = r'''
 import Foundation
 import AppKit
+import SwiftUI
 
 func fail(_ detail: String) -> Never {
     fputs("FAIL: \(detail)\n", stderr)
@@ -216,18 +219,24 @@ func waitForIdle(_ model: Hades2TrainerModel, logURL: URL, phase: String) {
              + "dispatched=[\(dispatched)]")
     }
 }
-func makeReward(_ id: String, group: String = "pickup") -> BoonOption {
+func makeReward(
+    _ id: String, group: String = "pickup", acquisitionMode: String = "",
+    rarities: [String] = [], supportsLevel: Bool = false, sourceId: String = "Pickup"
+) -> BoonOption {
     BoonOption(
         id: id, name: id, englishName: id, category: "Pickup",
         englishCategory: "Pickup", kind: "consumable", group: group,
-        targetID: id, officialName: true, sectionTitle: "Pickup",
-        englishSectionTitle: "Pickup", sourceId: "Pickup",
-        sourceName: "Pickup", sourceEnglishName: "Pickup",
+        targetID: id, officialName: true, sectionTitle: sourceId,
+        englishSectionTitle: sourceId, sourceId: sourceId,
+        sourceName: sourceId, sourceEnglishName: sourceId,
         nativeChoice: false, nativeChoiceTitle: "",
-        nativeChoiceEnglishTitle: "", acquisitionMode: "",
-        rarities: [], supportsLevel: false,
+        nativeChoiceEnglishTitle: "", acquisitionMode: acquisitionMode,
+        rarities: rarities, supportsLevel: supportsLevel,
         sortSection: 1, sortGroup: 1, sortOrder: 1
     )
+}
+func textFields(in view: NSView) -> [NSTextField] {
+    (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(textFields(in:))
 }
 
 @main
@@ -526,6 +535,364 @@ struct Main {
         check(specials.count == 1,
               "special-reward shortcut bypassed typed spawn dispatch: \(specials)")
 
+        let exact = makeReward("VisibleExactReward", group: "exact", acquisitionMode: "direct",
+                               rarities: ["Rare"], supportsLevel: true)
+        let otherExact = makeReward("OtherFilteredReward", group: "exact", acquisitionMode: "direct")
+        let forceExact = makeReward("ForceKeepsake", group: "exact", acquisitionMode: "keepsake",
+                                    rarities: ["Common", "Heroic"], supportsLevel: false, sourceId: "Keepsake")
+        let gameRarityExact = makeReward("GameRarityExact", group: "exact", acquisitionMode: "direct",
+                                         rarities: [], supportsLevel: false, sourceId: "GameSource")
+        let blessing = makeReward("ChaosBlessing", group: "exact", acquisitionMode: "chaosBlessing",
+                                  rarities: ["Rare", "Heroic"], supportsLevel: true)
+        let curse = makeReward("ChaosCurse", group: "exact", acquisitionMode: "chaosCurse")
+        model.boons += [exact, otherExact, forceExact, gameRarityExact, blessing, curse]
+        model.selectedExactBoon = exact.id
+        model.selectedChaosBlessing = blessing.id
+        model.selectedChaosCurse = curse.id
+        model.acquisitionRarity = "Rare"
+        check(model.activateAcquisition(.exact), "fixture could not select an exact reward")
+
+        @MainActor func exactRequests(_ rewardID: String = exact.id) -> [[String: Any]] {
+            loggedCommands(at: logURL).compactMap { row in
+                guard row["command"] as? String == "spawn_reward",
+                      let params = row["params"] as? [String: Any],
+                      params["reward"] as? String == rewardID else { return nil }
+                return params
+            }
+        }
+        @MainActor func chaosRequests() -> [[String: Any]] {
+            loggedCommands(at: logURL).compactMap { row in
+                guard row["command"] as? String == "acquire_chaos_pair",
+                      let params = row["params"] as? [String: Any] else { return nil }
+                return params
+            }
+        }
+        model.exactBoonSearch = otherExact.id
+        check(model.filteredExactBoonOptions.map(\.id) == [otherExact.id] && model.visibleExactBoon == nil,
+              "fixture filter did not hide the selected exact reward")
+        check(!model.acquireExactBoon(exact.id), "direct submission accepted the hidden reward")
+        model.performShortcut(.acquireExactBoon)
+        model.exactBoonSearch = ""
+        check(model.visibleExactBoon?.id == exact.id, "clearing the filter did not restore the selected reward")
+
+        // When catalog data is populated, revoking execution capability blocks submission
+        // while still allowing catalog selection/settings inspection.
+        model.capabilities["acquireExactReward"] = false
+        check(model.visibleExactBoon?.id == exact.id
+              && model.acquisitionSupportsLevel && model.acquisitionAllowsCallerRarity,
+              "revoking execution capability broke offline/scene catalog browsing")
+        model.performShortcut(.acquireExactBoon)
+        check(!model.acquireExactBoon(exact.id), "direct submission ignored the revoked capability")
+        pump(0.20)
+        check(exactRequests().isEmpty, "a hidden or unavailable exact reward reached the backend")
+
+        model.capabilities["acquireExactReward"] = true
+        model.performShortcut(.acquireExactBoon)
+        waitForIdle(model, logURL: logURL, phase: "visible exact shortcut")
+        check(exactRequests().count == 1, "the selected exact reward did not recover after clearing the filter")
+
+        // A cross-row request must not send the reset level until reviewed,
+        // even when the shortcut is invoked more than once.
+        check(model.activateAcquisition(.chaos), "fixture could not activate Chaos settings")
+        model.acquisitionLevel = "7"
+        model.performShortcut(.acquireExactBoon)
+        check(model.acquisitionReviewAction == .exact && model.acquisitionLevel == "1"
+              && model.acquisitionRarity == "Rare", "changed level was not projected for review")
+
+        // Pending-review shortcuts must still reject cleanly on invalid parameters or revoked capability.
+        model.acquisitionLevel = "0"
+        model.performShortcut(.acquireExactBoon)
+        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
+              "pending exact review masked invalid-level shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        model.acquisitionLevel = "1"
+        model.capabilities["acquireExactReward"] = false
+        model.performShortcut(.acquireExactBoon)
+        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
+              "pending exact review masked revoked-capability shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        model.capabilities["acquireExactReward"] = true
+
+        model.performShortcut(.acquireExactBoon)
+        check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged",
+              "valid pending exact shortcut did not show review warning: \(model.feedbackNotice?.text.key ?? "nil")")
+        check(!model.acquireExactBoon(exact.id), "an ordinary button press bypassed the confirmation state")
+        pump(0.20)
+        check(exactRequests().count == 1, "the shortcut submitted an unconfirmed level")
+        check(model.acquireExactBoon(exact.id, invocation: .confirmation), "the exact reward confirmation did not submit")
+        waitForIdle(model, logURL: logURL, phase: "reviewed exact level")
+
+        // Switching between .forceExact and .exact keeps Confirm matched to the triggered row action.
+        check(model.activateAcquisition(.chaos), "fixture could not re-activate Chaos before force switch")
+        model.acquisitionRarity = "Heroic"
+        model.acquisitionLevel = "5"
+        model.selectedExactBoon = forceExact.id
+        check(!model.acquireExactBoon(forceExact.id, force: true),
+              "cross-row Force button bypassed confirmation when rarity/level changed")
+        check(model.acquisitionReviewAction == .forceExact, "Force button did not enter .forceExact review")
+        model.performShortcut(.acquireExactBoon)
+        check(model.acquisitionReviewAction == .exact,
+              "exact-boon shortcut left Confirm on Forced Acquisition button")
+        check(!model.acquireExactBoon(forceExact.id, force: true),
+              "switching back to Force button should move confirmation rather than immediately dispatching")
+        check(model.acquisitionReviewAction == .forceExact, "Force button did not reclaim .forceExact review")
+        check(model.acquireExactBoon(forceExact.id, force: true, invocation: .confirmation),
+              "confirmed Force button did not submit")
+        waitForIdle(model, logURL: logURL, phase: "confirmed force exact reward")
+        check(exactRequests(forceExact.id).count == 1
+              && exactRequests(forceExact.id).first?["force"] as? Bool == true,
+              "force exact confirmation did not dispatch with force=true")
+
+        // Reverse transition: .exact (game-controlled rarity, no level) -> .chaos requires review,
+        // and shortcut rejects cleanly if encounters invalid or chaos capability revoked.
+        model.selectedExactBoon = gameRarityExact.id
+        check(model.activateAcquisition(.exact), "fixture could not select game-rarity exact reward")
+        check(!model.acquisitionSupportsLevel && !model.acquisitionAllowsCallerRarity,
+              "game-rarity reward retained level or caller rarity")
+        model.chaosEncounters = "5"
+        model.performShortcut(.acquireChaosPair)
+        check(model.acquisitionReviewAction == .chaos, "reverse .exact -> .chaos transition skipped review")
+        check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged",
+              "reverse Chaos shortcut did not present review warning")
+        check(!model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id),
+              "ordinary Chaos button bypassed pending review")
+        model.chaosEncounters = "0"
+        model.performShortcut(.acquireChaosPair)
+        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
+              "pending Chaos review masked invalid encounters shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        model.chaosEncounters = "5"
+        model.capabilities["acquireChaosPair"] = false
+        model.performShortcut(.acquireChaosPair)
+        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
+              "pending Chaos review masked revoked capability shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        model.capabilities["acquireChaosPair"] = true
+        pump(0.20)
+        check(chaosRequests().isEmpty, "rejected/unconfirmed Chaos shortcut reached the backend")
+        check(model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id, invocation: .confirmation),
+              "confirmed Chaos pair did not submit")
+        waitForIdle(model, logURL: logURL, phase: "confirmed chaos pair")
+        check(chaosRequests().count == 1 && model.acquisitionReviewAction == nil,
+              "confirmed Chaos pair did not clear review action or dispatch")
+
+        // Offscreen SwiftUI Hades2TrainerView verification for Owner Decision #4,
+        // placeholder, review notice/confirm labels, onChange resets, and onCommit guards.
+        do {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            app.finishLaunching()
+            enableNativeAccessibility()
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            localization.language = .en
+            localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix,
+                                                    resolver: Hades2GameModule.presentationText)
+            model.selectedExactBoon = forceExact.id
+            model.exactBoonSearch = ""
+            check(model.activateAcquisition(.exact), "could not activate forceExact before view test")
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 2600),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(
+                rootView: ScrollView {
+                    Hades2TrainerView(model: model)
+                }
+                .frame(width: 980, height: 2600)
+                .trainerTheme(.standard)
+                .environmentObject(localization)
+            )
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            pump(0.15)
+            defer {
+                window.contentView = nil
+                window.close()
+                pump(0.05)
+            }
+
+            // Owner Decision #4: pickers and settings stay editable when catalog exists,
+            // even while disconnected or capabilities are false, while execution buttons disable.
+            model.selectedExactBoon = exact.id
+            pump(0.08)
+            model.capabilities["acquireExactReward"] = false
+            model.capabilities["acquireChaosPair"] = false
+            model.connected = false
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            for pickerKey in ["hades2.spawn.chaosBlessing", "hades2.spawn.chaosCurse",
+                              "hades2.spawn.exactSource", "hades2.spawn.exactTarget"] {
+                guard let picker = namedNativeControl(host, role: "AXPopUpButton",
+                                                    name: localization.string(pickerKey)) else {
+                    fail("missing exact-acquisition picker: \(pickerKey)")
+                }
+                check(picker.enabled, "Owner Decision #4: picker disabled while catalog populated: \(pickerKey)")
+            }
+            guard let rarityPicker = nativeAccessibilityControls(host).first(where: {
+                $0.role == "AXPopUpButton" && $0.identifier == "hades2.acquisition.rarity"
+            }) else {
+                fail("missing exact-acquisition rarity picker")
+            }
+            check(rarityPicker.enabled, "Owner Decision #4: acquisitionRarity disabled while catalog populated")
+            let levelField = textFields(in: host).first { $0.accessibilityIdentifier() == "hades2.acquisition.level" }
+            let encountersField = textFields(in: host).first { $0.accessibilityIdentifier() == "hades2.spawn.chaosEncounters" }
+            check(levelField?.isEnabled == true && levelField?.isEditable == true,
+                  "Owner Decision #4: acquisitionLevel disabled while catalog populated")
+            check(encountersField?.isEnabled == true && encountersField?.isEditable == true,
+                  "Owner Decision #4: chaosEncounters disabled while catalog populated")
+            let acquireTitle = localization.string("hades2.spawn.acquire")
+            let acquireButtons = nativeAccessibilityControls(host).filter {
+                $0.role == "AXButton" && $0.label == acquireTitle
+            }
+            check(acquireButtons.count == 2 && acquireButtons.allSatisfy { !$0.enabled },
+                  "Acquire buttons stayed enabled without execution capability")
+
+            // Restore online state; Force button renders for keepsake and disables when revoked first.
+            model.selectedExactBoon = forceExact.id
+            model.connected = true
+            model.capabilities["acquireExactReward"] = false
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            let forceTitle = localization.string("hades2.spawn.forceEquip")
+            guard let disabledForce = namedNativeControl(host, role: "AXButton", name: forceTitle) else {
+                fail("Force Equip button missing when keepsake is selected")
+            }
+            check(!disabledForce.enabled, "Force Equip button enabled without acquireExactReward capability")
+            model.capabilities["acquireExactReward"] = true
+            model.capabilities["acquireChaosPair"] = true
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+
+            // Hidden selectedExactBoon shows "Choose a reward" and disables Exact Acquire/Force.
+            model.exactBoonSearch = otherExact.id
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            let chooseTitle = localization.string("hades2.acquisition.chooseReward")
+            guard let targetPicker = namedNativeControl(host, role: "AXPopUpButton",
+                                                      name: localization.string("hades2.spawn.exactTarget")) else {
+                fail("exactTarget picker missing under filter")
+            }
+            check(targetPicker.valueText == chooseTitle,
+                  "filtered-out selection did not display placeholder '\(chooseTitle)': got '\(targetPicker.valueText ?? "nil")'")
+            check(namedNativeControl(host, role: "AXButton", name: forceTitle) == nil,
+                  "Force Equip stayed visible when exact selection was filtered out")
+            model.exactBoonSearch = ""
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            check(namedNativeControl(host, role: "AXButton", name: forceTitle)?.enabled == true,
+                  "clearing search did not restore enabled Force Equip button")
+
+            // Review banner and Confirm button transitions + onChange reset vs preservation.
+            model.selectedExactBoon = exact.id
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            check(model.activateAcquisition(.chaos), "view fixture could not activate Chaos row")
+            model.acquisitionLevel = "7"
+            pump(0.05)
+            model.performShortcut(.acquireExactBoon)
+            check(model.acquisitionReviewAction == .exact, "view fixture did not enter .exact review")
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            let reviewText = localization.string("hades2.acquisition.reviewChanged")
+            check(namedNativeControl(host, role: "AXStaticText", name: reviewText) != nil
+                  || nativeAccessibilityControls(host).contains(where: { $0.identifier == "hades2.acquisition.review" }),
+                  "review warning notice did not render")
+            check(namedNativeControl(host, role: "AXButton",
+                                   name: localization.string("hades2.acquisition.confirm"))?.enabled == true,
+                  "Confirm button missing during .exact review")
+            model.acquisitionLevel = "2"
+            host.layoutSubtreeIfNeeded()
+            pump(0.08)
+            check(model.acquisitionReviewAction == .exact,
+                  "adjusting level cleared pending .exact review")
+            model.selectedExactBoon = forceExact.id
+            host.layoutSubtreeIfNeeded()
+            pump(0.08)
+            check(model.acquisitionReviewAction == nil,
+                  "changing selectedExactBoon did not clear pending review")
+            // Re-enter .forceExact review from Chaos and verify Confirm Forced Acquisition label.
+            check(model.activateAcquisition(.chaos), "view fixture could not activate Chaos row for force test")
+            model.acquisitionRarity = "Heroic"
+            model.acquisitionLevel = "5"
+            pump(0.08)
+            check(!model.acquireExactBoon(forceExact.id, force: true) && model.acquisitionReviewAction == .forceExact,
+                  "Force button did not enter .forceExact review in view fixture")
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            check(namedNativeControl(host, role: "AXButton",
+                                   name: localization.string("hades2.acquisition.confirmForce"))?.enabled == true,
+                  "Confirm Forced Acquisition button missing during .forceExact review")
+            try "disconnected".write(to: worldModeURL, atomically: true, encoding: .utf8)
+            model.refreshFromHost()
+            let disconnectDeadline = Date().addingTimeInterval(5)
+            while (model.connected || model.busy) && Date() < disconnectDeadline { pump(0.02) }
+            check(!model.connected && model.acquisitionReviewAction == nil,
+                  "disconnect observation resetTargetObservation did not clear acquisitionReviewAction")
+            try? FileManager.default.removeItem(at: worldModeURL)
+            model.refreshFromHost()
+            waitForIdle(model, logURL: logURL, phase: "reconnect after disconnect review clear")
+
+            // Restore boons + test onCommit guard completion.changed & trimming in hosted view.
+            model.boons += [exact, otherExact, forceExact, blessing, curse]
+            model.selectedExactBoon = exact.id
+            model.selectedChaosBlessing = blessing.id
+            model.selectedChaosCurse = curse.id
+            host.layoutSubtreeIfNeeded()
+            pump(0.10)
+            guard let liveLevelField = textFields(in: host).first(where: {
+                $0.accessibilityIdentifier() == "hades2.acquisition.level" && $0.isEditable
+            }),
+                  let liveEncountersField = textFields(in: host).first(where: {
+                      $0.accessibilityIdentifier() == "hades2.spawn.chaosEncounters" && $0.isEditable
+                  }) else {
+                fail("acquisitionLevel or chaosEncounters text field missing in view fixture")
+            }
+            let invalidLevelMessage = localization.string("hades2.acquisition.invalidLevel")
+            check(window.makeFirstResponder(liveLevelField), "could not focus acquisitionLevel")
+            if let editor = liveLevelField.currentEditor() as? NSTextView {
+                editor.selectAll(nil)
+                editor.insertText("0", replacementRange: editor.selectedRange())
+            }
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(liveLevelField.accessibilityHelp() == invalidLevelMessage && model.acquisitionLevel == "0",
+                  "invalid level commit did not preserve draft or report validation help: \(liveLevelField.accessibilityHelp() ?? "nil")")
+            check(window.makeFirstResponder(liveLevelField), "could not refocus acquisitionLevel")
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(liveLevelField.accessibilityHelp() == invalidLevelMessage && model.acquisitionLevel == "0",
+                  "unchanged blur altered invalid acquisitionLevel state: \(liveLevelField.accessibilityHelp() ?? "nil")")
+            check(window.makeFirstResponder(liveLevelField), "could not refocus acquisitionLevel for trim test")
+            if let editor = liveLevelField.currentEditor() as? NSTextView {
+                editor.selectAll(nil)
+                editor.insertText("  4  ", replacementRange: editor.selectedRange())
+            }
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(model.acquisitionLevel == "4" && liveLevelField.accessibilityHelp() == nil,
+                  "acquisitionLevel did not trim whitespace or clear validation help: '\(model.acquisitionLevel)'")
+
+            let invalidEncountersMessage = localization.string("hades2.error.chaosEncountersRange")
+            check(window.makeFirstResponder(liveEncountersField), "could not focus chaosEncounters")
+            if let editor = liveEncountersField.currentEditor() as? NSTextView {
+                editor.selectAll(nil)
+                editor.insertText("0", replacementRange: editor.selectedRange())
+            }
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(liveEncountersField.accessibilityHelp() == invalidEncountersMessage && model.chaosEncounters == "0",
+                  "invalid encounters commit did not report validation help: \(liveEncountersField.accessibilityHelp() ?? "nil")")
+            check(window.makeFirstResponder(liveEncountersField), "could not refocus chaosEncounters")
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(liveEncountersField.accessibilityHelp() == invalidEncountersMessage && model.chaosEncounters == "0",
+                  "unchanged blur altered invalid chaosEncounters state")
+            check(window.makeFirstResponder(liveEncountersField), "could not refocus chaosEncounters for trim test")
+            if let editor = liveEncountersField.currentEditor() as? NSTextView {
+                editor.selectAll(nil)
+                editor.insertText(" 12 ", replacementRange: editor.selectedRange())
+            }
+            window.makeFirstResponder(nil)
+            pump(0.08)
+            check(model.chaosEncounters == "12" && liveEncountersField.accessibilityHelp() == nil,
+                  "chaosEncounters did not trim whitespace or clear validation help: '\(model.chaosEncounters)'")
+        }
+
         // Preserve the supported idle success path as well as rejecting
         // Disable All during a burst.
         check(model.canAcceptRuntimeAction, "idle Disable All should be admissible")
@@ -597,6 +964,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             swift_path,
         ],
         output=binary_path,
