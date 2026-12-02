@@ -90,7 +90,7 @@ local function nativeChange(name, property, value, changeType, projectile)
     Property = property, Value = value, ValueChangeType = changeType })
 end
 
-local apollo, hermes = false, false
+local apollo, hermes, rebuildFault = false, false, false
 function ApplyProjectilePropertyChanges(names)
   if apollo and (not names or names.WeaponLobSpecial) then
     nativeChange("WeaponLobSpecial", "BlastStartRadius", 1.2, "Multiply", "ProjectileThrowBlink")
