@@ -1074,9 +1074,17 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     private func applyManagementPatch(_ patch: Hades2StatePatch) {
         if let value = patch.profiles { profiles = value }
         if let value = patch.diagnostics {
-            diagnostics = value
-            diagnosticsPassed = value.filter(\.ok).count
-            diagnosticsTotal = value.count
+            diagnostics = value.map {
+                TrainerDiagnosticCheck(
+                    id: $0.id,
+                    name: TrainerTextToken(key: $0.name, arguments: $0.nameArguments),
+                    ok: $0.ok,
+                    detail: TrainerTextToken(key: $0.detail, arguments: $0.detailArguments),
+                    status: $0.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
+                )
+            }
+            diagnosticsPassed = diagnostics.filter(\.ok).count
+            diagnosticsTotal = diagnostics.count
         }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }
