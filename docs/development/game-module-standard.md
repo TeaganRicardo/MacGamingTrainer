@@ -1,0 +1,242 @@
+# Game Module Engineering Standard & Platform Tribal Knowledge
+
+This standard defines the mandatory architecture, naming, file layout, manifest, localization, cheat-catalog, runtime-safety, hotkey, persistence, Save-transaction, and verification contracts for every game module in `MacGamingTrainer`. Read it alongside the [Hard UI Specification](hard-ui-specification.md), the [Supported Game Build Update Runbook](supported-game-build-update.md), and [AGENTS.md](../../AGENTS.md) before designing or implementing a new module.
+
+Rules are tagged by how they are enforced:
+
+- **`[CI-enforced]`** — fails automatically in CI build, static, or contract scripts.
+- **`[Regression-tested]`** — guarded by portable or macOS behavior/contract tests.
+- **`[Hard review rule]`** — mandatory review gate across all new modules and platform PRs.
+
+> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. Existing modules still carry pre-unification exceptions documented in [§12](#12-current-hades-i--ii-drift--forbidden-legacy-exceptions).
+
+---
+
+## 1. Product & Safety Philosophy (Owner Decisions)
+
+1. **Warn Instead of Refusing; Separate Current-Run Force Actions (`#832`, `#834`, `#1033`, `#1034`, `#1050`, `#1051`)** `[Hard review rule]`
+   - Prefer surfacing contextual warnings and letting the player proceed over hard-blocking controls based on speculative game-rule pre-conditions.
+   - Where a game offers both standard progression mechanics and an immediate current-run override (for example, forcing an immediate drop/spawn despite normal progression rules), expose the current-run **Force** action cleanly as a separate explicit flow rather than overloading or silently blocking normal acquisition.
+   - Hard-refuse ONLY when execution violates real platform/binary safety invariants (e.g., mismatched game build identity, active unknown-outcome lock, missing mandatory target handle).
+
+2. **Editable-by-Default, Direct & Recoverable Saves (`#1028`, `#1030`, `#1041`, `#1042`, `#1043`, `#1047`)** `[Hard review rule]`
+   - Every save field that the module codec can cleanly round-trip stays editable; ambiguous or game-internal semantics receive a non-blocking warning rather than an artificial lock (`AGENTS.md`).
+   - Hot Save Editor Apply commits directly through Core Save transactions without requiring a second confirmation prompt, confirming the durable disk write.
+   - Save-capable modules (`saveManagement`) default to recoverable live-editing policies: `hotBackup: true`, `restorePolicy: "hotPreferred"`, `stagedRestore: true`.
+
+3. **Narrow Failure Scoping (`#1036`, `#1038`, `#1039`, `#1040`, `#1045`, `#1046`, `#1049`, `#1052`)** `[Hard review rule]`
+   - Scope every error strictly to the affected image, save target, or command. Never wedge unrelated workbench capabilities or discard valid state because an optional subsystem failed or returned partial telemetry.
+
+---
+
+## 2. Architecture, Module Boundaries & Core Purity
+
+1. **Strict Module Import Graph (`Tools/product_support.py`)** `[CI-enforced]`
+   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Sources/<Game>/`, `Backend/games/<id>/`).
+   - Core (`Sources/Core/**`, `Backend/core/**`) extracts shared mechanisms once two modules require them, and **Core never imports or names game-specific mechanics**.
+   - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
+   - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
+
+2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
+   - Every shipping game module under `Backend/games/<id>/` MUST declare `commandContract` in its `module.json` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
+   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`; CI checks drift with `--check` and validates contracts via [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py).
+   - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
+
+---
+
+## 3. Naming, File Layout & Identifier Conventions
+
+1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[CI-enforced]` `[Hard review rule]`
+
+| Artifact | Convention | Valid Examples | Avoid |
+| --- | --- | --- | --- |
+| `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `dead_cells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
+| Swift module & folder | `Sources/<PascalCase>/` | `Sources/Hades2/`, `Sources/DeadCells/`, `Sources/AstralAscent/` | `Sources/dead_cells/`, monolithic single file |
+| `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadCells.`, `astralAscent.` | `dead_cells.`, shared prefixes |
+| Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `dead_cells.en.json`, `dead_cells.zh-CN.json` | Scattered ad-hoc JSON paths |
+
+2. **Canonical Directory & File Decomposition** `[Hard review rule]`
+   - Never collapse an entire production module into one monolithic `<Game>Module.swift`. Decompose responsibilities cleanly across matching Swift & Python layers:
+     - **Swift frontend (`Sources/<PascalCase>/`)**:
+       - `Generated/` (`<Prefix>Command.generated.swift`, generated descriptors/feature specs)
+       - `<Prefix>Module.swift` (`TrainerGameModule` conformance & catalog/search/management wiring), `<Prefix>Model.swift`, `<Prefix>View.swift` (or `<Prefix>TrainerView.swift`), `<Prefix>Cheats.swift`, `<Prefix>Types.swift`, `<Prefix>CurrentIssues.swift`
+       - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json`
+       - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
+       - `Views/` (decomposed sub-panels + `<Prefix>ManagementViews.swift`)
+     - **Python backend (`Backend/games/<id>/`)**:
+       - `module.json`, `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
+
+3. **Identifier Formats Across Swift, Wire & Persistence** `[CI-enforced]` `[Hard review rule]`
+
+| Identifier | Required Format | Valid Example | Invalid Drift |
+| --- | --- | --- | --- |
+| `TrainerWorkbenchSectionItem.id` | `<id>-workbench-<section>` (kebab-case) | `hades2-workbench-values` | Localization dot-key (`deadCells.section.vitals`) |
+| `TrainerToolWindows` ID | `<id>-<tool>` (kebab-case) | `hades2-save-editor` | Unprefixed `"save-editor"` |
+| `accessibilityIdentifier` | `<prefix><area>.<control>` (`camelCase`) | `hades2.numericDisclosure`, `hades2.worldActions.apply` | Unprefixed IDs |
+| `cheat.id` & `shortcutID` | `camelCase` | `damageMultiplier`, `decreaseGameSpeed`, `increaseGameSpeed` | `snake_case` or space-separated IDs |
+| Wire JSONL commands | `snake_case` (Core Save `core.save.*`) | `set_desired`, `set_stat`, `save_editor_open` | `camelCase` command names |
+| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades2.shortcut.decreaseGameSpeed` | Unprefixed or `snake_case` keys |
+
+4. **Localization Key Namespaces & Shared Copy** `[Hard review rule]`
+   - Group keys strictly under standard namespaces inside `<prefix>`: `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
+   - Reuse `host.*` keys wherever Core already provides the wording rather than duplicating them under `<prefix>`.
+   - Follow player-facing copy, punctuation, and jargon bans defined in [`hard-ui-specification.md` §3](hard-ui-specification.md#3-workbench-information-architecture-copy--player-facing-naming).
+
+---
+
+## 4. Manifest (`module.json`), `Info.plist`, Build & Packaging Invariants
+
+1. **Single Owner per Version, Identity & Build Image (`app.json`, `Info.plist`, `module.json`)** `[CI-enforced]`
+   - **Product version** (`CFBundleShortVersionString` / `CFBundleVersion`): lives ONLY in [`Info.plist`](../../Info.plist) and changes ONLY in release PRs (`AGENTS.md`).
+   - **Product manifest**: product name, bundle ID, minimum macOS, host architectures, and bundled `modules` live in [`app.json`](../../app.json).
+   - **Supported game build**: exact verified game build (`steamBuildID` or `buildVersion`), binary architecture, and offset/image identity live ONLY in `Backend/games/<id>/module.json` under `supportedBuild`.
+   - Never hardcode or duplicate versions, build IDs, UUIDs, or SHA-256 hashes in Python/Swift code, workflows, or docs — read them from their owner.
+   - Verify native images fail-closed against `supportedBuild` using [`Backend/core/macho.py`](../../Backend/core/macho.py) (`AGENTS.md` Hard Rule #4).
+
+2. **Manifest Blocks & Packaged Resources (`Backend/core/module_manifest.py`)** `[CI-enforced]`
+   - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
+   - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
+   - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources`.
+   - Access packaged data exclusively via `GameAdapterContext.module_resource_path(destination)` in Python and [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) in Swift (`@supportedBuild/<file>` resolves identically in source checkouts and packaged `.app` bundles).
+
+3. **Architecture Separation & Atomic `.app` Publication (`#938`)** `[Hard review rule]`
+   - Host architecture is governed by `app.json`; target game architecture and any injected C libraries belong in `supportedBuild` (`arm64` Host App can drive an `x86_64` game via Rosetta + LLDB).
+   - Build outputs publish atomically so a failed link, resource check, or `codesign --verify` never clobbers a previously working `.app` artifact in `dist/` until the new bundle is verified.
+
+---
+
+## 5. Localization & Declarative Cheat Catalog Contract (`#828`, `#841`)
+
+1. **Strict Active-Language Localization & Canonical Game Terms (`TrainerLocalization.swift`, `tests/test_localization_completeness.py`)** `[Regression-tested]` `[Hard review rule]`
+   - All trainer-owned strings MUST exist in both English (`en`) and Simplified Chinese (`zh-CN`) under the module's declared localization prefix, with identical keys and format placeholders ([`TrainerLocalization.swift`](../../Sources/Core/Host/TrainerLocalization.swift), [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py)).
+   - Render all trainer labels and catalog options strictly in the active App UI language — **never synthesize `"CN · EN"` / `"EN · CN"` bilingual strings or proactively append translations** (preserve foreign terms only where the game's own active-language catalog naturally uses them).
+   - Source official game terms (items, characters, stats, slots) from the game's own localization/data catalog rather than ad-hoc machine translations.
+   - For non-Steam builds, set `target.gameVersion` equal to `supportedBuild.buildVersion` so terminology and installed-source hash snapshots stay aligned.
+
+2. **Declarative Cheat Catalog (`Backend/core/cheats.py` & `Sources/Core/Cheats/`)** `[Regression-tested]` `[Hard review rule]`
+   - Declare standard toggles, value multipliers, locks, and one-shot triggers once using Core's declarative schema: [`CheatCatalog`](../../Backend/core/cheats.py), `CheatDefinition`, `CheatKind`, `CheatLabel`, and `CheatBackendAction` on Python side paired 1:1 with [`TrainerCheatCatalog`](../../Sources/Core/Cheats/TrainerCheatDefinition.swift), `TrainerCheatDefinition`, `TrainerCheatKind` (`.toggle`, `.value`, `.lock`, `.oneShot`), and `TrainerCheatLabel` in Swift, rendered through [`TrainerCheatRenderer.swift`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift).
+   - **Contract Validation & ID Migration**: Validate every declared backend action against `commandContract` with `validate_commands`; track deprecated IDs via `retired_ids`; apply canonical-wins alias migration through `migrate_identity_map` and `migrate_shortcut_payload`.
+   - **No Legacy Bilingual Labels**: New modules MUST use `.key(String)` (never `.bilingual(...)`).
+
+---
+
+## 6. Target Identity, Connection Modes, Stale Replies & Unknown Outcomes
+
+1. **Unknown Outcomes Block Mutations Only & Keep Read-Only Status (`#1038`, `#1046`, Hard Rule #2)** `[Regression-tested]` `[Hard review rule]`
+   - When a command in [`TrainerBackendSession`](../../Sources/Core/Runtime/TrainerBackendSession.swift) / [`BackendClient`](../../Sources/Core/Runtime/BackendClient.swift) times out or loses its reply, its effect on the game is unknown. **Never replay it automatically.**
+   - Lock further mutating requests against that target process until the **game process restarts** (a restarted Python backend against the same live game PID is NOT a new game process).
+   - Preserve **read-only status/snapshot inspection** (`#1038`, `#1046`) while locked so current game telemetry, diagnostics, and read-only Save inspection continue working transparently.
+   - Only durable desired settings (toggles, locks, time scale) may re-apply on reconnect, and only after runtime readiness is verified ([`TrainerConnectionPolicy.swift`](../../Sources/Core/Host/TrainerConnectionPolicy.swift)).
+
+2. **Observed State Never Pretends Desired State (Hard Rule #6)** `[Hard review rule]`
+   - Always render what the target process actually reports back. Dispatching or queueing a request may only enter `.pending` while in flight; never mark a cheat active merely because the user requested it.
+
+3. **Sparse-Reply Catalog Preservation (`#720`, `#760`)** `[Hard review rule]`
+   - When status refreshes omit optional catalog fields or return sparse partial payloads, preserve previously populated catalog/option metadata rather than erasing UI selection lists on partial polls.
+
+4. **Semantic Rejections Preserve Connection & Action Receipts (`#925`, `#926`)** `[Hard review rule]`
+   - A clean business/validation refusal returned over a live transport keeps the session healthy and connected (do NOT treat clean rejections as crashes or unknown outcomes) and emits clear feedback receipts cleanly.
+
+5. **Direct Replacement With Undo (`#1035`, `#1048`)** `[Hard review rule]`
+   - Replacing an active staged hook/lease `A` directly with `B` MUST confirm `B` is verified/active before releasing `A`, maintaining deterministic Cancel/Undo recovery if `B` fails.
+
+6. **Strict `backendPayloadTarget(_:)` Classification** `[Hard review rule]`
+   - Every module MUST classify replies accurately in [`backendPayloadTarget(_:)`](../../Sources/Core/Host/TrainerGameModule.swift#L224-L233): return `.process(identifier:)` for PID-tagged live target payloads, `.lifetime` for target-session state (`connected`, live scene/run status), and `.independent` **ONLY** for pure offline/profile/static metadata — **never return `.independent` for `status`, `connect`, or `disconnect`**.
+
+---
+
+## 7. Process Discovery, Log Watching & Multi-Instance Target Ownership
+
+1. **Process Discovery & Ownership (`TrainerTargetProcessMonitor.swift`, `TrainerTargetOwnership.swift`, `Backend/core/target_probe.py`)** `[Regression-tested]`
+   - Discover processes solely via `module.json` `targetApplication` rules and verify binary ownership via [`Backend/core/target_probe.py`](../../Backend/core/target_probe.py).
+   - Coordinate multi-module / multi-instance ownership strictly through [`TrainerTargetOwnership.swift`](../../Sources/Core/Host/TrainerTargetOwnership.swift) (guarded by [`tests/test_host_target_ownership.py`](../../tests/test_host_target_ownership.py)) so modules never attach to a sibling game or wrong launch instance.
+
+2. **Asynchronous Game Log Watching (`TrainerFileLogWatcher.swift`)** `[Regression-tested]`
+   - Tail game logs exclusively through [`TrainerFileLogWatcher`](../../Sources/Core/Runtime/TrainerFileLogWatcher.swift) rather than re-implementing file polling or ad-hoc offset readers in modules.
+
+---
+
+## 8. Wire Protocol, Command Contracts, Sidecars & Recovery Journal
+
+1. **JSONL Framing, Protocol & Operation Profiles (`Backend/core/`)** `[Regression-tested]`
+   - Communicate between Host Swift and Python backend over [`Backend/core/framing.py`](../../Backend/core/framing.py) and [`Backend/core/protocol.py`](../../Backend/core/protocol.py), scheduling cancellation and bounded command timeouts via [`Backend/core/operation_profile.py`](../../Backend/core/operation_profile.py) and [`Backend/core/command_contract.py`](../../Backend/core/command_contract.py).
+
+2. **Sidecars & Resident Lua Identity (`Backend/core/sidecar.py`, `Backend/core/runtime_recovery.py`)** `[Regression-tested]` `[Hard review rule]`
+   - Resident Lua identity is automatically derived from the SHA-256 of the shipped Lua source loaded at runtime (`module.json` `buildRequirements.luaScripts`) — no manual hash constants or manual bump integers.
+   - Persist runtime injection leases and recover/inspect injected state via [`Backend/core/runtime_recovery.py`](../../Backend/core/runtime_recovery.py) and [`Backend/core/sidecar.py`](../../Backend/core/sidecar.py).
+
+---
+
+## 9. Global Hotkeys & Shortcut Persistence
+
+1. **Immutable Global Panic Chord (`#607`, `#749`, `#752`)** `[Regression-tested]` `[Hard review rule]`
+   - [`TrainerHotkeyLayout.disableAllChord`](../../Sources/Core/Input/HotkeyChord.swift) (`keyCode: 51`, `controlModifier | optionModifier`, displayed as `⌃⌥⌫`) is reserved system-wide inside [`GlobalHotkeys.swift`](../../Sources/Core/Input/GlobalHotkeys.swift).
+   - Keep it non-editable in [`TrainerShortcutSettingsView`](../../Sources/Core/UI/Components/TrainerShortcutSettingsView.swift), never bind `"Disable All"` with `.keyboardShortcut(...)`, and never display its chord badge inside row action buttons.
+
+2. **Visible-Order Digit Allocation, Physical QWERTY Mapping & Dedicated Chords (`HotkeyChord.swift`)** `[Regression-tested]` `[Hard review rule]`
+   - Hotkeys use physical ANSI QWERTY keycodes (`HotkeyChord.defaultKeys`) across 4 canonical modifier layers in [`HotkeyChord.swift`](../../Sources/Core/Input/HotkeyChord.swift#L47-L120) so shortcuts stay layout-stable even when a CJK IME is active.
+   - `TrainerHotkeyLayout.defaultLayout(orderedActions:dedicated:)` assigns non-dedicated actions in visible top-to-bottom order starting with the easiest-to-remember digit layer (**`⌃⌥1`–`⌃⌥9`, `⌃⌥0`**), followed by physical QWERTY letters (`Q`–`M`) — which is why `common` (`常用功能` / `Common Controls`) places the game's most frequently used toggle cheats immediately after `values`.
+   - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Sources/Hades2/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Sources/Hades/HadesTypes.swift#L457-L467).
+
+3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
+   - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings.
+
+---
+
+## 10. Persistence, Schema Evolution & Core Save Transactions
+
+1. **Schema Versioning & Fail-Closed Future Protection (Hard Rule #3, `#998`, `#1019`)** `[Regression-tested]` `[Hard review rule]`
+   - Every profile (`TrainerProfileSelection.swift`), preference file, shortcut map, data directory, and save snapshot carries an explicit schema version (`Backend/core/persistence.py`).
+   - Ship explicit migrations from the previous schema version with automated migration tests.
+   - **Fail closed on newer OR unreadable schemas (`#998`, `#1019`)**: If version metadata is newer than supported or cannot be parsed cleanly, refuse writes/loads immediately (`Entry.isNewer` / error feedback) — NEVER overwrite, truncate, or treat unreadable version metadata as version `0`/`1`. Always write new data cleanly before removing old files.
+
+2. **Unicode-Exact UTF-8 Identity (`#952`)** `[Regression-tested]`
+   - Compare and key persisted profile/slot identities by exact UTF-8 byte sequences (`utf8.elementsEqual`) paired with backend canonical `id` rather than NFD/NFC-folding filesystem heuristics.
+
+3. **Core Save Transactions, Metadata Preservation, `NaN` Round-Tripping & Rollback (`#906`, `#924`, `#928`, `#937`, `#951`, `#970`, `#979`, `#999`, `#1003`, `#1030`, `#1042`)** `[Regression-tested]` `[Hard review rule]`
+   - Execute ALL Save backups, restores, and Save Editor writes exclusively through Core Save (`Backend/core/save_service.py`, `save_editor.py`, `save_restore.py`, `save_snapshots.py`, `structured_save_edit.py` + Swift [`TrainerSaveEditorModel`](../../Sources/Core/Save/TrainerSaveEditorModel.swift)):
+     1. Verified pre-write recovery copy (never auto-deleted or auto-restored).
+     2. Atomic file replacement.
+     3. Post-write verification.
+     4. Rollback on failure — rolling back **only mutated targets** (`#906`, `#924`) rather than touching innocent files.
+   - **Save Editor Foundation vs Per-Game Customization**: Because save structures vary deeply across games, **every game module's Save Editor is expected to be customized per game**, with Core acting strictly as the **shared foundation layer** (`Backend/core/save_*` atomic/recovery transactions, `SaveEditorWorkspaceRegistry`, [`TrainerStructuredSaveEditorClient`](../../Sources/Core/Save/TrainerStructuredSaveEditorClient.swift), `.trainerSaveEditorWindow()`, and reusable [`TrainerSaveEditorShell`](../../Sources/Core/UI/Components/TrainerSaveEditorShell.swift) headers/banners/workbench bar/workspace/review header). Use Core's catalog-driven turnkey stack (`SaveEditorSpec`, `CatalogSaveWorkspace`, [`TrainerSaveEditorModel.makeWindow`](../../Sources/Core/Save/TrainerSaveEditorModel.swift)) when schema-driven tables suffice, or build a custom Save Editor on top of Core's transaction + `TrainerSaveEditorShell` primitives without re-inventing transaction safety or window/review chrome; raise `SaveEditorRequestError` / `completion.rejected(message:)` for inline validation messages.
+   - Preserve POSIX permissions, mtimes, xattrs, and **Finder tags** across writes/restores via descriptor-bound `copy_save_metadata` (`#928`, `#937`, `#970`, `#1003`).
+   - Preserve raw IEEE-754 `NaN` payloads and unedited deep structures bit-for-bit across codec round-trips while keeping UI slider bounds strictly finite (`#951`, `#979`, `#999`).
+   - Default save-capable manifests to `hotBackup: true`, `restorePolicy: "hotPreferred"`, `stagedRestore: true` (`#1030`, `#1042`). See [`docs/reference/core/automatic-backup-retention.md`](../reference/core/automatic-backup-retention.md) and [`docs/reference/core/management-workflows.md`](../reference/core/management-workflows.md).
+   - Prefix all module `UserDefaults` keys with `<id>.`.
+
+---
+
+## 11. Test Harness & CI Tribal Knowledge
+
+1. **Test Isolation (Hard Rule #1)** `[CI-enforced]`
+   - Tests, local scripts, and smoke launches MUST NEVER touch real game save directories or `~/Library/Application Support/MacGamingTrainer`.
+   - Always run local App smoke checks or standalone Python scripts with temporary `HOME` and `TMPDIR`; [`Tools/run_linux_checks.sh`](../../Tools/run_linux_checks.sh) and [`Tools/run_macos_checks.sh`](../../Tools/run_macos_checks.sh) set isolated temporary roots automatically.
+
+2. **`git ls-files` Discovery & Platform Split** `[CI-enforced]`
+   - Both check runners collect tests via **`git ls-files`** — newly written untracked `tests/test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
+   - Tag macOS-only tests with `MGT_PLATFORM = "macos"` at module top level; keep all pure backend/codec/manifest/contract tests portable so Linux CI (`backend-contracts`) executes them.
+   - Native AppKit/SwiftUI UI journey tests inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
+
+3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
+   - Static & contract verification: `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `python3 Tools/generate_module_commands.py --check`, `ruff check`, `ruff format --check`, `mypy`.
+   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus manual foreground run when touching activation/focus flows).
+   - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
+
+---
+
+## 12. Current Hades I / II Drift & Forbidden Legacy Exceptions
+
+Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with every rule above. Existing modules retain the historical differences below, all of which are **forbidden in Module #3+**:
+
+| Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
+| --- | --- | --- |
+| **Cheat label localization** | Declarative `CheatCatalog` + `.key(String)` localization only (`#828`, `#841`) | Legacy inline CJK / `TrainerCheatLabel.bilingual(...)` strings still appear in historical definitions |
+| **Save Editor architecture** | Core foundation (`Backend/core/save_*`, `SaveEditorWorkspaceRegistry`, `.trainerSaveEditorWindow()`, `TrainerSaveEditorShell` primitives; `SaveEditorSpec`/`CatalogSaveWorkspace`/`TrainerSaveEditorModel.makeWindow` when catalog-driven tables suffice) + per-game customization | [`HadesSaveEditorView.swift`](../../Sources/Hades/HadesSaveEditorView.swift) pre-dates `TrainerSaveEditorShell` primitives, and [`Hades2SaveEditorView.swift`](../../Sources/Hades2/Views/Hades2SaveEditorView.swift) still hand-rolls its Review header and omits `documentContext` |
+| **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
+| **Save recovery & codec path** | Unified Core Save transactions + `copy_save_metadata` + raw `NaN` bit preservation | Historical Hades I exclusive recovery codec paths predate full unification |
+| **Shortcut & cheat-ID migration** | Versioned `TrainerShortcutStorage` (`canWrite`) + `CheatCatalog` `migrate_shortcut_payload` | Legacy unversioned shortcut migration tables |
+| **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Older flat `Picker` dropdowns in `Hades` / `Hades2` do not yet uniformly gray out levels, rarities, counts, caveats, or disabled reasons |
+| **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
+| **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
+| **Save management defaults** | `hotBackup: true`, `restorePolicy: "hotPreferred"`, `stagedRestore: true` (`#1030`, `#1042`) | Earlier `stoppedOnly` patterns existed prior to unified hot-preferred defaults |
