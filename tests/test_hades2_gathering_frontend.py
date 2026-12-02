@@ -236,7 +236,8 @@ func wait(_ message: String = "worker/model did not reach expected state", _ pre
                 && !offlineModel.moneyLocked && offlineModel.money == nil && !offlineModel.biomeTimeLocked
                 && !offlineModel.graspLocked && offlineModel.graspValue == nil,
               "an independent desired acknowledgement created live lock observations")
-        check(offlineModel.resources.isEmpty && offlineModel.elements.isEmpty
+        check(offlineModel.resources.isEmpty && offlineModel.elements.map(\.id) == ElementCount.ids
+                && offlineModel.elements.allSatisfy { $0.count == nil && !$0.locked }
                 && offlineModel.desiredLocks.resources["MetaCurrency"] == 52 && offlineModel.desiredLocks.elements["Fire"] == 10,
               "resource or element lock intent became an observation or lost its pending target")
         check(offlineModel.status == "disconnected" && offlineModel.health == nil && offlineModel.biomeTime == nil
