@@ -174,6 +174,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: String
+    let tint: Color?
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
@@ -187,9 +188,10 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
+        self.tint = tint
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
@@ -207,7 +209,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     private var isEditable: Bool { editable && supported && available }
 
     package var body: some View {
-        TrainerMetricCard(title: title, icon: icon, tint: theme.accent) {
+        TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
             TrainerLockButton(title: title, locked: locked, enabled: isEditable && lockEnabled, action: onLock)
         } content: {
             TrainerMetricStatField(
@@ -232,6 +234,7 @@ package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: String
+    let tint: Color?
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
@@ -239,9 +242,10 @@ package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let editable: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
+        self.tint = tint
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
@@ -251,7 +255,7 @@ package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     }
 
     package var body: some View {
-        TrainerMetricCard(title: title, icon: icon, tint: theme.accent) {
+        TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
             // Reserve the lock button's footprint so this card keeps the same
             // header height as its locked siblings in the same grid row.
             TrainerLockSlot()
