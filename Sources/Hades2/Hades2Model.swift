@@ -2246,24 +2246,34 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
                 "hades2.error.profileShortcutLayoutUnsupported",
                 arguments: [String(version)]
             )
+        case .storageUnavailable:
+            profileShortcutWarning = presentation("host.hotkeys.layoutUnavailable")
         }
+    }
+
+    var shortcutEditingUnavailableKey: String? {
+        shortcutStore.canEdit ? nil : "host.hotkeys.layoutUnavailable"
     }
 
     func shortcutChord(_ action: ShortcutAction) -> HotkeyChord { shortcutStore.chord(action) }
     func shortcutText(_ action: ShortcutAction) -> String { shortcutStore.chord(action).displayText }
 
     func resetShortcuts() {
-        shortcutStore.resetToDefaults()
+        guard shortcutStore.resetToDefaults() else { return }
         installHotkeys()
     }
 
     @discardableResult
     func setShortcut(action: ShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
-        if let conflict = shortcutStore.set(action, chord: chord) {
+        switch shortcutStore.set(action, chord: chord) {
+        case .applied:
+            installHotkeys()
+            return .applied
+        case .conflict(let conflict):
             return .conflict(actionID: conflict.rawValue)
+        case .storageUnavailable:
+            return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
         }
-        installHotkeys()
-        return .applied
     }
 
     private func featureHotkeyFeedback(_ key: Hades2FeatureKey, targetEnabled: Bool) -> TrainerHotkeyFeedback {

@@ -23,6 +23,7 @@ package struct TrainerShortcutSettingsView: View {
     @Binding private var isPresented: Bool
     let entries: [TrainerShortcutSettingsEntry]
     let registrationFailure: TrainerHotkeyRegistrationFailure?
+    let editingUnavailableReason: String?
     let resetTitle: String?
     let onReset: (() -> Void)?
     let onAssign: (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -38,6 +39,7 @@ package struct TrainerShortcutSettingsView: View {
         isPresented: Binding<Bool>,
         entries: [TrainerShortcutSettingsEntry],
         registrationFailure: TrainerHotkeyRegistrationFailure? = nil,
+        editingUnavailableReason: String? = nil,
         resetTitle: String? = nil,
         onReset: (() -> Void)? = nil,
         onAssign: @escaping (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -45,6 +47,7 @@ package struct TrainerShortcutSettingsView: View {
         _isPresented = isPresented
         self.entries = entries
         self.registrationFailure = registrationFailure
+        self.editingUnavailableReason = editingUnavailableReason
         self.resetTitle = resetTitle
         self.onReset = onReset
         self.onAssign = onAssign
@@ -52,20 +55,23 @@ package struct TrainerShortcutSettingsView: View {
 
     package var body: some View {
         let presentationID = lifetime.id
+        let canEdit = editingUnavailableReason == nil
         TrainerSheetScaffold(
             title: localization.localized("host.shortcutSettings"),
             icon: TrainerSemanticIcon.Tool.shortcuts, width: 560, minimumWidth: 360
         ) {
             if let resetTitle, let onReset {
                 Button(resetTitle) {
-                    guard lifetime.accepts(presentationID), isPresented, pageVisibility?.isVisible ?? true else { return }
+                    guard canEdit, lifetime.accepts(presentationID), isPresented,
+                          pageVisibility?.isVisible ?? true else { return }
                     capture.cancel()
                     onReset()
                 }
+                .disabled(!canEdit)
             }
         } content: {
-            Text(localization.localized("host.hotkeys.help"))
-                .foregroundStyle(.secondary)
+            Text(editingUnavailableReason ?? localization.localized("host.hotkeys.help"))
+                .foregroundStyle(canEdit ? Color.secondary : theme.warning)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: theme.sheetSpacing) {
@@ -76,7 +82,8 @@ package struct TrainerShortcutSettingsView: View {
                             Spacer()
                             if entry.isEditable {
                                 Button {
-                                    guard lifetime.accepts(presentationID), isPresented, pageVisibility?.isVisible ?? true else { return }
+                                    guard canEdit, lifetime.accepts(presentationID), isPresented,
+                                          pageVisibility?.isVisible ?? true else { return }
                                     capture.begin(actionID: entry.id, onAssign: onAssign)
                                 } label: {
                                     shortcutLabel(
@@ -88,6 +95,7 @@ package struct TrainerShortcutSettingsView: View {
                                                value: capture.capturingActionID == entry.id)
                                 }
                                 .buttonStyle(.bordered)
+                                .disabled(!canEdit)
                                 .accessibilityIdentifier("trainer.shortcut.capture." + entry.id)
                             } else {
                                 // Fixed panic bindings are displayed, not clickable.
@@ -129,6 +137,9 @@ package struct TrainerShortcutSettingsView: View {
         .onChange(of: isPresented) { _, visible in
             if visible { lifetime.appear() }
             else { lifetime.invalidate(); capture.cancel() }
+        }
+        .onChange(of: canEdit) { _, canEdit in
+            if !canEdit { capture.cancel() }
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in
