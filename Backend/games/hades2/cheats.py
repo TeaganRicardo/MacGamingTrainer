@@ -405,6 +405,28 @@ def _build_catalog() -> CheatCatalog:
             kind="one_shot",
             label=label("hades2.spawn.olympianBoons"),
             action=CheatBackendAction("spawn_reward"),
+            shortcut_id="spawnOlympian",
+        ),
+        CheatDefinition(
+            id="spawnPickup",
+            kind="one_shot",
+            label=label("hades2.spawn.pickupRewards"),
+            action=CheatBackendAction("spawn_reward"),
+            shortcut_id="spawnPickup",
+        ),
+        CheatDefinition(
+            id="spawnSpecial",
+            kind="one_shot",
+            label=label("hades2.spawn.characterRewards"),
+            action=CheatBackendAction("spawn_reward"),
+            shortcut_id="spawnSpecial",
+        ),
+        CheatDefinition(
+            id="acquireExactBoon",
+            kind="one_shot",
+            label=label("hades2.spawn.exactBoons"),
+            action=CheatBackendAction("spawn_reward"),
+            shortcut_id="acquireExactBoon",
         ),
         CheatDefinition(
             id="acquireChaosPair",
@@ -416,7 +438,7 @@ def _build_catalog() -> CheatCatalog:
         CheatDefinition(
             id="openSellTraits",
             kind="one_shot",
-            label=label("hades2.shortcut.openPurgingPool"),
+            label=label("hades2.spawn.purgingPool"),
             action=CheatBackendAction("open_sell_traits"),
             shortcut_id="openSellTraits",
         ),
