@@ -653,11 +653,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-field-appearance-") as temporary:
     # it exists only in this temporary compilation, with no product test hook.
     resource_source = ROOT / "Sources/Core/UI/Components/TrainerResourceControls.swift"
     resource_text = resource_source.read_text()
-    allocation_anchor = """                .trainerPicker(.expanding, state: enabled && !sections.allSatisfy({ $0.items.isEmpty }) ? .interactive : .unavailable)"""
+    allocation_anchor = "            .trainerPicker(.expanding, state: enabled && hasOptions ? .interactive : .unavailable)"
     assert resource_text.count(allocation_anchor) == 1, "actual resource picker role changed"
     observed_resource = directory / "TrainerResourceControls.swift"
-    observed_resource.write_text(resource_text.replace(allocation_anchor, """                .trainerPicker(.expanding, state: enabled && !sections.allSatisfy({ $0.items.isEmpty }) ? .interactive : .unavailable)
-                .background(PickerAllocationProbe().allowsHitTesting(false).accessibilityHidden(true))"""))
+    observed_resource.write_text(resource_text.replace(
+        allocation_anchor,
+        allocation_anchor + "\n            .background(PickerAllocationProbe().allowsHitTesting(false).accessibilityHidden(true))",
+    ))
     probe = directory / "PickerAllocationProbe.swift"
     probe.write_text(ALLOCATION_PROBE)
     compile_swift_test(
