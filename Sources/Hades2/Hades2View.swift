@@ -1599,6 +1599,9 @@ struct Hades2TrainerView: View {
                     }
                 }
             }
+            .trainerShortcutBadgeLane(Hades2CheatCatalog.multiplierToggleDefinitions.map { definition in
+                definition.shortcutID.flatMap(ShortcutAction.init(rawValue:)).flatMap(model.shortcutText)
+            })
             .trainerGroupedRows()
             TrainerResourceEditor(
                 title: text("hades2.resource.materials"),
@@ -1645,7 +1648,9 @@ struct Hades2TrainerView: View {
                 actionEnabled: model.canPerformSelectedSpecialReward,
                 onAction: model.performSpecialReward
             )
-        }.trainerGroupedRows()
+        }
+        .trainerShortcutBadgeLane([ShortcutAction.spawnOlympian, .spawnPickup, .spawnSpecial].map(model.shortcutText))
+        .trainerGroupedRows()
     }
 
     /// Session-only settings for the currently active acquisition target.
@@ -1915,13 +1920,14 @@ struct Hades2TrainerView: View {
             // panel, while the Purging Pool is one functional row and must use
             // the same Core geometry as every other single-action feature.
             currentRunTraitsPanel.trainerPanel()
-            TrainerLabeledControlRow(
-                title: text("hades2.spawn.purgingPool"),
-                icon: Hades2WorkbenchIcon.purge,
+            let definition = Hades2CheatCatalog.definition(id: "openSellTraits")!
+            TrainerCheatOneShotRow(
+                definition: definition,
                 tint: model.canOpenSellTraits ? theme.accent : theme.inactive,
                 emphasized: model.canOpenSellTraits
             ) {
-                TrainerShortcutBadgeSlot(text: model.shortcutText(.openSellTraits))
+                TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(ShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
+            } actionButton: {
                 TrainerSecondaryActionButton(
                     title: text("hades2.spawn.open"),
                     enabled: model.canOpenSellTraits,
