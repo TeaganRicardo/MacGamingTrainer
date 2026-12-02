@@ -271,6 +271,7 @@
     "hades2.error.unknownElement": "Unknown element.",
     "hades2.error.unknownFeature": "Unknown feature.",
     "hades2.error.unknownStat": "Unknown stat.",
+    "hades2.error.statUnlockValue": "An unlock request cannot include a stat value.",
     "hades2.error.unknownVital": "Unknown run value.",
     "hades2.error.unsupportedBuild": "This {0} build is unsupported. Use the supported game build to connect.",
     "hades2.stat.attackRange": "Attack Area",
