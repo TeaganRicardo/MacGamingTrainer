@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-retired-next-room-") as temporary:
         nextRoomRewardToken="must-drop",
     ))
     persisted = json.loads((data_dir / "desired-state.json").read_text(encoding="utf-8"))
-    assert persisted["schemaVersion"] == 13
+    assert persisted["schemaVersion"] == 14
     assert "nextRoomReward" not in persisted
     assert "nextRoomRewardToken" not in persisted
 
