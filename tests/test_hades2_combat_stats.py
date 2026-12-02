@@ -209,6 +209,15 @@ def test_combat_stats():
                 CheckWeapon("WeaponSuit2", "ProjectileScaleMultiplier", 3.5)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.8)
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
+                rebuildFault = true
+                local rebuilt = pcall(OrderAndApplyPropertyChanges)
+                rebuildFault = false
+                assert(not rebuilt, "fixture must exercise the native rebuild failure path")
+                CheckWeapon("WeaponBlink", "ClipRegenInterval", 0.74)
+                CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)
+                CheckWeapon("WeaponSuit2", "ProjectileScaleMultiplier", 3.5)
+                CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.8)
+                CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
                 SwapSpecialProjectile("Alternate")
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 180)
                 SwapSpecialProjectile("ProjectileThrowBlink")
