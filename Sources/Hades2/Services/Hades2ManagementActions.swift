@@ -10,7 +10,7 @@ enum Hades2ManagementCatalog {
         @MainActor func text(_ key: String) -> String {
             localization.string(key)
         }
-        let canUseBackend = { model.backendAvailable && model.protocolCompatible && !model.exiting }
+        let canUseBackend = { model.canUseLocalManagement }
         let canStartBackendAction = { canUseBackend() && !model.busy }
         let canChangeSignature = { canStartBackendAction() && !model.connected && model.pid == nil }
         return TrainerManagementCatalog(

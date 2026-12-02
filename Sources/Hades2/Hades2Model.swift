@@ -102,6 +102,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return hostActionsEnabled
     }
     var canAcceptManagementActionsFromHost: Bool { !exiting }
+    var canUseLocalManagement: Bool { backendAvailable && protocolCompatible && !exiting }
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
     @Published var workbenchSearch = ""
     @Published var numericControlsExpanded = false

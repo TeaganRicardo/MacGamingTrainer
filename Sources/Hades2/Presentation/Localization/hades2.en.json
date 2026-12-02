@@ -454,7 +454,7 @@
     "hades2.op.updateStatLock": "Updating Stat Lock",
     "hades2.op.updateVital": "Updating {0}",
     "hades2.profile.empty": "No custom configurations yet. Saved configurations appear here.",
-    "hades2.profile.explanation": "Only the custom configurations you create are stored; no presets are included. A configuration covers feature toggles, multipliers, stat/resource/element locks, boon rarity, the next room reward, the next eligible encounter and shortcuts.",
+    "hades2.profile.explanation": "A configuration saves your feature toggles, multipliers, value locks, Boon rarity settings, occurrence probabilities and shortcuts. Room rewards and encounters queued for the current run stay with that run.",
     "hades2.profile.load": "Load",
     "hades2.profile.namePlaceholder": "Configuration Name",
     "hades2.profile.picker": "Configuration",

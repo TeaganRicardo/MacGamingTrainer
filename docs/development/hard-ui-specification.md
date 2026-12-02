@@ -136,6 +136,16 @@ Rules are tagged by how they are enforced:
    | Cards & Notices | `TrainerListCard`, `TrainerInlineNotice` | `listCardPadding: 12`, `noticePadding: 12`, `noticeFillOpacity: 0.08`, `emptyStatePadding: 24` |
    | Overlays & Tool Windows | Sheets, Popover, Toast, Save Editor | `sheetPadding: 28`, `sheetSpacing: 16`, `popoverDetailsWidth: 360`, `toastMaxWidth: 560`; `.trainerSaveEditorWindow()` = `width: 980`, `minHeight: 700`, `idealHeight: 850`; `TrainerSaveEditorWorkspace` results `minHeight: 300`, ideal `445` (review open) / `610` (closed), review height `240` |
 
+   The Hades II workbench was measured using the real Host shell in an isolated AppKit window on macOS 27.0.1. English and Simplified Chinese gave the same widths with Run Values expanded. AppKit clamped a 1,000 pt resize request to 1,077 pt.
+
+   | Window width | Workbench scroll viewport | Workbench content after page padding |
+   | ---: | ---: | ---: |
+   | 1,077 pt minimum | 816 pt | 760 pt |
+   | 1,160 pt default | 899 pt | 843 pt |
+   | 1,280 pt wider window | 1,019 pt | 963 pt |
+
+   The viewport starts after the 260 pt sidebar and 1 pt divider. The workbench content column has 28 pt of padding on each side. Compare other modules at these viewport widths when using Hades II as the layout reference.
+
 2. **Rasterized Cross-Module Geometry Invariants** `[Regression-tested]`
 
    [`tests/test_cross_module_geometry_macos.py`](../../tests/test_cross_module_geometry_macos.py) renders modules in AppKit across both `zh-CN` and `en` and checks actual pixels. Any new module must maintain the same visual parity:

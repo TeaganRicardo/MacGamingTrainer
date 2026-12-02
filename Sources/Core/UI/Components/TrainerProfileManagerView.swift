@@ -82,15 +82,17 @@ package struct TrainerProfileManagerView: View {
     let entries: [TrainerProfileEntry]
     let busy: Bool
     let enabled: Bool
+    let loadEnabled: Bool
     var warning = ""
     var error = ""
     let actions: TrainerProfileManagerActions
 
-    package init(labels: TrainerProfileManagerLabels, entries: [TrainerProfileEntry], busy: Bool, enabled: Bool, warning: String = "", error: String = "", actions: TrainerProfileManagerActions) {
+    package init(labels: TrainerProfileManagerLabels, entries: [TrainerProfileEntry], busy: Bool, enabled: Bool, loadEnabled: Bool = true, warning: String = "", error: String = "", actions: TrainerProfileManagerActions) {
         self.labels = labels
         self.entries = entries
         self.busy = busy
         self.enabled = enabled
+        self.loadEnabled = loadEnabled
         self.warning = warning
         self.error = error
         self.actions = actions
@@ -142,9 +144,9 @@ package struct TrainerProfileManagerView: View {
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
                     HStack {
                         TrainerPrimaryActionButton(title: labels.load,
-                            enabled: canUseSelection && selectedEntry?.isNewer == false,
+                            enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
                             widthRole: .sheet) {
-                            guard lifetime.accepts(presentationID), canUseSelection,
+                            guard lifetime.accepts(presentationID), canUseSelection, loadEnabled,
                                   let selectedEntry, !selectedEntry.isNewer else { return }
                             actions.load(selectedEntry.name)
                         }
