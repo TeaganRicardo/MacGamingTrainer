@@ -38,7 +38,6 @@ struct Hades2TrainerView: View {
     @State private var gameSpeedPreview: String?
     @State private var exactSourceSelection = ""
     @State private var traitSearch = ""
-    @State private var managedTraitSelection = ""
     @State private var traitLevelInputs: [String: String] = [:]
     @State private var traitRarityInputs: [String: String] = [:]
     @State private var elementsInitialized = false
@@ -356,7 +355,7 @@ struct Hades2TrainerView: View {
     }
 
     private var managedCurrentRunTrait: CurrentRunTrait? {
-        model.currentRunTraits.first { $0.id == managedTraitSelection }
+        model.selectedManagedTrait
     }
 
     private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait) -> String {
@@ -372,8 +371,8 @@ struct Hades2TrainerView: View {
 
     private func repairManagedTraitSelection() {
         let available = filteredCurrentRunTraits
-        guard !available.contains(where: { $0.id == managedTraitSelection }) else { return }
-        managedTraitSelection = available.first?.id ?? ""
+        guard !available.contains(where: { $0.id == model.selectedManagedTraitID }) else { return }
+        model.selectedManagedTraitID = available.first?.id ?? ""
     }
 
     private func traitLevelInput(_ trait: CurrentRunTrait) -> Binding<String> {
@@ -453,7 +452,7 @@ struct Hades2TrainerView: View {
                 )
                 .fixedSize()
 
-                Picker(text("hades2.traits.manager"), selection: $managedTraitSelection) {
+                Picker(text("hades2.traits.manager"), selection: $model.selectedManagedTraitID) {
                     if currentRunTraitPickerSections.allSatisfy({ $0.items.isEmpty }) {
                         Text(text("hades2.traits.empty")).tag("")
                     }
@@ -504,21 +503,14 @@ struct Hades2TrainerView: View {
             repairManagedTraitSelection()
             syncManagedTraitRemainingUsesInput(force: true)
         }
-        .onChange(of: managedTraitSelection) { _, _ in
+        .onChange(of: model.selectedManagedTraitID) { _, _ in
             syncManagedTraitRemainingUsesInput(force: true)
         }
     }
 
     private func currentRunTraitLimitations(_ trait: CurrentRunTrait) -> [String] {
-        func limitation(_ reason: String) -> String? {
-            guard !reason.isEmpty else { return nil }
-            let key = "hades2.traits.limitation.\(reason)"
-            let message = text(key)
-            return message == key ? text("hades2.traits.limitation.default") : message
-        }
-
-        let level = trait.canIncreaseLevel ? nil : limitation(trait.levelReason)
-        let rarity = trait.canSetRarity ? nil : limitation(trait.rarityReason)
+        let level = trait.canIncreaseLevel ? nil : Hades2Presentation.traitLimitation(trait.levelReason, using: localization)
+        let rarity = trait.canSetRarity ? nil : Hades2Presentation.traitLimitation(trait.rarityReason, using: localization)
         if let level, level == rarity { return [level] }
         return [
             level.map { text("hades2.traits.levelLabel") + " · " + $0 },

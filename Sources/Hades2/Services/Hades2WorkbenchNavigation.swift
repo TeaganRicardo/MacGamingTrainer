@@ -261,6 +261,8 @@ enum Hades2WorkbenchCatalog {
         for (section, keys) in other {
             result += keys.map { Hades2WorkbenchEntry(id: $0, titleKey: $0, section: section, shortcut: nil) }
         }
+        result.append(Hades2WorkbenchEntry(id: "hades2.chaosGate.restoreNative",
+            titleKey: "hades2.gathering.restoreNative", section: .rooms, shortcut: nil))
         return result
     }()
 

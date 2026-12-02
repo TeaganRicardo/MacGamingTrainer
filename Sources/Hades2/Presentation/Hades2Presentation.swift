@@ -95,6 +95,14 @@ enum Hades2Presentation {
         var termKeys: [String] { terminology.termKeys }
     }
 
+    @MainActor
+    static func traitLimitation(_ reason: String, using localization: TrainerLocalizationStore) -> String? {
+        guard !reason.isEmpty else { return nil }
+        let key = "hades2.traits.limitation.\(reason)"
+        let message = localization.string(key)
+        return message == key ? localization.string("hades2.traits.limitation.default") : message
+    }
+
     static func substitute(
         _ template: String,
         arguments: [String],

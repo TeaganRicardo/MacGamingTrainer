@@ -138,9 +138,8 @@ private extension Hades2WorkbenchEntry {
                 let group = shortcut == .spawnOlympian ? "olympian" : "pickup"
                 return unavailable(model.canSpawnReward && model.boons.contains { $0.group == group })
             case .spawnSpecial:
-                return unavailable(model.specialRewardOptions.contains { option in
-                    option.kind == "native_choice" ? model.canOpenSpecialChoice : model.canSpawnReward
-                })
+                return unavailable(model.canPerformSelectedSpecialReward,
+                    reason: model.specialRewardOptions.isEmpty ? "hades2.spawn.noItems" : nil)
             case .acquireExactBoon:
                 return unavailable(model.canAcquireExactReward && model.visibleExactBoon != nil,
                     reason: model.visibleExactBoon == nil ? "hades2.acquisition.chooseReward" : nil)
@@ -189,30 +188,37 @@ private extension Hades2WorkbenchEntry {
         case "hades2.rarity.minimum":
             return unavailable(model.canEditDesired && model.supportsFeature(.boonRarityEnabled))
         case "hades2.gathering.restoreNative":
-            return unavailable(model.canEditDesired && !model.gatheringProbabilities.isEmpty)
+            let hasOverride = section == .rooms ? model.chaosGateProbability != nil : !model.gatheringProbabilities.isEmpty
+            return unavailable(model.canEditDesired && hasOverride)
         case "hades2.feature.forceLegendary", "hades2.feature.forceDuo":
             return unavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
         case "hades2.resource.materials":
             return unavailable(model.canSetResource && model.resources.contains { $0.id != "Money" })
-        case "hades2.section.elements": return unavailable(model.canSetElements && model.elements.contains { $0.count != nil })
+        case "hades2.section.elements": return unavailable(model.canSetElements && !model.elements.compactMap { $0.count }.isEmpty)
         case "hades2.traits.manager": return unavailable(!model.currentRunTraits.isEmpty, reason: "hades2.traits.empty")
-        case "hades2.traits.targetLevel":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canIncreaseLevel),
-                reason: "hades2.error.traitLevelUnavailable")
-        case "hades2.traits.targetRarity":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canSetRarity),
-                reason: "hades2.error.traitRarityUnavailable")
+        case "hades2.traits.targetLevel", "hades2.traits.targetRarity":
+            let isLevel = titleKey == "hades2.traits.targetLevel"
+            guard let trait = model.selectedManagedTrait else {
+                return unavailable(false, reason: "hades2.traits.empty")
+            }
+            let supported = isLevel ? trait.canIncreaseLevel : trait.canSetRarity
+            let reason = isLevel ? trait.levelReason : trait.rarityReason
+            if !supported, let limitation = Hades2Presentation.traitLimitation(reason, using: localization) {
+                return limitation
+            }
+            return unavailable(model.canMutateTraits && supported)
         case "hades2.traits.remainingUses":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canSetRemainingUses),
+            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canSetRemainingUses == true,
                 reason: "hades2.error.traitDurationUnavailable")
         case "hades2.traits.expireNow":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canExpire),
+            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canExpire == true,
                 reason: "hades2.error.traitExpiryUnavailable")
         case "hades2.traits.chaos.advance":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canAdvanceLifecycle),
-                reason: "hades2.error.chaosLifecycleUnavailable")
+            let trait = model.selectedManagedTrait
+            return unavailable(model.canMutateTraits && trait?.canAdvanceLifecycle == true
+                && trait?.hasTemporaryContextualControls == false, reason: "hades2.error.chaosLifecycleUnavailable")
         case "hades2.traits.remove":
-            return unavailable(model.canMutateTraits && model.currentRunTraits.contains(where: \.canRemove),
+            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canRemove == true,
                 reason: "hades2.error.traitRemovalUnavailable")
         case "hades2.saveEditor.title", "host.saveManagement", "hades2.manage.profiles", "hades2.manage.diagnostics",
              "host.refreshStatus", "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":
