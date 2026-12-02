@@ -146,7 +146,7 @@ assert 'damageEnabled' not in loaded_v12
 assert 'gardenQoL' not in loaded_v12
 assert legacy_desired_path.read_bytes() == legacy_desired_raw
 
-future_desired_path = base / 'future-v14-desired.json'
+future_desired_path = base / 'future-v15-desired.json'
 future_raw = json.dumps({'schemaVersion': DESIRED_STATE_SCHEMA_VERSION + 1, 'damageMultiplier': 9.0}).encode('utf-8')
 future_desired_path.write_bytes(future_raw)
 future_store = Hades2PreferenceStore(future_desired_path)
