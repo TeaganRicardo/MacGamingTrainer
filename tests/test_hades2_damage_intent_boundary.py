@@ -130,7 +130,7 @@ assert huge_initialized is True
 assert huge_loaded['damageMultiplier'] == 1.0 and huge_loaded['invincibility'] is True
 assert huge_legacy_path.read_bytes() == huge_legacy_raw
 
-# Legacy v12 desired-state & Profile migrate non-destructively while refusing v14.
+# Legacy v12 desired-state & Profile migrate non-destructively while refusing v15.
 legacy_desired_path = base / 'legacy-v12-desired.json'
 legacy_desired_raw = json.dumps({
     'schemaVersion': 12,
