@@ -157,6 +157,7 @@
 "host.feature.phase.mismatch" = "Enable was requested, but the runtime has not confirmed it yet.";
 "host.hotkeys.conflict" = "Shortcut {0} is already assigned to “{1}”.";
 "host.hotkeys.resetDefaults" = "Restore Default Shortcuts";
+"host.hotkeys.layoutUnavailable" = "Shortcut editing is unavailable because the saved settings are unreadable or use a newer format.";
 "host.timeWarp.error.disconnected" = "The game process exited or the debugger connection was lost.";
 "host.timeWarp.error.unsupportedImports" = "The selected game image does not expose the monotonic clock functions required by Time Warp.";
 "host.timeWarp.error.installFailed" = "Time Warp helper installation failed ({0}).";

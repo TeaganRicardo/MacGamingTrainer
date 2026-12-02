@@ -143,18 +143,18 @@ precondition(defaults.chord(.disableAll) == disableAllDefault)
 // The panic chord is reserved: another action cannot claim it and push the
 // panic key onto some arbitrary free slot.
 var reservedStore = Hades2ShortcutStore(defaults: makeDefaults())
-precondition(reservedStore.set(.spawnPickup, chord: disableAllDefault) == .disableAll,
+precondition(reservedStore.set(.spawnPickup, chord: disableAllDefault) == .conflict(.disableAll),
              "the disable-all chord must be reserved")
 precondition(reservedStore.chord(.disableAll) == disableAllDefault)
 precondition(TrainerHotkeyLayout.disableAllChord == disableAllDefault)
 let samePhysical = HotkeyChord(keyCode: 51, modifiers: disableAllDefault.modifiers, keyLabel: "Backspace")
 precondition(TrainerHotkeyLayout.isDisableAllChord(samePhysical))
-precondition(reservedStore.set(.spawnPickup, chord: samePhysical) == .disableAll,
+precondition(reservedStore.set(.spawnPickup, chord: samePhysical) == .conflict(.disableAll),
              "physical identity must win over display label")
 let unrelatedChord = HotkeyChord(keyCode: 98, modifiers: HotkeyChord.commandModifier, keyLabel: "F4")
-precondition(reservedStore.set(.disableAll, chord: unrelatedChord) == .disableAll,
+precondition(reservedStore.set(.disableAll, chord: unrelatedChord) == .conflict(.disableAll),
              "Disable All cannot be rebound even to an unused key")
-precondition(reservedStore.set(.disableAll, chord: samePhysical) == nil)
+precondition(reservedStore.set(.disableAll, chord: samePhysical) == .applied)
 precondition(reservedStore.chord(.disableAll) == disableAllDefault)
 precondition(reservedStore.payload()["disableAll"] == nil)
 let coreOrder: [ShortcutAction] = [.invincibility, .disableAll, .infiniteHealth]
@@ -212,7 +212,7 @@ let futureVersionResult = futureVersionStore.applyProfile([
 precondition(futureVersionResult == .unsupportedLayoutVersion(2))
 precondition(futureVersionStore.chord(.invincibility) == futureVersionOriginal)
 precondition(futureVersionStore.payload()["invincibility"] == nil)
-precondition(migratedLegacyProfile.set(.invincibility, chord: seedCustom) == nil)
+precondition(migratedLegacyProfile.set(.invincibility, chord: seedCustom) == .applied)
 migratedLegacyProfile.applyProfile(legacyDefaultProfile)
 precondition(matchesDerivedDefaults(migratedLegacyProfile))
 
@@ -235,7 +235,7 @@ for (index, rawAction) in legacyV4Order.enumerated() {
 pythonMigratedV4Profile[ShortcutAction.invincibility.rawValue] = seedCustom.payload
 var migratedFromPythonV4 = Hades2ShortcutStore(defaults: makeDefaults())
 let priorCustomWorldExit = HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C")
-precondition(migratedFromPythonV4.set(.applyWorldExit, chord: priorCustomWorldExit) == nil)
+precondition(migratedFromPythonV4.set(.applyWorldExit, chord: priorCustomWorldExit) == .applied)
 migratedFromPythonV4.applyProfile(pythonMigratedV4Profile)
 precondition(migratedFromPythonV4.chord(.applyWorldExit) == Hades2ShortcutStore.defaultLayout()[.applyWorldExit])
 precondition(migratedFromPythonV4.chord(.invincibility) == seedCustom)
@@ -253,13 +253,13 @@ let legacyV3StrippedProfile: [String: Any] = Dictionary(uniqueKeysWithValues: le
     (action, HotkeyChord.controlOptionDigit(digit)!.payload as Any)
 })
 var migratedV3Profile = Hades2ShortcutStore(defaults: makeDefaults())
-precondition(migratedV3Profile.set(.infiniteHealth, chord: seedCustom) == nil)
+precondition(migratedV3Profile.set(.infiniteHealth, chord: seedCustom) == .applied)
 migratedV3Profile.applyProfile(legacyV3StrippedProfile)
 precondition(matchesDerivedDefaults(migratedV3Profile))
 
 var currentDefaultProfile = Hades2ShortcutStore(defaults: makeDefaults()).payload()
 var resetByCurrentProfile = Hades2ShortcutStore(defaults: makeDefaults())
-precondition(resetByCurrentProfile.set(.invincibility, chord: seedCustom) == nil)
+precondition(resetByCurrentProfile.set(.invincibility, chord: seedCustom) == .applied)
 resetByCurrentProfile.applyProfile(currentDefaultProfile)
 precondition(matchesDerivedDefaults(resetByCurrentProfile))
 
@@ -279,7 +279,7 @@ precondition(unique(partial))
 
 var partialWithExistingOverride = Hades2ShortcutStore(defaults: makeDefaults())
 let custom = HotkeyChord(keyCode: 18, modifiers: HotkeyChord.commandModifier, keyLabel: "1")
-precondition(partialWithExistingOverride.set(.infiniteHealth, chord: custom) == nil)
+precondition(partialWithExistingOverride.set(.infiniteHealth, chord: custom) == .applied)
 partialWithExistingOverride.applyProfile([ShortcutAction.invincibility.rawValue: custom.payload])
 precondition(partialWithExistingOverride.chord(.invincibility) == custom)
 precondition(partialWithExistingOverride.chord(.infiniteHealth) != custom)
@@ -349,16 +349,57 @@ let worldExitRemoveIndex = v7OrderedDefaults.events.firstIndex(of: "remove:" + l
 precondition(worldExitWriteIndex < worldExitRemoveIndex)
 precondition(v7ToV8MarkerIndex < worldExitRemoveIndex)
 
-let futureVersionDefaults = makeDefaults()
-futureVersionDefaults.set(99, forKey: "hades2.shortcut.layoutVersion")
-futureVersionDefaults.set(custom.payload, forKey: legacyWorldExitKey)
-futureVersionDefaults.set(custom.payload, forKey: shortcutKey(.disableAll))
-var futureVersionStoreFromDefaults = Hades2ShortcutStore(defaults: futureVersionDefaults)
-precondition(futureVersionDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == 99)
-precondition(futureVersionDefaults.object(forKey: legacyWorldExitKey) != nil)
-precondition(futureVersionDefaults.object(forKey: shortcutKey(.disableAll)) != nil)
-_ = futureVersionStoreFromDefaults.set(.invincibility, chord: seedCustom)
-precondition(futureVersionDefaults.object(forKey: shortcutKey(.invincibility)) == nil)
+for (versionKey, value): (String, AnyHashable) in [
+    ("hades2.shortcut.layoutVersion", 99),
+    ("hades2.shortcut.layoutVersion", "invalid"),
+    ("hades2.shortcut.layoutVersion", "9"),
+    ("hades2.shortcut.layoutVersion", true),
+    ("hades2.shortcut.layoutVersion", false),
+    ("hades2.shortcut.layoutVersion", 7.5),
+    ("hades2.shortcut.layoutVersion", Double(0.0)),
+    ("hades2.shortcut.layoutVersion", Double(-0.0)),
+    ("hades2.shortcut.layoutVersion", Double(7.0)),
+    ("hades2.shortcut.layoutVersion", Float(6.0)),
+    ("hades2.shortcut.layoutVersion", NSDecimalNumber(string: "7")),
+    ("hades2.shortcut.layoutVersion", -1),
+    ("hades2.shortcut.layoutVersion", UInt64.max),
+    ("hades2.shortcut.layoutVersion", [1]),
+    ("hades2.shortcut.layoutVersion", ["version": 1]),
+    ("shortcut.layoutVersion", 99),
+    ("shortcut.layoutVersion", "invalid"),
+    ("shortcut.layoutVersion", "6"),
+    ("shortcut.layoutVersion", true),
+    ("shortcut.layoutVersion", false),
+    ("shortcut.layoutVersion", Double(0.0)),
+    ("shortcut.layoutVersion", Double(-0.0)),
+    ("shortcut.layoutVersion", Float(6.0)),
+    ("shortcut.layoutVersion", NSDecimalNumber(string: "6")),
+    ("shortcut.layoutVersion", -1),
+    ("shortcut.layoutVersion", UInt64.max),
+    ("shortcut.layoutVersion", [1]),
+    ("shortcut.layoutVersion", ["version": 1]),
+] {
+    let protectedDefaults = RecordingDefaults()
+    protectedDefaults.set(value.base, forKey: versionKey)
+    protectedDefaults.set(custom.payload, forKey: legacyWorldExitKey)
+    protectedDefaults.set(custom.payload, forKey: shortcutKey(.disableAll))
+    protectedDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
+    protectedDefaults.events.removeAll()
+
+    var protectedStore = Hades2ShortcutStore(defaults: protectedDefaults)
+    precondition(!protectedStore.canEdit && matchesDerivedDefaults(protectedStore))
+    precondition(protectedStore.set(.invincibility, chord: seedCustom) == .storageUnavailable)
+    precondition(!protectedStore.resetToDefaults())
+    precondition(protectedStore.applyProfile([
+        "_layoutVersion": 1,
+        "invincibility": seedCustom.payload,
+    ]) == .storageUnavailable)
+    precondition(matchesDerivedDefaults(protectedStore))
+    precondition(protectedStore.chord(.disableAll) == disableAllDefault)
+    precondition(protectedDefaults.events.isEmpty, "an unreadable or newer version must not write or delete keys")
+    precondition(protectedDefaults.object(forKey: versionKey) as? AnyHashable == value)
+    precondition(protectedDefaults.object(forKey: legacyWorldExitKey) != nil)
+}
 
 let interruptedDefaults = makeDefaults()
 interruptedDefaults.set(Hades2ShortcutStore.currentLayoutVersion, forKey: "hades2.shortcut.layoutVersion")
@@ -425,7 +466,7 @@ precondition(HotkeyChord(payload: ["keyCode":18,"modifiers":6144,"keyLabel":"\n"
 let resetDefaults = makeDefaults()
 var resetStore = Hades2ShortcutStore(defaults: resetDefaults)
 let resetChord = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
-precondition(resetStore.set(.infiniteHealth, chord: resetChord) == nil)
+precondition(resetStore.set(.infiniteHealth, chord: resetChord) == .applied)
 precondition(resetDefaults.object(forKey: shortcutKey(.infiniteHealth)) != nil)
 resetStore.resetToDefaults()
 precondition(matchesDerivedDefaults(resetStore) && unique(resetStore))

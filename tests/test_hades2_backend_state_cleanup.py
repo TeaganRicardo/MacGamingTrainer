@@ -502,6 +502,36 @@ struct Main {
         check(model.moneyMultiplierEnabled && model.resourceMultiplierEnabled,
               "durable multiplier toggles were cleared")
 
+        // Unreadable or corrupt shortcut layout versions keep Hades2TrainerModel read-only.
+        for corruptValue: Any in ["invalid", Double(0.0)] {
+            let corruptDefaults = InMemoryDefaults()
+            corruptDefaults.set(corruptValue, forKey: "hades2.shortcut.layoutVersion")
+            let protectedModel = makeFixtureModel(
+                Hades2GameModule.self,
+                session: TrainerBackendSession(),
+                logSink: TrainerLogSink(url: URL(fileURLWithPath: "/dev/null"))
+            ) {
+                Hades2TrainerModel(services: $0, shortcutDefaults: corruptDefaults)
+            }
+            check(protectedModel.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
+                  "corrupt layout did not surface unavailable shortcut key for \(corruptValue)")
+            let attemptedChord = HotkeyChord(keyCode: 18, modifiers: HotkeyChord.commandModifier, keyLabel: "1")
+            check(protectedModel.setShortcut(action: .invincibility, chord: attemptedChord)
+                  == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
+                  "setShortcut accepted an edit while shortcut layout was unreadable")
+            protectedModel.resetShortcuts()
+            protectedModel.applyBackendPayload([
+                "shortcuts": [
+                    "_layoutVersion": 1,
+                    "invincibility": attemptedChord.payload,
+                ]
+            ])
+            check(protectedModel.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable",
+                  "profile shortcut import did not report unavailable storage warning")
+            check(corruptDefaults.object(forKey: "hades2.shortcut.action.invincibility") == nil,
+                  "protected defaults recorded a shortcut write while read-only")
+        }
+
         print("hades2_backend_state_cleanup_ok")
     }
 }

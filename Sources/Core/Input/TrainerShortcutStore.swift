@@ -18,13 +18,17 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
         moduleID: String,
         defaults: UserDefaults,
         actionPrefix: String = "shortcut.",
+        canRead: @escaping () -> Bool = { true },
         canWrite: @escaping () -> Bool = { true },
         finalizePersistence: @escaping () -> Void = {}
     ) {
         precondition(!moduleID.isEmpty && !moduleID.contains("."), "moduleID must be a single module identifier")
         precondition(!actionPrefix.isEmpty, "actionPrefix must be non-empty")
         let prefix = "\(moduleID).\(actionPrefix)"
-        self.read = { defaults.object(forKey: prefix + $0.rawValue) }
+        self.read = { action in
+            guard canRead() else { return nil }
+            return defaults.object(forKey: prefix + action.rawValue)
+        }
         self.write = { action, value in
             guard canWrite() else { return }
             defaults.set(value, forKey: prefix + action.rawValue)
