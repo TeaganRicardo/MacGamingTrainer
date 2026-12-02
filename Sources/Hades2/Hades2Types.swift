@@ -185,6 +185,7 @@ struct Hades2DiagnosticCheck: Identifiable, Equatable {
     let name: String
     let nameArguments: [String]
     let ok: Bool
+    let status: String?
     let detail: String
     let detailArguments: [String]
 
@@ -200,6 +201,7 @@ struct Hades2DiagnosticCheck: Identifiable, Equatable {
             name: name,
             nameArguments: nameArguments,
             ok: row["ok"] as? Bool ?? false,
+            status: row["status"] as? String,
             detail: detail,
             detailArguments: detailArguments
         )

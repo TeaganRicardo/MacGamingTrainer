@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import platform
 import sys
-from typing import Any, Optional, Sequence
+from typing import Any, Literal, Optional, Sequence
 
 from core.protocol import APP_BACKEND_VERSION, HOST_PROTOCOL_VERSION
 
@@ -22,6 +22,7 @@ class DiagnosticReportBuilder:
         ok: bool,
         detail: Any = "",
         *,
+        status: Literal["passed", "warning", "failed", "unknown"] | None = None,
         name_arguments: Optional[Sequence[Any]] = None,
         detail_arguments: Optional[Sequence[Any]] = None,
     ) -> dict[str, Any]:
@@ -29,9 +30,11 @@ class DiagnosticReportBuilder:
         row: dict[str, Any] = {
             "id": str(check_id),
             "name": name,
-            "ok": bool(ok),
+            "ok": status == "passed" if status is not None else bool(ok),
             "detail": str(detail),
         }
+        if status is not None:
+            row["status"] = status
         if name_arguments:
             row["nameArguments"] = [str(arg) for arg in name_arguments]
         if detail_arguments:

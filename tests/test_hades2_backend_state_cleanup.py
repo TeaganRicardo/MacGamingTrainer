@@ -81,6 +81,23 @@ struct Main {
               "an unloaded resource lost its pending identity")
         model.applyBackendPayload(["desiredLocks": [:], "resources": []])
 
+        let warningKey = "hades2.error.missingOfficialNames"
+        func warningArguments() -> [String]? {
+            model.hostCurrentIssues.first { $0.text.key == warningKey }?.text.arguments
+        }
+        model.applyBackendPayload([
+            "warnings": [warningKey],
+            "warningArguments": [warningKey: ["Hades II", "3"]],
+        ])
+        check(warningArguments() == ["Hades II", "3"], "missing warning arguments")
+        model.applyBackendPayload(["warningArguments": [warningKey: ["Hades II", "4"]]])
+        check(warningArguments() == ["Hades II", "4"], "argument-only patch was lost")
+        model.applyBackendPayload(["warnings": ["hades2.warning.dataMigrationFailed", warningKey]])
+        check(warningArguments() == ["Hades II", "4"], "warning-only patch erased arguments")
+        model.applyBackendPayload(["warningArguments": NSNull()])
+        check(warningArguments() == [], "explicit argument removal retained stale values")
+        model.applyBackendPayload(["warnings": []])
+
         // Full snapshots publish their collections. An unrelated scalar
         // mutation patch must preserve them without another publication or
         // typed collection decode; a changed resource domain publishes once.

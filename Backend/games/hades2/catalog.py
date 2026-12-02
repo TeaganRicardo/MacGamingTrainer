@@ -603,10 +603,14 @@ def localize_catalog(decoded, game_path=None):
             item['linkedDisplayName']=''
             item['linkedEnglishName']=''
     if fallback_special:
-        missing=set(fallback_special)
-        warnings=decoded.get('warnings') if isinstance(decoded.get('warnings'),list) else []
-        message=(f'未从本机 {DISPLAY_NAME} 中文语言文件解析到 {len(missing)} 项角色奖励的官方中文名称，'
-                 '已保留并使用官方英文名或内部名称。')
-        if message not in warnings:warnings.append(message)
-        decoded['warnings']=warnings
+        warnings = decoded.get('warnings') if isinstance(decoded.get('warnings'), list) else []
+        arguments = decoded.get('warningArguments')
+        if not isinstance(arguments, dict):
+            arguments = {}
+        key = 'hades2.error.missingOfficialNames'
+        if key not in warnings:
+            warnings.append(key)
+        arguments[key] = [DISPLAY_NAME, str(len(set(fallback_special)))]
+        decoded['warnings'] = warnings
+        decoded['warningArguments'] = arguments
     return decoded

@@ -5,13 +5,16 @@ import UniformTypeIdentifiers
 package struct TrainerDiagnosticCheck: Identifiable, Equatable {
     package let id: String
     package let name: TrainerTextToken
-    package let ok: Bool
+    package let status: TrainerDiagnosticStatus
+    package var ok: Bool { status == .passed }
     package let detail: TrainerTextToken
 
-    package init(id: String, name: TrainerTextToken, ok: Bool, detail: TrainerTextToken) {
+    package init(
+        id: String, name: TrainerTextToken, ok: Bool, detail: TrainerTextToken, status: TrainerDiagnosticStatus? = nil
+    ) {
         self.id = id
         self.name = name
-        self.ok = ok
+        self.status = status ?? (ok ? .passed : .failed)
         self.detail = detail
     }
 
@@ -41,7 +44,8 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
             id: id,
             name: TrainerTextToken(key: name, arguments: nameArguments),
             ok: row["ok"] as? Bool ?? false,
-            detail: TrainerTextToken(key: detailKey, arguments: detailArguments)
+            detail: TrainerTextToken(key: detailKey, arguments: detailArguments),
+            status: (row["status"] as? String).flatMap(TrainerDiagnosticStatus.init(rawValue:))
         )
     }
 }

@@ -228,6 +228,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var money: Double?
     @Published var runCount: Int?
     @Published var warning = ""
+    @Published private(set) var warningArguments: [String: [String]] = [:]
     @Published var runtimeIssue = ""
     @Published var moneyLocked = false
     @Published var moneyMultiplier = Hades2MultiplierKey.moneyMultiplier.defaultValue
@@ -847,6 +848,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         // its own key, so a restart returns to the awaiting-detection state.
         version = ""
         warning = ""
+        warningArguments = [:]
         runtimeIssue = ""
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
@@ -1044,6 +1046,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             facilityReason = patch.facilityReason.value
         }
         if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
+        if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""
             warning = nextWarning
@@ -1091,11 +1094,12 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
                     id: $0.id,
                     name: TrainerTextToken(key: $0.name, arguments: $0.nameArguments),
                     ok: $0.ok,
-                    detail: TrainerTextToken(key: $0.detail, arguments: $0.detailArguments)
+                    detail: TrainerTextToken(key: $0.detail, arguments: $0.detailArguments),
+                    status: $0.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
                 )
             }
-            diagnosticsPassed = patch.diagnosticsPassed ?? value.filter(\.ok).count
-            diagnosticsTotal = patch.diagnosticsTotal ?? value.count
+            diagnosticsPassed = diagnostics.filter(\.ok).count
+            diagnosticsTotal = diagnostics.count
         }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }

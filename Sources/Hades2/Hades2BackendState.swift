@@ -238,6 +238,7 @@ struct Hades2StatePatch {
     let gardenScopeToken: Hades2FieldPatch<String>
 
     let warningText: Hades2FieldPatch<String>
+    let warningArguments: Hades2FieldPatch<[String: [String]]>
     let runtimeImageRequired: Bool?
     let boons: [BoonOption]?
     let nativeRarityOrder: [String]?
@@ -246,8 +247,6 @@ struct Hades2StatePatch {
     let stats: [String: Hades2StatSnapshot]?
     let profiles: [TrainerProfileEntry]?
     let diagnostics: [Hades2DiagnosticCheck]?
-    let diagnosticsPassed: Int?
-    let diagnosticsTotal: Int?
     let shortcuts: [String: Any]?
 
     let health: Hades2FieldPatch<Double>
@@ -378,6 +377,7 @@ struct Hades2StatePatch {
             gatheringTargets = .present(decoded)
         } else { gatheringTargets = payload.keys.contains("gatheringTargets") ? .present(nil) : .absent }
 
+        warningArguments = Self.field(payload, "warningArguments", [String: [String]].self)
         if let warnings = payload["warnings"] {
             warningText = .present((warnings as? [String])?.joined(separator: "\n"))
         } else if let warning = payload["warning"] {
@@ -405,8 +405,6 @@ struct Hades2StatePatch {
 
         profiles = (payload["profiles"] as? [[String: Any]])?.compactMap(Self.decodeProfile)
         diagnostics = (payload["checks"] as? [[String: Any]])?.compactMap(Hades2DiagnosticCheck.decode)
-        diagnosticsPassed = payload["passed"] as? Int
-        diagnosticsTotal = payload["total"] as? Int
         shortcuts = payload["shortcuts"] as? [String: Any]
 
         health = Self.numberField(payload, "health")

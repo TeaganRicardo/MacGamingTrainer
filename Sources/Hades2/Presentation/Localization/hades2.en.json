@@ -148,6 +148,7 @@
     "hades2.error.focusRestoreFailed": "Restoring the background pause flag failed: {0}",
     "hades2.error.focusRestoreMismatch": "Restoring the background pause flag failed verification.",
     "hades2.error.gameNotInstalled": "{0} is not installed. Install the game through Steam and try again.",
+    "hades2.error.steamLaunchUnavailable": "The trainer could not open Hades II through Steam. Open the game from your Steam Library.",
     "hades2.error.gameNotRunning": "Start {0} and load a save first.",
     "hades2.error.gameSpeedRange": "Game speed must be between 0 and 10.",
     "hades2.error.graspRange": "Grasp limit must be a whole number from 0 to 999.",

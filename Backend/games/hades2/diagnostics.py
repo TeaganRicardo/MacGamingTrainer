@@ -21,7 +21,7 @@ _FEATURE_LABEL_KEYS = {
     'hexAlwaysReady': 'hades2.feature.hexAlwaysReady',
     'infiniteAmmo': 'hades2.feature.infiniteAmmo',
     'autoMiniGames': 'hades2.feature.autoMiniGames',
-    'boonRarityEnabled': 'hades2.rarity.minimum',
+    'boonRarityEnabled': 'hades2.feature.boonRarity',
     'forceEnableRerolls': 'hades2.feature.forceEnableRerolls',
     'moneyMultiplierEnabled': 'hades2.feature.moneyMultiplier',
     'resourceMultiplierEnabled': 'hades2.feature.resourceMultiplier',
@@ -79,6 +79,7 @@ def build_diagnostics(adapter):
                 'hades2.diagnostics.check.runtimeRefresh',
                 False,
                 'hades2.diagnostics.detail.residentDisconnected',
+                status='unknown',
             )
     except Exception as error:
         add('runtimeRefresh', 'hades2.diagnostics.check.runtimeRefresh', False, str(error))
@@ -112,17 +113,22 @@ def build_diagnostics(adapter):
     add('symbols', 'hades2.diagnostics.check.symbols', symbols.is_file(), symbols)
     add('saves', 'hades2.diagnostics.check.saves', preparation.SAVES.exists(), preparation.SAVES)
     if identity is not None:
-        warnings = identity.get('warnings') if isinstance(identity.get('warnings'), list) else []
-        detail = f"{identity.get('version')} · Steam {identity.get('steam_build')}"
-        if warnings:
-            detail += ' · ' + '; '.join(map(str, warnings))
-        add('gameBuild', 'hades2.diagnostics.check.gameBuild', identity.get('compatible') is True, detail)
+        compatible = identity.get('compatible') is True
+        if compatible:
+            detail = f"{identity.get('version')} · Steam {identity.get('steam_build')}"
+            arguments = None
+        else:
+            detail = 'hades2.error.unverifiedBuildWarning'
+            arguments = [identity.get(key) or '—' for key in ('version', 'steam_build', 'uuid')]
+        add('gameBuild', 'hades2.diagnostics.check.gameBuild', compatible, detail,
+            status='passed' if compatible else 'warning', detail_arguments=arguments)
     else:
         add(
             'gameBuild',
             'hades2.diagnostics.check.gameBuild',
             False,
             getattr(identity_error, 'presentation', None) or identity_error,
+            status='warning',
             detail_arguments=getattr(identity_error, 'arguments', None),
         )
     try:
@@ -133,9 +139,10 @@ def build_diagnostics(adapter):
             'hades2.diagnostics.check.officialText',
             bool(resolved),
             resolved or 'hades2.diagnostics.detail.missingWeaponUpgrade',
+            status='passed' if resolved else 'warning',
         )
     except Exception as error:
-        add('officialText', 'hades2.diagnostics.check.officialText', False, error)
+        add('officialText', 'hades2.diagnostics.check.officialText', False, error, status='warning')
     try:
         result = bounded_run(['/usr/bin/xcrun', '--find', 'lldb'], LLDB_DISCOVERY_TIMEOUT_SECONDS, text=True)
         add(
@@ -161,61 +168,48 @@ def build_diagnostics(adapter):
     except Exception as error:
         add('lldbPython', 'hades2.diagnostics.check.lldbPython', False, error)
 
-    if runtime_observation_available:
-        pid = state.get('pid')
-        add(
-            'process',
-            'hades2.diagnostics.check.process',
-            bool(pid),
-            pid if pid else 'hades2.diagnostics.detail.notRunning',
-            name_arguments=[DISPLAY_NAME],
-        )
-    else:
-        last_pid = last_known_state.get('pid')
-        add(
-            'process',
-            'hades2.diagnostics.check.process',
-            False,
-            'hades2.diagnostics.detail.unavailableLastPid' if last_pid else 'hades2.diagnostics.detail.unavailable',
-            name_arguments=[DISPLAY_NAME],
-            detail_arguments=[last_pid] if last_pid else None,
-        )
+    unavailable = 'hades2.diagnostics.detail.unavailable'
+    connected = runtime_observation_available and state.get('connected') is True
+    pid = state.get('pid') if connected else None
+    last_pid = last_known_state.get('pid')
     add(
-        'luaConnection',
-        'hades2.diagnostics.check.luaConnection',
-        bool(state.get('connected')),
-        state.get('status', 'unknown') if runtime_observation_available else 'hades2.diagnostics.detail.unavailable',
+        'process',
+        'hades2.diagnostics.check.process',
+        bool(pid),
+        pid if pid else ('hades2.diagnostics.detail.unavailableLastPid' if last_pid else unavailable),
+        status='passed' if pid else 'unknown',
+        name_arguments=[DISPLAY_NAME],
+        detail_arguments=[last_pid] if last_pid and not pid else None,
     )
-    diag = state.get('runtimeDiagnostics', {}) if isinstance(state.get('runtimeDiagnostics'), dict) else {}
-    revision = diag.get('revision')
-    add(
-        'luaRevision',
-        'hades2.diagnostics.check.luaRevision',
-        revision is not None,
-        revision if revision is not None else 'hades2.diagnostics.detail.disconnected',
-    )
-    add(
-        'currentScene',
-        'hades2.diagnostics.check.currentScene',
-        state.get('scene') in ('run', 'crossroads'),
-        state.get('scene', 'unknown'),
-    )
-    hero_id = diag.get('heroObjectId')
-    add(
-        'heroObjectId',
-        'hades2.diagnostics.check.heroObjectId',
-        hero_id is not None,
-        hero_id if hero_id is not None else 'hades2.diagnostics.detail.notAvailable',
-    )
-    run_count = state.get('runCount')
-    add(
-        'runCount',
-        'hades2.diagnostics.check.runCount',
-        run_count is not None,
-        run_count if run_count is not None else 'hades2.diagnostics.detail.notAvailable',
-    )
+    add('luaConnection', 'hades2.diagnostics.check.luaConnection', connected,
+        state.get('status', unavailable) if connected else unavailable,
+        status='passed' if connected else 'unknown')
 
-    fs = state.get('featureSupport', {}) if isinstance(state.get('featureSupport'), dict) else {}
+    diag = state.get('runtimeDiagnostics', {}) if connected and isinstance(state.get('runtimeDiagnostics'), dict) else {}
+    scene = state.get('scene') if connected else None
+    for key, value in (
+        ('luaRevision', diag.get('revision')),
+        ('heroObjectId', diag.get('heroObjectId')),
+        ('runCount', state.get('runCount') if connected else None),
+        ('currentScene', scene if scene != 'unknown' else None),
+    ):
+        observed = value is not None
+        add(key, f'hades2.diagnostics.check.{key}', observed,
+            value if observed else unavailable, status='passed' if observed else 'unknown')
+
+    fs = state.get('featureSupport', {}) if connected and isinstance(state.get('featureSupport'), dict) else {}
+    ss = state.get('statSupport', {}) if connected and isinstance(state.get('statSupport'), dict) else {}
+
+    def add_support(domain, key, value, label):
+        status = 'passed' if value is True else 'warning' if value is False else 'unknown'
+        detail = ({
+            'passed': 'hades2.diagnostics.detail.supported',
+            'warning': 'hades2.diagnostics.detail.unsupported',
+            'unknown': unavailable,
+        })[status]
+        add(f'{domain}.{key}', f'hades2.diagnostics.check.{domain}', value is True, detail,
+            status=status, name_arguments=[label])
+
     # schema.TOGGLES owns durable boolean cheat toggles; damageMultiplier and
     # Core-owned gameSpeed have separate multiplier contracts but are projected
     # into the same runtime-support report.
@@ -224,38 +218,18 @@ def build_diagnostics(adapter):
         if key not in diagnostic_features:
             diagnostic_features.append(key)
     for key in diagnostic_features:
-        supported = fs.get(key) is True
-        add(
-            f'featureSupport.{key}',
-            'hades2.diagnostics.check.featureSupport',
-            supported,
-            'hades2.diagnostics.detail.supported' if supported else 'hades2.diagnostics.detail.unsupported',
-            name_arguments=[_feature_label_key(key)],
-        )
-    ss = state.get('statSupport', {}) if isinstance(state.get('statSupport'), dict) else {}
+        add_support('featureSupport', key, fs.get(key), _feature_label_key(key))
     for key in (k for k in STAT_RULES if k != 'grasp'):
-        supported = ss.get(key) is True
-        add(
-            f'statSupport.{key}',
-            'hades2.diagnostics.check.statSupport',
-            supported,
-            'hades2.diagnostics.detail.supported' if supported else 'hades2.diagnostics.detail.unsupported',
-            name_arguments=[_STAT_LABEL_KEYS.get(key, key)],
-        )
-    cast = diag.get('castRuntime', {}) if isinstance(diag.get('castRuntime'), dict) else {}
-    add(
-        'castRuntime',
-        'hades2.diagnostics.check.castRuntime',
-        bool(fs.get('instantCastCooldown')),
-        json.dumps(cast, ensure_ascii=False, default=str),
-    )
-    hexdiag = diag.get('hexRuntime', {}) if isinstance(diag.get('hexRuntime'), dict) else {}
-    add(
-        'hexRuntime',
-        'hades2.diagnostics.check.hexRuntime',
-        bool(fs.get('hexAlwaysReady')),
-        json.dumps(hexdiag, ensure_ascii=False, default=str),
-    )
+        add_support('statSupport', key, ss.get(key), _STAT_LABEL_KEYS.get(key, key))
+    for key, feature in (('castRuntime', 'instantCastCooldown'), ('hexRuntime', 'hexAlwaysReady')):
+        observed = diag.get(key)
+        supported = fs.get(feature)
+        if supported is False:
+            add(key, f'hades2.diagnostics.check.{key}', False, 'hades2.diagnostics.detail.unsupported', status='warning')
+        elif supported is True and isinstance(observed, dict) and observed:
+            add(key, f'hades2.diagnostics.check.{key}', True, json.dumps(observed, ensure_ascii=False, default=str))
+        else:
+            add(key, f'hades2.diagnostics.check.{key}', False, unavailable, status='unknown')
     return report.build(
         module_protocol_version=adapter.module_protocol_version,
         state=dict(state),

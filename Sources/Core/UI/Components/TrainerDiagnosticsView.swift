@@ -32,7 +32,7 @@ package struct TrainerDiagnosticEntry: Identifiable {
             id: check.id,
             name: localization.string(check.name),
             detail: localization.string(check.detail),
-            status: check.ok ? .passed : .failed
+            status: check.status
         )
     }
 }
