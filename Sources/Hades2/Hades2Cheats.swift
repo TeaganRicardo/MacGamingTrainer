@@ -32,7 +32,9 @@ enum Hades2BoonStat: String, CaseIterable {
     var unavailableKey: String {
         switch self {
         case .castRadius, .castDuration: "hades2.stat.castUnavailable"
-        default: "hades2.stat.combatUnavailable"
+        case .attackRange, .specialRange, .dashInterval: "hades2.stat.combatUnavailable"
+        case .manaCost: "hades2.stat.manaUnavailable"
+        case .enemyProjectileSpeed: "hades2.stat.projectileUnavailable"
         }
     }
     var icon: String {
