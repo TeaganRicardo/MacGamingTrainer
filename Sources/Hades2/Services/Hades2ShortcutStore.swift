@@ -185,8 +185,11 @@ struct Hades2ShortcutStore {
 
     private static func layoutVersion(in defaults: UserDefaults, key: String) -> Int? {
         guard let value = defaults.object(forKey: key) else { return 0 }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let version = Int(number.stringValue), version >= 0 else { return nil }
+        if value is NSDecimalNumber { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let type = String(cString: number.objCType)
+        guard type != "f", type != "d",
+              let version = Int(exactly: number), version >= 0 else { return nil }
         return version
     }
 
