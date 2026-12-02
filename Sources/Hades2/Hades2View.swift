@@ -812,6 +812,7 @@ struct Hades2TrainerView: View {
             get: { Double(gameSpeedInput) ?? model.gameSpeed },
             set: {
                 gameSpeedPreview = nil
+                guard model.canEditDesired else { return }
                 gameSpeedInput = speedNumber($0)
                 model.setGameSpeed(gameSpeedInput)
             }
@@ -1064,10 +1065,10 @@ struct Hades2TrainerView: View {
     private func rebuildEditorDraftsFromModel() {
         focusedField = nil
         resetEditorInputs()
+        syncConfigSnapshot(configSnapshot)
         guard model.connected else { return }
         syncConnectionSnapshot(connectionSnapshot)
         syncStatSnapshot(statSnapshot)
-        syncConfigSnapshot(configSnapshot)
         drafts[.material] = material.map { number($0.count) } ?? ""
     }
 

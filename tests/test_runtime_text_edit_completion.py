@@ -893,6 +893,8 @@ struct HeaderFixture: View {
   _ = model.completeTextEdit(.multiplier("damageMultiplier"),text:"8",generation:model.editGeneration)
   waitForCommand("set_desired",count:desiredCount+1)
   check(!model.connected && model.damageMultiplier==8, "detached desired configuration was incorrectly rejected")
+  model.backendWillRestart(); pump()
+  check(gainMultiplier.stringValue=="6.5", "editGeneration rebuild reset durable multiplier draft while disconnected: \(gainMultiplier.stringValue)")
 
   phase("editing:backup-name")
   // Backup naming shares the same native edit owner, including the unchanged

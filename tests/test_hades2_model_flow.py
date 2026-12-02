@@ -238,7 +238,9 @@ struct Main {
             fail("backend worker did not receive expected command count \(expected): \(commands(at: commandLog))")
         }
 
-        func withModel(expectedNewCommands: Int, _ body: (Hades2TrainerModel) -> Void) throws {
+        func withModel(
+            expectedNewCommands: Int, targetOccupied: Bool = false, _ body: (Hades2TrainerModel) -> Void
+        ) throws {
             let ready = worker.deletingPathExtension().appendingPathExtension("ready")
             try? FileManager.default.removeItem(at: ready)
             let before = commands(at: commandLog).count
@@ -247,7 +249,10 @@ struct Main {
                 argumentsPrefix: ["-u"],
                 forceKillDelay: 0.10
             )
-            let session = TrainerBackendSession(client: BackendClient(process: process))
+            let session = TrainerBackendSession(
+                client: BackendClient(process: process),
+                acquireTargetOwnership: targetOccupied ? { .occupied(ownerPID: nil) } : nil
+            )
             try session.start(
                 descriptor: Hades2GameModule.descriptor,
                 backendScriptURL: worker,
@@ -282,6 +287,44 @@ struct Main {
             pump(0.15)
         }
 
+        try withModel(expectedNewCommands: 0, targetOccupied: true) { model in
+            model.connected = false
+            check(!model.canEditDesired, "an occupied target offered edits that the session cannot accept")
+            check(!model.canDisableAll, "an occupied target left Disable All enabled")
+            let originalSpeed = model.gameSpeed
+            let originalRarity = model.boonRarityTarget
+            let originalMultiplier = model.damageMultiplier
+            let originalGathering = model.gatheringProbabilities[.flora]
+            let originalChaos = model.chaosGateProbability
+            var featureAccepted: Bool?
+            var rarityAccepted: Bool?
+            var disableAllAccepted: Bool?
+            model.feature(.invincibility, value: true, completion: { featureAccepted = $0 })
+            model.setGameSpeed("2.0")
+            model.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: true,
+                                completion: { rarityAccepted = $0 })
+            model.setMultiplier("damageMultiplier", text: "5")
+            model.setGatheringProbability(.flora, probability: 75)
+            model.setChaosGateProbability(50)
+            model.disableAll(completion: { disableAllAccepted = $0 })
+            model.performShortcut(.disableAll)
+            model.performShortcut(.increaseGameSpeed)
+            model.performShortcut(.invincibility)
+            let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "2.0", generation: model.editGeneration)
+            let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "5", generation: model.editGeneration)
+            check(featureAccepted == false && !model.invincibility, "the rejected toggle changed the visible value")
+            check(model.gameSpeed == originalSpeed && rejectedSpeedEdit == String(format: "%.1f", originalSpeed),
+                  "the rejected speed changed the visible value")
+            check(model.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
+                  "the rejected multiplier changed the visible value")
+            check(model.gatheringProbabilities[.flora] == originalGathering,
+                  "the rejected gathering probability changed the visible value")
+            check(model.chaosGateProbability == originalChaos,
+                  "the rejected chaos probability changed the visible value")
+            check(rarityAccepted == false && model.boonRarityTarget == originalRarity
+                && !model.boonForceLegendary && !model.boonForceDuo, "the rejected rarity changed the visible value")
+            check(disableAllAccepted == false, "the occupied Disable All call did not fail closed")
+        }
         let trait = makeTrait()
         let chaosTrait = makeTrait(
             family: "chaos",
@@ -573,6 +616,11 @@ struct Main {
         let shutdownCommands = commands(at: commandLog).dropFirst(beforeShutdown).compactMap { $0["command"] as? String }
         check(shutdownCommands == ["reset_desired", "disconnect"],
               "quit issued runtime cleanup that could attach the replacement target: \(shutdownCommands)")
+        try withModel(expectedNewCommands: 1) { model in
+            model.connected = false
+            check(model.canEditDesired, "detached edits require ownership, not a connection")
+            model.feature(.invincibility, value: true)
+        }
         print("hades2_live_trait_model_flow_ok")
     }
 }
