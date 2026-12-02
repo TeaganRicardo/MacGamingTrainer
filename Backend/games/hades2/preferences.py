@@ -26,7 +26,7 @@ from .schema import (
     normalize_chaos_gate_probability,
 )
 
-DESIRED_STATE_SCHEMA_VERSION = 13
+DESIRED_STATE_SCHEMA_VERSION = 14
 
 
 def _finite_number(value):
