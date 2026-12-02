@@ -3,6 +3,7 @@ import TrainerCore
 
 package enum Hades2CheatIcon {
     package static let grasp = "brain.head.profile"
+    package static let castRadius = "circle.dotted.circle"
     package static let spellCharge = "moonphase.waxing.crescent"
     package static let sprintSpeed = "hare.fill"
     package static let occurrence = "figure.walk.motion"
@@ -20,6 +21,37 @@ package enum Hades2CheatIcon {
     package static let mining = "hammer.fill"
     package static let digging = "mountain.2.fill"
     package static let shades = "person.3.fill"
+}
+
+enum Hades2BoonStat: String, CaseIterable {
+    case castRadius, castDuration, attackRange, specialRange
+    case dashInterval, manaCost, enemyProjectileSpeed
+
+    var labelKey: String { "hades2.stat.\(rawValue)" }
+    var usesSeconds: Bool { self == .castDuration || self == .dashInterval }
+    var unavailableKey: String {
+        switch self {
+        case .castRadius, .castDuration: "hades2.stat.castUnavailable"
+        default: "hades2.stat.combatUnavailable"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .castRadius: Hades2CheatIcon.castRadius
+        case .castDuration: TrainerSemanticIcon.Concept.duration
+        case .attackRange: TrainerSemanticIcon.Concept.impact
+        case .specialRange: TrainerSemanticIcon.Concept.precision
+        case .dashInterval: TrainerSemanticIcon.Concept.timer
+        case .manaCost: TrainerSemanticIcon.Concept.energy
+        case .enemyProjectileSpeed: "arrow.up.right"
+        }
+    }
+    var definition: TrainerCheatDefinition {
+        TrainerCheatDefinition(
+            id: rawValue, kind: .value, label: .key(labelKey), icon: icon,
+            action: TrainerCheatActionSpec(command: "set_stat", valueParam: "value")
+        )
+    }
 }
 
 package enum Hades2CheatCatalog {
@@ -233,7 +265,7 @@ package enum Hades2CheatCatalog {
             icon: TrainerSemanticIcon.Concept.energy,
             action: TrainerCheatActionSpec(command: "set_stat", valueParam: "value")
         ),
-    ]
+    ] + Hades2BoonStat.allCases.map(\.definition)
 
     private static let valueDefinitions: [TrainerCheatDefinition] = [
         TrainerCheatDefinition(

@@ -32,6 +32,13 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         "sprintSpeed": .init(min: 10, max: 1000, integer: false),
         "dashSpeed": .init(min: 10, max: 1000, integer: false),
         "attackSpeed": .init(min: 10, max: 1000, integer: false),
+        "castRadius": .init(min: 10, max: 1000, integer: false),
+        "castDuration": .init(min: 0.3, max: 30, integer: false),
+        "attackRange": .init(min: 10, max: 1000, integer: false),
+        "specialRange": .init(min: 10, max: 1000, integer: false),
+        "dashInterval": .init(min: 0.05, max: 5, integer: false),
+        "manaCost": .init(min: 0, max: 1000, integer: false),
+        "enemyProjectileSpeed": .init(min: 10, max: 1000, integer: false),
         "manaRegen": .init(min: 0, max: 1000, integer: false),
         "enemyDamage": .init(min: 0, max: 1000, integer: false),
         "enemyHealth": .init(min: 10, max: 1000, integer: false),
@@ -267,6 +274,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var sprintSpeedValue: Double?
     @Published var dashSpeedValue: Double?
     @Published var attackSpeedValue: Double?
+    @Published private(set) var boonStats: [Hades2BoonStat: Hades2StatSnapshot] = [:]
     @Published var manaRegenValue: Double?
     @Published var enemyDamageValue: Double?
     @Published var enemyHealthValue: Double?
@@ -473,6 +481,29 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return option.kind == "native_choice" ? canOpenSpecialChoice : canSpawnReward
     }
     var canSetStats: Bool { connected && capabilities["setStats"] == true && !exiting }
+    func isStatLocked(_ stat: String) -> Bool {
+        switch stat {
+        case "grasp": graspLocked
+        case "dodge": dodgeLocked
+        case "crit": critLocked
+        case "chargeSpeed": chargeSpeedLocked
+        case "moveSpeed": moveSpeedLocked
+        case "sprintSpeed": sprintSpeedLocked
+        case "dashSpeed": dashSpeedLocked
+        case "attackSpeed": attackSpeedLocked
+        case "manaRegen": manaRegenLocked
+        case "enemyDamage": enemyDamageLocked
+        case "enemyHealth": enemyHealthLocked
+        default: Hades2BoonStat(rawValue: stat).flatMap { boonStats[$0]?.locked } ?? false
+        }
+    }
+    func canEditStat(_ stat: String) -> Bool {
+        guard canSetStats else { return false }
+        if Hades2BoonStat(rawValue: stat) != nil {
+            return statSupport[stat] == true && statAvailable[stat] == true
+        }
+        return statSupport[stat] != false && statAvailable[stat] != false
+    }
     var canSetElements: Bool { connected && capabilities["setElements"] == true && !exiting }
     func supportsFeature(_ key: Hades2FeatureKey) -> Bool { featureSupport[key.rawValue] ?? true }
     func isFeatureActivationPending(_ key: Hades2FeatureKey) -> Bool { pendingFeatureIntents[key] != nil }
@@ -825,6 +856,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         dashSpeedLocked = false
         attackSpeedValue = nil
         attackSpeedLocked = false
+        boonStats = [:]
         manaRegenValue = nil
         manaRegenLocked = false
         enemyDamageValue = nil
@@ -1077,6 +1109,9 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             applyStat(stats["sprintSpeed"], value: &sprintSpeedValue, locked: &sprintSpeedLocked)
             applyStat(stats["dashSpeed"], value: &dashSpeedValue, locked: &dashSpeedLocked)
             applyStat(stats["attackSpeed"], value: &attackSpeedValue, locked: &attackSpeedLocked)
+            boonStats = Dictionary(uniqueKeysWithValues: Hades2BoonStat.allCases.compactMap { stat in
+                stats[stat.rawValue].map { (stat, $0) }
+            })
             applyStat(stats["manaRegen"], value: &manaRegenValue, locked: &manaRegenLocked)
             applyStat(stats["enemyDamage"], value: &enemyDamageValue, locked: &enemyDamageLocked)
             applyStat(stats["enemyHealth"], value: &enemyHealthValue, locked: &enemyHealthLocked)
@@ -1422,19 +1457,17 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         case let .stat(id):
             let rule = Self.statRules[id]
             range = (rule?.min ?? 0)...(rule?.max ?? 0); integer = rule?.integer ?? false
-            available = canSetStats && rule != nil && statSupport[id] != false && statAvailable[id] != false
+            available = rule != nil && canEditStat(id)
             let values: [String: Double?] = ["grasp": graspValue, "dodge": dodgeValue, "crit": critValue,
                 "chargeSpeed": chargeSpeedValue, "moveSpeed": moveSpeedValue, "sprintSpeed": sprintSpeedValue,
                 "dashSpeed": dashSpeedValue, "attackSpeed": attackSpeedValue, "manaRegen": manaRegenValue,
                 "enemyDamage": enemyDamageValue, "enemyHealth": enemyHealthValue]
-            current = values[id] ?? nil
-            let locks = ["grasp": graspLocked, "dodge": dodgeLocked, "crit": critLocked,
-                "chargeSpeed": chargeSpeedLocked, "moveSpeed": moveSpeedLocked, "sprintSpeed": sprintSpeedLocked,
-                "dashSpeed": dashSpeedLocked, "attackSpeed": attackSpeedLocked, "manaRegen": manaRegenLocked,
-                "enemyDamage": enemyDamageLocked, "enemyHealth": enemyHealthLocked]
-            localTarget = locks[id] != true
+            let boonStat = Hades2BoonStat(rawValue: id).flatMap { boonStats[$0] }
+            current = boonStat?.value ?? values[id] ?? nil
+            let locked = isStatLocked(id)
+            localTarget = !locked
             // An unlocked stat remains a local target until its explicit lock action.
-            apply = { if locks[id] == true { self.setStat(id, text: $0, locked: true) } }
+            apply = { if locked { self.setStat(id, text: $0, locked: true) } }
         case .biomeTime:
             current = biomeTime; available = canSetBiomeTime && current != nil
             apply = { self.setCounter("biomeTime", text: $0) }
@@ -1653,7 +1686,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func setStat(_ stat: String, text: String, locked: Bool) {
-        guard canSetStats, let rule = Self.statRules[stat], statSupport[stat] != false, statAvailable[stat] != false else { return }
+        guard canEditStat(stat), let rule = Self.statRules[stat] else { return }
         if !locked {
             send(.setStat(stat: stat, locked: false, value: nil), title: "hades2.op.unlockStat")
             return

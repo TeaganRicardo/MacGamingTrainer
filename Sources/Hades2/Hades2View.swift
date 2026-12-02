@@ -7,7 +7,7 @@ struct Hades2TrainerView: View {
     private enum EditField: Hashable {
         case healthCurrent, healthMax, manaCurrent, manaMax, armorCurrent, spellCharge, biomeTime
         case coins, material, rerolls, damageMultiplier, moneyMultiplier, resourceMultiplier, gameSpeed
-        case grasp, dodge, crit, chargeSpeed, moveSpeed, sprintSpeed, dashSpeed, attackSpeed, manaRegen, enemyDamage, enemyHealth
+        case stat(String)
         case traitRemainingUses
         case element(String)
     }
@@ -23,8 +23,8 @@ struct Hades2TrainerView: View {
         .moneyMultiplier: String(format: "%g", Hades2MultiplierKey.moneyMultiplier.defaultValue),
         .resourceMultiplier: String(format: "%g", Hades2MultiplierKey.resourceMultiplier.defaultValue),
         .gameSpeed: String(Hades2MultiplierKey.gameSpeed.defaultValue),
-        .enemyDamage: "100",
-        .enemyHealth: "100",
+        .stat("enemyDamage"): "100",
+        .stat("enemyHealth"): "100",
     ]
 
     @ObservedObject var model: Hades2TrainerModel
@@ -854,7 +854,8 @@ struct Hades2TrainerView: View {
             attackSpeed: model.attackSpeedValue,
             manaRegen: model.manaRegenValue,
             enemyDamage: model.enemyDamageValue,
-            enemyHealth: model.enemyHealthValue
+            enemyHealth: model.enemyHealthValue,
+            boonValues: model.boonStats.compactMapValues(\.value)
         )
     }
 
@@ -966,17 +967,20 @@ struct Hades2TrainerView: View {
     private func syncStatSnapshot(_ snapshot: Hades2ViewStatSnapshot) {
         guard model.connected else { return }
         var observed: [EditField: String] = [:]
-        if let value = snapshot.grasp { observed[.grasp] = number(value) }
-        if let value = snapshot.dodge { observed[.dodge] = compactNumber(value) }
-        if let value = snapshot.crit { observed[.crit] = compactNumber(value) }
-        if let value = snapshot.chargeSpeed { observed[.chargeSpeed] = compactNumber(value) }
-        if let value = snapshot.moveSpeed { observed[.moveSpeed] = compactNumber(value) }
-        if let value = snapshot.sprintSpeed { observed[.sprintSpeed] = compactNumber(value) }
-        if let value = snapshot.dashSpeed { observed[.dashSpeed] = compactNumber(value) }
-        if let value = snapshot.attackSpeed { observed[.attackSpeed] = compactNumber(value) }
-        if let value = snapshot.manaRegen { observed[.manaRegen] = compactNumber(value) }
-        if let value = snapshot.enemyDamage { observed[.enemyDamage] = compactNumber(value) }
-        if let value = snapshot.enemyHealth { observed[.enemyHealth] = compactNumber(value) }
+        if let value = snapshot.grasp { observed[.stat("grasp")] = number(value) }
+        if let value = snapshot.dodge { observed[.stat("dodge")] = compactNumber(value) }
+        if let value = snapshot.crit { observed[.stat("crit")] = compactNumber(value) }
+        if let value = snapshot.chargeSpeed { observed[.stat("chargeSpeed")] = compactNumber(value) }
+        if let value = snapshot.moveSpeed { observed[.stat("moveSpeed")] = compactNumber(value) }
+        if let value = snapshot.sprintSpeed { observed[.stat("sprintSpeed")] = compactNumber(value) }
+        if let value = snapshot.dashSpeed { observed[.stat("dashSpeed")] = compactNumber(value) }
+        if let value = snapshot.attackSpeed { observed[.stat("attackSpeed")] = compactNumber(value) }
+        if let value = snapshot.manaRegen { observed[.stat("manaRegen")] = compactNumber(value) }
+        if let value = snapshot.enemyDamage { observed[.stat("enemyDamage")] = compactNumber(value) }
+        if let value = snapshot.enemyHealth { observed[.stat("enemyHealth")] = compactNumber(value) }
+        for stat in Hades2BoonStat.allCases {
+            observed[.stat(stat.rawValue)] = snapshot.boonValues[stat].map(compactNumber) ?? ""
+        }
         drafts.observe(observed, focused: focusedField, force: !statsInitialized)
         statsInitialized = true
     }
@@ -1069,59 +1073,76 @@ struct Hades2TrainerView: View {
             vital: "mana", locked: model.manaLocked
         )
         editableAmountMetric(
-            text("hades2.vital.runGold"), icon: TrainerSemanticIcon.Concept.currency, text: draft(.coins), focus: .coins,
-            color: .yellow, locked: model.moneyLocked, enabled: model.canSetResource,
-            edit: .resource("Money"), lockEnabled: !model.infiniteMoney
-        ) {
-            model.lockResource("Money", locked: !model.moneyLocked)
-        }
-        editableAmountMetric(
             text("hades2.vital.armor"), icon: TrainerSemanticIcon.Concept.defense, text: draft(.armorCurrent), focus: .armorCurrent,
             color: theme.warning, locked: model.armorLocked, enabled: model.canSetVital("armor"),
             edit: .vital("armor", field: "current")
         ) {
             model.lockVital("armor", locked: !model.armorLocked)
         }
+        editableAmountMetric(
+            text("hades2.vital.runGold"), icon: TrainerSemanticIcon.Concept.currency, text: draft(.coins), focus: .coins,
+            color: .yellow, locked: model.moneyLocked, enabled: model.canSetResource,
+            edit: .resource("Money"), lockEnabled: !model.infiniteMoney
+        ) {
+            model.lockResource("Money", locked: !model.moneyLocked)
+        }
+    }
+
+    private var expandedSessionMetrics: some View {
+        ForEach(Hades2ExpandedMetric.order, id: \.self) { metric in
+            expandedMetric(metric)
+        }
     }
 
     @ViewBuilder
-    private var expandedSessionMetrics: some View {
-        damageMetric
-        editableStatMetric(stat: "grasp", text: draft(.grasp), focus: .grasp, suffix: "", locked: model.graspLocked)
-        editableAmountMetric(
-            text("hades2.metric.rerolls"), icon: TrainerSemanticIcon.Concept.randomize, text: draft(.rerolls), focus: .rerolls,
-            color: accent, locked: model.rerollsLocked, enabled: model.canSetRerolls,
-            edit: .rerolls, lockEnabled: !model.infiniteRerolls
-        ) {
-            model.lockRerolls(!model.rerollsLocked)
-        }
-        editableCounterMetric(
-            text("hades2.metric.spellCharge"), icon: Hades2WorkbenchIcon.spellCharge, text: draft(.spellCharge),
-            focus: .spellCharge, color: .purple,
-            detail: model.spellChargeCost.map { cost in
+    private func expandedMetric(_ metric: Hades2ExpandedMetric) -> some View {
+        switch metric {
+        case .damage:
+            damageMetric
+        case .rerolls:
+            editableAmountMetric(
+                text(metric.titleKey), icon: TrainerSemanticIcon.Concept.randomize, text: draft(.rerolls), focus: .rerolls,
+                color: accent, locked: model.rerollsLocked, enabled: model.canSetRerolls,
+                edit: .rerolls, lockEnabled: !model.infiniteRerolls
+            ) {
+                model.lockRerolls(!model.rerollsLocked)
+            }
+        case .spellCharge:
+            editableCounterMetric(
+                text(metric.titleKey), icon: Hades2WorkbenchIcon.spellCharge, text: draft(.spellCharge),
+                focus: .spellCharge, color: .purple,
+                detail: model.spellChargeCost.map { cost in
                     localization.string("hades2.metric.cost", arguments: [number(cost)])
-                } ?? nil,
-            edit: .counter("spellCharge")
-        )
-        editableAmountMetric(
-            text("hades2.metric.biomeTime"), icon: TrainerSemanticIcon.Concept.timer,
-            text: draft(.biomeTime), focus: .biomeTime,
-            color: .orange, locked: model.biomeTimeLocked,
-            enabled: model.canSetBiomeTime, edit: .biomeTime,
-            lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked
-        ) {
-            model.lockBiomeTime(!model.biomeTimeLocked)
+                },
+                edit: .counter("spellCharge")
+            )
+        case .biomeTime:
+            editableAmountMetric(
+                text(metric.titleKey), icon: TrainerSemanticIcon.Concept.timer,
+                text: draft(.biomeTime), focus: .biomeTime,
+                color: .orange, locked: model.biomeTimeLocked,
+                enabled: model.canSetBiomeTime, edit: .biomeTime,
+                lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked
+            ) {
+                model.lockBiomeTime(!model.biomeTimeLocked)
+            }
+        case let .stat(stat):
+            editableStatMetric(
+                stat: stat, text: draft(.stat(stat)), focus: .stat(stat),
+                suffix: statSuffix(stat), locked: model.isStatLocked(stat)
+            )
         }
-        editableStatMetric(stat: "dodge", text: draft(.dodge), focus: .dodge, suffix: "%", locked: model.dodgeLocked)
-        editableStatMetric(stat: "crit", text: draft(.crit), focus: .crit, suffix: "%", locked: model.critLocked)
-        editableStatMetric(stat: "enemyDamage", text: draft(.enemyDamage), focus: .enemyDamage, suffix: "%", locked: model.enemyDamageLocked)
-        editableStatMetric(stat: "enemyHealth", text: draft(.enemyHealth), focus: .enemyHealth, suffix: "%", locked: model.enemyHealthLocked)
-        editableStatMetric(stat: "chargeSpeed", text: draft(.chargeSpeed), focus: .chargeSpeed, suffix: "%", locked: model.chargeSpeedLocked)
-        editableStatMetric(stat: "moveSpeed", text: draft(.moveSpeed), focus: .moveSpeed, suffix: "%", locked: model.moveSpeedLocked)
-        editableStatMetric(stat: "sprintSpeed", text: draft(.sprintSpeed), focus: .sprintSpeed, suffix: "%", locked: model.sprintSpeedLocked)
-        editableStatMetric(stat: "dashSpeed", text: draft(.dashSpeed), focus: .dashSpeed, suffix: "%", locked: model.dashSpeedLocked)
-        editableStatMetric(stat: "attackSpeed", text: draft(.attackSpeed), focus: .attackSpeed, suffix: "%", locked: model.attackSpeedLocked)
-        editableStatMetric(stat: "manaRegen", text: draft(.manaRegen), focus: .manaRegen, suffix: "/s", locked: model.manaRegenLocked)
+    }
+
+    private func statSuffix(_ stat: String) -> String {
+        if Hades2BoonStat(rawValue: stat)?.usesSeconds == true {
+            return text("hades2.unit.seconds")
+        }
+        switch stat {
+        case "grasp": return ""
+        case "manaRegen": return "/s"
+        default: return "%"
+        }
     }
 
     private var elementPanel: some View {
@@ -2025,7 +2046,7 @@ struct Hades2TrainerView: View {
             locked: locked,
             supported: model.statSupport[stat] != false,
             available: model.statAvailable[stat] != false,
-            editable: model.canSetStats,
+            editable: model.canEditStat(stat),
             onLock: { model.setStat(stat, text: text.wrappedValue, locked: !locked) },
             onCommit: completing(.stat(stat))
         )
