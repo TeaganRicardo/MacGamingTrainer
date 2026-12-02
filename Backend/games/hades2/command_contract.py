@@ -214,6 +214,8 @@ def _set_stat(raw):
     preserve_value = params.get("preserveValue", False)
     if type(preserve_value) is not bool or (preserve_value and locked is not False):
         raise Hades2ValueError("hades2.error.lockedBoolean", "锁定值必须为布尔值。")
+    if locked is False and "value" in params:
+        raise Hades2ValueError("hades2.error.statUnlockValue", "解锁属性时不应携带属性值。")
     if locked is not False and not (locked is True and "value" not in params):
         if (
             type(value) not in (int, float)
