@@ -112,15 +112,21 @@ struct Main {
             ["id": "Water", "name": "Water", "count": 8, "locked": false],
             ["id": "Fire", "name": "Duplicate Fire", "count": 99, "locked": false],
         ]])
-        check(model.elements.map(\.id) == ["Fire", "Water"] &&
+        check(model.elements.map(\.id) == ElementCount.ids &&
                 model.elements[0].count == 4 && model.elements[0].locked,
               "duplicate element identities escaped observation decoding")
-        let elementCounts = Dictionary(uniqueKeysWithValues: model.elements.map { ($0.id, $0.count) })
+        func observedElementCounts() -> [String: Double] {
+            Dictionary(uniqueKeysWithValues: model.elements.compactMap { element in
+                element.count.map { (element.id, $0) }
+            })
+        }
+        let elementCounts = observedElementCounts()
         check(elementCounts == ["Fire": 4, "Water": 8], "unique element observations lost their values")
         model.applyBackendPayload(["health": 91.0])
-        check(model.elements.map(\.id) == ["Fire", "Water"], "scalar patch erased element observations")
+        check(observedElementCounts() == elementCounts, "scalar patch erased element observations")
         model.applyBackendPayload(["elements": []])
-        check(model.elements.isEmpty, "empty element snapshot retained stale identities")
+        check(model.elements.map(\.id) == ElementCount.ids && model.elements.allSatisfy { $0.count == nil && !$0.locked },
+              "empty element snapshot retained stale observations")
 
         // An old name-level capability cannot authorize the selected-instance
         // action. The current capability preserves the exact row identity.
@@ -355,7 +361,7 @@ struct Main {
         model.manaRegenValue = 19
         model.enemyDamageValue = 20
         model.enemyHealthValue = 21
-        model.elements = [ElementCount(id: "Fire", name: "火", count: 8, locked: true)]
+        model.applyBackendPayload(["elements": [["id": "Fire", "name": "火", "count": 8, "locked": true]]])
         model.resources = [MaterialResource(
             id: "Bones", name: "骨头", englishName: "Bones", count: 10, locked: true,
             sectionTitle: "资源", englishSectionTitle: "Resources", sortOrder: 0
@@ -422,7 +428,8 @@ struct Main {
                 && model.enemyDamageValue == nil && model.enemyHealthValue == nil,
               "unlocked stat observations survived termination")
         check(model.runCount == nil, "run count survived termination")
-        check(model.elements.isEmpty && model.resources.isEmpty && model.boons.isEmpty,
+        check(model.elements.map(\.id) == ElementCount.ids && model.elements.allSatisfy { $0.count == nil && !$0.locked }
+                && model.resources.isEmpty && model.boons.isEmpty,
               "runtime collections survived termination")
         check(model.diagnostics.isEmpty && model.diagnosticsPassed == 0 && model.diagnosticsTotal == 0,
               "diagnostics survived termination")

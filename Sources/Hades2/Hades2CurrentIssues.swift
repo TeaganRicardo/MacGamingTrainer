@@ -13,9 +13,16 @@ extension Hades2TrainerModel {
         if let local = localErrorToken, local != errorText { append("local", local) }
         if !runtimeIssuePresentations.isEmpty {
             for issue in runtimeIssuePresentations {
-                let title = issue.featureID == "gameSpeed"
-                    ? TrainerTextToken(key: "hades2.gameSpeed.title")
-                    : ShortcutAction(rawValue: issue.featureID).map { TrainerTextToken(key: $0.presentationKey) }
+                let title: TrainerTextToken?
+                switch issue.featureID {
+                case "gameSpeed":
+                    title = TrainerTextToken(key: "hades2.gameSpeed.title")
+                case "damageMultiplier", "moneyMultiplier", "resourceMultiplier":
+                    title = Hades2CheatCatalog.definition(id: issue.featureID)?.label.rawKey
+                        .map { TrainerTextToken(key: $0) }
+                default:
+                    title = ShortcutAction(rawValue: issue.featureID).map { TrainerTextToken(key: $0.presentationKey) }
+                }
                 append("runtime.\(issue.featureID)", issue.token, title: title)
             }
         } else {
