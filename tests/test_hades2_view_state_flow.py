@@ -774,7 +774,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     }
 
     let applyTitle = string("hades2.worldActions.apply")
-    let cancelTitle = string("hades2.worldActions.cancel")
+    let undoTitle = string("hades2.worldActions.undo")
     let warn = " · ⚠︎ "
 
     nativePickerWait("real Hades2TrainerView worldExitPanel AX controls mount") {
@@ -928,7 +928,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
 
     // 3. Apply through the real AXButton: while the blocking request is in
     // flight, Target stays enabled and Apply is gated; on completion, the
-    // game's lease locks Target and the button switches to Cancel.
+    // game's lease locks Target and the button switches to Undo.
     try? FileManager.default.removeItem(at: commandLog)
     try "0.35".write(to: worldActionsDelayURL, atomically: true, encoding: .utf8)
     guard applyButton()!.press() else { fail("worldExitPanel Apply button refused AXPress") }
@@ -939,14 +939,14 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
             && targetMenu()?.enabled == true
             && applyButton()?.enabled == false
     }
-    nativePickerWait("apply_world_exit locks Target and switches action to Cancel") {
+    nativePickerWait("apply_world_exit locks Target and switches action to Undo") {
         let applied = commands(at: commandLog).filter { ($0["command"] as? String) == "apply_world_exit" }
         return applied.count == 1
             && !model.busy
             && model.selectedWorldExitLease?.leaseToken == "lease-exit:2"
             && targetMenu()?.enabled == false
             && applyButton()?.enabled == true
-            && applyButton()?.label == cancelTitle
+            && applyButton()?.label == undoTitle
     }
     let applyParams = commands(at: commandLog).last?["params"] as? [String: Any]
     guard applyParams?["doorToken"] as? String == "exit:2"
@@ -974,11 +974,11 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
             && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
             && targetMenu()?.enabled == false
             && applyButton()?.enabled == true
-            && applyButton()?.label == cancelTitle
+            && applyButton()?.label == undoTitle
     }
 
-    // 5. Cancel through the real AXButton -> unlocks Target and restores Apply.
-    guard applyButton()!.press() else { fail("worldExitPanel Cancel button refused AXPress") }
+    // 5. Undo through the real AXButton to unlock Target and restore Apply.
+    guard applyButton()!.press() else { fail("worldExitPanel Undo button refused AXPress") }
     nativePickerWait("cancel_world_exit unlocks Target and restores Apply") {
         let cancels = commands(at: commandLog).filter { ($0["command"] as? String) == "cancel_world_exit" }
         return cancels.count == 1
