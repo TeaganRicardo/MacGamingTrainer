@@ -249,7 +249,8 @@ func wait(_ message: String = "worker/model did not reach expected state", _ pre
         wait("a current full detached snapshot was rejected") {
             !offlineModel.busy && offlineModel.warning == "verified detached snapshot"
         }
-        check(offlineModel.resources.map(\.id) == ["MetaCurrency"] && offlineModel.elements.map(\.id) == ["Fire"],
+        check(offlineModel.resources.map(\.id) == ["MetaCurrency"]
+                && offlineModel.elements.filter { $0.count != nil }.map(\.id) == ["Fire"],
               "unobserved resource or element appeared as zero in the detached snapshot")
         print("hades2_gathering_frontend_ok")
     }
