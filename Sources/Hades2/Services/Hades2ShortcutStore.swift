@@ -1,14 +1,26 @@
+import CoreFoundation
 import Foundation
 import TrainerCore
 
 /// Hades II-specific shortcut defaults and historical schema migrations over Core `TrainerShortcutStore`.
-typealias Hades2ShortcutProfileApplyResult = TrainerShortcutProfileApplyResult
-
 struct Hades2ShortcutStore {
+    enum AssignmentResult: Equatable {
+        case applied
+        case conflict(ShortcutAction)
+        case storageUnavailable
+    }
+
+    enum ProfileApplyResult: Equatable {
+        case applied
+        case unsupportedLayoutVersion(Int)
+        case storageUnavailable
+    }
+
     static let currentLayoutVersion = 9
     private static let moduleNamespace = "hades2"
     static var layoutVersionKey: String { "\(moduleNamespace).shortcut.layoutVersion" }
     private static let legacyLayoutVersionKey = "shortcut.layoutVersion"
+    private static let lastLegacyLayoutVersion = 6
 
     static let legacyActionAliases: [String: ShortcutAction] = {
         var result: [String: ShortcutAction] = [:]
@@ -27,6 +39,9 @@ struct Hades2ShortcutStore {
     ).sorted()
 
     private var core: TrainerShortcutStore<ShortcutAction>
+    private let defaults: UserDefaults
+
+    var canEdit: Bool { Self.compatibleVersions(in: defaults) != nil }
 
     /// Frozen key sequence used only to recognize the released v4 defaults.
     private static let legacyV4Keys: [(keyCode: UInt32, label: String)] = [
@@ -66,6 +81,8 @@ struct Hades2ShortcutStore {
     ]
 
     init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let canAccessLayout = { Self.compatibleVersions(in: defaults) != nil }
         self.core = TrainerShortcutStore(
             orderedActions: Hades2WorkbenchCatalog.orderedShortcutActions,
             defaultLayout: Self.defaultLayout(),
@@ -74,7 +91,8 @@ struct Hades2ShortcutStore {
                 moduleID: "hades2",
                 defaults: defaults,
                 actionPrefix: "shortcut.action.",
-                canWrite: { defaults.integer(forKey: Self.layoutVersionKey) <= Self.currentLayoutVersion },
+                canRead: canAccessLayout,
+                canWrite: canAccessLayout,
                 finalizePersistence: {
                     Self.finalizePersistence(defaults)
                 }
@@ -104,8 +122,11 @@ struct Hades2ShortcutStore {
 
     /// Reset explicit user overrides, then derive the current visible action
     /// order again. Keep the fixed Disable All chord and schema migrations.
-    mutating func resetToDefaults() {
+    @discardableResult
+    mutating func resetToDefaults() -> Bool {
+        guard canEdit else { return false }
         core.reset()
+        return true
     }
 
     /// Profile payloads persist user overrides, not derived defaults.
@@ -113,13 +134,18 @@ struct Hades2ShortcutStore {
         core.payload()
     }
 
-    mutating func set(_ action: ShortcutAction, chord newChord: HotkeyChord) -> ShortcutAction? {
-        core.set(action, chord: newChord, conflictCandidates: ShortcutAction.allCases)
+    mutating func set(_ action: ShortcutAction, chord newChord: HotkeyChord) -> AssignmentResult {
+        guard canEdit else { return .storageUnavailable }
+        if let conflict = core.set(action, chord: newChord, conflictCandidates: ShortcutAction.allCases) {
+            return .conflict(conflict)
+        }
+        return .applied
     }
 
     @discardableResult
-    mutating func applyProfile(_ values: [String: Any]) -> Hades2ShortcutProfileApplyResult {
-        core.applyProfile(
+    mutating func applyProfile(_ values: [String: Any]) -> ProfileApplyResult {
+        guard canEdit else { return .storageUnavailable }
+        let result = core.applyProfile(
             values,
             legacyDefaultTables: [
                 Self.canonicalizeLegacyTable(Self.legacyV4DefaultLayout()),
@@ -133,6 +159,10 @@ struct Hades2ShortcutStore {
             ],
             legacyActionAliases: Self.legacyActionAliases
         )
+        switch result {
+        case .applied: return .applied
+        case .unsupportedLayoutVersion(let version): return .unsupportedLayoutVersion(version)
+        }
     }
 
     private static func canonicalizeLegacyTable(_ table: [String: HotkeyChord]) -> [String: HotkeyChord] {
@@ -145,30 +175,44 @@ struct Hades2ShortcutStore {
         return result
     }
 
+    private static func compatibleVersions(in defaults: UserDefaults) -> (stored: Int, legacy: Int)? {
+        guard let stored = layoutVersion(in: defaults, key: layoutVersionKey),
+              stored <= currentLayoutVersion,
+              let legacy = layoutVersion(in: defaults, key: legacyLayoutVersionKey),
+              legacy <= lastLegacyLayoutVersion else { return nil }
+        return (stored, legacy)
+    }
+
+    private static func layoutVersion(in defaults: UserDefaults, key: String) -> Int? {
+        guard let value = defaults.object(forKey: key) else { return 0 }
+        if value is NSDecimalNumber { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let type = String(cString: number.objCType)
+        guard type != "f", type != "d",
+              let version = Int(exactly: number), version >= 0 else { return nil }
+        return version
+    }
+
     private static func finalizePersistence(_ defaults: UserDefaults) {
-        let storedVersion = defaults.integer(forKey: layoutVersionKey)
-        guard storedVersion <= currentLayoutVersion else { return }
-        if storedVersion < currentLayoutVersion {
+        guard let versions = compatibleVersions(in: defaults) else { return }
+        if versions.stored < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
         removeLegacyAndRetiredKeys(defaults)
     }
 
     private static func migrateHistoricalOverrides(_ defaults: UserDefaults) -> [ShortcutAction: HotkeyChord]? {
-        let storedVersion = defaults.integer(forKey: layoutVersionKey)
-        if storedVersion >= currentLayoutVersion {
-            return nil
-        }
-        let legacyVersion = defaults.integer(forKey: legacyLayoutVersionKey)
+        guard let (storedVersion, legacyVersion) = compatibleVersions(in: defaults),
+              storedVersion < currentLayoutVersion else { return nil }
         if storedVersion >= 7 {
             // Version 7+ already promoted overrides to `hades2.shortcut.action.*`. Never let
             // leftover unprefixed keys or stale v1-v5 markers overwrite or wipe committed v7+ bindings.
-            if legacyVersion >= 6 {
-                return migrateV6Unprefixed(defaults)
+            if legacyVersion == lastLegacyLayoutVersion {
+                return migrateV6Unprefixed(defaults, preserveNamespaced: true)
             }
             return migrateV7Namespaced(defaults)
         }
-        if legacyVersion >= 6 { return migrateV6Unprefixed(defaults) }
+        if legacyVersion == lastLegacyLayoutVersion { return migrateV6Unprefixed(defaults, preserveNamespaced: false) }
         if legacyVersion == 5 { return migrateV5Identity(defaults) }
         if legacyVersion == 4 { return migrateV4Layout(defaults) }
         if legacyVersion == 3 { return migrateV3Digits(defaults) }
@@ -196,12 +240,13 @@ struct Hades2ShortcutStore {
         return result
     }
 
-    private static func migrateV6Unprefixed(_ defaults: UserDefaults) -> [ShortcutAction: HotkeyChord] {
+    private static func migrateV6Unprefixed(
+        _ defaults: UserDefaults, preserveNamespaced: Bool
+    ) -> [ShortcutAction: HotkeyChord] {
         var result: [ShortcutAction: HotkeyChord] = [:]
         var used = Set<String>()
-        let preservePartiallyMigratedV7 = defaults.integer(forKey: layoutVersionKey) >= 7
         for action in Hades2WorkbenchCatalog.orderedShortcutActions {
-            let value = (preservePartiallyMigratedV7 ? namespacedObject(for: action, in: defaults) : nil)
+            let value = (preserveNamespaced ? namespacedObject(for: action, in: defaults) : nil)
                 ?? unprefixedObject(for: action, in: defaults)
             guard let value,
                   let parsed = HotkeyChord(payload: value) else { continue }

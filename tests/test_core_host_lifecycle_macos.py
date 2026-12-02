@@ -1197,6 +1197,51 @@ struct Runner {
                     tallWindow.close()
                     pump(0.05)
                 }
+
+                // Verify read-only unavailable layout disables capture & reset while preserving Done.
+                var readOnlyPresented = true
+                var readOnlyResetCalls = 0
+                var readOnlyAssignCalls = 0
+                let unavailableReason = localization.localized("host.hotkeys.layoutUnavailable")
+                let readOnlyWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                    styleMask: [.titled], backing: .buffered, defer: false
+                )
+                readOnlyWindow.isReleasedWhenClosed = false
+                let readOnlyHost = NSHostingView(
+                    rootView: TrainerShortcutSettingsView(
+                        isPresented: Binding(get: { readOnlyPresented }, set: { readOnlyPresented = $0 }),
+                        entries: entries,
+                        editingUnavailableReason: unavailableReason,
+                        resetTitle: expectedReset,
+                        onReset: { readOnlyResetCalls += 1 },
+                        onAssign: { _, _ in
+                            readOnlyAssignCalls += 1
+                            return .applied
+                        }
+                    )
+                    .environmentObject(localization)
+                    .trainerTheme(.standard)
+                )
+                readOnlyWindow.contentView = readOnlyHost
+                readOnlyWindow.orderBack(nil)
+                waitWindow(readOnlyHost, message: "read-only shortcut settings UI in \(language)") {
+                    hasAXText(unavailableReason, in: readOnlyHost)
+                        && !hasAXText(expectedHelp, in: readOnlyHost)
+                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.enabled == false
+                        && nativeAccessibilityControls(readOnlyHost).contains {
+                            $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first" && !$0.enabled
+                        }
+                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)?.enabled == true
+                }
+                check(namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)!.press(),
+                      "Done button in read-only shortcut settings refused AX press")
+                waitUntil(message: "Done dismisses read-only shortcut settings in \(language)") {
+                    !readOnlyPresented && readOnlyResetCalls == 0 && readOnlyAssignCalls == 0
+                }
+                readOnlyWindow.contentView = nil
+                readOnlyWindow.close()
+                pump(0.05)
             }
         }
 
