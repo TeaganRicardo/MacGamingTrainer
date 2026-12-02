@@ -20,6 +20,14 @@ struct Hades2ChamberFacilityPanel: View {
         return text("hades2.facility.empty")
     }
 
+    private func facilityLabel(_ facility: Hades2ChamberFacility) -> TrainerPopupLabel {
+        let reason = facility.reason.map(text)
+        return TrainerPopupLabel(
+            primary: text(facility.labelKey),
+            mutedSuffixes: reason.map { [" · " + $0] } ?? []
+        )
+    }
+
     var body: some View {
         let help = text(model.selectedFacility?.reason ?? "hades2.facility.help")
         TrainerLabeledControlRow(
@@ -30,21 +38,20 @@ struct Hades2ChamberFacilityPanel: View {
             helpText: help,
             layout: .pickerAction
         ) {
-            Picker(text("hades2.facility.title"), selection: $model.selectedFacilityID) {
-                if model.facilityOptions.isEmpty {
-                    Text(emptyFacilityTitle).tag("")
-                }
-                ForEach(model.facilityOptions) { facility in
-                    Text(text(facility.labelKey)).tag(facility.id)
-                }
-            }
-            .labelsHidden()
+            TrainerNestedPopupButton(
+                title: model.selectedFacility.map(facilityLabel) ?? TrainerPopupLabel(primary: emptyFacilityTitle),
+                entries: model.facilityOptions.map { facility in
+                    .item(id: facility.id, label: facilityLabel(facility),
+                          enabled: facility.scopeToken != nil, selected: facility.id == model.selectedFacilityID)
+                },
+                accessibilityLabel: text("hades2.facility.title"),
+                accessibilityIdentifier: "hades2.facility.selection"
+            ) { model.selectedFacilityID = $0 }
             .trainerPicker(
                 .rowAction,
                 state: model.connected && !model.facilityOptions.isEmpty ? .interactive : .unavailable
             )
             .help(help)
-            .accessibilityIdentifier("hades2.facility.selection")
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),

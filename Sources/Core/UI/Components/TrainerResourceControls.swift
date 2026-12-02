@@ -38,6 +38,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let searchPlaceholder: String
     let emptyLabel: String
     let itemLabel: (Item) -> String
+    let popupItemLabel: ((Item) -> TrainerPopupLabel)?
     let onCommit: (TrainerTextField.Completion) -> String
     let onEditingChanged: (Bool) -> Void
 
@@ -53,6 +54,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         searchPlaceholder: String = "host.resource.searchPlaceholder",
         emptyLabel: String = "host.resource.noMatches",
         itemLabel: @escaping (Item) -> String,
+        popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
         onEditingChanged: @escaping (Bool) -> Void = { _ in },
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
@@ -67,8 +69,43 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self.searchPlaceholder = searchPlaceholder
         self.emptyLabel = emptyLabel
         self.itemLabel = itemLabel
+        self.popupItemLabel = popupItemLabel
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
+    }
+
+    @ViewBuilder
+    private var optionPicker: some View {
+        let hasOptions = sections.contains { !$0.items.isEmpty }
+        if let popupItemLabel {
+            let selected = sections.lazy.flatMap(\.items).first { $0.id == selection }
+            TrainerNestedPopupButton(
+                title: selected.map(popupItemLabel)
+                    ?? TrainerPopupLabel(primary: localization.presentation(emptyLabel)),
+                entries: sections.flatMap { section in
+                    [.sectionHeader(section.title)] + section.items.map { item in
+                        .item(id: item.id, label: popupItemLabel(item), enabled: true, selected: item.id == selection)
+                    }
+                },
+                accessibilityLabel: title
+            ) { selection = $0 }
+            .trainerPicker(.expanding, state: hasOptions ? .interactive : .unavailable)
+        } else {
+            Picker(title, selection: $selection) {
+                if selection.isEmpty || !hasOptions {
+                    Text(localization.presentation(emptyLabel)).tag("")
+                }
+                ForEach(sections) { section in
+                    Section(header: Text(section.title)) {
+                        ForEach(section.items) { item in
+                            Text(itemLabel(item)).tag(item.id)
+                        }
+                    }
+                }
+            }
+            .labelsHidden()
+            .trainerPicker(.expanding, state: enabled && hasOptions ? .interactive : .unavailable)
+        }
     }
 
     package var body: some View {
@@ -92,20 +129,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
             }
 
             HStack(spacing: 12) {
-                Picker(title, selection: $selection) {
-                    if selection.isEmpty || sections.allSatisfy({ $0.items.isEmpty }) {
-                        Text(localization.presentation(emptyLabel)).tag("")
-                    }
-                    ForEach(sections) { section in
-                        Section(header: Text(section.title)) {
-                            ForEach(section.items) { item in
-                                Text(itemLabel(item)).tag(item.id)
-                            }
-                        }
-                    }
-                }
-                .labelsHidden()
-                .trainerPicker(.expanding, state: enabled && !sections.allSatisfy({ $0.items.isEmpty }) ? .interactive : .unavailable)
+                optionPicker
 
                 TrainerNumberField(
                     text: $amount,
