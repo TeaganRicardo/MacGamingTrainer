@@ -178,7 +178,7 @@ assert "damageEnabled" not in current_veto_ignored
 current_enable_ignored = Hades2PreferenceStore.normalize({"damageEnabled": True})
 assert current_enable_ignored["damageMultiplier"] == 1.0
 assert "damageEnabled" not in current_enable_ignored
-current_v13 = normalize_persisted_desired(
+current_v14 = normalize_persisted_desired(
     {"schemaVersion": DESIRED_STATE_SCHEMA_VERSION, "damageEnabled": False, "damageMultiplier": 4.0},
     DESIRED_STATE_SCHEMA_VERSION,
 )
