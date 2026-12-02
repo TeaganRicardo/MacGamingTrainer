@@ -89,7 +89,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
             until("Advanced completed scalar did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
         }
         func openValue(_ row: Hades2SaveEditorEntry) -> NSView {
-            let identifier = "saveEditor.editValue." + row.id
+            let identifier = "hades2.saveEditor.editValue." + row.id
             guard let button = nativeAccessibilityControls(root).first(where: { $0.identifier == identifier }),
                   button.enabled, button.press() else { fatalError("Advanced type/structure editor missing: \(row.rawID)") }
             until("Advanced structure sheet did not open") { window.attachedSheet != nil }
@@ -112,6 +112,10 @@ private func fields(_ view: NSView) -> [NSTextField] {
                 require(input.stringValue == "unfinished draft", "Advanced bilingual refresh discarded unfinished text")
                 edit(input, "invalid tagged value")
                 require(model.editFailures[row.id] != nil, "invalid typed input lost its scoped correction")
+                let nativeInput = input as? TrainerTextField.Field
+                require(nativeInput?.presentation == .invalid
+                        && nativeInput?.validationMessage == text("hades2.saveEditor.invalidDraft"),
+                        "invalid typed input did not mark TrainerTextField rejected")
                 press(sheet, "host.done")
                 until("invalid typed editor did not dismiss") { window.attachedSheet == nil }
                 sheet = openValue(row)
@@ -144,6 +148,8 @@ private func fields(_ view: NSView) -> [NSTextField] {
         func membership(_ operation: String, key: String, value: String? = nil) {
             let row = search("Members")
             let sheet = openValue(row)
+            require(namedNativeControl(sheet, role: "AXStaticText", name: text("hades2.saveEditor.advanced.keyType")) == nil,
+                    "membership keyType picker exposed a redundant inline label")
             guard let keyInput = fields(sheet).first(where: { $0.placeholderString == text("hades2.saveEditor.advanced.key") })
             else { fatalError("native membership key input missing") }
             edit(keyInput, key)
@@ -241,7 +247,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
         press(precisionSheet, "host.done")
         until("precision structure sheet did not close") { window.attachedSheet == nil }
         let removed = search("Removed")
-        guard let remove = nativeAccessibilityControls(root).first(where: { $0.identifier == "saveEditor.unset." + removed.id })
+        guard let remove = nativeAccessibilityControls(root).first(where: { $0.identifier == "hades2.saveEditor.unset." + removed.id })
         else { fatalError("Advanced field removal control missing") }
         require(remove.press(), "Advanced field removal did not dispatch")
         until("Advanced unset did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == removed.id } }
@@ -285,7 +291,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
 
         membership("hades2.saveEditor.advanced.addMember", key: "Added", value: "{\"luaType\":\"number\",\"value\":42}")
         let initialAdded = model.pendingActions.first!
-        guard let removeAdded = nativeAccessibilityControls(root).first(where: { $0.identifier == "saveEditor.remove." + initialAdded.entryID }),
+        guard let removeAdded = nativeAccessibilityControls(root).first(where: { $0.identifier == "hades2.saveEditor.remove." + initialAdded.entryID }),
               removeAdded.press() else { fatalError("new member action has no native per-action removal") }
         until("new member action removal did not finish") { !model.busy && model.pendingCount == 0 }
         membership("hades2.saveEditor.advanced.addMember", key: "Added", value: "{\"luaType\":\"number\",\"value\":42}")

@@ -975,16 +975,25 @@ final class Hades2SaveEditorModel: ObservableObject {
 
     /// Completing a Save field only stages a valid value in the open document.
     /// Invalid/busy drafts remain visible for correction; Apply stays explicit.
-    func completeTextEdit(_ entry: Hades2SaveEditorEntry, text: String, changed: Bool = true) -> String {
+    func completeTextEdit(
+        _ entry: Hades2SaveEditorEntry,
+        text: String,
+        changed: Bool = true,
+        onRejected: ((TrainerTextToken) -> Void)? = nil
+    ) -> String {
         guard changed else { return text }
         guard owns(entry.baselineGeneration) else { return text }
         guard !busy else {
-            editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
+            let token = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
+            editFailures[entry.id] = token
+            onRejected?(token)
             return text
         }
         guard entry.editable, !entry.mutationKinds.isEmpty,
               let value = parsedTextDraft(for: entry, text: text) else {
-            editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.invalidDraft")
+            let token = TrainerTextToken(key: "hades2.saveEditor.invalidDraft")
+            editFailures[entry.id] = token
+            onRejected?(token)
             return text
         }
         stage(entryID: entry.id, operation: entry.mutationKinds.contains("setEnum") ? "setEnum" : "set", value: value, baseline: entry.baselineGeneration)
@@ -1013,17 +1022,26 @@ final class Hades2SaveEditorModel: ObservableObject {
         }
     }
 
-    func completeTypedEdit(_ entry: Hades2SaveEditorEntry, text: String, changed: Bool = true) -> String {
+    func completeTypedEdit(
+        _ entry: Hades2SaveEditorEntry,
+        text: String,
+        changed: Bool = true,
+        onRejected: ((TrainerTextToken) -> Void)? = nil
+    ) -> String {
         guard changed else { return text }
         guard owns(entry.baselineGeneration) else { return text }
         typedDrafts[entry.id] = text
         guard !busy else {
-            editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
+            let token = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
+            editFailures[entry.id] = token
+            onRejected?(token)
             return text
         }
         guard entry.editable, entry.mutationKinds.contains("set"),
               let value = Hades2SaveTypedValue(text: text) else {
-            editFailures[entry.id] = TrainerTextToken(key: "hades2.saveEditor.invalidDraft")
+            let token = TrainerTextToken(key: "hades2.saveEditor.invalidDraft")
+            editFailures[entry.id] = token
+            onRejected?(token)
             return text
         }
         stage(entryID: entry.id, operation: "set", value: value.object, baseline: entry.baselineGeneration)

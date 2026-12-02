@@ -76,7 +76,7 @@ private func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).ma
             until("container scalar did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
         }
         func openValue(_ row: Hades2SaveEditorEntry) -> NSView {
-            let button = nativeAccessibilityControls(root).first { $0.identifier == "saveEditor.editValue." + row.id }!
+            let button = nativeAccessibilityControls(root).first { $0.identifier == "hades2.saveEditor.editValue." + row.id }!
             require(button.press(), "typed container editor failed")
             until("container sheet did not open") { window.attachedSheet != nil }
             let sheet = window.attachedSheet!.contentView!

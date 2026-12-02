@@ -13,7 +13,8 @@ struct Hades2SaveAdvancedValueView: View {
     @State private var loading = false
     @State private var loaded = false
     @State private var failure: TrainerTextToken?
-    @State private var requestID = UUID()
+    @State private var lifetime = TrainerSheetLifetime()
+    @State private var activeLoadID = UUID()
     @State private var valueDraft = ""
 
     private var membershipDraft: Hades2SaveAdvancedMembershipDraft {
@@ -31,10 +32,11 @@ struct Hades2SaveAdvancedValueView: View {
         localization.string(key)
     }
     private var mutations: [String] { detail?.mutationKinds ?? entry.mutationKinds }
-    private var editable: Bool { loaded && (detail?.editable ?? entry.editable) && !model.busy && entry.baselineGeneration == model.baselineGeneration }
+    private var editable: Bool { lifetime.isActive && loaded && (detail?.editable ?? entry.editable) && !model.busy && entry.baselineGeneration == model.baselineGeneration }
 
     var body: some View {
-        TrainerSheetScaffold(title: entry.displayName, icon: TrainerSemanticIcon.Action.edit, width: 780) {
+        let presentationID = lifetime.id
+        return TrainerSheetScaffold(title: entry.displayName, icon: TrainerSemanticIcon.Action.edit, width: 780) {
             if loading { TrainerLoadingIndicator() }
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
@@ -54,9 +56,10 @@ struct Hades2SaveAdvancedValueView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             TrainerSecondaryActionButton(
                                 title: text("hades2.saveEditor.advanced.retry"),
-                                enabled: !model.busy,
+                                enabled: lifetime.isActive && !model.busy,
                                 widthRole: .sheet
                             ) {
+                                guard lifetime.accepts(presentationID) else { return }
                                 load(preservingDraft: loaded)
                             }
                         }
@@ -71,7 +74,10 @@ struct Hades2SaveAdvancedValueView: View {
                         title: text("hades2.saveEditor.advanced.typedValue"), text: $valueDraft,
                         accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
                         onCommit: { edit in
-                            model.completeTypedEdit(entry, text: edit.text, changed: edit.changed)
+                            guard lifetime.accepts(presentationID) else { return edit.text }
+                            return model.completeTypedEdit(entry, text: edit.text, changed: edit.changed) { token in
+                                _ = edit.rejected(message: localization.string(token))
+                            }
                         }
                     )
                     .disabled(!editable || !mutations.contains("set"))
@@ -94,16 +100,21 @@ struct Hades2SaveAdvancedValueView: View {
                                 Text(text("hades2.saveEditor.advanced.type.string")).tag("string")
                                 Text(text("hades2.saveEditor.advanced.type.number")).tag("number")
                                 Text(text("hades2.saveEditor.advanced.type.boolean")).tag("boolean")
-                            }.trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
+                            }
+                            .labelsHidden()
+                            .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
                             TrainerTextField(title: text("hades2.saveEditor.advanced.key"), text: membershipBinding(\.key))
+                                .disabled(!editable)
                         }
                         TrainerTextField(title: text("hades2.saveEditor.advanced.memberValue"), text: membershipBinding(\.value))
+                            .disabled(!editable)
                         HStack(spacing: theme.compactControlSpacing) {
                             TrainerSecondaryActionButton(
                                 title: text("hades2.saveEditor.advanced.addMember"),
                                 enabled: editable && mutations.contains("addMembership"),
                                 widthRole: .sheet
                             ) {
+                                guard lifetime.accepts(presentationID) else { return }
                                 membership("addMembership")
                             }
                             TrainerSecondaryActionButton(
@@ -111,6 +122,7 @@ struct Hades2SaveAdvancedValueView: View {
                                 enabled: editable && mutations.contains("removeMembership"),
                                 widthRole: .sheet
                             ) {
+                                guard lifetime.accepts(presentationID) else { return }
                                 membership("removeMembership")
                             }
                         }
@@ -129,6 +141,7 @@ struct Hades2SaveAdvancedValueView: View {
                             enabled: editable,
                             widthRole: .sheet
                         ) {
+                            guard lifetime.accepts(presentationID) else { return }
                             model.stage(entryID: entry.id, operation: "unset", value: nil, baseline: entry.baselineGeneration)
                         }
                     }
@@ -139,19 +152,25 @@ struct Hades2SaveAdvancedValueView: View {
                 Spacer()
                 TrainerPrimaryActionButton(
                     title: localization.localized("host.done"),
-                    enabled: !model.busy,
+                    enabled: lifetime.isActive && !model.busy,
                     widthRole: .sheet
                 ) {
-                    dismiss()
+                    closeSheet()
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .trainerDismissTextEditingOnClickAway()
         .interactiveDismissDisabled(model.busy)
-        .trainerSheetDoneGestures(enabled: !model.busy) { dismiss() }
-        .onAppear { load(preservingDraft: false) }
-        .onDisappear { requestID = UUID() }
+        .trainerSheetDoneGestures(enabled: lifetime.accepts(presentationID) && !model.busy) { closeSheet() }
+        .onAppear {
+            lifetime.appear()
+            load(preservingDraft: false)
+        }
+        .onDisappear {
+            lifetime.invalidate()
+            activeLoadID = UUID()
+        }
         .onChange(of: localization.language) { _, _ in load(preservingDraft: loaded) }
         .onChange(of: model.editRevision) { _, _ in
             guard model.reconciledEntryIDs == nil || model.reconciledEntryIDs?.contains(entry.id) == true else { return }
@@ -159,7 +178,14 @@ struct Hades2SaveAdvancedValueView: View {
         }
     }
 
+    private func closeSheet() {
+        lifetime.invalidate()
+        activeLoadID = UUID()
+        dismiss()
+    }
+
     private func load(preservingDraft: Bool) {
+        let presentationID = lifetime.id
         if !preservingDraft, let retained = model.typedDrafts[entry.id] {
             valueDraft = retained
         }
@@ -169,11 +195,11 @@ struct Hades2SaveAdvancedValueView: View {
             return
         }
         let request = UUID()
-        requestID = request
+        activeLoadID = request
         loading = true
         failure = nil
         model.loadAdvancedValue(entry, language: localization.language) { value, error in
-            guard requestID == request else { return }
+            guard lifetime.accepts(presentationID), activeLoadID == request else { return }
             loading = false
             failure = error
             guard let value else { return }

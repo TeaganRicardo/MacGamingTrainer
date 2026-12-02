@@ -128,13 +128,13 @@ private func fields(_ view: NSView) -> [NSTextField] {
         // correction/revision, acknowledgement and Apply use actual controls.
         let reset = row("HecatePostTrueEnding01", "dialogueReset:HecatePostTrueEnding01")
         guard let resetButton = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.reset.HecatePostTrueEnding01"
+            $0.identifier == "hades2.saveEditor.reset.HecatePostTrueEnding01"
         }), resetButton.press() else { fatalError("native reset requires a details interaction") }
         until("native scene reset did not stage") { !model.busy && model.pendingCount == 1 }
         require(model.pendingEffectCount == 2 && model.pendingActions[0].hostName == "A resettable scene",
                 "direct native reset lost scene identity or companion effects")
         guard let remove = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.remove." + reset.id
+            $0.identifier == "hades2.saveEditor.remove." + reset.id
         }), remove.press() else { fatalError("native reset could not be removed from Changes") }
         until("native reset removal did not finish") { !model.busy && model.pendingCount == 0 }
         scalar("ActiveBounty", "history:run:1:ActiveBounty", "  first  ")
