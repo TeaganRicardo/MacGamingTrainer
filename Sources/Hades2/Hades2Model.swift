@@ -350,7 +350,11 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if activeWorldOccurrenceTarget != nil { return true }
         return occurrenceTargets.contains { $0.id == selectedNextOccurrenceTarget }
     }
-    var canEditDesired: Bool { backendAvailable && !exiting }
+    var canEditDesired: Bool {
+        backendAvailable && backendSession.hasTargetOwnership && !exiting
+            && (!backendStatus.requiresTargetRestart
+                || !Hades2Command.setDesired.requiresTrustedTarget(connected: connected))
+    }
     func canSetVital(_ vital: String) -> Bool {
         let key: String
         switch vital {
@@ -1261,7 +1265,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func feature(_ key: Hades2FeatureKey, value: Bool, completion: ((Bool) -> Void)? = nil) {
-        guard canEditDesired else { return }
+        guard canEditDesired else {
+            completion?(false)
+            return
+        }
         // Desired state belongs to the trainer profile, not to the debugger
         // connection. Keep the UI intent editable while detached and let the
         // backend apply/replay it whenever the required resident owner becomes available.
@@ -1295,7 +1302,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func setGameSpeedValue(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) {
-        guard canEditDesired else { return }
+        guard canEditDesired else {
+            completion?(false)
+            return
+        }
         let value = (rawValue * 10).rounded() / 10
         guard Self.gameSpeedInputRange.contains(value), abs(gameSpeed - value) >= 0.0001 else { return }
         gameSpeed = value
@@ -1632,7 +1642,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func setBoonRarity(target: String, forceLegendary: Bool, forceDuo: Bool, completion: ((Bool) -> Void)? = nil) {
-        guard canEditDesired, ["Common", "Rare", "Epic", "Heroic"].contains(target) else { return }
+        guard canEditDesired, ["Common", "Rare", "Epic", "Heroic"].contains(target) else {
+            completion?(false)
+            return
+        }
         boonRarityTarget = target; boonForceLegendary = forceLegendary; boonForceDuo = forceDuo
         let requestID = UUID()
         pendingBoonRarityRequestID = requestID

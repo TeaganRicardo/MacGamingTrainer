@@ -812,6 +812,7 @@ struct Hades2TrainerView: View {
             get: { Double(gameSpeedInput) ?? model.gameSpeed },
             set: {
                 gameSpeedPreview = nil
+                guard model.canEditDesired else { return }
                 gameSpeedInput = speedNumber($0)
                 model.setGameSpeed(gameSpeedInput)
             }
