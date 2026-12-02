@@ -54,8 +54,13 @@ struct Hades2GatheringPanel: View {
                 )
             }
         }
+        .trainerShortcutBadgeLane(Hades2GatheringFamily.allCases.map { model.shortcutText($0.shortcutAction) })
         .trainerGroupedRows()
         .onAppear { synchronize() }
+        .onChange(of: model.editGeneration) { _, _ in
+            focusedFamily = nil
+            synchronize()
+        }
         .onChange(of: model.gatheringProbabilities) { previous, current in
             synchronize(Hades2GatheringFamily.allCases.filter { previous[$0] != current[$0] })
         }

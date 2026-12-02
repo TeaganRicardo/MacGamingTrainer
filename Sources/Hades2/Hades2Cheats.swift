@@ -485,7 +485,32 @@ package enum Hades2CheatCatalog {
             kind: .oneShot,
             label: .key("hades2.spawn.olympianBoons"),
             icon: TrainerSemanticIcon.Section.effects,
-            action: TrainerCheatActionSpec(command: "spawn_reward")
+            action: TrainerCheatActionSpec(command: "spawn_reward"),
+            shortcutID: "spawnOlympian"
+        ),
+        TrainerCheatDefinition(
+            id: "spawnPickup",
+            kind: .oneShot,
+            label: .key("hades2.spawn.pickupRewards"),
+            icon: TrainerSemanticIcon.Section.inventory,
+            action: TrainerCheatActionSpec(command: "spawn_reward"),
+            shortcutID: "spawnPickup"
+        ),
+        TrainerCheatDefinition(
+            id: "spawnSpecial",
+            kind: .oneShot,
+            label: .key("hades2.spawn.characterRewards"),
+            icon: Hades2CheatIcon.specialReward,
+            action: TrainerCheatActionSpec(command: "spawn_reward"),
+            shortcutID: "spawnSpecial"
+        ),
+        TrainerCheatDefinition(
+            id: "acquireExactBoon",
+            kind: .oneShot,
+            label: .key("hades2.spawn.exactBoons"),
+            icon: TrainerSemanticIcon.Concept.precision,
+            action: TrainerCheatActionSpec(command: "spawn_reward"),
+            shortcutID: "acquireExactBoon"
         ),
         TrainerCheatDefinition(
             id: "acquireChaosPair",
@@ -498,7 +523,7 @@ package enum Hades2CheatCatalog {
         TrainerCheatDefinition(
             id: "openSellTraits",
             kind: .oneShot,
-            label: .key("hades2.shortcut.openPurgingPool"),
+            label: .key("hades2.spawn.purgingPool"),
             icon: Hades2CheatIcon.purge,
             action: TrainerCheatActionSpec(command: "open_sell_traits"),
             shortcutID: "openSellTraits"

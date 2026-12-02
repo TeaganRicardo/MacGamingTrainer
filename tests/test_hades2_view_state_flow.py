@@ -377,7 +377,7 @@ struct Main {
         model.moneyMultiplier = 3.5
         model.resourceMultiplier = 4.25
         model.gameSpeed = 1.3
-        model.elements = [ElementCount(id: "Fire", name: "火", count: 4.5, locked: false)]
+        model.applyBackendPayload(["elements": [["id": "Fire", "name": "火", "count": 4.5, "locked": false]]])
 
         host.layoutSubtreeIfNeeded()
         pump(0.80)
@@ -1107,7 +1107,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         }
     }
 
-    // 9. Verify Boon Rarity Control single-row layout (widths 760/900/1050 EN/ZH),
+    // 9. Verify Boon Rarity reflows inside one row (widths 760/900/1050 EN/ZH),
     // Exact Boons Row 1 alignment right next to search box, and unclipped Default placeholders.
     for width in [CGFloat(760), CGFloat(900), CGFloat(1050)] {
         for language in [TrainerPresentationLanguage.en, .zhCN] {
@@ -1120,10 +1120,15 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
                   let duo = control(["AXCheckBox"], "hades2.feature.forceDuo") else {
                 fail("Force Legendary / Force Duo checkboxes missing (lang=\(language), width=\(width))")
             }
-            guard abs(legendary.frame.midY - duo.frame.midY) < 2,
-                  duo.frame.minX >= legendary.frame.maxX - 1,
-                  legendary.frame.height < 28, duo.frame.height < 28 else {
-                fail("Force checkboxes wrapped or stacked at width=\(width) lang=\(language): leg=\(legendary.frame) duo=\(duo.frame)")
+            let first = legendary.frame
+            let second = duo.frame
+            let inline = abs(first.midY - second.midY) < 2 && second.minX >= first.maxX - 1
+            let stacked = abs(first.minX - second.minX) < 2 && first.minY >= second.maxY - 1
+            let forceOptions = first.union(second)
+            guard let minimum = namedNativeControl(host, role: "AXPopUpButton", name: string("hades2.rarity.minimum")),
+                  inline || stacked, first.height < 28, second.height < 28,
+                  forceOptions.height <= 64, forceOptions.maxX <= minimum.frame.minX + 1 else {
+                fail("Force checkboxes overlap or extend out of the rarity row at width=\(width) lang=\(language): leg=\(first) duo=\(second)")
             }
             let exactTitle = string("hades2.spawn.exactBoons")
             let exactSearchPlaceholder = string("hades2.spawn.search")

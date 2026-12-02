@@ -298,7 +298,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     /// The identity scope the runtime reported, so the UI never implies a
     /// durable identifier the runtime has not proven.
     @Published var currentRunTraitScope: CurrentRunTraitScope = .currentRun
-    @Published var elements: [ElementCount] = []
+    @Published private(set) var elements = ElementCount.inDisplayOrder([])
     @Published var profiles: [TrainerProfileEntry] = []
     @Published var diagnostics: [TrainerDiagnosticCheck] = []
     @Published var diagnosticsPassed = 0
@@ -899,7 +899,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         spellCharge = nil
         spellChargeCost = nil
         runCount = nil
-        elements = []
+        elements = ElementCount.inDisplayOrder([])
         resources = []
         boons = []
         acquisitionReviewAction = nil
@@ -1149,7 +1149,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             applyStat(stats["enemyDamage"], value: &enemyDamageValue, locked: &enemyDamageLocked)
             applyStat(stats["enemyHealth"], value: &enemyHealthValue, locked: &enemyHealthLocked)
         }
-        if let observed = patch.elements { elements = observed }
+        if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
         if let observed = patch.resources { resources = observed }
     }
 
@@ -1192,6 +1192,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         case .setTraitRemainingUses: title = presentation("hades2.receipt.traitDurationAction")
         case .expireTrait: title = presentation("hades2.receipt.traitExpiryAction")
         case .removeTrait: title = presentation("hades2.receipt.traitRemoveAction")
+        case .advanceTraitLifecycle: title = presentation("hades2.receipt.traitLifecycleAction")
         default: return
         }
 
@@ -1724,13 +1725,14 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func setElement(_ element: String, text: String) {
-        guard canSetElements, let amount = amountValue(text), elements.contains(where: { $0.id == element }) else { return }
-        if let current = elements.first(where: { $0.id == element })?.count, Int(current.rounded()) == amount { return }
+        guard canSetElements, let amount = amountValue(text),
+              let current = elements.first(where: { $0.id == element })?.count,
+              current.rounded() != Double(amount) else { return }
         sendEdit(request: .setElement(element: element, amount: amount), title: "hades2.op.updateElement")
     }
 
     func lockElement(_ element: String, locked: Bool) {
-        guard canSetElements, elements.contains(where: { $0.id == element }) else { return }
+        guard canSetElements, elements.first(where: { $0.id == element })?.count != nil else { return }
         send(.lockElement(element: element, locked: locked), title: locked ? "hades2.op.lockElement" : "hades2.op.unlockElement")
     }
 
