@@ -884,6 +884,7 @@ _COMMAND_SPECS = (
         timeout=DIAGNOSTICS_OPERATION_BUDGET_SECONDS + 5.0,
         inner=DIAGNOSTICS_OPERATION_BUDGET_SECONDS,
         invoke=_diagnostics,
+        trusted=False,
     ),
     _spec(
         "prepare",

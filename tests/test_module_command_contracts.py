@@ -86,6 +86,8 @@ precondition(Hades2Command.setDesired.requiresTrustedTarget(connected: true))
 precondition(!Hades2Command.scan.requiresTrustedTarget(connected: true))
 precondition(!Hades2Command.saveEditorApply.requiresTrustedTarget(connected: true))
 precondition(Hades2Command.spawnReward.requiresTrustedTarget(connected: false))
+precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: true))
+precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: false))
 
 precondition(HadesCommand.setFeature.offlineIntent(connected: false))
 precondition(!HadesCommand.setFeature.offlineIntent(connected: true))

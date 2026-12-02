@@ -96,7 +96,7 @@ enum Hades2Command: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .scan, .observeStatus, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile: return false
+        case .scan, .observeStatus, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .diagnostics: return false
         default: return true
         }
     }

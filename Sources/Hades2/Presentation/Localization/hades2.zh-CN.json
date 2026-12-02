@@ -453,7 +453,7 @@
     "hades2.op.updateStatLock": "更新属性锁定",
     "hades2.op.updateVital": "更新{0}",
     "hades2.profile.empty": "暂无自定义配置。保存后会出现在这里。",
-    "hades2.profile.explanation": "只保存你创建的自定义配置，不内置任何预设。配置包含功能开关、倍率、属性/资源/元素锁、{term:officialTerms.boon}稀有度、下一房奖励、下一次合资格遭遇和快捷键。",
+    "hades2.profile.explanation": "配置保存功能开关、倍率、数值锁、{term:officialTerms.boon}稀有度设置、出现概率和快捷键。已指定的房间奖励与遭遇仅在当前轮次生效。",
     "hades2.profile.load": "载入",
     "hades2.profile.namePlaceholder": "新配置名称",
     "hades2.profile.picker": "配置",

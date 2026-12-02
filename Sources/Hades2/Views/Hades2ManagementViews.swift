@@ -18,7 +18,8 @@ struct Hades2ProfileManagerView: View {
                 save: text("hades2.profile.saveCurrent"), load: text("hades2.profile.load"), empty: text("hades2.profile.empty")),
             entries: model.profiles,
             busy: model.busy,
-            enabled: model.backendAvailable && model.protocolCompatible && !model.exiting && model.canAcceptRuntimeAction,
+            enabled: model.canUseLocalManagement,
+            loadEnabled: model.canEditDesired,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: hades2ManagementError(model, localization: localization),
             actions: .init(refresh: model.listProfiles,
@@ -40,7 +41,7 @@ struct Hades2DiagnosticsView: View {
     }
 
     private var enabled: Bool {
-        model.backendAvailable && model.protocolCompatible && !model.exiting && model.canAcceptRuntimeAction
+        model.canUseLocalManagement
     }
 
     var body: some View {
