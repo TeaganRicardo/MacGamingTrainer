@@ -468,6 +468,7 @@ package struct TrainerSaveEditorResultContainer<Content: View>: View {
 
 package struct TrainerSaveEditorReviewHeader: View {
     let title: String
+    let subtitle: String?
     let discardTitle: String
     let discardEnabled: Bool
     let applyTitle: String
@@ -477,6 +478,7 @@ package struct TrainerSaveEditorReviewHeader: View {
 
     package init(
         title: String,
+        subtitle: String? = nil,
         discardTitle: String,
         discardEnabled: Bool,
         applyTitle: String,
@@ -485,6 +487,7 @@ package struct TrainerSaveEditorReviewHeader: View {
         onApply: @escaping () -> Void
     ) {
         self.title = title
+        self.subtitle = subtitle
         self.discardTitle = discardTitle
         self.discardEnabled = discardEnabled
         self.applyTitle = applyTitle
@@ -495,7 +498,16 @@ package struct TrainerSaveEditorReviewHeader: View {
 
     package var body: some View {
         HStack {
-            Text(title).font(.headline)
+            if let subtitle, !subtitle.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(title).font(.headline)
+            }
             Spacer()
             TrainerSecondaryActionButton(
                 title: discardTitle,

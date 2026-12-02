@@ -160,7 +160,7 @@ for raw in sys.stdin:
             'source': source,
             'sourceSHA256': ('a' if source['relativePath'].endswith('_Temp.sav') else 'b') * 64 if snapshot else '0' * 64,
             'target': req['params'].get('target'),
-            'domains': [
+            'domains': ['entities'] if snapshot == 'restricted-domains' else [
                 'entities', 'overview', 'discover', 'resources', 'playerStats', 'progression',
                 'quests', 'arcana', 'investigate', 'dialogue',
                 'flags', 'relationships', 'weapons', 'advanced',
@@ -527,6 +527,12 @@ for raw in sys.stdin:
             result = {'domain': 'advanced', 'entryId': 'advanced:retire-typed',
                       'typedValue': {'luaType': 'table', 'entries': []},
                       'editable': True, 'mutationKinds': ['set']}
+        elif req['params']['entryId'] == 'advanced:read-only-member':
+            result = {'domain': 'advanced', 'entryId': 'advanced:read-only-member',
+                      'typedValue': {'luaType': 'table', 'entries': []},
+                      'editable': False,
+                      'readOnlyReason': 'Fixture read-only table',
+                      'mutationKinds': ['addMembership', 'removeMembership']}
         else:
             scene = req['params']['entryId'].removeprefix('investigate:')
             detail_counts[scene] = detail_counts.get(scene, 0) + 1
@@ -937,6 +943,25 @@ struct Main {
             || model.coverage.first(where: { $0.id == "playerHistory" })?.write != "partial" {
             fail("Save Editor coverage map was not decoded")
         }
+        let sourceHeading = localization.localized("host.saveEditor.currentSource")
+        let shaLine = "SHA-256 · " + model.sourceSHA256
+        pumpUntil {
+            namedNativeControl(window.contentView!, role: "AXStaticText", name: sourceHeading) != nil
+                && namedNativeControl(window.contentView!, role: "AXStaticText", name: shaLine) != nil
+        }
+        func popupButton(in view: NSView, identifier: String) -> NSPopUpButton? {
+            if let popup = view as? NSPopUpButton, popup.accessibilityIdentifier() == identifier { return popup }
+            for child in view.subviews {
+                if let match = popupButton(in: child, identifier: identifier) { return match }
+            }
+            return nil
+        }
+        guard let scopePopup = popupButton(in: window.contentView!, identifier: "hades2.saveEditor.scope"),
+              let scopeMenu = scopePopup.menu,
+              scopeMenu.items.count == Hades2SaveWorkbenchSection.allCases.count,
+              scopeMenu.items.allSatisfy(\.isEnabled) else {
+            fail("Hades2 saveScopePicker did not use TrainerNestedPopupButton with enabled items")
+        }
 
         // Primary Save editing must be possible directly from the first result.
         // No category expansion, entity selection or inspector activation is needed.
@@ -1090,6 +1115,10 @@ struct Main {
                 $0.text?.contains("Nectar") == true || $0.text?.contains("valid") == true
             }.map { "\($0.role ?? "nil"): \($0.text ?? "nil")" }
             fail("The invalid Save draft has no correction feedback at its owning control: \(observed)")
+        }
+        if (unrelatedDraftField as? TrainerTextField.Field)?.presentation != .invalid
+            || (unrelatedDraftField as? TrainerTextField.Field)?.validationMessage != localization.string("hades2.saveEditor.invalidDraft") {
+            fail("Invalid inline Save field did not report TrainerTextField .invalid state")
         }
 
         // Edit the actual initially rendered Save result, not a detached
@@ -1571,9 +1600,15 @@ struct Main {
             fail("retiredDrafts still renders an isolated AXDisclosureTriangle instead of TrainerDisclosureButton")
         }
         let retiredTitle = localization.string("hades2.saveEditor.retiredDrafts")
-        guard let retiredToggle = namedNativeControl(window.contentView!, role: "AXButton", name: retiredTitle),
-              retiredToggle.press() else {
-            fail("TrainerDisclosureButton for retiredDrafts missing")
+        guard namedNativeControl(window.contentView!, role: "AXStaticText", name: retiredTitle) != nil else {
+            fail("Caption for retiredDrafts missing")
+        }
+        guard let retiredToggle = nativeAccessibilityControls(window.contentView!).first(where: {
+            $0.role == "AXButton"
+                && $0.identifier == "hades2.saveEditor.retiredDraftsDisclosure"
+                && $0.label == localization.string("hades2.section.expand")
+        }), retiredToggle.press() else {
+            fail("Concise Expand TrainerDisclosureButton for retiredDrafts missing")
         }
         pump(0.20)
         if model.textDrafts[retiredInline.id] != nil || model.typedDrafts[retiredTyped.id] != nil
@@ -2353,6 +2388,64 @@ struct Main {
         }
         backupModel.close()
         pump(0.05)
+
+        // Verify backup documentContext, disabled saveScopePicker items when
+        // Advanced is unavailable, and read-only membership field gating.
+        let restrictedModel = Hades2SaveEditorModel(session: session, snapshotID: "restricted-domains")
+        let restrictedWindow = toolWindows.open(id: "restricted-editor", title: "Restricted", localization: localization, theme: .standard) {
+            TrainerToolWindowContent(canClose: { !restrictedModel.busy }, onClose: restrictedModel.close) {
+                Hades2SaveEditorView(model: restrictedModel)
+            }
+        }
+        pumpUntil { !restrictedModel.busy && !restrictedModel.querying && restrictedModel.workspaceID != nil }
+        guard let restrictedRoot = restrictedWindow.contentView else { fail("restricted editor view missing") }
+        let backupLabel = localization.localized("host.saveEditor.backupSource")
+        pumpUntil { namedNativeControl(restrictedRoot, role: "AXStaticText", name: backupLabel) != nil }
+        let advancedScopeTitle = localization.string("hades2.saveEditor.workbench.section.advanced")
+        guard let restrictedScope = popupButton(in: restrictedRoot, identifier: "hades2.saveEditor.scope"),
+              let restrictedMenu = restrictedScope.menu,
+              let advancedMenuItem = restrictedMenu.items.first(where: { $0.title == advancedScopeTitle }),
+              !advancedMenuItem.isEnabled else {
+            fail("Hades2 saveScopePicker did not disable unavailable Advanced domain item")
+        }
+        let readOnlyEntry = Hades2SaveEditorEntry(
+            id: "advanced:read-only-member", domain: "advanced", rawID: "ReadOnlyMember",
+            path: [.string("ReadOnlyMember")], displayName: "ReadOnlyMember", englishName: "ReadOnlyMember",
+            value: nil, valueType: "table", editable: false,
+            mutationKinds: ["addMembership", "removeMembership"],
+            group: nil, entityID: nil, entityName: nil, choices: [], choiceNames: [:],
+            constraints: nil, childCount: 0, pathAmbiguous: false,
+            investigationStatus: nil, investigationSnippet: nil,
+            investigationSourceStatus: nil, investigationReason: nil,
+            discoveryState: nil, discoveryReasonCode: nil, discoveryReason: nil,
+            baselineGeneration: restrictedModel.baselineGeneration!
+        )
+        let advancedHost = NSHostingView(
+            rootView: Hades2SaveAdvancedValueView(model: restrictedModel, entry: readOnlyEntry)
+                .environmentObject(localization)
+        )
+        let advancedWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        advancedWindow.isReleasedWhenClosed = false
+        advancedWindow.contentView = advancedHost
+        pumpUntil {
+            advancedHost.layoutSubtreeIfNeeded()
+            return namedNativeControl(advancedHost, role: "AXStaticText", name: "Fixture read-only table") != nil
+        }
+        let keyField = fields(advancedHost).first { $0.placeholderString == localization.string("hades2.saveEditor.advanced.key") }
+        let memberField = fields(advancedHost).first { $0.placeholderString == localization.string("hades2.saveEditor.advanced.memberValue") }
+        guard let keyField, let memberField, !keyField.isEnabled, !memberField.isEnabled else {
+            fail("read-only membership inputs remained enabled in Hades2SaveAdvancedValueView")
+        }
+        if namedNativeControl(advancedHost, role: "AXStaticText", name: localization.string("hades2.saveEditor.advanced.keyType")) != nil {
+            fail("keyType picker exposed redundant label in Hades2SaveAdvancedValueView")
+        }
+        advancedWindow.close()
+        restrictedWindow.performClose(nil)
+        pumpUntil { restrictedModel.workspaceID == nil }
+
         recordPhase("worker replacement and lost apply reply")
         let fixtureGeneration = session.lifecycleID
         session.restart()
