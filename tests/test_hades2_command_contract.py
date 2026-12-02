@@ -223,6 +223,12 @@ _, params = dispatch_runtime(
     "set_stat", {"stat": "enemyHealth", "locked": True, "value": 175}
 )
 assert params == {"stat": "enemyHealth", "locked": True, "value": 175}
+_, params = dispatch_runtime("set_stat", {"stat": "enemyHealth", "value": 150})
+assert params == {"stat": "enemyHealth", "value": 150}
+_, params = dispatch_runtime("set_stat", {"stat": "enemyHealth", "locked": True})
+assert params == {"stat": "enemyHealth", "locked": True}
+_, params = dispatch_runtime("set_stat", {"stat": "enemyHealth", "locked": False, "preserveValue": True})
+assert params == {"stat": "enemyHealth", "locked": False, "preserveValue": True}
 expect_error(
     "set_stat",
     {"stat": "enemyHealth", "locked": True, "value": 9},

@@ -1432,7 +1432,6 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         var current: Double?
         var range = 0.0...999_999.0
         var integer = false
-        var localTarget = false
         var available = canSetResource
         var apply: (String) -> Void
         switch edit {
@@ -1464,10 +1463,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
                 "enemyDamage": enemyDamageValue, "enemyHealth": enemyHealthValue]
             let boonStat = Hades2BoonStat(rawValue: id).flatMap { boonStats[$0] }
             current = boonStat?.value ?? values[id] ?? nil
-            let locked = isStatLocked(id)
-            localTarget = !locked
-            // An unlocked stat remains a local target until its explicit lock action.
-            apply = { if locked { self.setStat(id, text: $0, locked: true) } }
+            apply = { self.setStat(id, text: $0) }
         case .biomeTime:
             current = biomeTime; available = canSetBiomeTime && current != nil
             apply = { self.setCounter("biomeTime", text: $0) }
@@ -1521,7 +1517,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         default: restored = canonical(current)
         }
         guard generation == editGeneration else { return restored }
-        guard changed else { return localTarget ? text : restored }
+        guard changed else { return restored }
         guard available && !busy && pendingBlockingRequests == 0 && protocolCompatible else {
             onRejection("hades2.input.unavailable")
             presentFeedback(presentation("hades2.input.unavailable"), tone: .warning)
@@ -1685,16 +1681,19 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return true
     }
 
-    func setStat(_ stat: String, text: String, locked: Bool) {
+    func setStat(_ stat: String, text: String) {
         guard canEditStat(stat), let rule = Self.statRules[stat] else { return }
-        if !locked {
-            send(.setStat(stat: stat, locked: false, value: nil), title: "hades2.op.unlockStat")
-            return
-        }
-        guard let value = Double(text), value.isFinite, (rule.min...rule.max).contains(value) else { return }
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(raw), value.isFinite, (rule.min...rule.max).contains(value) else { return }
         if rule.integer && value.rounded() != value { return }
         let encodedValue: Any = rule.integer ? Int(value) : value
-        sendEdit(request: .setStat(stat: stat, locked: true, value: encodedValue), title: "hades2.op.updateStatLock")
+        sendEdit(request: .setStat(stat: stat, locked: nil, value: encodedValue), title: "hades2.op.updateStat")
+    }
+
+    func lockStat(_ stat: String, locked: Bool) {
+        guard canEditStat(stat), Self.statRules[stat] != nil else { return }
+        send(.setStat(stat: stat, locked: locked, value: nil, preserveValue: !locked),
+             title: locked ? "hades2.op.updateStatLock" : "hades2.op.unlockStat")
     }
 
     func setElement(_ element: String, text: String) {

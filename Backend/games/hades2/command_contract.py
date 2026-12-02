@@ -206,12 +206,15 @@ def _set_stat(raw):
     stat = params.get("stat")
     locked = params.get("locked")
     value = params.get("value")
-    rule = STAT_RULES.get(stat)
+    rule = STAT_RULES.get(stat) if isinstance(stat, str) else None
     if rule is None:
         raise Hades2ValueError("hades2.error.unknownStat", "未知属性。")
-    if type(locked) is not bool:
+    if "locked" in params and type(locked) is not bool:
         raise Hades2ValueError("hades2.error.lockedBoolean", "锁定值必须为布尔值。")
-    if locked:
+    preserve_value = params.get("preserveValue", False)
+    if type(preserve_value) is not bool or (preserve_value and locked is not False):
+        raise Hades2ValueError("hades2.error.lockedBoolean", "锁定值必须为布尔值。")
+    if locked is not False and not (locked is True and "value" not in params):
         if (
             type(value) not in (int, float)
             or isinstance(value, bool)

@@ -245,6 +245,42 @@ def test_combat_stats():
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 168)
             """)
             assert not adapter.preferences["statLocks"]
+
+            # Editing applies without a lock. Editing an existing lock
+            # updates that saved target, and unlocking keeps the in-run value.
+            state = adapter.execute("set_stat", {"stat": "attackRange", "value": 200})
+            assert state["stats"]["attackRange"] == {"value": 200, "locked": False}
+            transport.evaluate('CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)')
+            assert not adapter.preferences["statLocks"]
+
+            adapter.execute("set_stat", {"stat": "manaCost", "value": 80.1234})
+            state = adapter.execute("set_stat", {"stat": "manaCost", "locked": True})
+            assert state["stats"]["manaCost"] == {"value": 80.1234, "target": 80.1234, "locked": True}
+            assert adapter.preferences["statLocks"] == {"manaCost": 80.1234}
+            state = adapter.execute("set_stat", {"stat": "manaCost", "value": 40})
+            assert state["stats"]["manaCost"] == {"value": 40, "target": 40, "locked": True}
+            assert adapter.preferences["statLocks"] == {"manaCost": 40}
+
+            assert set_stat("enemyProjectileSpeed", 50)["locked"] is True
+            state = adapter.execute(
+                "set_stat", {"stat": "enemyProjectileSpeed", "locked": False, "preserveValue": True}
+            )
+            assert state["stats"]["enemyProjectileSpeed"] == {"value": 50, "locked": False}
+            assert adapter.preferences["statLocks"] == {"manaCost": 40}
+            transport.evaluate("""
+                assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.5)
+                CurrentRun = ShallowCopyTable(CurrentRun)
+                MapState = { EquippedWeapons = MapState.EquippedWeapons }
+                EquipBoons()
+                UpdateTimers(0)
+                CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 1.25)
+                assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)
+                assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 8)
+            """)
+            state = adapter.observe_runtime()
+            assert state["stats"]["attackRange"] == {"value": 100, "locked": False}
+            assert state["stats"]["manaCost"] == {"value": 40, "target": 40, "locked": True}
+            assert adapter.preferences["statLocks"] == {"manaCost": 40}
         finally:
             transport.close()
 

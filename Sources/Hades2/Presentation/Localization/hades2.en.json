@@ -446,6 +446,7 @@
     "hades2.op.updateMultiplier": "Updating Multiplier",
     "hades2.op.updateRerolls": "Updating Change of Fate Count",
     "hades2.op.updateResource": "Updating Resource",
+    "hades2.op.updateStat": "Updating Stat",
     "hades2.op.updateStatLock": "Updating Stat Lock",
     "hades2.op.updateVital": "Updating {0}",
     "hades2.profile.empty": "No custom configurations yet. Saved configurations appear here.",

@@ -54,7 +54,8 @@ for raw in sys.stdin:
  if command=='set_element': state['elements'][0]['count']=params['amount']
  if command=='set_stat':
   previous=state['stats'].get(params['stat'], {})
-  state['stats'][params['stat']]={'value':params.get('value',previous.get('value')),'locked':params['locked']}
+  state['stats'][params['stat']]={'value':params.get('value',previous.get('value')),
+                                  'locked':params.get('locked',previous.get('locked',False))}
  if command=='set_desired': state[params['feature']]=params['value']
  if command=='set_boon_rarity_desired': state['boonRarity']=params
  if command=='set_gathering_desired':
@@ -808,9 +809,10 @@ struct HeaderFixture: View {
   complete(.counter("spellCharge"),"25.5",command:"set_counter")
   complete(.element("Fire"),"26",command:"set_element")
   complete(.stat("dodge"),"27.5",command:"set_stat")
-  let statCount=commands("set_stat").count
-  check(model.completeTextEdit(.stat("crit"),text:"28",generation:generation)=="28", "unlocked stat target was not kept")
-  pump(0.45); check(commands("set_stat").count==statCount, "unlocked stat blur changed its explicit lock semantics")
+  complete(.stat("crit"),"28",command:"set_stat")
+  let critParams=commands("set_stat").last?["params"] as? [String:Any]
+  check(critParams?["locked"] == nil && !model.critLocked && model.critValue == 28,
+        "unlocked stat edit must change the value without engaging the lock")
   check(model.completeTextEdit(.stat("grasp"),text:"21.5",generation:generation)=="21", "integer stat silently truncated")
   for (feature,value) in [("damageMultiplier","5.5"),("moneyMultiplier","6.5"),("resourceMultiplier","7.5")] {
    complete(.multiplier(feature),value,command:"set_desired")
@@ -853,12 +855,14 @@ struct HeaderFixture: View {
   // A later lock cannot replace an earlier lock across the intervening unlock.
   let beforeLocks=commands("set_stat").count
   model.refreshFromHost(); check(model.busy, "queue-order fixture did not begin")
-  model.setStat("dodge",text:"33.3",locked:true)
-  model.setStat("dodge",text:"33.3",locked:false)
-  model.setStat("dodge",text:"44.4",locked:true)
-  waitForCommand("set_stat",count:beforeLocks+3)
-  let locks=commands("set_stat").suffix(3).compactMap { $0["params"] as? [String:Any] }
-  check(locks.map { $0["locked"] as? Bool } == [true,false,true] && model.dodgeLocked && model.dodgeValue==44.4,
+  model.setStat("dodge",text:"33.3")
+  model.lockStat("dodge",locked:true)
+  model.lockStat("dodge",locked:false)
+  model.setStat("dodge",text:"44.4")
+  model.lockStat("dodge",locked:true)
+  waitForCommand("set_stat",count:beforeLocks+5)
+  let locks=commands("set_stat").suffix(5).compactMap { $0["params"] as? [String:Any] }
+  check(locks.map { $0["locked"] as? Bool } == [nil,true,false,nil,true] && model.dodgeLocked && model.dodgeValue==44.4,
         "completed lock/unlock/lock actions changed order or lost the last accepted intent")
 
   phase("editing:queued-actions")

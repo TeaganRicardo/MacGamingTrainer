@@ -2047,7 +2047,7 @@ struct Hades2TrainerView: View {
             supported: model.statSupport[stat] != false,
             available: model.statAvailable[stat] != false,
             editable: model.canEditStat(stat),
-            onLock: { model.setStat(stat, text: text.wrappedValue, locked: !locked) },
+            onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: completing(.stat(stat))
         )
     }

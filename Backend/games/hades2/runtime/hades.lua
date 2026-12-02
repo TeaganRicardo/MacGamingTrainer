@@ -75,7 +75,7 @@ if __MacGamingTrainerV1 == nil then
     },
     -- END GENERATED DURABLE DESIRED FEATURES
     biomeTimerFrozen = false,
-    resourceLocks = {}, vitalLocks = {}, elementLocks = {}, statTargets = {}, statRuntime = {}, hooks = {}, featureErrors = {}, gatheringProbabilities = {},
+    resourceLocks = {}, vitalLocks = {}, elementLocks = {}, statTargets = {}, statLocks = {}, statRuntime = {}, hooks = {}, featureErrors = {}, gatheringProbabilities = {},
     catalogCache = {}, specialChoiceOpens = {}, specialChoiceRun = nil,
     requests = previousModule and previousModule.requests or {},
     requestOrder = previousModule and previousModule.requestOrder or {},
@@ -2004,7 +2004,7 @@ if __MacGamingTrainerV1 == nil then
     M.elementLocks = {}
     M.rerollsLock = nil
     M.biomeTimerFrozen = false
-    M.statTargets = {}
+    M.statTargets, M.statLocks = {}, {}
     M.nextOccurrenceTarget = nil
     M.nextOccurrenceToken = nil
   end
@@ -2169,6 +2169,10 @@ if __MacGamingTrainerV1 == nil then
       local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
         deactivateRuntime()
+        if M.session ~= SessionState or M.run ~= CurrentRun then
+          -- A one-time edit belongs to its run. Saved locks follow the next owner.
+          M.statTargets = shallowCopy(M.statLocks)
+        end
         M.session, M.run, M.hero = SessionState, CurrentRun, hero
         M.featureErrors = {}
       end
@@ -3782,7 +3786,7 @@ if __MacGamingTrainerV1 == nil then
       local ok, result = pcall(entry.value, hero, support)
       if ok and finite(result) then value = result end
     end
-    local target = M.statTargets[stat]
+    local target = M.statLocks[stat]
     local locked = target ~= nil
     if locked and entry and entry.active then
       local ok, active = pcall(entry.active, hero, value)
@@ -9545,7 +9549,7 @@ if __MacGamingTrainerV1 == nil then
       -- Private resident receipt of the durable lock targets. These tables
       -- represent intent even when their native owners are not yet mounted.
       residentDesiredLocks = {
-        statLocks = M.statTargets, vitalLocks = M.vitalLocks,
+        statLocks = M.statLocks, vitalLocks = M.vitalLocks,
         resourceLocks = M.resourceLocks, elementLocks = M.elementLocks,
         rerollsLock = M.rerollsLock == nil and jsonNull or M.rerollsLock,
       },
@@ -14995,7 +14999,9 @@ if __MacGamingTrainerV1 == nil then
       if rerolls ~= nil and (not finite(rerolls) or rerolls % 1 ~= 0
           or rerolls < 0 or rerolls > 999999) then error("Invalid staged rerolls") end
       runtimeState.markMutation()
-      M.statTargets, M.vitalLocks, M.resourceLocks = stats, vitals, resources
+      for stat in pairs(M.statLocks) do M.statTargets[stat] = nil end
+      for stat, value in pairs(stats) do M.statTargets[stat] = value end
+      M.statLocks, M.vitalLocks, M.resourceLocks = stats, vitals, resources
       M.elementLocks, M.rerollsLock = elements, rerolls
       reconcileDesired(false)
       if anyDesired() then installGuard()
@@ -15130,21 +15136,31 @@ if __MacGamingTrainerV1 == nil then
       local stat, locked, value = params.stat, params.locked, params.value
       local entry = statRegistry[stat]
       if entry == nil then error("Unknown stat") end
-      if type(locked) ~= "boolean" then error("locked must be boolean") end
-      if locked then
-        if not finite(value) then error("Stat value must be finite") end
-        if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end
-        if value < entry.min or value > entry.max then error("Stat value is outside the supported range") end
+      if locked ~= nil and type(locked) ~= "boolean" then error("locked must be boolean") end
+      local preserveValue = params.preserveValue
+      if preserveValue ~= nil and type(preserveValue) ~= "boolean"
+          or preserveValue and locked ~= false then error("Invalid preserveValue for stat") end
+      if locked ~= false then
         local support = statSupport()
         if not support[stat] then error("Stat is unavailable in this game build") end
         local available = statAvailableMap(support)
         if not available[stat] then error("Stat owner is unavailable") end
+        if locked and value == nil then
+          value = statState(stat, M.runtimeOwners.hero(), support).value
+        end
+        if not finite(value) then error("Stat value must be finite") end
+        if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end
+        if value < entry.min or value > entry.max then error("Stat value is outside the supported range") end
         runtimeState.markMutation()
         M.statTargets[stat] = value
+        if locked == true or M.statLocks[stat] ~= nil then M.statLocks[stat] = value end
       else
         runtimeState.markMutation()
-        M.statTargets[stat] = nil
-        entry.release()
+        M.statLocks[stat] = nil
+        if not preserveValue then
+          M.statTargets[stat] = nil
+          entry.release()
+        end
       end
       M.featureErrors["stat:" .. stat] = nil
       reconcileDesired(true, "stat:" .. stat)

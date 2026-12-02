@@ -446,6 +446,7 @@
     "hades2.op.updateMultiplier": "更新倍率",
     "hades2.op.updateRerolls": "更新{term:officialTerms.reroll}次数",
     "hades2.op.updateResource": "更新资源",
+    "hades2.op.updateStat": "修改属性值",
     "hades2.op.updateStatLock": "更新属性锁定",
     "hades2.op.updateVital": "更新{0}",
     "hades2.profile.empty": "暂无自定义配置。保存后会出现在这里。",
