@@ -1818,7 +1818,8 @@ if __MacGamingTrainerV1 == nil then
       -- Native recalculation may fail after the trainer temporarily restores
       -- the original values. Reapply the requested scale before propagating
       -- that error, and leave dirty set if reapplication itself fails.
-      local ok, results = pcall(function() return table.pack(original(names, ...)) end)
+      local results = table.pack(pcall(original, names, ...))
+      local ok = results[1]
       for _, item in ipairs(affected) do
         local record = item.record
         if ownsRecord(record, hero) then
@@ -1826,8 +1827,8 @@ if __MacGamingTrainerV1 == nil then
           record.dirty = nil
         end
       end
-      if not ok then error(results) end
-      return table.unpack(results, 1, results.n)
+      if not ok then error(results[2]) end
+      return table.unpack(results, 2, results.n)
     end
     local function active(stat, hero)
       local record = M.statRuntime[stat]
