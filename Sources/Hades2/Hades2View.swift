@@ -41,7 +41,6 @@ struct Hades2TrainerView: View {
     @State private var search = ""
     @State private var gameSpeedPreview: String?
     @State private var rerollsInitialized = false
-    @State private var exactSearch = ""
     @State private var exactSourceSelection = ""
     @State private var traitSearch = ""
     @State private var managedTraitSelection = ""
@@ -83,29 +82,6 @@ struct Hades2TrainerView: View {
         sortedBoons(model.exactBoonOptions.filter { $0.acquisitionMode == "chaosCurse" })
     }
 
-    private var genericExactCatalog: [BoonOption] {
-        sortedBoons(model.exactBoonOptions.filter { option in
-            option.acquisitionMode != "chaosBlessing"
-                && option.acquisitionMode != "chaosCurse"
-        })
-    }
-
-    private var genericExactBoons: [BoonOption] {
-        genericExactCatalog.filter { option in
-            exactSearch.isEmpty
-                || option.name.localizedCaseInsensitiveContains(exactSearch)
-                || option.englishName.localizedCaseInsensitiveContains(exactSearch)
-                || option.targetID.localizedCaseInsensitiveContains(exactSearch)
-                || option.id.localizedCaseInsensitiveContains(exactSearch)
-                || option.sourceId.localizedCaseInsensitiveContains(exactSearch)
-                || option.sourceName.localizedCaseInsensitiveContains(exactSearch)
-                || option.sourceEnglishName.localizedCaseInsensitiveContains(exactSearch)
-                || option.sectionTitle.localizedCaseInsensitiveContains(exactSearch)
-                || option.englishSectionTitle.localizedCaseInsensitiveContains(exactSearch)
-                || option.category.localizedCaseInsensitiveContains(exactSearch)
-                || option.englishCategory.localizedCaseInsensitiveContains(exactSearch)
-        }
-    }
     private var material: MaterialResource? { filtered.first { $0.id == selectedMaterial } }
 
     private func resourceGroups(_ options: [MaterialResource]) -> [TrainerPickerSection<MaterialResource>] {
@@ -169,7 +145,7 @@ struct Hades2TrainerView: View {
         var order: [String] = []
         var titles: [String: String] = [:]
         var buckets: [String: [BoonOption]] = [:]
-        for option in genericExactBoons {
+        for option in model.filteredExactBoonOptions {
             let sourceID = exactSourceGroupID(option)
             if buckets[sourceID] == nil {
                 order.append(sourceID)
@@ -188,7 +164,11 @@ struct Hades2TrainerView: View {
     }
 
     private var selectedExactSourceGroup: ExactBoonSourceGroup? {
-        exactBoonSourceGroups.first { $0.id == exactSourceSelection }
+        let groups = exactBoonSourceGroups
+        if let selected = model.visibleExactBoon {
+            return groups.first { $0.id == exactSourceGroupID(selected) }
+        }
+        return groups.first { $0.id == exactSourceSelection } ?? groups.first
     }
 
     private var selectedExactItems: [BoonOption] {
@@ -197,12 +177,7 @@ struct Hades2TrainerView: View {
 
     private var exactItemSelection: Binding<String> {
         Binding(
-            get: {
-                guard selectedExactItems.contains(where: { $0.id == model.selectedExactBoon }) else {
-                    return ""
-                }
-                return model.selectedExactBoon
-            },
+            get: { model.visibleExactBoon?.id ?? "" },
             set: { itemID in
                 guard !itemID.isEmpty,
                       selectedExactItems.contains(where: { $0.id == itemID }) else { return }
@@ -212,26 +187,10 @@ struct Hades2TrainerView: View {
     }
 
     private func selectExactSource(_ sourceID: String) {
-        guard let source = exactBoonSourceGroups.first(where: { $0.id == sourceID }) else { return }
+        guard sourceID != selectedExactSourceGroup?.id,
+              exactBoonSourceGroups.contains(where: { $0.id == sourceID }) else { return }
         exactSourceSelection = sourceID
-        if !source.items.contains(where: { $0.id == model.selectedExactBoon }) {
-            model.selectedExactBoon = ""
-        }
-    }
-
-    private func repairExactSourceSelection() {
-        let groups = exactBoonSourceGroups
-        guard !groups.isEmpty else { return }
-
-        let selectedGroup = groups.first(where: { group in
-            group.items.contains(where: { $0.id == model.selectedExactBoon })
-        })
-        if exactSearch.isEmpty, let selectedGroup {
-            exactSourceSelection = selectedGroup.id
-            return
-        }
-        if groups.contains(where: { $0.id == exactSourceSelection }) { return }
-        exactSourceSelection = selectedGroup?.id ?? groups[0].id
+        model.selectedExactBoon = ""
     }
 
     private func repairChaosPairSelections() {
@@ -916,7 +875,7 @@ struct Hades2TrainerView: View {
             olympianIDs: olympianBoons.map(\.id),
             pickupIDs: pickupRewards.map(\.id),
             specialIDs: specialBoons.map(\.id),
-            exactIDs: genericExactCatalog.map(\.id),
+            exactIDs: model.genericExactBoonOptions.map(\.id),
             filteredResourceIDs: filtered.map(\.id)
         )
     }
@@ -1669,13 +1628,19 @@ struct Hades2TrainerView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: true, vertical: false)
             TrainerNumberField(
-                text: $model.acquisitionLevel,
+                text: Binding(
+                    get: { model.acquisitionSupportsLevel ? model.acquisitionLevel : "" },
+                    set: { model.acquisitionLevel = $0 }
+                ),
+                placeholder: "—",
                 accessibilityLabel: text("hades2.acquisition.level"),
                 accessibilityIdentifier: "hades2.acquisition.level",
                 width: theme.inlineFieldWidth,
                 enabled: model.acquisitionSupportsLevel,
                 onCommit: { value in
-                    guard let level = Int(value.text), (1...999_999).contains(level) else {
+                    guard value.changed else { return value.text }
+                    guard let level = Int(value.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                          (1...999_999).contains(level) else {
                         return value.rejected(message: text("hades2.acquisition.invalidLevel"))
                     }
                     return String(level)
@@ -1744,16 +1709,26 @@ struct Hades2TrainerView: View {
     }
 
     private var boonAcquisitionPanel: some View {
-        TrainerAcquisitionPanel(
+        let exactOption = model.visibleExactBoon
+        let blessing = model.selectedChaosBlessing
+        let curse = model.selectedChaosCurse
+        let review = model.acquisitionReviewAction
+        return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
             icon: Hades2WorkbenchIcon.exactBoons,
-            search: $exactSearch,
+            search: $model.exactBoonSearch,
             searchPlaceholder: text("hades2.spawn.search"),
             clearLabel: localization.localized("host.search.clear")
         ) {
             acquisitionSettingsRow
         } rows: {
             VStack(alignment: .leading, spacing: 16) {
+                if review != nil {
+                    TrainerInlineNotice(color: theme.warning) {
+                        Text(text("hades2.acquisition.reviewChanged")).font(.caption)
+                    }
+                    .accessibilityIdentifier("hades2.acquisition.review")
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     TrainerDualInlinePickerLayout(
                         minimumPickerWidth: 144,
@@ -1771,7 +1746,7 @@ struct Hades2TrainerView: View {
                             }
                         }
                         .labelsHidden()
-                        .trainerPicker(.layoutAllocated, state: model.canAcquireChaosPair && !chaosBlessingOptions.isEmpty ? .interactive : .unavailable)
+                        .trainerPicker(.layoutAllocated, state: !chaosBlessingOptions.isEmpty ? .interactive : .unavailable)
 
                         exactBoonCaption("hades2.spawn.chaosCurse")
                         Picker(text("hades2.spawn.chaosCurse"), selection: $model.selectedChaosCurse) {
@@ -1783,19 +1758,21 @@ struct Hades2TrainerView: View {
                             }
                         }
                         .labelsHidden()
-                        .trainerPicker(.layoutAllocated, state: model.canAcquireChaosPair && !chaosCurseOptions.isEmpty ? .interactive : .unavailable)
+                        .trainerPicker(.layoutAllocated, state: !chaosCurseOptions.isEmpty ? .interactive : .unavailable)
 
                         exactBoonShortcut(.acquireChaosPair)
                         TrainerSecondaryActionButton(
-                            title: text("hades2.spawn.acquire"),
+                            title: text(review == .chaos
+                                ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
                             enabled: model.canAcquireChaosPair
-                                && chaosBlessingOptions.contains(where: { $0.id == model.selectedChaosBlessing })
-                                && chaosCurseOptions.contains(where: { $0.id == model.selectedChaosCurse }),
+                                && chaosBlessingOptions.contains(where: { $0.id == blessing })
+                                && chaosCurseOptions.contains(where: { $0.id == curse }),
                             widthRole: .compactRow
                         ) {
                             _ = model.acquireChaosPair(
-                                blessingReward: model.selectedChaosBlessing,
-                                curseReward: model.selectedChaosCurse
+                                blessingReward: blessing,
+                                curseReward: curse,
+                                invocation: review == .chaos ? .confirmation : .button
                             )
                         }
                     }
@@ -1811,8 +1788,9 @@ struct Hades2TrainerView: View {
                             accessibilityLabel: text("hades2.spawn.chaosEncounters"),
                             accessibilityIdentifier: "hades2.spawn.chaosEncounters",
                             width: theme.inlineFieldWidth,
-                            enabled: model.canAcquireChaosPair,
+                            enabled: !chaosBlessingOptions.isEmpty && !chaosCurseOptions.isEmpty,
                             onCommit: { completion in
+                                guard completion.changed else { return completion.text }
                                 guard let count = Int(completion.text.trimmingCharacters(in: .whitespacesAndNewlines)),
                                       (1...100).contains(count) else {
                                     return completion.rejected(message: text("hades2.error.chaosEncountersRange"))
@@ -1833,7 +1811,7 @@ struct Hades2TrainerView: View {
                     Picker(
                         text("hades2.spawn.exactSource"),
                         selection: Binding(
-                            get: { exactSourceSelection },
+                            get: { selectedExactSourceGroup?.id ?? "" },
                             set: { selectExactSource($0) }
                         )
                     ) {
@@ -1845,43 +1823,44 @@ struct Hades2TrainerView: View {
                         }
                     }
                     .labelsHidden()
-                    .trainerPicker(.layoutAllocated, state: model.canAcquireExactReward && !exactBoonSourceGroups.isEmpty ? .interactive : .unavailable)
+                    .trainerPicker(.layoutAllocated, state: !exactBoonSourceGroups.isEmpty ? .interactive : .unavailable)
 
                     exactBoonCaption("hades2.spawn.exactTarget")
                     Picker(text("hades2.spawn.exactTarget"), selection: exactItemSelection) {
-                        if selectedExactItems.isEmpty || exactItemSelection.wrappedValue.isEmpty {
+                        if selectedExactItems.isEmpty {
                             Text(text("hades2.spawn.noItems")).tag("")
+                        } else if exactOption == nil {
+                            Text(text("hades2.acquisition.chooseReward")).tag("")
                         }
                         ForEach(selectedExactItems) { option in
                             Text(exactItemLabel(option)).tag(option.id)
                         }
                     }
                     .labelsHidden()
-                    .trainerPicker(.layoutAllocated, state: model.canAcquireExactReward && !selectedExactItems.isEmpty ? .interactive : .unavailable)
+                    .trainerPicker(.layoutAllocated, state: !selectedExactItems.isEmpty ? .interactive : .unavailable)
 
                     exactBoonShortcut(.acquireExactBoon)
                     TrainerSecondaryActionButton(
-                        title: text("hades2.spawn.acquire"),
-                        enabled: model.canAcquireExactReward
-                            && selectedExactItems.contains(where: { $0.id == model.selectedExactBoon }),
+                        title: text(review == .exact
+                            ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
+                        enabled: model.canAcquireExactReward && exactOption != nil,
                         widthRole: .compactRow
                     ) {
-                        _ = model.acquireExactBoon(model.selectedExactBoon)
+                        guard let exactOption else { return }
+                        _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
                     }
                 }
-                .onAppear { repairExactSourceSelection() }
-                .onChange(of: exactSearch) { _, _ in repairExactSourceSelection() }
-                .onChange(of: model.exactBoonOptions.map(\.id)) { _, _ in repairExactSourceSelection() }
-                if let option = selectedExactItems.first(where: { $0.id == model.selectedExactBoon }),
-                   option.supportsForceAcquisition {
+                if let option = exactOption, option.supportsForceAcquisition {
+                    let forceTitle = option.acquisitionMode == "arcana" ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"
                     HStack {
                         Spacer()
                         TrainerSecondaryActionButton(
-                            title: text(option.acquisitionMode == "arcana" ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"),
+                            title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
                             enabled: model.canAcquireExactReward,
                             widthRole: .sheet
                         ) {
-                            _ = model.acquireExactBoon(option.id, force: true)
+                            _ = model.acquireExactBoon(option.id, force: true,
+                                invocation: review == .forceExact ? .confirmation : .button)
                         }
                     }
                 }
@@ -1890,6 +1869,9 @@ struct Hades2TrainerView: View {
         .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.selectedExactBoon) { _, _ in model.activateAcquisition(.exact) }
+        .onChange(of: model.exactBoonSearch) { _, _ in
+            if model.acquisitionTarget == .exact { model.activateAcquisition(.exact) }
+        }
         .onChange(of: model.acquisitionRarity) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
         .onChange(of: model.acquisitionLevel) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
         .onChange(of: model.nativeRarityOrder) { _, _ in model.activateAcquisition(model.acquisitionTarget) }

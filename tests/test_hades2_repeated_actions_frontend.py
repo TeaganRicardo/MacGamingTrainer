@@ -128,6 +128,8 @@ for line in sys.stdin:
         "capabilities": {
             "spawnReward": True,
             "specialChoice": True,
+            "acquireExactReward": True,
+            "acquireChaosPair": True,
             "worldActions": world_mode != "no_world_cap",
         },
         "occurrenceTargets": [{"id": "charon", "kind": "shop", "sourceId": "charon"}],
@@ -216,7 +218,10 @@ func waitForIdle(_ model: Hades2TrainerModel, logURL: URL, phase: String) {
              + "dispatched=[\(dispatched)]")
     }
 }
-func makeReward(_ id: String, group: String = "pickup") -> BoonOption {
+func makeReward(
+    _ id: String, group: String = "pickup", acquisitionMode: String = "",
+    rarities: [String] = [], supportsLevel: Bool = false
+) -> BoonOption {
     BoonOption(
         id: id, name: id, englishName: id, category: "Pickup",
         englishCategory: "Pickup", kind: "consumable", group: group,
@@ -224,8 +229,8 @@ func makeReward(_ id: String, group: String = "pickup") -> BoonOption {
         englishSectionTitle: "Pickup", sourceId: "Pickup",
         sourceName: "Pickup", sourceEnglishName: "Pickup",
         nativeChoice: false, nativeChoiceTitle: "",
-        nativeChoiceEnglishTitle: "", acquisitionMode: "",
-        rarities: [], supportsLevel: false,
+        nativeChoiceEnglishTitle: "", acquisitionMode: acquisitionMode,
+        rarities: rarities, supportsLevel: supportsLevel,
         sortSection: 1, sortGroup: 1, sortOrder: 1
     )
 }
@@ -525,6 +530,65 @@ struct Main {
         }
         check(specials.count == 1,
               "special-reward shortcut bypassed typed spawn dispatch: \(specials)")
+
+        let exact = makeReward("VisibleExactReward", group: "exact", acquisitionMode: "direct",
+                               rarities: ["Rare"], supportsLevel: true)
+        let otherExact = makeReward("OtherFilteredReward", group: "exact", acquisitionMode: "direct")
+        let blessing = makeReward("ChaosBlessing", group: "exact", acquisitionMode: "chaosBlessing",
+                                  rarities: ["Rare", "Heroic"], supportsLevel: true)
+        let curse = makeReward("ChaosCurse", group: "exact", acquisitionMode: "chaosCurse")
+        model.boons += [exact, otherExact, blessing, curse]
+        model.selectedExactBoon = exact.id
+        model.selectedChaosBlessing = blessing.id
+        model.selectedChaosCurse = curse.id
+        model.acquisitionRarity = "Rare"
+        check(model.activateAcquisition(.exact), "fixture could not select an exact reward")
+
+        @MainActor func exactRequests() -> [[String: Any]] {
+            loggedCommands(at: logURL).compactMap { row in
+                guard row["command"] as? String == "spawn_reward",
+                      let params = row["params"] as? [String: Any],
+                      params["reward"] as? String == exact.id else { return nil }
+                return params
+            }
+        }
+        model.exactBoonSearch = otherExact.id
+        check(model.filteredExactBoonOptions.map(\.id) == [otherExact.id] && model.visibleExactBoon == nil,
+              "fixture filter did not hide the selected exact reward")
+        check(!model.acquireExactBoon(exact.id), "direct submission accepted the hidden reward")
+        model.performShortcut(.acquireExactBoon)
+        model.exactBoonSearch = ""
+        check(model.visibleExactBoon?.id == exact.id, "clearing the filter did not restore the selected reward")
+
+        // When catalog data is populated, revoking execution capability blocks submission
+        // while still allowing catalog selection/settings inspection.
+        model.capabilities["acquireExactReward"] = false
+        check(model.visibleExactBoon?.id == exact.id
+              && model.acquisitionSupportsLevel && model.acquisitionAllowsCallerRarity,
+              "revoking execution capability broke offline/scene catalog browsing")
+        model.performShortcut(.acquireExactBoon)
+        check(!model.acquireExactBoon(exact.id), "direct submission ignored the revoked capability")
+        pump(0.20)
+        check(exactRequests().isEmpty, "a hidden or unavailable exact reward reached the backend")
+
+        model.capabilities["acquireExactReward"] = true
+        model.performShortcut(.acquireExactBoon)
+        waitForIdle(model, logURL: logURL, phase: "visible exact shortcut")
+        check(exactRequests().count == 1, "the selected exact reward did not recover after clearing the filter")
+
+        // A cross-row request must not send the reset level until reviewed,
+        // even when the shortcut is invoked more than once.
+        check(model.activateAcquisition(.chaos), "fixture could not activate Chaos settings")
+        model.acquisitionLevel = "7"
+        model.performShortcut(.acquireExactBoon)
+        check(model.acquisitionReviewAction == .exact && model.acquisitionLevel == "1"
+              && model.acquisitionRarity == "Rare", "changed level was not projected for review")
+        model.performShortcut(.acquireExactBoon)
+        check(!model.acquireExactBoon(exact.id), "an ordinary button press bypassed the confirmation state")
+        pump(0.20)
+        check(exactRequests().count == 1, "the shortcut submitted an unconfirmed level")
+        check(model.acquireExactBoon(exact.id, invocation: .confirmation), "the exact reward confirmation did not submit")
+        waitForIdle(model, logURL: logURL, phase: "reviewed exact level")
 
         // Preserve the supported idle success path as well as rejecting
         // Disable All during a burst.
