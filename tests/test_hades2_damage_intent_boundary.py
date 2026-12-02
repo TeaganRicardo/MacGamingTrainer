@@ -157,7 +157,7 @@ try:
 except UnsupportedSchemaVersionError:
     pass
 else:
-    raise AssertionError('future v14 desired-state was overwritten')
+    raise AssertionError('future v15 desired-state was overwritten')
 assert future_desired_path.read_bytes() == future_raw
 
 profiles = Hades2ProfileService(base / 'profiles')
