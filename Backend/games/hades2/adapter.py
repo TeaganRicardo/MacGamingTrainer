@@ -948,6 +948,7 @@ class Hades2Adapter(GameAdapter):
             self.state.update(
                 version=version if version.startswith('1.') else '1.' + version,
                 warnings=list(dict.fromkeys([*self._startup_warnings, *identity.get('warnings', [])])),
+                warningArguments=dict(identity.get('warningArguments', {})),
                 steamBuild=identity['steam_build'],
             )
         except Exception as error:
@@ -1116,6 +1117,12 @@ class Hades2Adapter(GameAdapter):
         catalog_warnings=decoded.get('warnings') if isinstance(decoded.get('warnings'),list) else []
         if prior_warnings or catalog_warnings:
             decoded['warnings']=list(dict.fromkeys([*prior_warnings,*catalog_warnings]))
+            prior_arguments = self.state.get('warningArguments')
+            catalog_arguments = decoded.get('warningArguments')
+            decoded['warningArguments'] = {
+                **(prior_arguments if isinstance(prior_arguments, dict) else {}),
+                **(catalog_arguments if isinstance(catalog_arguments, dict) else {}),
+            }
         capabilities=decoded.get('capabilities')
         if not isinstance(capabilities,dict):capabilities={}
         # A connected resident is authoritative about its own capabilities.

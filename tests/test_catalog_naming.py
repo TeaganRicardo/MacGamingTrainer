@@ -195,7 +195,10 @@ assert result['resources'][0]['englishName'] == 'Unknown Resource · UnknownReso
 assert result['resources'][0]['officialName'] is False
 assert result['resources'][0]['nameSource'] == 'trainer_generic_zh'
 assert result['resources'][0]['englishNameSource'] == 'trainer_generic_en'
-assert any('已保留并使用官方英文名或内部名称' in warning for warning in result.get('warnings', []))
+warning_key = 'hades2.error.missingOfficialNames'
+assert result['warnings'] == [warning_key]
+game_name, missing_count = result['warningArguments'][warning_key]
+assert game_name == 'Hades II' and int(missing_count) > 0
 
 # Exact acquisition and mounted effects show official bilingual names, never
 # raw trait or source IDs. Each case supplies the official game text it needs.

@@ -95,12 +95,14 @@ def dispatch_runtime(command, params, request_id="request"):
     return result, validated
 
 
-def expect_error(command, params, message):
+def expect_error(command, params, message, presentation=None):
     probe.calls.clear()
     try:
         contract.dispatch(command, params, "invalid-request")
     except Exception as error:
         diagnostic = getattr(error, "diagnostic", None)
+        if presentation is not None:
+            assert getattr(error, "presentation", None) == presentation
         assert (diagnostic or str(error)) == message, (
             command,
             diagnostic,
@@ -529,7 +531,8 @@ assert world_cancel == {
 expect_error(
     "apply_world_exit",
     {"doorToken": "", "room": "combat", "reward": "WeaponUpgrade"},
-    "World exit token is invalid or stale",
+    "World exit token is invalid or stale.",
+    "hades2.error.worldExitChanged",
 )
 # #832: a room type alone is a complete target; the reward is optional.
 _, room_only = dispatch_runtime(
@@ -548,7 +551,9 @@ for invalid in (
     {"doorToken": "exit:1", "room": "combat", "reward": ""},
     {"doorToken": "exit:1", "room": "combat", "reward": 3},
 ):
-    expect_error("apply_world_exit", invalid, "World exit target is invalid")
+    part = "room" if not invalid.get("room") else "reward"
+    expect_error("apply_world_exit", invalid, f"World exit {part} is invalid.",
+                 f"hades2.error.worldExit{part.title()}Unavailable")
 _, occurrence_apply = dispatch_runtime(
     "apply_world_occurrence",
     {"target": "npc:Nemesis"},
@@ -571,7 +576,8 @@ expect_error("apply_world_occurrence", {"target": ""}, "下一次遭遇目标无
 expect_error(
     "cancel_world_occurrence",
     {"leaseToken": ""},
-    "World occurrence lease is invalid or stale",
+    "World occurrence lease is invalid or stale.",
+    "hades2.error.invalidNextOccurrence",
 )
 
 

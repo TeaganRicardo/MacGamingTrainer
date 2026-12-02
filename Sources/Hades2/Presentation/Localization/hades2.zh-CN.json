@@ -148,6 +148,7 @@
     "hades2.error.focusRestoreFailed": "后台暂停标志恢复失败：{0}",
     "hades2.error.focusRestoreMismatch": "后台暂停标志恢复校验失败。",
     "hades2.error.gameNotInstalled": "未检测到已安装的 {0}。请先通过 Steam 安装游戏后再试。",
+    "hades2.error.steamLaunchUnavailable": "修改器无法通过 Steam 启动《哈迪斯 II》。请从 Steam 库打开游戏。",
     "hades2.error.gameNotRunning": "请先启动 {0} 并进入存档。",
     "hades2.error.gameSpeedRange": "游戏速度范围为 0–10。",
     "hades2.error.graspRange": "悟性上限必须是 0–999 的整数。",

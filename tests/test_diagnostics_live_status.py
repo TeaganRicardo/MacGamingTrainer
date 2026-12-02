@@ -74,6 +74,7 @@ def test_failed_live_refresh_does_not_report_stale_runtime_state_as_ok():
         "runCount",
     ):
         assert checks[check_id]["ok"] is False, check_id
+        assert checks[check_id]["status"] == "unknown", check_id
     process_check = checks["process"]
     assert process_check["nameArguments"] == [DISPLAY_NAME]
     assert process_check["detail"] == "hades2.diagnostics.detail.unavailableLastPid"
@@ -111,24 +112,28 @@ def test_feature_support_inventory_tracks_schema_without_a_mirror():
     feature_ids = [item["id"].removeprefix("featureSupport.") for item in feature_checks]
     assert feature_ids == [*schema.TOGGLES, synthetic, "damageMultiplier", "gameSpeed"], feature_ids
     assert next(item for item in feature_checks if item["id"].endswith(synthetic))["ok"] is True
+    rarity = next(item for item in feature_checks if item["id"] == "featureSupport.boonRarityEnabled")
+    assert rarity["nameArguments"] == ["hades2.feature.boonRarity"]
+    assert rarity["status"] == "unknown"
 
 
-def test_incompatible_game_identity_fails_check_and_reports_warnings():
+def test_incompatible_game_identity_reports_localizable_warning():
     fresh_state = {"connected": False, "pid": None, "status": "not_running"}
     adapter = make_adapter(refresh_result=fresh_state)
-    warning = "未经验证的游戏版本：version=199999, build=99999999。"
     result = build(adapter, {
         "version": "199999",
         "steam_build": "99999999",
         "compatible": False,
-        "warnings": [warning],
+        "uuid": "test-executable",
     })
 
     checks = {item["id"]: item for item in result["checks"]}
     identity_check = checks["gameBuild"]
     assert identity_check["name"] == "hades2.diagnostics.check.gameBuild"
     assert identity_check["ok"] is False
-    assert warning in identity_check["detail"]
+    assert identity_check["status"] == "warning"
+    assert identity_check["detail"] == "hades2.error.unverifiedBuildWarning"
+    assert identity_check["detailArguments"] == ["199999", "99999999", "test-executable"]
     assert result["state"]["status"] == fresh_state["status"]
     assert result["passed"] < result["total"]
 
@@ -148,6 +153,9 @@ def test_public_diagnostics_read_is_read_only_for_each_connection_outcome():
         result = build(adapter, identity, "diagnostics")
         refresh = next(row for row in result['checks'] if row['id'] == 'runtimeRefresh')
         assert refresh['ok'] is (mode == 'connected'), mode
+        if mode == 'disconnected':
+            assert refresh['status'] == 'unknown'
+            assert next(row for row in result['checks'] if row['id'] == 'luaConnection')['status'] == 'unknown'
         assert json.dumps(adapter.preferences, sort_keys=True) == before
         assert not adapter.preference_store.path.exists()
         assert all(call['kind'] == 'observe' for call in adapter.runtime.calls)
@@ -156,6 +164,6 @@ def test_public_diagnostics_read_is_read_only_for_each_connection_outcome():
 if __name__ == "__main__":
     test_failed_live_refresh_does_not_report_stale_runtime_state_as_ok()
     test_feature_support_inventory_tracks_schema_without_a_mirror()
-    test_incompatible_game_identity_fails_check_and_reports_warnings()
+    test_incompatible_game_identity_reports_localizable_warning()
     test_public_diagnostics_read_is_read_only_for_each_connection_outcome()
     print("diagnostics_live_status_ok")

@@ -196,16 +196,17 @@ def _compatibility_for_paths(paths, *, strict=False):
     except OSError:
         cache_key = None
 
+    warning_key = 'hades2.error.unverifiedBuildWarning'
     if cache_key is not None and cache_key in _COMPATIBILITY_CACHE:
         _COMPATIBILITY_CACHE.move_to_end(cache_key)
         cached = _COMPATIBILITY_CACHE[cache_key]
         if strict and not cached['compatible']:
             raise Hades2RuntimeError(
-                'hades2.error.unverifiedBuildWarning',
-                cached['warnings'][0],
-                (str(cached['version']), str(cached['steam_build']), str(cached['uuid'])),
+                warning_key,
+                'The installed game build is unverified.',
+                cached['warningArguments'][warning_key],
             )
-        return dict(cached, warnings=list(cached['warnings']))
+        return dict(cached, warnings=list(cached['warnings']), warningArguments=dict(cached['warningArguments']))
 
     info = plistlib.loads(info_path.read_bytes())
     version = info.get('CFBundleVersion')
@@ -217,25 +218,26 @@ def _compatibility_for_paths(paths, *, strict=False):
     build = match.group(1) if match else None
     uuid = _uuid(exe)
     compatible = version == VERSION and build == STEAM_BUILD and uuid == UUID
-    warning = f'未经验证的游戏版本：version={version}, build={build}, UUID={uuid}。'
+    warning_arguments = (str(version), str(build), str(uuid))
     result = {
         'version': version,
         'steam_build': build,
         'uuid': uuid,
         'game': str(game),
         'compatible': compatible,
-        'warnings': [] if compatible else [warning],
+        'warnings': [] if compatible else [warning_key],
+        'warningArguments': {} if compatible else {warning_key: warning_arguments},
     }
     if cache_key is not None:
-        _COMPATIBILITY_CACHE[cache_key] = dict(result, warnings=list(result['warnings']))
+        _COMPATIBILITY_CACHE[cache_key] = dict(result, warnings=list(result['warnings']), warningArguments=dict(result['warningArguments']))
         _COMPATIBILITY_CACHE.move_to_end(cache_key)
         while len(_COMPATIBILITY_CACHE) > _COMPATIBILITY_CACHE_MAX_ENTRIES:
             _COMPATIBILITY_CACHE.popitem(last=False)
     if strict and not compatible:
         raise Hades2RuntimeError(
-            'hades2.error.unverifiedBuildWarning',
-            warning,
-            (str(version), str(build), str(uuid)),
+            warning_key,
+            'The installed game build is unverified.',
+            warning_arguments,
         )
     return result
 
