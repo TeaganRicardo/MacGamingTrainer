@@ -182,8 +182,8 @@ current_v14 = normalize_persisted_desired(
     {"schemaVersion": DESIRED_STATE_SCHEMA_VERSION, "damageEnabled": False, "damageMultiplier": 4.0},
     DESIRED_STATE_SCHEMA_VERSION,
 )
-assert current_v13["damageMultiplier"] == 4.0
-assert "damageEnabled" not in current_v13
+assert current_v14["damageMultiplier"] == 4.0
+assert "damageEnabled" not in current_v14
 
 # Future desired schema versions must be refused rather than coerced.
 try:
