@@ -231,6 +231,11 @@ _, params = dispatch_runtime("set_stat", {"stat": "enemyHealth", "locked": False
 assert params == {"stat": "enemyHealth", "locked": False, "preserveValue": True}
 expect_error(
     "set_stat",
+    {"stat": "enemyHealth", "locked": False, "value": 50},
+    "解锁属性时不应携带属性值。",
+)
+expect_error(
+    "set_stat",
     {"stat": "enemyHealth", "locked": True, "value": 9},
     "敌人生命倍率必须为 10–1000%。",
 )
