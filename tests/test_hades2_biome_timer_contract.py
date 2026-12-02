@@ -145,6 +145,7 @@ view = (ROOT / "Sources/Hades2/Hades2View.swift").read_text(encoding="utf-8")
 model = (ROOT / "Sources/Hades2/Hades2Model.swift").read_text(encoding="utf-8")
 navigation = (ROOT / "Sources/Hades2/Services/Hades2WorkbenchNavigation.swift").read_text(encoding="utf-8")
 assert r'ForEach(Hades2ExpandedMetric.order, id: \.self)' in view
+assert ".biomeTime," in navigation
 assert "text(metric.titleKey)" in view
 assert 'case .biomeTime: "hades2.metric.biomeTime"' in navigation
 assert "locked: model.biomeTimeLocked" in view
