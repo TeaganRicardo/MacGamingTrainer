@@ -19,7 +19,7 @@ from games.hades2.schema import (
     validate_desired_feature_value,
 )
 
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 
 EXPECTED_DEFAULTS = {
     "invincibility": False,
