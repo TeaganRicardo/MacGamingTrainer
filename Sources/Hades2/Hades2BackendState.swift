@@ -238,7 +238,7 @@ struct Hades2StatePatch {
     let gardenScopeToken: Hades2FieldPatch<String>
 
     let warningText: Hades2FieldPatch<String>
-    let warningArguments: [String: [String]]
+    let warningArguments: Hades2FieldPatch<[String: [String]]>
     let runtimeImageRequired: Bool?
     let boons: [BoonOption]?
     let nativeRarityOrder: [String]?
@@ -377,7 +377,7 @@ struct Hades2StatePatch {
             gatheringTargets = .present(decoded)
         } else { gatheringTargets = payload.keys.contains("gatheringTargets") ? .present(nil) : .absent }
 
-        warningArguments = payload["warningArguments"] as? [String: [String]] ?? [:]
+        warningArguments = Self.field(payload, "warningArguments", [String: [String]].self)
         if let warnings = payload["warnings"] {
             warningText = .present((warnings as? [String])?.joined(separator: "\n"))
         } else if let warning = payload["warning"] {

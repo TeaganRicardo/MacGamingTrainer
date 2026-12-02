@@ -227,7 +227,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var money: Double?
     @Published var runCount: Int?
     @Published var warning = ""
-    private(set) var warningArguments: [String: [String]] = [:]
+    @Published private(set) var warningArguments: [String: [String]] = [:]
     @Published var runtimeIssue = ""
     @Published var moneyLocked = false
     @Published var moneyMultiplier = Hades2MultiplierKey.moneyMultiplier.defaultValue
@@ -1031,9 +1031,9 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             facilityReason = patch.facilityReason.value
         }
         if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
+        if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""
-            warningArguments = patch.warningArguments
             warning = nextWarning
             if !presentedDataMigrationWarning,
                nextWarning.split(separator: "\n").contains("hades2.warning.dataMigrationFailed") {
