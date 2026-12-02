@@ -149,7 +149,8 @@ assert ".biomeTime," in navigation
 assert "text(metric.titleKey)" in view
 assert 'case .biomeTime: "hades2.metric.biomeTime"' in navigation
 assert "locked: model.biomeTimeLocked" in view
-assert "enabled: model.canSetBiomeTime" in view
+assert "enabled: model.canEditBiomeTime" in view
+assert "lockEditable: model.canChangeBiomeTimeLock(!model.biomeTimeLocked)" in view
 assert 'case .biomeTime = edit' in model
 assert 'static func parseBiomeTime(_ text: String)' in model
 print("hades2_biome_timer_contract_ok")
