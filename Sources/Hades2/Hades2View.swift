@@ -8,7 +8,7 @@ struct Hades2TrainerView: View {
         case healthCurrent, healthMax, manaCurrent, manaMax, armorCurrent, spellCharge, biomeTime
         case coins, material, rerolls, damageMultiplier, moneyMultiplier, resourceMultiplier, gameSpeed
         case stat(String)
-        case traitRemainingUses
+        case traitLevel(String), traitRarity(String), traitRemainingUses
         case element(String)
     }
 
@@ -39,8 +39,6 @@ struct Hades2TrainerView: View {
     @State private var exactSourceSelection = ""
     @State private var traitSearch = ""
     @State private var managedTraitSelection = ""
-    @State private var traitLevelInputs: [String: String] = [:]
-    @State private var traitRarityInputs: [String: String] = [:]
     @State private var elementsInitialized = false
 
     private func draft(_ field: EditField) -> Binding<String> {
@@ -377,13 +375,7 @@ struct Hades2TrainerView: View {
     }
 
     private func traitLevelInput(_ trait: CurrentRunTrait) -> Binding<String> {
-        Binding(
-            get: {
-                traitLevelInputs[trait.id]
-                    ?? String(trait.canIncreaseLevel ? trait.level + 1 : trait.level)
-            },
-            set: { traitLevelInputs[trait.id] = $0 }
-        )
+        $drafts.binding(.traitLevel(trait.id), default: String(trait.canIncreaseLevel ? trait.level + 1 : trait.level))
     }
 
     private func defaultTraitRarityInput(_ trait: CurrentRunTrait) -> String {
@@ -401,12 +393,12 @@ struct Hades2TrainerView: View {
     private func traitRarityInput(_ trait: CurrentRunTrait) -> Binding<String> {
         Binding(
             get: {
-                if let draft = traitRarityInputs[trait.id], trait.availableRarities.contains(draft) {
+                if let draft = drafts.values[.traitRarity(trait.id)], trait.availableRarities.contains(draft) {
                     return draft
                 }
                 return defaultTraitRarityInput(trait)
             },
-            set: { traitRarityInputs[trait.id] = $0 }
+            set: { drafts[.traitRarity(trait.id)] = $0 }
         )
     }
 
@@ -605,46 +597,31 @@ struct Hades2TrainerView: View {
                     .lineLimit(1)
                     .frame(width: 42, alignment: .trailing)
 
-                if let trait {
-                    TrainerNumberField(
-                        text: traitLevelInput(trait),
-                        placeholder: "—",
-                        accessibilityLabel: text("hades2.traits.targetLevel"),
-                        width: theme.compactFieldWidth,
-                        enabled: model.canMutateTraits && trait.canIncreaseLevel,
-                        onCommit: { completion in
-                            guard completion.changed else { return completion.text }
-                            let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard let level = Int(raw), level > trait.level, level <= 999_999 else {
-                                return completion.rejected(message: text("hades2.input.invalid"))
-                            }
-                            return String(level)
+                TrainerNumberField(
+                    text: trait.map(traitLevelInput) ?? .constant(""),
+                    placeholder: "—",
+                    accessibilityLabel: text("hades2.traits.targetLevel"),
+                    width: theme.compactFieldWidth,
+                    enabled: model.canMutateTraits && trait?.canIncreaseLevel == true,
+                    onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
+                    onCommit: { completion in
+                        guard completion.changed, let trait else { return completion.text }
+                        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let level = Int(raw), level > trait.level, level <= 999_999 else {
+                            return completion.rejected(message: text("hades2.input.invalid"))
                         }
-                    )
-                    .id(trait.id)
-
-                    TrainerSecondaryActionButton(
-                        title: text("hades2.traits.applyLevel"),
-                        enabled: canApplyTraitLevel(trait),
-                        widthRole: .compactRow
-                    ) {
-                        model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
+                        return String(level)
                     }
-                } else {
-                    TrainerNumberField(
-                        text: .constant(""),
-                        placeholder: "—",
-                        accessibilityLabel: text("hades2.traits.targetLevel"),
-                        width: theme.compactFieldWidth,
-                        enabled: false
-                    )
+                )
+                .id(trait?.id)
 
-                    TrainerSecondaryActionButton(
-                        title: text("hades2.traits.applyLevel"),
-                        enabled: false,
-                        widthRole: .compactRow,
-                        action: {}
-                    )
+                TrainerSecondaryActionButton(
+                    title: text("hades2.traits.applyLevel"),
+                    enabled: trait.map(canApplyTraitLevel) ?? false,
+                    widthRole: .compactRow
+                ) {
+                    guard let trait else { return }
+                    model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
                 }
             }
             .frame(width: TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth), alignment: .trailing)
@@ -656,41 +633,27 @@ struct Hades2TrainerView: View {
                     .lineLimit(1)
                     .frame(width: 48, alignment: .trailing)
 
-                if let trait {
-                    Picker(text("hades2.traits.targetRarity"), selection: traitRarityInput(trait)) {
-                        if trait.availableRarities.isEmpty {
-                            Text("—").tag("")
-                        } else {
-                            ForEach(trait.availableRarities, id: \.self) { rarity in
-                                Text(traitRarityLabel(rarity)).tag(rarity)
-                            }
+                let rarities = trait?.availableRarities ?? []
+                Picker(text("hades2.traits.targetRarity"), selection: trait.map(traitRarityInput) ?? .constant("")) {
+                    if rarities.isEmpty {
+                        Text("—").tag("")
+                    } else {
+                        ForEach(rarities, id: \.self) { rarity in
+                            Text(traitRarityLabel(rarity)).tag(rarity)
                         }
                     }
-                    .labelsHidden()
-                    .lineLimit(1)
-                    .trainerPicker(.compactValue, state: model.canMutateTraits && trait.canSetRarity ? .interactive : .unavailable)
+                }
+                .labelsHidden()
+                .lineLimit(1)
+                .trainerPicker(.compactValue, state: model.canMutateTraits && trait?.canSetRarity == true ? .interactive : .unavailable)
 
-                    TrainerSecondaryActionButton(
-                        title: text("hades2.traits.applyRarity"),
-                        enabled: canApplyTraitRarity(trait),
-                        widthRole: .compactRow
-                    ) {
-                        model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
-                    }
-                } else {
-                    Picker(text("hades2.traits.targetRarity"), selection: .constant("")) {
-                        Text("—").tag("")
-                    }
-                    .labelsHidden()
-                    .lineLimit(1)
-                    .trainerPicker(.compactValue, state: .unavailable)
-
-                    TrainerSecondaryActionButton(
-                        title: text("hades2.traits.applyRarity"),
-                        enabled: false,
-                        widthRole: .compactRow,
-                        action: {}
-                    )
+                TrainerSecondaryActionButton(
+                    title: text("hades2.traits.applyRarity"),
+                    enabled: trait.map(canApplyTraitRarity) ?? false,
+                    widthRole: .compactRow
+                ) {
+                    guard let trait else { return }
+                    model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
                 }
             }
             .frame(width: TrainerManagedRowLayout.pickerAdjustmentWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth), alignment: .trailing)
@@ -969,8 +932,11 @@ struct Hades2TrainerView: View {
     }
 
     private func syncElementInputs(_ values: [ElementCount]) {
-        let observed = Dictionary(uniqueKeysWithValues: values.map { (EditField.element($0.id), number($0.count)) })
-        drafts.observe(observed, focused: focusedField, force: !elementsInitialized)
+        let observed = Dictionary(uniqueKeysWithValues: values.map { element in
+            (EditField.element(element.id), element.count.map { number($0) } ?? "")
+        })
+        let preservedFocus = focusedField.flatMap { observed[$0] == "" ? nil : $0 }
+        drafts.observe(observed, focused: preservedFocus, force: !elementsInitialized)
         elementsInitialized = true
     }
 
@@ -1110,8 +1076,7 @@ struct Hades2TrainerView: View {
     }
 
     private var elementPanel: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: max(model.elements.count, 1))
-        return LazyVGrid(columns: columns, spacing: 12) {
+        TrainerMetricGrid(columns: ElementCount.ids.count) {
             ForEach(model.elements) { element in
                 elementMetric(element)
             }
@@ -2026,7 +1991,10 @@ struct Hades2TrainerView: View {
     }
 
     private func elementMetric(_ element: ElementCount) -> some View {
-        let binding = $drafts.binding(.element(element.id), default: number(element.count))
+        let hasObservation = model.connected && element.count != nil
+        let binding = hasObservation
+            ? $drafts.binding(.element(element.id), default: number(element.count))
+            : .constant("")
         let style = elementStyle(element.id)
         return TrainerAmountMetricCard(
             title: elementLabel(element),
@@ -2035,9 +2003,8 @@ struct Hades2TrainerView: View {
             text: binding,
             focus: $focusedField,
             focusValue: .element(element.id),
-            locked: element.locked,
-            editable: model.canSetElements,
-            placeholder: "0",
+            locked: hasObservation && element.locked,
+            editable: hasObservation && model.canSetElements,
             onLock: { model.lockElement(element.id, locked: !element.locked) },
             onCommit: completing(.element(element.id))
         )
