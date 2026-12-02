@@ -9,7 +9,7 @@
     "hades2.acquisition.level": "等级",
     "hades2.acquisition.rarity": "稀有度",
     "hades2.chaosGate.apply": "{term:productTerms.chaosGateApply}",
-    "hades2.chaosGate.explanation": "仅对新创建的房间生效。大于 0% 时跳过混沌之门的出现间隔，仍需满足原生房间、区域、进度和入口条件。0% 阻止尚未提交的生成，包括尚未消耗的原生强制出现效果。已准备房间保留原有抽签结果，已提交的入口继续保留。",
+    "hades2.chaosGate.explanation": "仅对新创建的房间生效。大于 0% 时跳过混沌之门的出现间隔。即使设为 100%，仍需满足原生房间、区域、进度和入口条件。0% 阻止尚未提交的生成，包括尚未消耗的原生强制出现效果。已准备房间保留原有抽签结果，已提交的入口继续保留。",
     "hades2.chaosGate.generate": "生成",
     "hades2.chaosGate.generateHelp": "在当前符合条件的房间原生点位生成一次混沌之门；与出现概率设置无关，保留游戏原生生命值费用和返回路径。",
     "hades2.chaosGate.lifecycle": "只有原生点位、可用混沌目的地和返回路径完整时才应用控制。进入仍使用原生生命值费用与条件；生命值不足会阻止进入。恢复默认只改变未来生成行为，不重新掷骰或创建当前房间入口。",
