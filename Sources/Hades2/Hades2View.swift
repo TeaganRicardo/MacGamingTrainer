@@ -359,15 +359,15 @@ struct Hades2TrainerView: View {
         model.currentRunTraits.first { $0.id == managedTraitSelection }
     }
 
-    private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait) -> String {
-        var parts = [currentRunTraitName(trait), text("hades2.traits.level", arguments: [String(trait.level)])]
+    private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait) -> TrainerPopupLabel {
+        var suffixes = [" · " + text("hades2.traits.level", arguments: [String(trait.level)])]
         if !trait.rarity.isEmpty {
-            parts.append(traitRarityLabel(trait.rarity))
+            suffixes.append(" · " + traitRarityLabel(trait.rarity))
         }
         if trait.sameNameCount > 1 {
-            parts.append(text("hades2.traits.instances", arguments: [String(trait.sameNameCount)]))
+            suffixes.append(" · " + text("hades2.traits.instances", arguments: [String(trait.sameNameCount)]))
         }
-        return parts.joined(separator: " · ")
+        return TrainerPopupLabel(primary: currentRunTraitName(trait), mutedSuffixes: suffixes)
     }
 
     private func repairManagedTraitSelection() {
@@ -453,20 +453,19 @@ struct Hades2TrainerView: View {
                 )
                 .fixedSize()
 
-                Picker(text("hades2.traits.manager"), selection: $managedTraitSelection) {
-                    if currentRunTraitPickerSections.allSatisfy({ $0.items.isEmpty }) {
-                        Text(text("hades2.traits.empty")).tag("")
-                    }
-                    ForEach(currentRunTraitPickerSections) { section in
-                        Section(header: Text(section.title)) {
-                            ForEach(section.items) { trait in
-                                Text(currentRunTraitPickerLabel(trait)).tag(trait.id)
-                            }
+                let sections = currentRunTraitPickerSections
+                TrainerNestedPopupButton(
+                    title: managedCurrentRunTrait.map(currentRunTraitPickerLabel)
+                        ?? TrainerPopupLabel(primary: text("hades2.traits.empty")),
+                    entries: sections.flatMap { section in
+                        [.sectionHeader(section.title)] + section.items.map { trait in
+                            .item(id: trait.id, label: currentRunTraitPickerLabel(trait),
+                                  enabled: true, selected: trait.id == managedTraitSelection)
                         }
-                    }
-                }
-                .labelsHidden()
-                .trainerPicker(.expanding, state: currentRunTraitPickerSections.allSatisfy({ $0.items.isEmpty }) ? .unavailable : .interactive)
+                    },
+                    accessibilityLabel: text("hades2.traits.manager")
+                ) { managedTraitSelection = $0 }
+                .trainerPicker(.expanding, state: sections.isEmpty ? .unavailable : .interactive)
 
                 TrainerSearchField(
                     text: $traitSearch,
@@ -695,22 +694,13 @@ struct Hades2TrainerView: View {
             }
             .frame(width: TrainerManagedRowLayout.pickerAdjustmentWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth), alignment: .trailing)
 
-            Button(role: .destructive) {
+            TrainerSecondaryActionButton(
+                title: currentRunTraitRemovalLabel(trait),
+                enabled: model.canMutateTraits && trait?.canRemove == true
+            ) {
                 guard let trait else { return }
                 model.removeTrait(trait)
-            } label: {
-                Label {
-                    Text(currentRunTraitRemovalLabel(trait))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                } icon: {
-                    Image(systemName: TrainerSemanticIcon.Action.remove)
-                }
             }
-            .buttonStyle(.bordered)
-            .frame(width: TrainerManagedRowLayout.trailingActionWidth)
-            .disabled(trait == nil || !model.canMutateTraits || trait?.canRemove != true)
         }
         .frame(width: TrainerManagedRowLayout.trailingControlsWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth), alignment: .trailing)
     }
@@ -1552,9 +1542,22 @@ struct Hades2TrainerView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, theme.rowHorizontalPadding)
+                    .padding(.bottom, theme.inlineRowVerticalPadding)
             }
         }
         .trainerGroupedRows()
+    }
+
+    private func resourcePopupLabel(_ resource: MaterialResource) -> TrainerPopupLabel {
+        let primary = localization.language == .en && !resource.englishName.isEmpty
+            ? resource.englishName : resource.name
+        let secondary = localization.language == .en ? resource.name : resource.englishName
+        var suffixes = secondary.isEmpty || secondary == primary ? [] : [" · " + secondary]
+        suffixes.append(" · " + number(resource.count))
+        if resource.locked {
+            suffixes.append(" · " + text("hades2.vital.lockedSuffix"))
+        }
+        return TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)
     }
 
     private var resourcePanel: some View {
@@ -1596,16 +1599,8 @@ struct Hades2TrainerView: View {
                     guard let material else { return }
                     model.lockResource(material.id, locked: !material.locked)
                 },
-                itemLabel: { resource in
-                    let primaryName = localization.language == .en && !resource.englishName.isEmpty
-                        ? resource.englishName : resource.name
-                    let secondaryName = localization.language == .en ? resource.name : resource.englishName
-                    let displayName = secondaryName.isEmpty || secondaryName == primaryName
-                        ? primaryName : "\(primaryName) · \(secondaryName)"
-                    return displayName
-                        + " · \(number(resource.count))"
-                        + (resource.locked ? " · " + text("hades2.vital.lockedSuffix") : "")
-                },
+                itemLabel: { resourcePopupLabel($0).plainText },
+                popupItemLabel: resourcePopupLabel,
                 onEditingChanged: tracking(.material),
                 onCommit: completing(.resource(selectedMaterial))
             )
@@ -1614,19 +1609,22 @@ struct Hades2TrainerView: View {
     }
 
     private var rewardSpawningPanel: some View {
-        VStack(spacing: 1) {
+        let rewards = specialBoons
+        let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
+        return VStack(spacing: 1) {
             spawnRow(title: text("hades2.spawn.olympianBoons"), icon: TrainerSemanticIcon.Section.effects, options: olympianBoons, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, enabled: model.canSpawnReward, onAction: model.spawnBoon)
             spawnRow(title: text("hades2.spawn.pickupRewards"), icon: TrainerSemanticIcon.Section.inventory, options: pickupRewards, selection: $model.selectedPickupReward, shortcut: .spawnPickup, enabled: model.canSpawnReward, onAction: model.spawnBoon)
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
                 icon: Hades2WorkbenchIcon.specialReward,
-                options: specialBoons,
+                options: rewards,
                 selection: $model.selectedSpecialReward,
                 shortcut: .spawnSpecial,
                 // The row stays interactive while either character-reward action
                 // family is available; the button reflects the selected option.
                 enabled: model.canSpawnReward || model.canOpenSpecialChoice,
                 actionEnabled: model.canPerformSelectedSpecialReward,
+                actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
                 onAction: model.performSpecialReward
             )
         }.trainerGroupedRows()
@@ -1686,8 +1684,7 @@ struct Hades2TrainerView: View {
                      : text("hades2.acquisition.gameControlledCompact"))
                     .font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 88, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                     .help(model.acquisitionAllowsCallerRarity
                         ? text(key) + " " + traitRarityLabel(model.acquisitionRarity)
                         : text(key))
@@ -1870,7 +1867,7 @@ struct Hades2TrainerView: View {
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
                             enabled: model.canAcquireExactReward,
-                            widthRole: .sheet
+                            widthRole: .automatic
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)
@@ -1940,6 +1937,7 @@ struct Hades2TrainerView: View {
         shortcut: ShortcutAction,
         enabled: Bool,
         actionEnabled: Bool? = nil,
+        actionTitleKey: String = "hades2.spawn.generate",
         onAction: @escaping (String) -> Void
     ) -> some View {
         TrainerGroupedOptionPicker(
@@ -1952,7 +1950,7 @@ struct Hades2TrainerView: View {
             actionEnabled: actionEnabled,
             inline: true,
             emptyLabel: text("hades2.spawn.noItems"),
-            actionTitle: text("hades2.spawn.generate"),
+            actionTitle: text(actionTitleKey),
             shortcutText: model.shortcutText(shortcut),
             itemLabel: exactItemLabel,
             onAction: onAction
