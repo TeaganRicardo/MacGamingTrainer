@@ -278,6 +278,8 @@
     "hades2.stat.dashInterval": "冲刺间隔",
     "hades2.stat.enemyProjectileSpeed": "敌方投射物速度",
     "hades2.stat.manaCost": "Ω 魔力消耗",
+    "hades2.stat.manaUnavailable": "连接游戏并进入可使用 Ω 魔力消耗控制的当前局。",
+    "hades2.stat.projectileUnavailable": "连接游戏并进入可读取敌方投射物属性的当前局。",
     "hades2.stat.specialRange": "绝技范围",
     "hades2.status.runtimeImageRequired": "实时修改和游戏变速功能需要受支持的游戏可执行文件。",
     "hades2.error.unverifiedBuildWarning": "未经验证的游戏版本：version={0}, build={1}, UUID={2}。",
