@@ -927,8 +927,8 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     }
 
     // 3. Apply through the real AXButton: while the blocking request is in
-    // flight, Target stays enabled and Apply is gated; on completion, the
-    // game's lease locks Target and the button switches to Undo.
+    // flight, Target stays enabled and Apply is gated. Once the game applies
+    // the choice, Target stays open for replacements and the action shows Undo.
     try? FileManager.default.removeItem(at: commandLog)
     try "0.35".write(to: worldActionsDelayURL, atomically: true, encoding: .utf8)
     guard applyButton()!.press() else { fail("worldExitPanel Apply button refused AXPress") }
@@ -939,12 +939,13 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
             && targetMenu()?.enabled == true
             && applyButton()?.enabled == false
     }
-    nativePickerWait("apply_world_exit locks Target and switches action to Undo") {
+    nativePickerWait("apply_world_exit keeps Target available and switches action to Undo") {
         let applied = commands(at: commandLog).filter { ($0["command"] as? String) == "apply_world_exit" }
         return applied.count == 1
             && !model.busy
             && model.selectedWorldExitLease?.leaseToken == "lease-exit:2"
-            && targetMenu()?.enabled == false
+            && model.selectedWorldExitWillUndo
+            && targetMenu()?.enabled == true
             && applyButton()?.enabled == true
             && applyButton()?.label == undoTitle
     }
@@ -958,10 +959,9 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         fail("leased route summary lost routing/reward warnings: \(targetMenu()?.valueText ?? "nil")")
     }
 
-    // 4. Switching exits updates per-exit lock and repairs the choice without
-    // leaking a stale cross-door target.
+    // 4. Switching exits keeps the choice and action specific to the door.
     _ = selectNativePicker(exitPicker()!, in: window, moving: -1, opening: .pointer)
-    nativePickerWait("switching to unleased exit:1 unlocks Target and repairs its choice") {
+    nativePickerWait("switching to unleased exit:1 repairs its choice") {
         model.selectedWorldExitToken == "exit:1"
             && model.selectedWorldExitTarget == "combat>MaxHealthDrop"
             && targetMenu()?.enabled == true
@@ -972,14 +972,30 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     nativePickerWait("switching back to leased exit:2 restores the game's leased choice") {
         model.selectedWorldExitToken == "exit:2"
             && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
-            && targetMenu()?.enabled == false
+            && model.selectedWorldExitWillUndo
+            && targetMenu()?.enabled == true
             && applyButton()?.enabled == true
             && applyButton()?.label == undoTitle
     }
 
-    // 5. Undo through the real AXButton to unlock Target and restore Apply.
+    model.selectedWorldExitTarget = "combat>WeaponUpgrade"
+    nativePickerWait("selecting a replacement offers Apply and keeps the lease") {
+        model.selectedWorldExitLease?.leaseToken == "lease-exit:2"
+            && targetMenu()?.enabled == true
+            && applyButton()?.enabled == true
+            && applyButton()?.label == applyTitle
+    }
+    model.selectedWorldExitTarget = "N_MiniBoss01>ZeusUpgrade"
+    nativePickerWait("selecting the applied choice restores Undo") {
+        model.selectedWorldExitWillUndo && applyButton()?.label == undoTitle
+    }
+    guard commands(at: commandLog).filter({ ($0["command"] as? String) == "apply_world_exit" }).count == 1 else {
+        fail("browsing replacement targets applied another exit action")
+    }
+
+    // 5. Undo through the real AXButton and verify the lease is released.
     guard applyButton()!.press() else { fail("worldExitPanel Undo button refused AXPress") }
-    nativePickerWait("cancel_world_exit unlocks Target and restores Apply") {
+    nativePickerWait("cancel_world_exit releases the lease and restores Apply") {
         let cancels = commands(at: commandLog).filter { ($0["command"] as? String) == "cancel_world_exit" }
         return cancels.count == 1
             && !model.busy
