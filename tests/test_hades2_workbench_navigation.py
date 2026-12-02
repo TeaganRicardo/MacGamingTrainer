@@ -144,6 +144,13 @@ precondition(matches("无限金币").contains { $0.shortcut == .infiniteMoney &&
 precondition(matches(" INFINITE  GOLD ").contains { $0.shortcut == .infiniteMoney }, "English search must tolerate case and spacing")
 precondition(matches("悟性").contains { $0.titleKey == "hades2.stat.grasp" && $0.section == .values })
 precondition(matches("Grasp").contains { $0.titleKey == "hades2.stat.grasp" && $0.section == .values })
+for key in ["hades2.stat.castRadius", "hades2.stat.castDuration", "hades2.stat.attackRange", "hades2.stat.specialRange",
+            "hades2.stat.dashInterval", "hades2.stat.manaCost", "hades2.stat.enemyProjectileSpeed"] {
+    precondition(resolve(key).count == 2)
+    for label in resolve(key) {
+        precondition(matches(label).contains { $0.titleKey == key && $0.section == .values })
+    }
+}
 precondition(matches("花园瞬间成熟").contains { $0.shortcut == .matureGarden && $0.section == .resources })
 precondition(matches("Chaos Gate").contains { $0.titleKey == "hades2.chaosGate.title" && $0.section == .rooms })
 for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.traits.chaos.cancelPair", "hades2.rarity.minimum"] {
@@ -154,6 +161,15 @@ for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.tr
 }
 precondition(matches("无法匹配的功能").isEmpty)
 let entries = Hades2WorkbenchCatalog.entries
+let numericKeys = entries.filter { $0.section == .values }.map(\.titleKey)
+precondition(numericKeys == ["hades2.vital.health", "hades2.vital.mana", "hades2.vital.armor", "hades2.vital.runGold"]
+    + Hades2ExpandedMetric.order.map(\.titleKey), "search must follow the numeric card order")
+let expandedStats = Hades2ExpandedMetric.order.compactMap { metric -> String? in
+    if case let .stat(id) = metric { return id }
+    return nil
+}
+precondition(Set(expandedStats) == Set(Hades2CheatCatalog.statDefinitions.map(\.id)),
+             "every stat catalog entry must appear in Run Values")
 precondition(Set(entries.map(\.id)).count == entries.count, "search destinations must be stable and unique")
 precondition(Set(Hades2WorkbenchCatalog.orderedShortcutActions) == Set(ShortcutAction.allCases))
 precondition(Hades2WorkbenchCatalog.orderedShortcutActions.count == ShortcutAction.allCases.count)

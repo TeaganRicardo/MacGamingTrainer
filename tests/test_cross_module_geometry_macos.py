@@ -321,7 +321,8 @@ private func runGeometryVerification(workerURL: URL, pythonURL: URL, tmpDir: URL
         // --- Hades II measurements (collapsed & expanded) ---
         h2Model.numericControlsExpanded = true
         var h2HeaderToCardGap: CGFloat = 0
-        renderAndMeasure(rootView: Hades2TrainerView(model: h2Model), localization: localization) { host, window in
+        renderAndMeasure(rootView: Hades2TrainerView(model: h2Model), localization: localization,
+                         documentHeight: 1800) { host, window in
             let controls = nativeAccessibilityControls(host)
             let bitmap = rasterize(host)
             let canvasLuma = luminance(bitmap, ptX: 8, ptY: 8, host: host)
@@ -349,13 +350,12 @@ private func runGeometryVerification(workerURL: URL, pythonURL: URL, tmpDir: URL
             check(abs(h1HeaderToCardGap - h2HeaderToCardGap) <= 1.5,
                   "Header-to-card gap diverged between Hades I (\(h1HeaderToCardGap)) and Hades II (\(h2HeaderToCardGap)) in \(language.rawValue)")
 
-            // Expanded Row 1 includes lockless Damage Multiplier and Spell Charge (detail == nil when offline).
-            let expandedRow1Titles = [
-                Hades2GameModule.presentationText(key: "hades2.feature.damageMultiplier", arguments: [], language: language),
-                Hades2GameModule.presentationText(key: "hades2.stat.grasp", arguments: [], language: language),
-                Hades2GameModule.presentationText(key: "hades2.metric.rerolls", arguments: [], language: language),
-                Hades2GameModule.presentationText(key: "hades2.metric.spellCharge", arguments: [], language: language),
-            ].map { findStaticText(controls, title: $0, host: host, window: window) }
+            let metricKeys = Hades2ExpandedMetric.order.map(\.titleKey)
+            let expandedRow1Titles = metricKeys.prefix(4).map { key in
+                findStaticText(controls,
+                    title: Hades2GameModule.presentationText(key: key, arguments: [], language: language),
+                    host: host, window: window)
+            }
             let expandedRow1Rects = expandedRow1Titles.map {
                 measureCardPaintedBounds(
                     bitmap: bitmap,
@@ -368,19 +368,23 @@ private func runGeometryVerification(workerURL: URL, pythonURL: URL, tmpDir: URL
             let minH2 = expandedRow1Rects.map(\.height).min() ?? 0
             let maxH2 = expandedRow1Rects.map(\.height).max() ?? 0
             check(maxH2 > 40 && maxH2 - minH2 <= 1.5,
-                  "Hades II expanded Row 1 card heights differ (Spell Charge vs siblings): \(expandedRow1Rects.map(\.height)) language=\(language.rawValue)")
+                  "Hades II expanded Row 1 card heights differ: \(expandedRow1Rects.map(\.height)) language=\(language.rawValue)")
 
             let allFields = textFields(in: host)
-            let h2Row1FieldMidYs = ["hades2.feature.damageMultiplier", "hades2.stat.grasp", "hades2.metric.rerolls", "hades2.metric.spellCharge"].map { key -> CGFloat in
-                let label = Hades2GameModule.presentationText(key: key, arguments: [], language: language)
-                guard let field = allFields.first(where: { $0.accessibilityLabel() == label }) else {
+            let metricFields = metricKeys.map { key -> NSRect in
+                let title = Hades2GameModule.presentationText(key: key, arguments: [], language: language)
+                guard let field = allFields.first(where: { $0.accessibilityLabel() == title }) else {
                     fatalError("missing NSTextField for \(key)")
                 }
-                return field.convert(field.bounds, to: host).midY
+                return field.convert(field.bounds, to: host)
             }
-            check((h2Row1FieldMidYs.max()! - h2Row1FieldMidYs.min()!) <= 1.0,
-                  "Hades II expanded Row 1 metric field baselines diverged: \(h2Row1FieldMidYs)")
-
+            for start in stride(from: 0, to: metricFields.count, by: 4) {
+                let row = metricFields[start..<min(start + 4, metricFields.count)]
+                for (left, right) in zip(row, row.dropFirst()) {
+                    check(left.maxX < right.minX && abs(left.midY - right.midY) <= 1,
+                          "Hades II numeric fields must align in both languages at row \(start / 4 + 1)")
+                }
+            }
             print("h2_geometry lang=\(language.rawValue) gap=\(h2HeaderToCardGap) expandedRow1Heights=\(expandedRow1Rects.map(\.height))")
 
             let traitsTitle = findStaticText(

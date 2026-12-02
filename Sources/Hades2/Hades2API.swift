@@ -22,7 +22,7 @@ enum Hades2Request {
     case generateChaosGate(scopeToken: String)
     case generateChamberFacility(facility: String, scopeToken: String)
     case matureGarden(scopeToken: String)
-    case setStat(stat: String, locked: Bool, value: Any?)
+    case setStat(stat: String, locked: Bool?, value: Any?, preserveValue: Bool = false)
     case setElement(element: String, amount: Int)
     case lockElement(element: String, locked: Bool)
     case setBoonRarity(target: String, forceLegendary: Bool, forceDuo: Bool)
@@ -179,9 +179,11 @@ enum Hades2Request {
             return ["facility": facility, "scopeToken": scopeToken]
         case .matureGarden(let scopeToken):
             return ["scopeToken": scopeToken]
-        case .setStat(let stat, let locked, let value):
-            var result: [String: Any] = ["stat": stat, "locked": locked]
+        case .setStat(let stat, let locked, let value, let preserveValue):
+            var result: [String: Any] = ["stat": stat]
+            if let locked { result["locked"] = locked }
             if let value { result["value"] = value }
+            if preserveValue { result["preserveValue"] = true }
             return result
         case .setElement(let element, let amount):
             return ["element": element, "amount": amount]

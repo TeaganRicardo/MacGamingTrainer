@@ -17,7 +17,7 @@ from games.hades2.preferences import DESIRED_STATE_SCHEMA_VERSION, Hades2Prefere
 from games.hades2.profile_service import PROFILE_SCHEMA_VERSION, Hades2ProfileService
 from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
 
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 
 base = Path(tempfile.mkdtemp(prefix='mgt-hades2-damage-intent-'))
 context = hades2_adapter_context(base)
@@ -130,7 +130,7 @@ assert huge_initialized is True
 assert huge_loaded['damageMultiplier'] == 1.0 and huge_loaded['invincibility'] is True
 assert huge_legacy_path.read_bytes() == huge_legacy_raw
 
-# Legacy v12 desired-state & Profile migrate non-destructively while refusing v14.
+# Legacy v12 desired-state & Profile migrate non-destructively while refusing v15.
 legacy_desired_path = base / 'legacy-v12-desired.json'
 legacy_desired_raw = json.dumps({
     'schemaVersion': 12,
@@ -146,7 +146,7 @@ assert 'damageEnabled' not in loaded_v12
 assert 'gardenQoL' not in loaded_v12
 assert legacy_desired_path.read_bytes() == legacy_desired_raw
 
-future_desired_path = base / 'future-v14-desired.json'
+future_desired_path = base / 'future-v15-desired.json'
 future_raw = json.dumps({'schemaVersion': DESIRED_STATE_SCHEMA_VERSION + 1, 'damageMultiplier': 9.0}).encode('utf-8')
 future_desired_path.write_bytes(future_raw)
 future_store = Hades2PreferenceStore(future_desired_path)
@@ -157,7 +157,7 @@ try:
 except UnsupportedSchemaVersionError:
     pass
 else:
-    raise AssertionError('future v14 desired-state was overwritten')
+    raise AssertionError('future v15 desired-state was overwritten')
 assert future_desired_path.read_bytes() == future_raw
 
 profiles = Hades2ProfileService(base / 'profiles')

@@ -430,14 +430,23 @@ struct Main {
         // Completed lock edits use the existing request queue. An unlock must
         // remain the final intent, with no delayed relock after it.
         try? FileManager.default.removeItem(at: commandLog)
-        model.setStat("dodge", text: "33.3", locked: true)
-        model.setStat("dodge", text: "33.3", locked: false)
+        model.setStat("dodge", text: "33.3")
+        model.lockStat("dodge", locked: true)
+        model.lockStat("dodge", locked: false)
         pump(0.60)
         let statCommands = commands(at: commandLog).filter { ($0["command"] as? String) == "set_stat" }
-        if statCommands.count != 2 { fail("unlock/relock emitted wrong set_stat count: \(statCommands)") }
+        if statCommands.count != 3 { fail("unlock/relock emitted wrong set_stat count: \(statCommands)") }
         let params = statCommands.last?["params"] as? [String: Any]
-        if params?["stat"] as? String != "dodge" || params?["locked"] as? Bool != false {
+        if params?["stat"] as? String != "dodge" || params?["locked"] as? Bool != false
+            || params?["preserveValue"] as? Bool != true {
             fail("stale locked=true mutation survived unlock: \(statCommands)")
+        }
+
+        _ = model.completeTextEdit(.stat("dodge"), text: "41", generation: model.editGeneration)
+        pump(0.60)
+        let edited = commands(at: commandLog).last?["params"] as? [String: Any]
+        if edited?["stat"] as? String != "dodge" || edited?["value"] as? Double != 41 || edited?["locked"] != nil {
+            fail("editing a stat must submit its value without changing its lock")
         }
 
         let editGeneration = model.editGeneration

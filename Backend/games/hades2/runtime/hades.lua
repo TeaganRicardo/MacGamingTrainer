@@ -75,7 +75,7 @@ if __MacGamingTrainerV1 == nil then
     },
     -- END GENERATED DURABLE DESIRED FEATURES
     biomeTimerFrozen = false,
-    resourceLocks = {}, vitalLocks = {}, elementLocks = {}, statTargets = {}, statRuntime = {}, hooks = {}, featureErrors = {}, gatheringProbabilities = {},
+    resourceLocks = {}, vitalLocks = {}, elementLocks = {}, statTargets = {}, statLocks = {}, statRuntime = {}, hooks = {}, featureErrors = {}, gatheringProbabilities = {},
     catalogCache = {}, specialChoiceOpens = {}, specialChoiceRun = nil,
     requests = previousModule and previousModule.requests or {},
     requestOrder = previousModule and previousModule.requestOrder or {},
@@ -1221,11 +1221,21 @@ if __MacGamingTrainerV1 == nil then
         return math.max(0, math.min(1, M.statTargets.dodge / 100))
       end
       if M.statTargets.crit ~= nil and valueName == "OutgoingUnmodifiedCritBonus" then return 0 end
+      if valueName == "EnemyProjectileSpeedMultiplier" and M.statRuntime.enemyProjectileSpeed ~= nil
+          and args and args.IsMultiplier and (args.Hero == nil or args.Hero == M.runtimeOwners.hero()) then
+        return M.statRuntime.enemyProjectileSpeed / 100
+      end
+      if valueName == "CastDurationMultiplier" and args and args.IsMultiplier
+          and (args.Hero == nil or args.Hero == M.runtimeOwners.hero()) then
+        local multiplier = M.castStats.durationMultiplier()
+        if multiplier ~= nil then return multiplier end
+      end
       return original(valueName, args, ...)
     end)
   end
   local function releaseStatTraitValueRouterIfUnused(force)
-    if force or (M.statTargets.dodge == nil and M.statTargets.crit == nil) then
+    if force or (M.statTargets.dodge == nil and M.statTargets.crit == nil and M.statRuntime.castDuration == nil
+        and M.statRuntime.enemyProjectileSpeed == nil) then
       releaseHook("GetTotalHeroTraitValue")
     end
   end
@@ -1522,6 +1532,443 @@ if __MacGamingTrainerV1 == nil then
     if type(ManaRegen) == "function" and type(thread) == "function" then runtimeState.nativeMutation(thread, ManaRegen) end
   end
 
+  M.castStats = (function()
+    local properties = { "FuseStart", "Fuse" }
+    local radiusFunctions = { "GetHeroTraitValues", "SetDamageRadiusMultiplier", "WeaponCastFired" }
+    local durationFunctions = { "GetBaseDataValue", "GetProjectileDataValue", "SetProjectileProperty",
+      "GetTotalHeroTraitValue", "GetDerivedPropertyChangeValues", "ApplyProjectilePropertyChanges" }
+    local function available()
+      local hero = M.runtimeOwners.hero()
+      return hero ~= nil and type(MapState) == "table" and type(MapState.EquippedWeapons) == "table"
+        and MapState.EquippedWeapons.WeaponCast == true
+    end
+    local function radiusSupported()
+      return M.nativeFunctionsAvailable(radiusFunctions)
+    end
+    local function radiusActive()
+      return owns("GetHeroTraitValues") and available()
+    end
+    local function radiusValue(hero, support)
+      if not support.castRadius or not available() or type(hero.Traits) ~= "table" then return nil end
+      if radiusActive() then return M.statTargets.castRadius end
+      local fraction = 1
+      for _, trait in ipairs(hero.Traits) do
+        local modifier = trait.CastProjectileModifiers
+        if type(modifier) == "table" and finite(modifier.AreaIncrease) then fraction = modifier.AreaIncrease end
+      end
+      return fraction * 100
+    end
+    local function installRadius()
+      -- Super Nova supplies this list to the native player, Familiar and
+      -- Hestia cast callbacks. Replace the target radius on the read path.
+      installHook("GetHeroTraitValues", function(original, name, args, ...)
+        if name == "CastProjectileModifiers" and M.statTargets.castRadius ~= nil
+            and (args == nil or args.Unit == nil or args.Unit == CurrentRun.Hero) then
+          return { { AreaIncrease = M.statTargets.castRadius / 100 } }
+        end
+        return original(name, args, ...)
+      end)
+    end
+    local function releaseRadius()
+      releaseHook("GetHeroTraitValues")
+    end
+    local function durationSupported()
+      return M.nativeFunctionsAvailable(durationFunctions)
+    end
+    local function durationAvailable()
+      return available() and type(SessionState) == "table" and type(SessionState.PropertyChangeList) == "table"
+        and type(SessionState.PropertyChangeList.ProjectileChanges) == "table"
+    end
+    local function sameDurationOwner(record)
+      local hero = M.runtimeOwners.hero()
+      return record ~= nil and record.hero == hero and hero.ObjectId == record.objectId
+        and record.map == MapState and record.session == SessionState and record.run == CurrentRun
+    end
+    local function baseFuse(property)
+      return GetBaseDataValue({ Type = "Projectile", Name = "ProjectileCast", Property = property })
+    end
+    local function readFuse(hero, property)
+      return GetProjectileDataValue({ Id = hero.ObjectId, WeaponName = "WeaponCast", Property = property })
+    end
+    local function fuseMatches(value, seconds)
+      return finite(value) and math.abs(value - seconds) <= 0.00001
+    end
+    local function writeFuse(hero, property, seconds)
+      if not fuseMatches(readFuse(hero, property), seconds) then
+        runtimeState.nativeMutation(SetProjectileProperty, {
+          DestinationId = hero.ObjectId, WeaponName = "WeaponCast", Property = property,
+          Value = seconds, ValueChangeType = "Absolute",
+        })
+      end
+    end
+    local function durationMultiplier()
+      local record = M.statRuntime.castDuration
+      if sameDurationOwner(record) and available() then return record.seconds / record.baseSeconds end
+    end
+    local function durationActive(hero, value)
+      local record = M.statRuntime.castDuration
+      return sameDurationOwner(record) and available() and owns("ApplyProjectilePropertyChanges")
+        and owns("GetDerivedPropertyChangeValues") and owns("GetTotalHeroTraitValue")
+        and fuseMatches(value, record.seconds) and fuseMatches(readFuse(hero, "Fuse"), record.seconds)
+    end
+    local function durationValue(hero, support)
+      if support.castDuration and durationAvailable() then return readFuse(hero, "FuseStart") end
+    end
+    local function applyDuration(record)
+      for _, property in ipairs(properties) do writeFuse(record.hero, property, record.seconds) end
+    end
+    local function installDuration()
+      local hero, seconds = M.runtimeOwners.hero(), M.statTargets.castDuration
+      local record = M.statRuntime.castDuration
+      if sameDurationOwner(record) and record.seconds == seconds and owns("ApplyProjectilePropertyChanges")
+          and owns("GetDerivedPropertyChangeValues") and owns("GetTotalHeroTraitValue") then return end
+      local baseSeconds = baseFuse("FuseStart")
+      if not finite(baseSeconds) or baseSeconds <= 0 then error("Cast projectile fuse is unavailable") end
+      -- Winner's Circle changes both engine fuses and the Lua timing multiplier.
+      -- Reapply after native trait recalculation resets the equipped weapon.
+      M.ensureProjectilePropertyRefresh()
+      -- Familiar Cast creates ProjectileCast directly from the game's derived
+      -- projectile properties instead of firing the equipped weapon.
+      installHook("GetDerivedPropertyChangeValues", function(original, args, ...)
+        local derived = original(args, ...)
+        local current = M.statRuntime.castDuration
+        if args and args.Type == "Projectile" and args.WeaponName == "WeaponCast"
+            and args.ProjectileName == "ProjectileCast" and sameDurationOwner(current) then
+          for _, property in ipairs(properties) do derived.PropertyChanges[property] = current.seconds end
+        end
+        return derived
+      end)
+      ensureStatTraitValueRouter()
+      record = { hero = hero, objectId = hero.ObjectId, run = CurrentRun, map = MapState,
+        session = SessionState, seconds = seconds, baseSeconds = baseSeconds }
+      M.statRuntime.castDuration = record
+      applyDuration(record)
+      if not durationActive(hero, readFuse(hero, "FuseStart")) then
+        error("The equipped cast did not accept its fuse duration")
+      end
+    end
+    local function releaseDuration()
+      local record = M.statRuntime.castDuration
+      M.statRuntime.castDuration = nil
+      M.releaseProjectilePropertyRefreshIfUnused()
+      releaseHook("GetDerivedPropertyChangeValues")
+      releaseStatTraitValueRouterIfUnused(false)
+      if sameDurationOwner(record) and durationAvailable() and durationSupported() then
+        -- Restore the current trait result, including any changes made while
+        -- locked. A snapshot from before locking could have stale boon values.
+        local derived = GetDerivedPropertyChangeValues({
+          Type = "Projectile", WeaponName = "WeaponCast", ProjectileName = "ProjectileCast",
+        })
+        local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
+          and derived.PropertyChanges or {}
+        for _, property in ipairs(properties) do
+          local restored = changes[property] or baseFuse(property)
+          if finite(restored) then writeFuse(record.hero, property, restored) end
+        end
+      end
+    end
+    return {
+      available = available,
+      radiusSupported = radiusSupported, radiusValue = radiusValue, radiusActive = radiusActive,
+      installRadius = installRadius, releaseRadius = releaseRadius,
+      durationSupported = durationSupported, durationAvailable = durationAvailable, durationValue = durationValue,
+      durationMultiplier = durationMultiplier, durationActive = durationActive,
+      installDuration = installDuration, releaseDuration = releaseDuration,
+      refreshDuration = function(names)
+        local current = M.statRuntime.castDuration
+        if (names == nil or names.WeaponCast) and sameDurationOwner(current) and durationAvailable() then
+          applyDuration(current)
+        end
+      end,
+    }
+  end)()
+
+  M.weaponStats = (function()
+    local order = { "dashInterval", "attackRange", "specialRange" }
+    local boonFor = { attackRange = "ApolloWeaponBoon", specialRange = "ApolloSpecialBoon" }
+    local weaponProperties = { BlastRadiusMultiplier = true, ProjectileScaleMultiplier = true }
+    local projectileProperties = { BlastStartRadius = true, BlastSpeed = true }
+    local requiredFunctions = { "GetWeaponDataValue", "SetWeaponProperty", "OrderAndApplyPropertyChanges",
+      "ResetWeapon", "UnequipWeapon" }
+    local projectileFunctions = { "GetProjectileDataValue", "SetProjectileProperty", "ApplyProjectilePropertyChanges" }
+    local function supported(stat)
+      if not M.nativeFunctionsAvailable(requiredFunctions) then return false end
+      if stat == "dashInterval" then return true end
+      local trait = type(TraitData) == "table" and TraitData[boonFor[stat]] or nil
+      return type(trait) == "table" and type(trait.PropertyChanges) == "table"
+        and type(WeaponSets) == "table" and type(WeaponSets.LinkedWeaponUpgrades) == "table"
+        and (stat ~= "specialRange" or M.nativeFunctionsAvailable(projectileFunctions))
+    end
+    local function equipped()
+      return type(MapState) == "table" and type(MapState.EquippedWeapons) == "table" and MapState.EquippedWeapons or {}
+    end
+    local function available(stat)
+      if not M.runtimeOwners.heroAvailable() then return false end
+      if stat == "dashInterval" then return equipped().WeaponBlink == true end
+      local weapons = equipped()
+      for _, change in ipairs(TraitData[boonFor[stat]].PropertyChanges) do
+        if change.WeaponName and weapons[change.WeaponName] and
+            (weaponProperties[change.WeaponProperty] or projectileProperties[change.ProjectileProperty]) then
+          return true
+        end
+      end
+      return false
+    end
+    local function ownsRecord(record, hero)
+      return record ~= nil and hero == record.hero and hero.ObjectId == record.objectId
+        and MapState == record.map and CurrentRun == record.run and SessionState == record.session
+    end
+    local function read(weapon, property, projectile, hero)
+      if not equipped()[weapon] then return nil end
+      local args = { Id = hero.ObjectId, WeaponName = weapon, Property = property }
+      if projectile then
+        if GetWeaponDataValue({ Id = hero.ObjectId, WeaponName = weapon, Property = "Projectile" }) ~= projectile then return nil end
+        return GetProjectileDataValue(args)
+      end
+      return GetWeaponDataValue(args)
+    end
+    local function write(weapon, property, projectile, hero, value)
+      runtimeState.nativeMutation(projectile and SetProjectileProperty or SetWeaponProperty, {
+        DestinationId = hero.ObjectId, WeaponName = weapon, ProjectileName = projectile, Property = property,
+        Value = value, ValueChangeType = "Absolute",
+      })
+    end
+    local function matches(actual, expected)
+      return finite(actual) and math.abs(actual - expected) <= math.max(0.00001, math.abs(expected) * 0.000001)
+    end
+    local function specs(stat)
+      if stat == "dashInterval" then return { { weapon = "WeaponBlink", property = "ClipRegenInterval" } } end
+      local result, seen = {}, {}
+      local function append(weapon, property, projectile)
+        local key = weapon .. "/" .. property .. "/" .. (projectile or "")
+        if seen[key] then return end
+        seen[key] = true
+        result[#result + 1] = { weapon = weapon, property = property, projectile = projectile, key = key }
+      end
+      -- Use the native Apollo property lists and linked weapons. Their damage,
+      -- graphics replacements and unrelated trait properties are out of scope.
+      for _, change in ipairs(TraitData[boonFor[stat]].PropertyChanges) do
+        local projectile = projectileProperties[change.ProjectileProperty] and change.ProjectileName or nil
+        local property = weaponProperties[change.WeaponProperty] and change.WeaponProperty or
+          (projectile and change.ProjectileProperty)
+        if change.WeaponName and property then
+          append(change.WeaponName, property, projectile)
+          if not change.ExcludeLinked then
+            for _, weapon in ipairs(WeaponSets.LinkedWeaponUpgrades[change.WeaponName] or {}) do
+              append(weapon, property, projectile)
+            end
+          end
+        end
+      end
+      return result
+    end
+    local function inScope(spec, names, projectilesOnly)
+      return (not names or names[spec.weapon]) and (not projectilesOnly or spec.projectile ~= nil)
+    end
+    local function restore(record, names, projectilesOnly)
+      for key, row in pairs(record.rows) do
+        if inScope(row, names, projectilesOnly) then
+          local actual = read(row.weapon, row.property, row.projectile, record.hero)
+          if matches(actual, row.applied) and not matches(actual, row.natural) then
+            write(row.weapon, row.property, row.projectile, record.hero, row.natural)
+          end
+          record.rows[key] = nil
+        end
+      end
+    end
+    local function apply(stat, record, names, projectilesOnly)
+      for _, spec in ipairs(record.specs) do
+        local key = spec.key or spec.weapon
+        if record.rows[key] == nil and inScope(spec, names, projectilesOnly) then
+          local natural = read(spec.weapon, spec.property, spec.projectile, record.hero)
+          if finite(natural) then
+            local applied = stat == "dashInterval" and record.target or natural * record.target / 100
+            if not matches(natural, applied) then write(spec.weapon, spec.property, spec.projectile, record.hero, applied) end
+            record.rows[key] = { weapon = spec.weapon, property = spec.property, projectile = spec.projectile,
+              natural = natural, applied = applied }
+          end
+        end
+      end
+    end
+    local function afterReset(original, args, ...)
+      local results = table.pack(original(args, ...))
+      if args.DestinationId == CurrentRun.Hero.ObjectId then
+        local names = {}
+        if args.Name then names[args.Name] = true end
+        for _, name in ipairs(args.Names or {}) do names[name] = true end
+        for _, stat in ipairs(order) do
+          local record = M.statRuntime[stat]
+          if ownsRecord(record, CurrentRun.Hero) then
+            for key, row in pairs(record.rows) do
+              if names[row.weapon] then record.rows[key] = nil; record.dirty = true end
+            end
+          end
+        end
+      end
+      return table.unpack(results, 1, results.n)
+    end
+    local function aroundRebuild(original, names, projectilesOnly, ...)
+      local hero = M.runtimeOwners.hero()
+      local affected = {}
+      for _, stat in ipairs(order) do
+        local record = M.statRuntime[stat]
+        if ownsRecord(record, hero) then
+          record.dirty = true
+          restore(record, names, projectilesOnly)
+          affected[#affected + 1] = { stat = stat, record = record }
+        end
+      end
+      -- Native recalculation may fail after the trainer temporarily restores
+      -- the original values. Reapply the requested scale before propagating
+      -- that error, and leave dirty set if reapplication itself fails.
+      local results = table.pack(pcall(original, names, ...))
+      local ok = results[1]
+      for _, item in ipairs(affected) do
+        local record = item.record
+        if ownsRecord(record, hero) then
+          apply(item.stat, record, names, projectilesOnly)
+          record.dirty = nil
+        end
+      end
+      if not ok then error(results[2]) end
+      return table.unpack(results, 2, results.n)
+    end
+    local function active(stat, hero)
+      local record = M.statRuntime[stat]
+      if not ownsRecord(record, hero) or not next(record.rows) or not owns("OrderAndApplyPropertyChanges")
+          or not owns("ResetWeapon") or not owns("UnequipWeapon")
+          or (stat == "specialRange" and not owns("ApplyProjectilePropertyChanges")) then return false end
+      for _, row in pairs(record.rows) do
+        if not matches(read(row.weapon, row.property, row.projectile, hero), row.applied) then return false end
+      end
+      return true
+    end
+    local function install(stat)
+      local hero, target = M.runtimeOwners.hero(), M.statTargets[stat]
+      local record = M.statRuntime[stat]
+      installHook("ResetWeapon", afterReset)
+      installHook("UnequipWeapon", afterReset)
+      installHook("OrderAndApplyPropertyChanges", function(original, names, ...)
+        return aroundRebuild(original, names, false, ...)
+      end)
+      if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
+      if not ownsRecord(record, hero) or record.target ~= target then
+        if ownsRecord(record, hero) then restore(record) end
+        record = { hero = hero, objectId = hero.ObjectId, map = MapState, run = CurrentRun, session = SessionState,
+          target = target, specs = specs(stat), rows = {} }
+        M.statRuntime[stat] = record
+        apply(stat, record)
+        if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
+      elseif record.dirty then
+        restore(record)
+        apply(stat, record)
+        if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
+        record.dirty = nil
+      end
+    end
+    local function release(stat)
+      local record = M.statRuntime[stat]
+      if record == nil then return end
+      M.statRuntime[stat] = nil
+      if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
+      if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
+        releaseHook("OrderAndApplyPropertyChanges")
+        releaseHook("ResetWeapon")
+        releaseHook("UnequipWeapon")
+      end
+      M.releaseProjectilePropertyRefreshIfUnused()
+    end
+    local function value(stat, hero)
+      if stat == "dashInterval" then return read("WeaponBlink", "ClipRegenInterval", nil, hero) end
+      return active(stat, hero) and M.statRuntime[stat].target or 100
+    end
+    return { order = order, supported = supported, available = available, install = install, release = release,
+      active = active, value = value, aroundRebuild = aroundRebuild }
+  end)()
+
+  function M.ensureProjectilePropertyRefresh()
+    installHook("ApplyProjectilePropertyChanges", function(original, names, ...)
+      -- A weapon-stat rebuild can fail after the native function has already
+      -- reset ProjectileCast. Always restore the independent cast-duration
+      -- lock before propagating that failure.
+      local results = table.pack(pcall(M.weaponStats.aroundRebuild, original, names, true, ...))
+      local refreshed, refreshError = pcall(M.castStats.refreshDuration, names)
+      if not refreshed then error(refreshError) end
+      if not results[1] then error(results[2]) end
+      return table.unpack(results, 2, results.n)
+    end)
+  end
+  function M.releaseProjectilePropertyRefreshIfUnused()
+    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil then
+      releaseHook("ApplyProjectilePropertyChanges")
+    end
+  end
+
+  M.costStats = (function()
+    local costFunctions = { "GetManaCost", "UpdateWeaponMana" }
+    local function manaSupported()
+      return M.nativeFunctionsAvailable(costFunctions) and type(WeaponSetLookups) == "table"
+        and type(WeaponSetLookups.HeroSpellWeapons) == "table"
+    end
+    local function manaActive()
+      return M.statRuntime.manaCost ~= nil and M.runtimeOwners.manaAvailable() and owns("GetManaCost")
+    end
+    local function installManaCost()
+      local target = M.statTargets.manaCost
+      if manaActive() and M.statRuntime.manaCost == target then return end
+      installHook("GetManaCost", function(original, weaponData, ...)
+        local cost = original(weaponData, ...)
+        local scale = M.statRuntime.manaCost
+        if scale ~= nil and not WeaponSetLookups.HeroSpellWeapons[weaponData.Name] then
+          -- Scale the game's final cost, including its affordability check.
+          -- ReserveMana and Selene's GetManaSpendCost are separate paths.
+          return math.floor(cost * scale / 100 + 0.5)
+        end
+        return cost
+      end)
+      M.statRuntime.manaCost = target
+      runtimeState.nativeMutation(UpdateWeaponMana)
+    end
+    local function releaseManaCost()
+      if M.statRuntime.manaCost == nil then return end
+      M.statRuntime.manaCost = nil
+      releaseHook("GetManaCost")
+      if M.session == SessionState and M.hero == M.runtimeOwners.hero() and M.runtimeOwners.manaAvailable()
+          and type(UpdateWeaponMana) == "function" and type(MapState) == "table" then
+        runtimeState.nativeMutation(UpdateWeaponMana)
+      end
+    end
+    local function installProjectileSpeed()
+      ensureStatTraitValueRouter()
+      M.statRuntime.enemyProjectileSpeed = M.statTargets.enemyProjectileSpeed
+    end
+    local function releaseProjectileSpeed()
+      if M.statRuntime.enemyProjectileSpeed == nil then return end
+      M.statRuntime.enemyProjectileSpeed = nil
+      releaseStatTraitValueRouterIfUnused(false)
+    end
+    local function projectileSpeedActive()
+      return M.statRuntime.enemyProjectileSpeed ~= nil and M.runtimeOwners.heroAvailable() and owns("GetTotalHeroTraitValue")
+    end
+    local function projectileSpeedValue(hero, support)
+      if not hero or not support.enemyProjectileSpeed then return nil end
+      local value = projectileSpeedActive() and M.statRuntime.enemyProjectileSpeed / 100
+        or originalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true, Multiplicative = true })
+      return finite(value) and value * 100 or nil
+    end
+    return {
+      manaSupported = manaSupported, manaActive = manaActive,
+      installManaCost = installManaCost, releaseManaCost = releaseManaCost,
+      manaValue = function(hero, support)
+        if hero and support.manaCost and M.runtimeOwners.manaAvailable() then
+          return manaActive() and M.statRuntime.manaCost or 100
+        end
+      end,
+      installProjectileSpeed = installProjectileSpeed, releaseProjectileSpeed = releaseProjectileSpeed,
+      projectileSpeedActive = projectileSpeedActive, projectileSpeedValue = projectileSpeedValue,
+    }
+  end)()
+
   local function releaseStatsRuntime()
     releaseGraspLock()
     releaseCritLock()
@@ -1532,6 +1979,11 @@ if __MacGamingTrainerV1 == nil then
     releaseDashSpeedLock()
     releaseAttackSpeedLock()
     releaseManaRegenLock()
+    M.castStats.releaseRadius()
+    M.castStats.releaseDuration()
+    for _, stat in ipairs(M.weaponStats.order) do M.weaponStats.release(stat) end
+    M.costStats.releaseManaCost()
+    M.costStats.releaseProjectileSpeed()
     releaseEnemyDamageLock()
     releaseEnemyHealthLock()
     releaseStatTraitValueRouterIfUnused(true)
@@ -1575,7 +2027,7 @@ if __MacGamingTrainerV1 == nil then
     M.elementLocks = {}
     M.rerollsLock = nil
     M.biomeTimerFrozen = false
-    M.statTargets = {}
+    M.statTargets, M.statLocks = {}, {}
     M.nextOccurrenceTarget = nil
     M.nextOccurrenceToken = nil
   end
@@ -1605,6 +2057,8 @@ if __MacGamingTrainerV1 == nil then
       or owns("LeaveRoom") or owns("CreateDoorRewardPreview")
       or owns("GetMaxMetaUpgradeCost") or owns("CalculateCritChance")
       or owns("GetTotalHeroTraitValue") or M.statRuntime.dodge ~= nil or M.statRuntime.chargeSpeed ~= nil
+      or owns("GetHeroTraitValues") or M.statRuntime.castDuration ~= nil
+      or owns("GetManaCost") or owns("OrderAndApplyPropertyChanges")
       or M.statRuntime.moveSpeed ~= nil or M.statRuntime.sprintSpeed ~= nil or M.statRuntime.dashSpeed ~= nil or M.statRuntime.attackSpeed ~= nil or M.statRuntime.manaRegen ~= nil or M.statRuntime.enemyDamage or M.statRuntime.enemyHealth ~= nil
   end
   local reconcileDesired
@@ -1738,6 +2192,10 @@ if __MacGamingTrainerV1 == nil then
       local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
         deactivateRuntime()
+        if M.session ~= SessionState or M.run ~= CurrentRun then
+          -- A one-time edit belongs to its run. Saved locks follow the next owner.
+          M.statTargets = shallowCopy(M.statLocks)
+        end
         M.session, M.run, M.hero = SessionState, CurrentRun, hero
         M.featureErrors = {}
       end
@@ -3351,7 +3809,13 @@ if __MacGamingTrainerV1 == nil then
       local ok, result = pcall(entry.value, hero, support)
       if ok and finite(result) then value = result end
     end
-    return { value = value, target = M.statTargets[stat], locked = M.statTargets[stat] ~= nil }
+    local target = M.statLocks[stat]
+    local locked = target ~= nil
+    if locked and entry and entry.active then
+      local ok, active = pcall(entry.active, hero, value)
+      locked = ok and active == true
+    end
+    return { value = value, target = locked and target or nil, locked = locked }
   end
   local function statAvailableMap(support)
     local result = {}
@@ -9108,7 +9572,7 @@ if __MacGamingTrainerV1 == nil then
       -- Private resident receipt of the durable lock targets. These tables
       -- represent intent even when their native owners are not yet mounted.
       residentDesiredLocks = {
-        statLocks = M.statTargets, vitalLocks = M.vitalLocks,
+        statLocks = M.statLocks, vitalLocks = M.vitalLocks,
         resourceLocks = M.resourceLocks, elementLocks = M.elementLocks,
         rerollsLock = M.rerollsLock == nil and jsonNull or M.rerollsLock,
       },
@@ -12858,7 +13322,9 @@ if __MacGamingTrainerV1 == nil then
     "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
     "forceEnableRerolls", "damageMultiplier",
   }
-  statOrder = { "grasp", "dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "manaRegen", "enemyDamage", "enemyHealth" }
+  statOrder = { "grasp", "dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed",
+    "manaRegen", "enemyDamage", "enemyHealth", "castRadius", "castDuration",
+    "dashInterval", "manaCost", "enemyProjectileSpeed", "attackRange", "specialRange" }
   statRegistry = {
     grasp = {
       install = installGraspLock, release = releaseGraspLock, min = 0, max = 999, integer = true, available = function() return true end,
@@ -12905,6 +13371,26 @@ if __MacGamingTrainerV1 == nil then
       support = function() return type(ApplyUnitPropertyChanges) == "function" and type(WeaponData) == "table" and type(WeaponSets) == "table" and type(WeaponSets.HeroPrimarySecondaryWeapons) == "table" end,
       value = function(hero) return M.statTargets.attackSpeed or currentAttackSpeedPercent(hero) or 100 end,
     },
+    castRadius = {
+      install = M.castStats.installRadius, release = M.castStats.releaseRadius, min = 10, max = 1000,
+      available = M.castStats.available, support = M.castStats.radiusSupported,
+      value = M.castStats.radiusValue, active = M.castStats.radiusActive,
+    },
+    castDuration = {
+      install = M.castStats.installDuration, release = M.castStats.releaseDuration, min = 0.3, max = 30,
+      available = M.castStats.durationAvailable, support = M.castStats.durationSupported,
+      value = M.castStats.durationValue, active = M.castStats.durationActive,
+    },
+    manaCost = {
+      install = M.costStats.installManaCost, release = M.costStats.releaseManaCost, min = 0, max = 1000,
+      available = M.runtimeOwners.manaAvailable, support = M.costStats.manaSupported,
+      value = M.costStats.manaValue, active = M.costStats.manaActive,
+    },
+    enemyProjectileSpeed = {
+      install = M.costStats.installProjectileSpeed, release = M.costStats.releaseProjectileSpeed, min = 10, max = 1000,
+      available = M.runtimeOwners.heroAvailable, support = function() return type(GetTotalHeroTraitValue) == "function" end,
+      value = M.costStats.projectileSpeedValue, active = M.costStats.projectileSpeedActive,
+    },
     manaRegen = {
       install = installManaRegenLock, release = releaseManaRegenLock, min = 0, max = 1000, available = M.runtimeOwners.manaRegenAvailable,
       value = function(hero) return M.statTargets.manaRegen or currentTrainerManaRegen(hero) or 0 end,
@@ -12921,7 +13407,23 @@ if __MacGamingTrainerV1 == nil then
     },
   }
 
-  local function featureAttempt(key, desired, install, release, raiseOnError)
+  for _, stat in ipairs(M.weaponStats.order) do
+    local min, max = 10, 1000
+    if stat == "dashInterval" then min, max = 0.05, 5 end
+    statRegistry[stat] = {
+      min = min, max = max,
+      install = function() M.weaponStats.install(stat) end,
+      release = function() M.weaponStats.release(stat) end,
+      support = function() return M.weaponStats.supported(stat) end,
+      available = function() return M.weaponStats.available(stat) end,
+      value = function(hero, support)
+        if hero and support[stat] and M.weaponStats.available(stat) then return M.weaponStats.value(stat, hero) end
+      end,
+      active = function(hero) return M.weaponStats.active(stat, hero) end,
+    }
+  end
+
+  local function featureAttempt(key, desired, install, release, raiseOnError, preserveActiveOnError)
     if not desired then
       release()
       M.featureErrors[key] = nil
@@ -12935,7 +13437,7 @@ if __MacGamingTrainerV1 == nil then
     end
     M.featureErrors[key] = tostring(message)
     if M.terminalActionUnknown then error(message) end
-    runtimeState.protectMutation(release)
+    if not preserveActiveOnError then runtimeState.protectMutation(release) end
     if raiseOnError then error(message) end
     return false
   end
@@ -12961,12 +13463,14 @@ if __MacGamingTrainerV1 == nil then
     if raiseOnError then error(message) end
     return false
   end
-  local function reconcileStat(stat, raiseOnError)
+  local function reconcileStat(stat, raiseOnError, preserveActiveOnError)
     local entry = statRegistry[stat]
     if entry == nil then error("Unknown stat") end
-    return featureAttempt("stat:" .. stat, M.statTargets[stat] ~= nil, entry.install, entry.release, raiseOnError)
+    return featureAttempt(
+      "stat:" .. stat, M.statTargets[stat] ~= nil, entry.install, entry.release, raiseOnError, preserveActiveOnError
+    )
   end
-  reconcileDesired = function(raiseOnError, onlyKey)
+  reconcileDesired = function(raiseOnError, onlyKey, preserveActiveOnError)
     -- Reject a missing observer before an installer changes hooks or native
     -- properties. Restoring desired fields alone cannot undo those effects.
     if anyDesired() and not M.guardWrapper then requireFunctions("scene observer", { "UpdateTimers" }) end
@@ -13021,7 +13525,7 @@ if __MacGamingTrainerV1 == nil then
         if M.statTargets[stat] ~= nil and not availableStats[stat] then
           entry.release()
           M.featureErrors["stat:" .. stat] = nil
-        elseif not reconcileStat(stat, raiseOnError) then allOk = false end
+        elseif not reconcileStat(stat, raiseOnError, preserveActiveOnError) then allOk = false end
       end
     end
     if anyDesired() then
@@ -14520,7 +15024,9 @@ if __MacGamingTrainerV1 == nil then
       if rerolls ~= nil and (not finite(rerolls) or rerolls % 1 ~= 0
           or rerolls < 0 or rerolls > 999999) then error("Invalid staged rerolls") end
       runtimeState.markMutation()
-      M.statTargets, M.vitalLocks, M.resourceLocks = stats, vitals, resources
+      for stat in pairs(M.statLocks) do M.statTargets[stat] = nil end
+      for stat, value in pairs(stats) do M.statTargets[stat] = value end
+      M.statLocks, M.vitalLocks, M.resourceLocks = stats, vitals, resources
       M.elementLocks, M.rerollsLock = elements, rerolls
       reconcileDesired(false)
       if anyDesired() then installGuard()
@@ -14655,25 +15161,46 @@ if __MacGamingTrainerV1 == nil then
       local stat, locked, value = params.stat, params.locked, params.value
       local entry = statRegistry[stat]
       if entry == nil then error("Unknown stat") end
-      if type(locked) ~= "boolean" then error("locked must be boolean") end
-      if locked then
-        if not finite(value) then error("Stat value must be finite") end
-        if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end
-        if value < entry.min or value > entry.max then error("Stat value is outside the supported range") end
+      if locked ~= nil and type(locked) ~= "boolean" then error("locked must be boolean") end
+      local preserveValue = params.preserveValue
+      if preserveValue ~= nil and type(preserveValue) ~= "boolean"
+          or preserveValue and locked ~= false then error("Invalid preserveValue for stat") end
+      local previousTarget, previousLock = M.statTargets[stat], M.statLocks[stat]
+      local hadActiveRuntime = locked ~= false and previousTarget ~= nil and M.statRuntime[stat] ~= nil
+      if locked ~= false then
         local support = statSupport()
         if not support[stat] then error("Stat is unavailable in this game build") end
         local available = statAvailableMap(support)
         if not available[stat] then error("Stat owner is unavailable") end
-        runtimeState.markMutation()
+        if locked and value == nil then
+          value = statState(stat, M.runtimeOwners.hero(), support).value
+        end
+        if not finite(value) then error("Stat value must be finite") end
+        if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end
+        if value < entry.min or value > entry.max then error("Stat value is outside the supported range") end
         M.statTargets[stat] = value
+        if locked == true or M.statLocks[stat] ~= nil then M.statLocks[stat] = value end
       else
-        runtimeState.markMutation()
-        M.statTargets[stat] = nil
-        entry.release()
+        M.statLocks[stat] = nil
       end
       M.featureErrors["stat:" .. stat] = nil
-      reconcileDesired(true, "stat:" .. stat)
+      local ok, message = pcall(function()
+        if locked == false and not preserveValue then
+          M.statTargets[stat] = nil
+          entry.release()
+        end
+        reconcileDesired(true, "stat:" .. stat, hadActiveRuntime)
+      end)
+      if not ok then
+        if M.terminalActionUnknown then error(message) end
+        M.statTargets[stat] = previousTarget
+        M.statLocks[stat] = previousLock
+        M.featureErrors["stat:" .. stat] = nil
+        if not hadActiveRuntime then reconcileDesired(false, "stat:" .. stat) end
+        error(message)
+      end
       if anyDesired() then installGuard() elseif not anyRuntimeActive() then releaseGuard() end
+      runtimeState.markMutation()
       return state(params.includeCatalogs)
     end
     if command == "apply_world_exit" then

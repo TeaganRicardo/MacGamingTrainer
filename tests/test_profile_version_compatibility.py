@@ -23,7 +23,7 @@ from games.hades2.profile_service import (
 FIXTURES = ROOT / "tests/fixtures/hades2/profiles"
 assert PROFILE_SCHEMA_VERSION == 7
 assert PROFILE_COMPATIBILITY_FLOOR == 3
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 
 fixture_paths = sorted(FIXTURES.glob("profile-v*.json"))
 fixture_versions = {

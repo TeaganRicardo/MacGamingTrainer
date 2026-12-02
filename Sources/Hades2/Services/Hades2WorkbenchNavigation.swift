@@ -43,6 +43,7 @@ enum Hades2WorkbenchIcon {
         case "hades2.stat.grasp": return grasp
         case "hades2.metric.rerolls": return TrainerSemanticIcon.Concept.randomize
         case "hades2.metric.spellCharge": return spellCharge
+        case "hades2.metric.biomeTime": return TrainerSemanticIcon.Concept.timer
         case "hades2.stat.crit": return TrainerSemanticIcon.Concept.precision
         case "hades2.stat.enemyHealth": return TrainerSemanticIcon.Concept.vitality
         case "hades2.stat.chargeSpeed": return TrainerSemanticIcon.Concept.timer
@@ -146,12 +147,38 @@ enum Hades2WorkbenchSection: String, CaseIterable, Identifiable {
     }
 }
 
+enum Hades2ExpandedMetric: Hashable {
+    case damage, rerolls, spellCharge, biomeTime
+    case stat(String)
+
+    // Read left to right in the four-column metric grid.
+    static let order: [Self] = [
+        .damage, .stat("crit"), .stat("attackSpeed"), .stat("chargeSpeed"),
+        .stat("attackRange"), .stat("specialRange"), .stat("castRadius"), .stat("castDuration"),
+        .stat("moveSpeed"), .stat("sprintSpeed"), .stat("dashSpeed"), .stat("dashInterval"),
+        .stat("manaCost"), .stat("manaRegen"), .spellCharge, .stat("grasp"),
+        .stat("dodge"), .stat("enemyProjectileSpeed"), .stat("enemyDamage"), .stat("enemyHealth"),
+        .rerolls, .biomeTime,
+    ]
+
+    var titleKey: String {
+        switch self {
+        case .damage: "hades2.feature.damageMultiplier"
+        case .rerolls: "hades2.metric.rerolls"
+        case .spellCharge: "hades2.metric.spellCharge"
+        case .biomeTime: "hades2.metric.biomeTime"
+        case let .stat(stat): "hades2.stat.\(stat)"
+        }
+    }
+}
+
 struct Hades2WorkbenchEntry: Identifiable {
     let id: String
     let titleKey: String
     let section: Hades2WorkbenchSection
     let shortcut: ShortcutAction?
-    var icon: String { shortcut?.icon ?? Hades2WorkbenchIcon.icon(for: titleKey) ?? section.icon }
+    var boonStat: Hades2BoonStat? { Hades2BoonStat.allCases.first { $0.labelKey == titleKey } }
+    var icon: String { shortcut?.icon ?? boonStat?.icon ?? Hades2WorkbenchIcon.icon(for: titleKey) ?? section.icon }
 }
 
 /// Function discovery owns only stable destinations and existing label keys.
@@ -204,12 +231,8 @@ enum Hades2WorkbenchCatalog {
                                  section: section(for: action), shortcut: action)
         }
         let numeric = [
-            "hades2.vital.health", "hades2.vital.mana", "hades2.vital.runGold", "hades2.vital.armor",
-            "hades2.feature.damageMultiplier", "hades2.stat.grasp", "hades2.metric.rerolls", "hades2.metric.spellCharge",
-            "hades2.stat.dodge", "hades2.stat.crit", "hades2.stat.enemyDamage", "hades2.stat.enemyHealth",
-            "hades2.stat.chargeSpeed", "hades2.stat.moveSpeed", "hades2.stat.sprintSpeed",
-            "hades2.stat.dashSpeed", "hades2.stat.attackSpeed", "hades2.stat.manaRegen",
-        ]
+            "hades2.vital.health", "hades2.vital.mana", "hades2.vital.armor", "hades2.vital.runGold",
+        ] + Hades2ExpandedMetric.order.map(\.titleKey)
         let other: [(Hades2WorkbenchSection, [String])] = [
             (.values, numeric),
             (.common, ["hades2.gameSpeed.title"]),

@@ -15,7 +15,7 @@ from games.hades2.preferences import (
 )
 from games.hades2.profile_service import Hades2ProfileService
 
-assert DESIRED_STATE_SCHEMA_VERSION == 13
+assert DESIRED_STATE_SCHEMA_VERSION == 14
 for old_version in (3, 4, 11, 12, 13):
     normalized = normalize_persisted_desired(
         {
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-retired-next-room-") as temporary:
         nextRoomRewardToken="must-drop",
     ))
     persisted = json.loads((data_dir / "desired-state.json").read_text(encoding="utf-8"))
-    assert persisted["schemaVersion"] == 13
+    assert persisted["schemaVersion"] == 14
     assert "nextRoomReward" not in persisted
     assert "nextRoomRewardToken" not in persisted
 

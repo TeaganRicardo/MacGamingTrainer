@@ -551,15 +551,26 @@ class Hades2Adapter(GameAdapter):
         if command=='set_stat':
             stat=params.get('stat')
             locked=params.get('locked')
-            if not isinstance(stat,str) or type(locked) is not bool:return False
-            locks=dict(self.preferences.get('statLocks',{}))
-            if locked:
-                target=params.get('value')
-                if type(target) not in (int,float) or isinstance(target,bool):return False
-                locks[stat]=target
+            if not isinstance(stat, str):
+                return False
+            locks = dict(self.preferences.get('statLocks', {}))
+            if 'locked' not in params or (locked is True and 'value' not in params):
+                resident_locks = decoded.get('residentDesiredLocks', {})
+                observed = resident_locks.get('statLocks', {}) if isinstance(resident_locks, dict) else {}
+                target = observed.get(stat) if isinstance(observed, dict) else None
+                if type(target) not in (int, float):
+                    return False
+                locks[stat] = target
+            elif locked is True:
+                target = params.get('value')
+                if type(target) not in (int, float):
+                    return False
+                locks[stat] = target
+            elif locked is False:
+                locks.pop(stat, None)
             else:
-                locks.pop(stat,None)
-            self.preferences['statLocks']=locks
+                return False
+            self.preferences['statLocks'] = locks
             return True
 
         if command in ('set_vital','lock_vital'):
