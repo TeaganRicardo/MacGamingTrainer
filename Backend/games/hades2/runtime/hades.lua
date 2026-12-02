@@ -1885,9 +1885,14 @@ if __MacGamingTrainerV1 == nil then
 
   function M.ensureProjectilePropertyRefresh()
     installHook("ApplyProjectilePropertyChanges", function(original, names, ...)
-      local results = table.pack(M.weaponStats.aroundRebuild(original, names, true, ...))
-      M.castStats.refreshDuration(names)
-      return table.unpack(results, 1, results.n)
+      -- A weapon-stat rebuild can fail after the native function has already
+      -- reset ProjectileCast. Always restore the independent cast-duration
+      -- lock before propagating that failure.
+      local results = table.pack(pcall(M.weaponStats.aroundRebuild, original, names, true, ...))
+      local refreshed, refreshError = pcall(M.castStats.refreshDuration, names)
+      if not refreshed then error(refreshError) end
+      if not results[1] then error(results[2]) end
+      return table.unpack(results, 2, results.n)
     end)
   end
   function M.releaseProjectilePropertyRefreshIfUnused()
