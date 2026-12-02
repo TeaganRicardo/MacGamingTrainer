@@ -28,7 +28,7 @@ def run(code):
 
 CASES = {'controlled_zero': HARNESS}
 PREFIX = HARNESS.split('set({ mining = 0 })')[0]
-CASES['all_boundaries_familiar_and_native_quota'] = PREFIX + r'''
+CASES['all_boundaries_and_biome_cap_override'] = PREFIX + r'''
 for family, definition in pairs(families) do
   for _, case in ipairs({ { 0, 0, false }, { 0, 100, true }, { 1, 100, true }, { .25, 25, true }, { .250001, 25, false } }) do
     draw, familiar, bonus = case[1], definition.tool or definition.data.ToolName, .2
@@ -43,13 +43,12 @@ for family, definition in pairs(families) do
     set({ [family] = 100 })
     CurrentRun.BiomeHarvestPointsSeen[definition.data.HarvestPointName] = 1
     local room = { Name = family, [definition.has] = true }
-    assert(not successful(CreateRoom(room, {}), family), 'quota refusal passed zero draw')
-    familiar = definition.data.ToolName
-    assert(successful(CreateRoom(room, {}), family), 'native familiar +1 quota lost')
-    CurrentRun.BiomeHarvestPointsSeen[definition.data.HarvestPointName] = 2
-    assert(not successful(CreateRoom(room, {}), family))
-    room.IgnoreHarvestBiomeSpawnLimit = true
-    assert(successful(CreateRoom(room, {}), family))
+    draw = .5
+    assert(successful(CreateRoom(room, {}), family), 'biome cap blocked an explicit 100% roll')
+    set({})
+    draw = .1
+    assert(not successful(CreateRoom(room, {}), family), 'Default ignored the native biome cap')
+    set({ [family] = 100 })
     room[definition.data.RoomChanceName] = 0
     assert(not successful(CreateRoom(room, {}), family), 'structural room exclusion overwritten')
     CurrentRun.BiomeHarvestPointsSeen = {}
@@ -78,7 +77,24 @@ end
 local all = { Name = 'Arbitration', HasShovelPoint = true, HasPickaxePoint = true, HasExorcismPoint = true, HasFishingPoint = true, AllowOnlyOneToolHarvestableResource = true }
 local result = CreateRoom(all, {}); local count = 0
 for _, data in ipairs(tools) do if result[data.HarvestPointName .. 'Success'] then count = count + 1 end end
-assert(count == 1, 'controlled probabilities bypassed native cross-family arbitration')
+assert(count == 4, 'explicit rolls still competed for one slot')
+set({ mining = 100 })
+result = CreateRoom(all, {})
+assert(result.PickaxePointSuccess and result.ShovelPointSuccess
+  and not result.ExorcismPointSuccess and not result.FishingPointSuccess,
+  'the explicit candidate displaced a Default candidate or disabled native arbitration')
+set({})
+result = CreateRoom(all, {})
+assert(result.ShovelPointSuccess and not result.PickaxePointSuccess
+  and not result.ExorcismPointSuccess and not result.FishingPointSuccess,
+  'Default no longer uses native arbitration')
+all.AllowOnlyOneToolHarvestableResource = false
+set({ mining = 100, digging = 100, fishing = 100, shades = 100 })
+result = CreateRoom(all, {})
+assert(result.PickaxePointSuccess and result.ShovelPointSuccess
+  and result.ExorcismPointSuccess and result.FishingPointSuccess,
+  'explicit simple or complex pair did not coexist')
+set({ flora = 100 })
 familiar, bonus = 'ToolHarvest', .2
 local input = { Name = 'Overrides', HasHarvestPoint = true, HarvestPointChances = { .3, .1 } }
 local overrides = { HarvestPointChances = { .4, .2, .1 } }; local args = { RoomOverrides = overrides }
@@ -90,7 +106,8 @@ fault = true; assert(not pcall(CreateRoom, input, args)); fault = false
 assert(GetHarvestPointSpawnChance(PickaxePointData, { Name = 'OutsideFrame' }) == .2, 'exception leaked private probability frame')
 local foreign = function() return 'foreign' end; CreateRoom = foreign
 M.dispatch('cleanup', {})
-assert(CreateRoom == foreign and GetHarvestPointSpawnChance == nativeChance, 'cleanup overwrote a foreign room hook')
+assert(CreateRoom == foreign and GetHarvestPointSpawnChance == nativeChance and RandomChance == nativeRandomChance,
+  'cleanup overwrote a foreign hook or kept a gathering hook')
 print('gathering_probability_ok')
 '''
 CASES['early_native_owner_and_args_output'] = PREFIX + r'''
@@ -145,6 +162,52 @@ local before = draws
 local room = CreateRoom({ Name = 'NativeRandomRequirements', HasHarvestPoint = true, HarvestPointRequirements = { ChanceToPlay = .5 } }, {})
 assert(room.HarvestPointsAllowed == 2 and eligibilityChecks == 1, 'Flora evaluated native random eligibility twice')
 assert(draws - before == 3, 'probability override added a native eligibility RNG draw')
+print('gathering_probability_ok')
+'''
+CASES['frequency_requirements_use_room_local_copies'] = PREFIX + r'''
+local function eligible(room, requirements)
+  if not requirements then return true end
+  if requirements.ChanceToPlay and not RandomChance(requirements.ChanceToPlay) then return false end
+  for _, rule in ipairs(requirements) do
+    if rule.SumPrevRooms and CurrentRun.CurrentRoom[rule.Path[1]] > rule.Value then return false end
+    if rule.requiresUnlock and not room.unlocked then return false end
+  end
+  if requirements.OrRequirements then
+    for _, branch in ipairs(requirements.OrRequirements) do
+      if eligible(room, branch) then return true end
+    end
+    return false
+  end
+  return requirements.allow ~= false
+end
+IsGameStateEligible = eligible
+CurrentRun.CurrentRoom.NumFishingPoints = 1
+CurrentRun.CurrentRoom.NumExorcismPoints = 1
+local requirements = {
+  { requiresUnlock = true },
+  { SumPrevRooms = 5, Path = { 'NumFishingPoints' }, Comparison = '<=', Value = 0 },
+  OrRequirements = {
+    { allow = false },
+    { ChanceToPlay = .5, { SumPrevRooms = 2, Path = { 'NumExorcismPoints' }, Comparison = '<=', Value = 0 } },
+  },
+}
+FishingData.DefaultGameStateRequirements = requirements
+local data = { Name = 'RestrictedFishing', HasFishingPoint = true, unlocked = true }
+draw = .8
+set({ fishing = 100 })
+local before = draws
+local room = CreateRoom(data, {})
+assert(room.FishingPointSuccess and draws - before == 1, 'regional frequency checks defeated the explicit probability')
+assert(room.FishingPointRequirements == nil and requirements.OrRequirements[2].ChanceToPlay == .5,
+  'filtered eligibility leaked into room data')
+local args = { RoomOverrides = { FishingPointRequirements = requirements, unlocked = false } }
+assert(not CreateRoom(data, args).FishingPointSuccess, 'explicit probability waived a hard requirement')
+args.RoomOverrides.unlocked = true
+room = CreateRoom(data, args)
+assert(room.FishingPointSuccess and room.FishingPointRequirements.OrRequirements[2].ChanceToPlay == .5)
+assert(#requirements == 2 and #requirements.OrRequirements[2] == 1, 'original requirements were modified')
+set({})
+assert(not CreateRoom(data, {}).FishingPointSuccess, 'Default waived the native frequency checks')
 print('gathering_probability_ok')
 '''
 for code in CASES.values():
