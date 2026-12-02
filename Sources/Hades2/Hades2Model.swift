@@ -240,6 +240,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var selectedPickupReward = ""
     @Published var selectedSpecialReward = ""
     @Published var selectedExactBoon = ""
+    @Published var exactBoonSearch = ""
     @Published var selectedChaosBlessing = ""
     @Published var selectedChaosCurse = ""
     /// Session-held exact-acquisition settings; never persisted with desired
@@ -249,6 +250,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var chaosEncounters = "3"
     @Published private(set) var acquisitionTarget: Hades2AcquisitionTarget = .exact
     @Published private(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
+    @Published private(set) var acquisitionReviewAction: AcquisitionAction?
     @Published private(set) var nativeRarityOrder: [String] = []
     private var resolvedAcquisitionSignature: String?
     private var acquisitionLevelIdentity: String?
@@ -396,6 +398,33 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
     var exactBoonOptions: [BoonOption] {
         boons.filter { $0.group == "exact" }
+    }
+
+    var genericExactBoonOptions: [BoonOption] {
+        exactBoonOptions.filter(Self.isGenericExactBoon).catalogOrdered()
+    }
+
+    var filteredExactBoonOptions: [BoonOption] {
+        genericExactBoonOptions.filter(matchesExactBoonSearch)
+    }
+
+    var visibleExactBoon: BoonOption? {
+        boons.first {
+            $0.id == selectedExactBoon && $0.group == "exact"
+                && Self.isGenericExactBoon($0) && matchesExactBoonSearch($0)
+        }
+    }
+
+    private static func isGenericExactBoon(_ option: BoonOption) -> Bool {
+        option.acquisitionMode != "chaosBlessing" && option.acquisitionMode != "chaosCurse"
+    }
+
+    private func matchesExactBoonSearch(_ option: BoonOption) -> Bool {
+        exactBoonSearch.isEmpty || [
+            option.name, option.englishName, option.targetID, option.id,
+            option.sourceId, option.sourceName, option.sourceEnglishName,
+            option.sectionTitle, option.englishSectionTitle, option.category, option.englishCategory,
+        ].contains { $0.localizedCaseInsensitiveContains(exactBoonSearch) }
     }
 
     var specialRewardOptions: [BoonOption] {
@@ -808,6 +837,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         elements = []
         resources = []
         boons = []
+        acquisitionReviewAction = nil
     }
 
     func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
@@ -1802,12 +1832,22 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return true
     }
 
+    enum AcquisitionAction: Equatable {
+        case exact, forceExact, chaos
+
+        var target: Hades2AcquisitionTarget { self == .chaos ? .chaos : .exact }
+    }
+
+    enum AcquisitionInvocation: Equatable {
+        case button, confirmation, shortcut
+    }
+
     /// Current row determines the effective acquisition settings, independent
     /// of the durable natural-offer Boon Rarity policy.
     private func acquisitionOption(_ target: Hades2AcquisitionTarget) -> BoonOption? {
         switch target {
         case .exact:
-            return exactBoonOptions.first { $0.id == selectedExactBoon }
+            return visibleExactBoon
         case .chaos:
             return exactBoonOptions.first {
                 $0.id == selectedChaosBlessing && $0.acquisitionMode == "chaosBlessing"
@@ -1824,23 +1864,27 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
     var acquisitionTargetDescription: String {
         switch acquisitionTarget {
-        case .exact: return selectedExactBoon
+        case .exact: return visibleExactBoon?.id ?? ""
         case .chaos: return selectedChaosBlessing
         }
     }
 
-    /// A target or catalog transition resolves rarity before a mutation.
-    /// When another Acquire row was invoked directly with an incompatible
-    /// setting, return false so the user sees the adjustment before retrying.
+    /// Resolve shared settings for the selected row before sending a request.
+    /// A submit that changes the displayed parameters needs an explicit review.
     @discardableResult
     func activateAcquisition(
         _ target: Hades2AcquisitionTarget,
-        confirmationRequired: Bool = false
+        reviewAction: AcquisitionAction? = nil
     ) -> Bool {
         let previousTarget = acquisitionTarget
+        let previousOption = acquisitionOption(previousTarget)
+        let previousLevel = previousOption?.supportsLevel == true ? acquisitionLevelValue : nil
+        let previousRarity = previousOption?.rarities.isEmpty == false ? acquisitionRarity : nil
+        let hadSettings = acquisitionLevelIdentity != nil
         acquisitionTarget = target
         guard let option = acquisitionOption(target) else {
             acquisitionRarityAdjustment = .none
+            acquisitionReviewAction = nil
             resolvedAcquisitionSignature = nil
             return false
         }
@@ -1865,9 +1909,18 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         // A game-controlled rarity displays N/A but retains the last user's
         // meaningful choice for when another supported target is selected.
         if let rarity = resolution.option { acquisitionRarity = rarity }
-        acquisitionRarityAdjustment = showingAnotherTarget ? resolution.adjustment : acquisitionRarityAdjustment
         resolvedAcquisitionSignature = signature
-        return !(confirmationRequired && showingAnotherTarget && resolution.requiresVisibleConfirmation)
+        if showingAnotherTarget {
+            acquisitionRarityAdjustment = resolution.adjustment
+            let level = option.supportsLevel ? acquisitionLevelValue : nil
+            let parametersChanged = previousRarity != resolution.option || previousLevel != level
+            if let reviewAction, parametersChanged, hadSettings || resolution.requiresVisibleConfirmation {
+                acquisitionReviewAction = reviewAction
+                return false
+            }
+            acquisitionReviewAction = nil
+        }
+        return true
     }
 
     func selectAcquisitionRarity(_ rarity: String) {
@@ -1880,18 +1933,22 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         guard let option = acquisitionOption(acquisitionTarget) else { return false }
         if !option.rarities.isEmpty && !option.rarities.contains(acquisitionRarity) { return false }
         if option.supportsLevel {
-            guard let level = Int(acquisitionLevel.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  (1...999_999).contains(level) else { return false }
+            guard acquisitionLevelValue != nil else { return false }
         }
         return true
+    }
+
+    private var acquisitionLevelValue: Int? {
+        guard let level = Int(acquisitionLevel.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (1...999_999).contains(level) else { return nil }
+        return level
     }
 
     private func acquisitionParameters(for option: BoonOption) -> Hades2Acquisition? {
         if !option.rarities.isEmpty && !option.rarities.contains(acquisitionRarity) { return nil }
         let level: Int
         if option.supportsLevel {
-            guard let value = Int(acquisitionLevel.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  (1...999_999).contains(value) else { return nil }
+            guard let value = acquisitionLevelValue else { return nil }
             level = value
         } else {
             level = 1
@@ -1899,63 +1956,138 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return Hades2Acquisition(rarity: option.rarities.isEmpty ? nil : acquisitionRarity, level: level)
     }
 
+    private enum AcquisitionResolution {
+        case ready(Hades2Acquisition)
+        case reviewPending
+        case invalid
+    }
+
+    private enum AcquisitionSubmitOutcome {
+        case dispatched
+        case reviewPending
+        case rejected
+    }
+
+    private func reviewedAcquisition(
+        for option: BoonOption, action: AcquisitionAction, invocation: AcquisitionInvocation
+    ) -> AcquisitionResolution {
+        if !activateAcquisition(action.target, reviewAction: action) {
+            guard acquisitionReviewAction == action,
+                  acquisitionParameters(for: option) != nil else {
+                acquisitionReviewAction = nil
+                return .invalid
+            }
+            return .reviewPending
+        }
+        if let review = acquisitionReviewAction {
+            if review != action {
+                guard invocation != .confirmation,
+                      acquisitionParameters(for: option) != nil else { return .invalid }
+                acquisitionReviewAction = action
+                return .reviewPending
+            }
+            if invocation != .confirmation {
+                return acquisitionParameters(for: option) == nil ? .invalid : .reviewPending
+            }
+        }
+        guard let parameters = acquisitionParameters(for: option) else { return .invalid }
+        acquisitionReviewAction = nil
+        return .ready(parameters)
+    }
+
     @discardableResult
-    func acquireExactBoon(_ reward: String, force: Bool = false, completion: ((Bool) -> Void)? = nil) -> Bool {
+    func acquireExactBoon(
+        _ reward: String, force: Bool = false, invocation: AcquisitionInvocation = .button,
+        completion: ((Bool) -> Void)? = nil
+    ) -> Bool {
+        acquireExactBoonResult(
+            reward, force: force, invocation: invocation, completion: completion
+        ) == .dispatched
+    }
+
+    private func acquireExactBoonResult(
+        _ reward: String, force: Bool, invocation: AcquisitionInvocation, completion: ((Bool) -> Void)?
+    ) -> AcquisitionSubmitOutcome {
         guard canAcquireExactReward,
-              let option = exactBoonOptions.first(where: { $0.id == reward }),
-              !["chaosBlessing", "chaosCurse"].contains(option.acquisitionMode),
+              let option = visibleExactBoon, option.id == reward,
               !force || option.supportsForceAcquisition
-            else { return false }
-        // A shortcut may target this row while the Chaos row was active.
-        guard activateAcquisition(.exact, confirmationRequired: true),
-              let acquisition = acquisitionParameters(for: option) else { return false }
-        send(
-            .acquireExactBoon(
-                reward: reward,
-                rarity: acquisition.rarity,
-                level: option.supportsLevel ? acquisition.level : nil,
-                force: force
-            ),
-            title: force ? "hades2.spawn.forceEquipment" : "hades2.op.acquireSelectedReward",
-            repeatableSpawn: true,
-            completion: completion
-        )
-        return true
+            else { return .rejected }
+        switch reviewedAcquisition(
+            for: option, action: force ? .forceExact : .exact, invocation: invocation
+        ) {
+        case .ready(let acquisition):
+            send(
+                .acquireExactBoon(
+                    reward: reward,
+                    rarity: acquisition.rarity,
+                    level: option.supportsLevel ? acquisition.level : nil,
+                    force: force
+                ),
+                title: force ? "hades2.spawn.forceEquipment" : "hades2.op.acquireSelectedReward",
+                repeatableSpawn: true,
+                completion: completion
+            )
+            return .dispatched
+        case .reviewPending:
+            return .reviewPending
+        case .invalid:
+            return .rejected
+        }
     }
 
     @discardableResult
     func acquireChaosPair(
         blessingReward: String,
         curseReward: String,
+        invocation: AcquisitionInvocation = .button,
         completion: ((Bool) -> Void)? = nil
     ) -> Bool {
-        guard canAcquireChaosPair,
+        acquireChaosPairResult(
+            blessingReward: blessingReward,
+            curseReward: curseReward,
+            invocation: invocation,
+            completion: completion
+        ) == .dispatched
+    }
+
+    private func acquireChaosPairResult(
+        blessingReward: String,
+        curseReward: String,
+        invocation: AcquisitionInvocation,
+        completion: ((Bool) -> Void)?
+    ) -> AcquisitionSubmitOutcome {
+        guard canAcquireChaosPair, blessingReward == selectedChaosBlessing, curseReward == selectedChaosCurse,
               let blessing = exactBoonOptions.first(where: {
                   $0.id == blessingReward && $0.acquisitionMode == "chaosBlessing"
               }),
               let curse = exactBoonOptions.first(where: {
                   $0.id == curseReward && $0.acquisitionMode == "chaosCurse"
               }),
-              !blessing.targetID.isEmpty, !curse.targetID.isEmpty else { return false }
+              !blessing.targetID.isEmpty, !curse.targetID.isEmpty else { return .rejected }
         guard let encounters = Int(chaosEncounters.trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...100).contains(encounters) else {
             presentFeedback(presentation("hades2.error.chaosEncountersRange"), tone: .warning)
-            return false
+            return .rejected
         }
-        guard activateAcquisition(.chaos, confirmationRequired: true),
-              let acquisition = acquisitionParameters(for: blessing) else { return false }
-        send(
-            .acquireChaosPair(
-                blessing: blessing.targetID,
-                curse: curse.targetID,
-                rarity: acquisition.rarity,
-                level: blessing.supportsLevel ? acquisition.level : nil,
-                encounters: encounters
-            ),
-            title: "hades2.op.acquireChaosPair",
-            completion: completion
-        )
-        return true
+        switch reviewedAcquisition(for: blessing, action: .chaos, invocation: invocation) {
+        case .ready(let acquisition):
+            send(
+                .acquireChaosPair(
+                    blessing: blessing.targetID,
+                    curse: curse.targetID,
+                    rarity: acquisition.rarity,
+                    level: blessing.supportsLevel ? acquisition.level : nil,
+                    encounters: encounters
+                ),
+                title: "hades2.op.acquireChaosPair",
+                completion: completion
+            )
+            return .dispatched
+        case .reviewPending:
+            return .reviewPending
+        case .invalid:
+            return .rejected
+        }
     }
 
     @discardableResult
@@ -2253,18 +2385,33 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
                 return
             }
         case .acquireChaosPair:
-            guard acquireChaosPair(
+            switch acquireChaosPairResult(
                 blessingReward: selectedChaosBlessing,
                 curseReward: selectedChaosCurse,
+                invocation: .shortcut,
                 completion: Self.playOneShotShortcutResult
-            ) else {
+            ) {
+            case .dispatched:
+                break
+            case .reviewPending:
+                presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
+            case .rejected:
+                rejectShortcut(action)
+            }
+        case .acquireExactBoon:
+            guard let option = visibleExactBoon else {
                 rejectShortcut(action)
                 return
             }
-        case .acquireExactBoon:
-            guard acquireExactBoon(selectedExactBoon, completion: Self.playOneShotShortcutResult) else {
+            switch acquireExactBoonResult(
+                option.id, force: false, invocation: .shortcut, completion: Self.playOneShotShortcutResult
+            ) {
+            case .dispatched:
+                break
+            case .reviewPending:
+                presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
+            case .rejected:
                 rejectShortcut(action)
-                return
             }
         case .openSellTraits:
             // Modal acceptance is provisional. Its typed action receipt owns
