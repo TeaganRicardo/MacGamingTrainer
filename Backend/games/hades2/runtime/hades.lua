@@ -1806,15 +1806,27 @@ if __MacGamingTrainerV1 == nil then
     end
     local function aroundRebuild(original, names, projectilesOnly, ...)
       local hero = M.runtimeOwners.hero()
+      local affected = {}
       for _, stat in ipairs(order) do
         local record = M.statRuntime[stat]
-        if ownsRecord(record, hero) then restore(record, names, projectilesOnly) end
+        if ownsRecord(record, hero) then
+          record.dirty = true
+          restore(record, names, projectilesOnly)
+          affected[#affected + 1] = { stat = stat, record = record }
+        end
       end
-      local results = table.pack(original(names, ...))
-      for _, stat in ipairs(order) do
-        local record = M.statRuntime[stat]
-        if ownsRecord(record, hero) then apply(stat, record, names, projectilesOnly) end
+      -- Native recalculation may fail after the trainer temporarily restores
+      -- the original values. Reapply the requested scale before propagating
+      -- that error, and leave dirty set if reapplication itself fails.
+      local ok, results = pcall(function() return table.pack(original(names, ...)) end)
+      for _, item in ipairs(affected) do
+        local record = item.record
+        if ownsRecord(record, hero) then
+          apply(item.stat, record, names, projectilesOnly)
+          record.dirty = nil
+        end
       end
+      if not ok then error(results) end
       return table.unpack(results, 1, results.n)
     end
     local function active(stat, hero)
