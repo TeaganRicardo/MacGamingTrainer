@@ -203,6 +203,22 @@ struct HeaderFixture: View {
   check(model.canSetResource && workerStartCount()==1,
         "duplicate initial observation restarted the Backend worker")
   if journey == "navigation" {
+   guard let catalog = Hades2GameModule.workbenchSearch(model: model) else {
+    fatalError("Hades II workbench search catalog is missing")
+   }
+   func dashResult() -> TrainerWorkbenchSearchCatalog.Result? {
+    let title = localization.string("hades2.stat.dashInterval")
+    return catalog.search(title, localization).first { $0.id == "hades2.stat.dashInterval" }
+   }
+   check(dashResult()?.isAvailable == false &&
+         dashResult()?.unavailableReason == localization.string("hades2.stat.dashIntervalUnavailable"),
+         "dash interval search did not explain its unavailable metric")
+   model.statSupport = ["dashInterval": true]
+   model.statAvailable = ["dashInterval": false]
+   check(dashResult()?.isAvailable == false, "search ignored an unavailable dash")
+   model.statAvailable = ["dashInterval": true]
+   check(dashResult()?.isAvailable == true && dashResult()?.unavailableReason == nil,
+         "search retained a refusal for an available dash")
    let visibility=PageVisibility()
    let host=NSHostingView(rootView:HeaderFixture(model:model,visibility:visibility).environmentObject(localization))
    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:700),styleMask:[.titled],backing:.buffered,defer:false)
