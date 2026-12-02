@@ -497,12 +497,31 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         default: Hades2BoonStat(rawValue: stat).flatMap { boonStats[$0]?.locked } ?? false
         }
     }
+    func statValue(_ stat: String) -> Double? {
+        switch stat {
+        case "grasp": graspValue
+        case "dodge": dodgeValue
+        case "crit": critValue
+        case "chargeSpeed": chargeSpeedValue
+        case "moveSpeed": moveSpeedValue
+        case "sprintSpeed": sprintSpeedValue
+        case "dashSpeed": dashSpeedValue
+        case "attackSpeed": attackSpeedValue
+        case "manaRegen": manaRegenValue
+        case "enemyDamage": enemyDamageValue
+        case "enemyHealth": enemyHealthValue
+        default: Hades2BoonStat(rawValue: stat).flatMap { boonStats[$0]?.value }
+        }
+    }
     func canEditStat(_ stat: String) -> Bool {
         guard canSetStats else { return false }
         if Hades2BoonStat(rawValue: stat) != nil {
             return statSupport[stat] == true && statAvailable[stat] == true
         }
         return statSupport[stat] != false && statAvailable[stat] != false
+    }
+    func canLockStat(_ stat: String) -> Bool {
+        canEditStat(stat) && (isStatLocked(stat) || statValue(stat) != nil)
     }
     var canSetElements: Bool { connected && capabilities["setElements"] == true && !exiting }
     func supportsFeature(_ key: Hades2FeatureKey) -> Bool { featureSupport[key.rawValue] ?? true }
@@ -1457,12 +1476,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             let rule = Self.statRules[id]
             range = (rule?.min ?? 0)...(rule?.max ?? 0); integer = rule?.integer ?? false
             available = rule != nil && canEditStat(id)
-            let values: [String: Double?] = ["grasp": graspValue, "dodge": dodgeValue, "crit": critValue,
-                "chargeSpeed": chargeSpeedValue, "moveSpeed": moveSpeedValue, "sprintSpeed": sprintSpeedValue,
-                "dashSpeed": dashSpeedValue, "attackSpeed": attackSpeedValue, "manaRegen": manaRegenValue,
-                "enemyDamage": enemyDamageValue, "enemyHealth": enemyHealthValue]
-            let boonStat = Hades2BoonStat(rawValue: id).flatMap { boonStats[$0] }
-            current = boonStat?.value ?? values[id] ?? nil
+            current = statValue(id)
             apply = { self.setStat(id, text: $0) }
         case .biomeTime:
             current = biomeTime; available = canSetBiomeTime && current != nil
@@ -1691,7 +1705,8 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func lockStat(_ stat: String, locked: Bool) {
-        guard canEditStat(stat), Self.statRules[stat] != nil else { return }
+        guard canEditStat(stat), Self.statRules[stat] != nil,
+              (!locked || statValue(stat) != nil) else { return }
         send(.setStat(stat: stat, locked: locked, value: nil, preserveValue: !locked),
              title: locked ? "hades2.op.updateStatLock" : "hades2.op.unlockStat")
     }

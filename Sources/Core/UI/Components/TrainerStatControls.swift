@@ -164,10 +164,11 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let supported: Bool
     let available: Bool
     let editable: Bool
+    let lockEnabled: Bool
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self._text = text
@@ -178,6 +179,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.supported = supported
         self.available = available
         self.editable = editable
+        self.lockEnabled = lockEnabled
         self.onLock = onLock
         self.onCommit = onCommit
     }
@@ -186,7 +188,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: theme.accent) {
-            TrainerLockButton(title: title, locked: locked, enabled: isEditable, action: onLock)
+            TrainerLockButton(title: title, locked: locked, enabled: isEditable && lockEnabled, action: onLock)
         } content: {
             TrainerMetricStatField(
                 title: title,

@@ -1659,8 +1659,11 @@ if __MacGamingTrainerV1 == nil then
         local derived = GetDerivedPropertyChangeValues({
           Type = "Projectile", WeaponName = "WeaponCast", ProjectileName = "ProjectileCast",
         })
+        local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
+          and derived.PropertyChanges or {}
         for _, property in ipairs(properties) do
-          writeFuse(record.hero, property, derived.PropertyChanges[property] or baseFuse(property))
+          local restored = changes[property] or baseFuse(property)
+          if finite(restored) then writeFuse(record.hero, property, restored) end
         end
       end
     end
@@ -13420,7 +13423,7 @@ if __MacGamingTrainerV1 == nil then
     }
   end
 
-  local function featureAttempt(key, desired, install, release, raiseOnError)
+  local function featureAttempt(key, desired, install, release, raiseOnError, preserveActiveOnError)
     if not desired then
       release()
       M.featureErrors[key] = nil
@@ -13434,7 +13437,7 @@ if __MacGamingTrainerV1 == nil then
     end
     M.featureErrors[key] = tostring(message)
     if M.terminalActionUnknown then error(message) end
-    runtimeState.protectMutation(release)
+    if not preserveActiveOnError then runtimeState.protectMutation(release) end
     if raiseOnError then error(message) end
     return false
   end
@@ -13460,12 +13463,14 @@ if __MacGamingTrainerV1 == nil then
     if raiseOnError then error(message) end
     return false
   end
-  local function reconcileStat(stat, raiseOnError)
+  local function reconcileStat(stat, raiseOnError, preserveActiveOnError)
     local entry = statRegistry[stat]
     if entry == nil then error("Unknown stat") end
-    return featureAttempt("stat:" .. stat, M.statTargets[stat] ~= nil, entry.install, entry.release, raiseOnError)
+    return featureAttempt(
+      "stat:" .. stat, M.statTargets[stat] ~= nil, entry.install, entry.release, raiseOnError, preserveActiveOnError
+    )
   end
-  reconcileDesired = function(raiseOnError, onlyKey)
+  reconcileDesired = function(raiseOnError, onlyKey, preserveActiveOnError)
     -- Reject a missing observer before an installer changes hooks or native
     -- properties. Restoring desired fields alone cannot undo those effects.
     if anyDesired() and not M.guardWrapper then requireFunctions("scene observer", { "UpdateTimers" }) end
@@ -13520,7 +13525,7 @@ if __MacGamingTrainerV1 == nil then
         if M.statTargets[stat] ~= nil and not availableStats[stat] then
           entry.release()
           M.featureErrors["stat:" .. stat] = nil
-        elseif not reconcileStat(stat, raiseOnError) then allOk = false end
+        elseif not reconcileStat(stat, raiseOnError, preserveActiveOnError) then allOk = false end
       end
     end
     if anyDesired() then
@@ -15160,6 +15165,8 @@ if __MacGamingTrainerV1 == nil then
       local preserveValue = params.preserveValue
       if preserveValue ~= nil and type(preserveValue) ~= "boolean"
           or preserveValue and locked ~= false then error("Invalid preserveValue for stat") end
+      local previousTarget, previousLock = M.statTargets[stat], M.statLocks[stat]
+      local hadActiveRuntime = locked ~= false and previousTarget ~= nil and M.statRuntime[stat] ~= nil
       if locked ~= false then
         local support = statSupport()
         if not support[stat] then error("Stat is unavailable in this game build") end
@@ -15171,20 +15178,29 @@ if __MacGamingTrainerV1 == nil then
         if not finite(value) then error("Stat value must be finite") end
         if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end
         if value < entry.min or value > entry.max then error("Stat value is outside the supported range") end
-        runtimeState.markMutation()
         M.statTargets[stat] = value
         if locked == true or M.statLocks[stat] ~= nil then M.statLocks[stat] = value end
       else
-        runtimeState.markMutation()
         M.statLocks[stat] = nil
-        if not preserveValue then
+      end
+      M.featureErrors["stat:" .. stat] = nil
+      local ok, message = pcall(function()
+        if locked == false and not preserveValue then
           M.statTargets[stat] = nil
           entry.release()
         end
+        reconcileDesired(true, "stat:" .. stat, hadActiveRuntime)
+      end)
+      if not ok then
+        if M.terminalActionUnknown then error(message) end
+        M.statTargets[stat] = previousTarget
+        M.statLocks[stat] = previousLock
+        M.featureErrors["stat:" .. stat] = nil
+        if not hadActiveRuntime then reconcileDesired(false, "stat:" .. stat) end
+        error(message)
       end
-      M.featureErrors["stat:" .. stat] = nil
-      reconcileDesired(true, "stat:" .. stat)
       if anyDesired() then installGuard() elseif not anyRuntimeActive() then releaseGuard() end
+      runtimeState.markMutation()
       return state(params.includeCatalogs)
     end
     if command == "apply_world_exit" then

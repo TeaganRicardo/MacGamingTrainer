@@ -164,6 +164,21 @@ def normalize_persisted_desired(raw, schema_version):
         migrated.pop('infiniteRerolls',None)
     if schema_version < 13:
         migrated=migrate_legacy_damage_identity(migrated)
+    if schema_version < 14 and isinstance(migrated,dict):
+        stat_locks=migrated.get('statLocks')
+        if isinstance(stat_locks,dict):
+            filtered_locks=dict(stat_locks)
+            for key in (
+                'castRadius',
+                'castDuration',
+                'dashInterval',
+                'manaCost',
+                'enemyProjectileSpeed',
+                'attackRange',
+                'specialRange',
+            ):
+                filtered_locks.pop(key,None)
+            migrated['statLocks']=filtered_locks
     if isinstance(migrated,dict):
         for key in ('nextRoomReward','nextRoomRewardToken','nextOccurrenceTarget','nextOccurrenceToken'):
             migrated.pop(key,None)

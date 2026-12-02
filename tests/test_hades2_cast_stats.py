@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from core.adapter import AdapterError
 from games.hades2 import resident_session
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.resident_session import Hades2ResidentSession
@@ -189,6 +190,46 @@ def test_cast_stats():
             state = adapter.execute("disable_all", {})
             assert state["stats"]["castDuration"] == {"value": 3, "locked": False}
             transport.evaluate("CheckCastFuses(3)")
+
+            # Deterministic preflight errors in set_stat must not trigger
+            # runtimeOutcomeUnknown or leak the rejected lock/error state.
+            transport.evaluate("realGetBaseDataValue = GetBaseDataValue; GetBaseDataValue = function() return nil end")
+            try:
+                adapter.execute("set_stat", {"stat": "castDuration", "locked": True, "value": 5})
+            except AdapterError as error:
+                assert error.code != "outcome_unknown", error
+                assert "Cast projectile fuse is unavailable" in str(error), error
+            else:
+                raise AssertionError("set_stat did not fail when Cast projectile fuse was unavailable")
+            finally:
+                transport.evaluate("GetBaseDataValue = realGetBaseDataValue")
+
+            state = adapter.observe_runtime()
+            assert not state.get("runtimeOutcomeUnknown")
+            assert not state.get("featureErrors")
+            assert state["stats"]["castDuration"] == {"value": 3, "locked": False}
+            assert not adapter.preferences["statLocks"]
+
+            # Locked state also rolls back cleanly to its previous locked target on preflight failure.
+            state = adapter.execute("set_stat", {"stat": "castDuration", "locked": True, "value": 4})
+            assert state["stats"]["castDuration"] == {"value": 4, "locked": True, "target": 4}
+            transport.evaluate("realGetBaseDataValue = GetBaseDataValue; GetBaseDataValue = function() return nil end")
+            try:
+                adapter.execute("set_stat", {"stat": "castDuration", "locked": True, "value": 5})
+            except AdapterError as error:
+                assert error.code != "outcome_unknown", error
+            else:
+                raise AssertionError("locked castDuration update did not fail during preflight outage")
+            finally:
+                transport.evaluate("GetBaseDataValue = realGetBaseDataValue")
+
+            state = adapter.observe_runtime()
+            assert not state.get("runtimeOutcomeUnknown")
+            assert not state.get("featureErrors")
+            assert state["stats"]["castDuration"] == {"value": 4, "locked": True, "target": 4}
+            assert adapter.preferences["statLocks"] == {"castDuration": 4}
+            state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True, "value": 150})
+            assert state["stats"]["castRadius"] == {"value": 150, "locked": True, "target": 150}
         finally:
             transport.close()
 

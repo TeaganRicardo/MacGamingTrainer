@@ -2047,6 +2047,7 @@ struct Hades2TrainerView: View {
             supported: model.statSupport[stat] != false,
             available: model.statAvailable[stat] != false,
             editable: model.canEditStat(stat),
+            lockEnabled: locked || model.statValue(stat) != nil,
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: completing(.stat(stat))
         )
@@ -2093,7 +2094,16 @@ struct Hades2TrainerView: View {
         }
     }
 
-    private func compactNumber(_ value: Double) -> String { String(format: "%.3g", value) }
+    private func compactNumber(_ value: Double) -> String {
+        guard value.isFinite else { return "" }
+        let rounded = (value * 100).rounded() / 100
+        let normalized = rounded == 0 ? 0 : rounded
+        if normalized == normalized.rounded() { return String(format: "%.0f", normalized) }
+        var formatted = String(format: "%.2f", normalized)
+        while formatted.last == "0" { formatted.removeLast() }
+        if formatted.last == "." { formatted.removeLast() }
+        return formatted
+    }
     private func speedLabel(_ value: Double) -> String { String(format: "%g×", value) }
     private func number(_ value: Double?) -> String { value.map { String(format: "%.0f", $0) } ?? "—" }
     private func pair(_ value: Double?, _ maximum: Double?) -> String { "\(number(value)) / \(number(maximum))" }

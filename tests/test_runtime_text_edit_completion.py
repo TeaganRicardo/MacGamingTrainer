@@ -809,10 +809,56 @@ struct HeaderFixture: View {
   complete(.counter("spellCharge"),"25.5",command:"set_counter")
   complete(.element("Fire"),"26",command:"set_element")
   complete(.stat("dodge"),"27.5",command:"set_stat")
+  let wasNumericExpanded=model.numericControlsExpanded
+  model.numericControlsExpanded=true
+  model.critValue=nil
+  model.critLocked=false
+  let critName=localization.string("hades2.stat.crit")
+  let critLockName=localization.localized("host.lockValue",arguments:[critName])
+  check(critLockName != "host.lockValue" && critLockName.contains(critName),
+        "host.lockValue was not localized in fixture bundle: \(critLockName)")
+  let statCountBeforeNilCritLock=commands("set_stat").count
+  check(!model.canLockStat("crit"), "unedited crit should not allow locking")
+  wait("unedited crit lock button stayed enabled in view (critValue=\(String(describing:model.critValue)) critLocked=\(model.critLocked))") {
+   host.layoutSubtreeIfNeeded()
+   return namedNativeControl(host,role:"AXButton",name:critLockName)?.enabled == false
+  }
+  model.lockStat("crit",locked:true)
+  pump(0.15)
+  check(commands("set_stat").count==statCountBeforeNilCritLock,
+        "locking unedited crit sent set_stat to the backend")
   complete(.stat("crit"),"28",command:"set_stat")
   let critParams=commands("set_stat").last?["params"] as? [String:Any]
   check(critParams?["locked"] == nil && !model.critLocked && model.critValue == 28,
         "unlocked stat edit must change the value without engaging the lock")
+  check(model.canLockStat("crit"), "edited crit should allow locking")
+  wait("edited crit lock button stayed disabled in view") {
+   host.layoutSubtreeIfNeeded()
+   return namedNativeControl(host,role:"AXButton",name:critLockName)?.enabled == true
+  }
+  let lockCountBeforeCritLock=commands("set_stat").count
+  model.lockStat("crit",locked:true)
+  waitForCommand("set_stat",count:lockCountBeforeCritLock+1)
+  check(model.critLocked && (commands("set_stat").last?["params"] as? [String:Any])?["locked"] as? Bool == true,
+        "locking edited crit did not update locked state")
+  model.lockStat("crit",locked:false)
+  waitForCommand("set_stat",count:lockCountBeforeCritLock+2)
+  let unlockCritParams=commands("set_stat").last?["params"] as? [String:Any]
+  check(!model.critLocked && model.critValue == 28 && unlockCritParams?["preserveValue"] as? Bool == true,
+        "unlocking crit did not preserve value or clear lock")
+  model.enemyDamageValue=1000
+  model.enemyHealthValue=125.5
+  let enemyDamageName=localization.string("hades2.stat.enemyDamage")
+  let enemyHealthName=localization.string("hades2.stat.enemyHealth")
+  wait("compactNumber used scientific notation or rounded decimals") {
+   host.layoutSubtreeIfNeeded()
+   let dmg=fields(host).first { $0.accessibilityLabel()==enemyDamageName }?.stringValue
+   let hp=fields(host).first { $0.accessibilityLabel()==enemyHealthName }?.stringValue
+   return dmg=="1000" && hp=="125.5"
+  }
+  model.numericControlsExpanded=wasNumericExpanded
+  host.layoutSubtreeIfNeeded()
+  pump(0.30)
   check(model.completeTextEdit(.stat("grasp"),text:"21.5",generation:generation)=="21", "integer stat silently truncated")
   for (feature,value) in [("damageMultiplier","5.5"),("moneyMultiplier","6.5"),("resourceMultiplier","7.5")] {
    complete(.multiplier(feature),value,command:"set_desired")
@@ -1102,6 +1148,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-text-edit-") as temporary:
         traced = td / source.name
         traced.write_text(text)
         traced_sources[source] = traced
+    for language in ("zh-CN", "en"):
+        localized = td / f"{language}.lproj"
+        localized.mkdir(exist_ok=True)
+        shutil.copy2(
+            ROOT / f"Resources/Localization/{language}.lproj/Host.strings",
+            localized / "Host.strings",
+        )
     binary = td / "text_edit"
     compile_swift_test(
         games=("hades2",),

@@ -195,6 +195,25 @@ current_v14 = normalize_persisted_desired(
 assert current_v14["damageMultiplier"] == 4.0
 assert "damageEnabled" not in current_v14
 
+# Pre-v14 documents keep pre-v14 statLocks while stripping v14 combat stat lock keys.
+migrated_v13 = normalize_persisted_desired(
+    {
+        "schemaVersion": 13,
+        "damageMultiplier": 3.0,
+        "statLocks": {"dodge": 25.0, "grasp": 30, **combat_stat_locks},
+    },
+    13,
+)
+assert migrated_v13["statLocks"] == {"dodge": 25.0, "grasp": 30}
+current_v14_locks = normalize_persisted_desired(
+    {
+        "schemaVersion": DESIRED_STATE_SCHEMA_VERSION,
+        "statLocks": {"dodge": 25.0, **combat_stat_locks},
+    },
+    DESIRED_STATE_SCHEMA_VERSION,
+)
+assert current_v14_locks["statLocks"] == {"dodge": 25.0, **combat_stat_locks}
+
 # Future desired schema versions must be refused rather than coerced.
 try:
     normalize_persisted_desired(
