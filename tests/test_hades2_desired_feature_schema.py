@@ -1,4 +1,6 @@
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +54,14 @@ combat_stat_locks = {
 }
 assert Hades2PreferenceStore.normalize({"statLocks": combat_stat_locks})["statLocks"] == combat_stat_locks
 assert Hades2PreferenceStore.normalize({"statLocks": {**combat_stat_locks, "unknown": 100}})["statLocks"] == combat_stat_locks
+with tempfile.TemporaryDirectory(prefix="mgt-hades2-stat-lock-schema-") as temporary:
+    path = Path(temporary) / "desired-state.json"
+    store = Hades2PreferenceStore(path)
+    store.save({"statLocks": combat_stat_locks})
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["schemaVersion"] == DESIRED_STATE_SCHEMA_VERSION
+    loaded, initialized = store.load()
+    assert initialized is True and loaded["statLocks"] == combat_stat_locks
 
 defaults = desired_feature_defaults()
 assert defaults == EXPECTED_DEFAULTS
