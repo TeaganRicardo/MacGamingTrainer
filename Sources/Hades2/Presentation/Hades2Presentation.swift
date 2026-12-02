@@ -41,6 +41,14 @@ enum Hades2Presentation {
         Text(key: Key.validate(key), arguments: arguments)
     }
 
+    @MainActor
+    static func traitLimitation(_ reason: String, using localization: TrainerLocalizationStore) -> String? {
+        guard !reason.isEmpty else { return nil }
+        let key = "hades2.traits.limitation.\(reason)"
+        let message = localization.string(key)
+        return message == key ? localization.string("hades2.traits.limitation.default") : message
+    }
+
     /// Resolves keys against a Host language. The catalogue holds only immutable
     /// tables; the language is supplied per call because the Host store, not this
     /// Read-only bilingual table + terminology expander. `Localization` inside
@@ -93,14 +101,6 @@ enum Hades2Presentation {
         }
 
         var termKeys: [String] { terminology.termKeys }
-    }
-
-    @MainActor
-    static func traitLimitation(_ reason: String, using localization: TrainerLocalizationStore) -> String? {
-        guard !reason.isEmpty else { return nil }
-        let key = "hades2.traits.limitation.\(reason)"
-        let message = localization.string(key)
-        return message == key ? localization.string("hades2.traits.limitation.default") : message
     }
 
     static func substitute(
