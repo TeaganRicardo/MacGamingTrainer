@@ -50,7 +50,17 @@ end
 GameState.ChaosUnlocked = true
 local room = newRoom(100, .5)
 CurrentRun.RoomHistory = {{ForceSecretDoor=true}}
-assert(not IsSecretDoorEligible(CurrentRun, room), 'native spacing bypassed')
+assert(IsSecretDoorEligible(CurrentRun, room), 'native spacing blocked explicit 100%')
+GameState.ChaosUnlocked = false
+assert(not IsSecretDoorEligible(CurrentRun, room), 'explicit probability bypassed the native unlock')
+GameState.ChaosUnlocked = true
+room = newRoom(100, .5, {Name='Restricted', RoomSetName='F',
+  SecretDoorRequirements={allow=false, NamedRequirements={'NoRecentChaosEncounter'}}})
+assert(not IsSecretDoorEligible(CurrentRun, room), 'custom room requirements lost during spacing bypass')
+room = newRoom(nil, 0)
+assert(not IsSecretDoorEligible(CurrentRun, room), 'Default skipped native spacing')
+setChaos(100)
+assert(not IsSecretDoorEligible(CurrentRun, room), 'new override changed an already prepared room')
 print('chaos_gate_ok')
 """
 CASES['native_routing_health_refusal_one_payment_and_return'] = r"""
@@ -114,6 +124,22 @@ local door = assert(gate()); local cost = door.HealthCost
 setChaos(0)
 assert(IsSecretDoorEligible(CurrentRun, room), 'committed Force owner was suppressed')
 assert(room.SecretDoorHealthCost == cost and room.ExitDoorRooms[door.ObjectId] == 'Chaos_01')
+print('chaos_gate_ok')
+"""
+CASES['prepared_positive_room_keeps_spacing_bypass_after_default'] = r"""
+local prepared = newRoom(100, .9)
+CurrentRun.RoomHistory = {{ForceSecretDoor=true}}
+setChaos(nil)
+UpdateTimers(0)
+assert(IsSecretDoorEligible(CurrentRun, prepared), 'Default removed the prepared room spacing bypass')
+points = {}
+assert(not IsSecretDoorEligible(CurrentRun, prepared), 'prepared room lost entrance validation after Default')
+points = {101}
+local fresh = CreateRoom({Name='FreshDefault', RoomSetName='F', SecretSpawnChance=1}, {})
+CurrentRun.CurrentRoom = fresh
+assert(not IsSecretDoorEligible(CurrentRun, fresh), 'new Default room inherited an old spacing bypass')
+M.dispatch('cleanup', {includeCatalogs=false})
+assert(IsSecretDoorEligible == nativeEligible, 'cleanup retained the prepared-room eligibility hook')
 print('chaos_gate_ok')
 """
 CASES['gathering_coexistence_private_inputs_cleanup_and_actor_scope'] = r"""
