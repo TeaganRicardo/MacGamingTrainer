@@ -290,18 +290,40 @@ struct Main {
         try withModel(expectedNewCommands: 0, targetOccupied: true) { model in
             model.connected = false
             check(!model.canEditDesired, "an occupied target offered edits that the session cannot accept")
+            check(!model.canDisableAll, "an occupied target left Disable All enabled")
             let originalSpeed = model.gameSpeed
             let originalRarity = model.boonRarityTarget
+            let originalMultiplier = model.damageMultiplier
+            let originalGathering = model.gatheringProbabilities[.flora]
+            let originalChaos = model.chaosGateProbability
             var featureAccepted: Bool?
             var rarityAccepted: Bool?
+            var disableAllAccepted: Bool?
             model.feature(.invincibility, value: true, completion: { featureAccepted = $0 })
             model.setGameSpeed("2.0")
             model.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: true,
                                 completion: { rarityAccepted = $0 })
+            model.setMultiplier("damageMultiplier", text: "5")
+            model.setGatheringProbability(.flora, probability: 75)
+            model.setChaosGateProbability(50)
+            model.disableAll(completion: { disableAllAccepted = $0 })
+            model.performShortcut(.disableAll)
+            model.performShortcut(.increaseGameSpeed)
+            model.performShortcut(.invincibility)
+            let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "2.0", generation: model.editGeneration)
+            let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "5", generation: model.editGeneration)
             check(featureAccepted == false && !model.invincibility, "the rejected toggle changed the visible value")
-            check(model.gameSpeed == originalSpeed, "the rejected speed changed the visible value")
+            check(model.gameSpeed == originalSpeed && rejectedSpeedEdit == String(format: "%.1f", originalSpeed),
+                  "the rejected speed changed the visible value")
+            check(model.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
+                  "the rejected multiplier changed the visible value")
+            check(model.gatheringProbabilities[.flora] == originalGathering,
+                  "the rejected gathering probability changed the visible value")
+            check(model.chaosGateProbability == originalChaos,
+                  "the rejected chaos probability changed the visible value")
             check(rarityAccepted == false && model.boonRarityTarget == originalRarity
                 && !model.boonForceLegendary && !model.boonForceDuo, "the rejected rarity changed the visible value")
+            check(disableAllAccepted == false, "the occupied Disable All call did not fail closed")
         }
         let trait = makeTrait()
         let chaosTrait = makeTrait(

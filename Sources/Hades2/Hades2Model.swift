@@ -676,6 +676,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     func restoreOriginalSignature() { send(.restore, title: "hades2.manage.restoreSigning") }
     var canDisableAll: Bool {
         backendAvailable && protocolCompatible && !exiting && canAcceptRuntimeAction
+            && backendSession.hasTargetOwnership
     }
 
     func disableAll(completion: ((Bool) -> Void)? = nil) {
@@ -1307,7 +1308,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             return
         }
         let value = (rawValue * 10).rounded() / 10
-        guard Self.gameSpeedInputRange.contains(value), abs(gameSpeed - value) >= 0.0001 else { return }
+        guard Self.gameSpeedInputRange.contains(value), abs(gameSpeed - value) >= 0.0001 else {
+            completion?(false)
+            return
+        }
         gameSpeed = value
         let requestID = UUID()
         pendingGameSpeedRequestID = requestID

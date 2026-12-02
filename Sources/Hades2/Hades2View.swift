@@ -1065,10 +1065,10 @@ struct Hades2TrainerView: View {
     private func rebuildEditorDraftsFromModel() {
         focusedField = nil
         resetEditorInputs()
+        syncConfigSnapshot(configSnapshot)
         guard model.connected else { return }
         syncConnectionSnapshot(connectionSnapshot)
         syncStatSnapshot(statSnapshot)
-        syncConfigSnapshot(configSnapshot)
         drafts[.material] = material.map { number($0.count) } ?? ""
     }
 
