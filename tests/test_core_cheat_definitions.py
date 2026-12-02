@@ -509,7 +509,7 @@ else:
 # 3. Hades II catalog validation, profile migration, and bilingual label resolution.
 HADES2_CHEAT_CATALOG.validate_commands(HADES2_COMMAND_SPECS)
 hades2_protocol = json.loads((ROOT / "Backend/games/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"]
-assert hades2_protocol == 24
+assert hades2_protocol == 25
 assert HADES2_PROFILE_SCHEMA_VERSION == 7
 
 for hades2_def in HADES2_CHEAT_CATALOG.definitions:
