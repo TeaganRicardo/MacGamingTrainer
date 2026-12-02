@@ -78,11 +78,17 @@ enum Hades2Presentation {
         }
 
         func text(_ value: Text, language: TrainerPresentationLanguage) -> String {
-            stringTable.string(value.key, language: language, arguments: value.arguments)
+            string(value.key, language: language, arguments: value.arguments)
         }
 
         func string(_ key: String, language: TrainerPresentationLanguage, arguments: [String] = []) -> String {
-            stringTable.string(key, language: language, arguments: arguments)
+            if key == "hades2.lock.resource", arguments.count == 2 {
+                let fallback = stringTable.string("hades2.resource.unnamed", language: language)
+                return Hades2Presentation.catalogName(
+                    zhCN: arguments[0], en: arguments[1], language: language, fallback: fallback
+                )
+            }
+            return stringTable.string(key, language: language, arguments: arguments)
         }
 
         /// True when every shipped language defines this key. A drifting table
@@ -93,6 +99,13 @@ enum Hades2Presentation {
         }
 
         var termKeys: [String] { terminology.termKeys }
+    }
+
+    static func catalogName(
+        zhCN: String, en: String, language: TrainerPresentationLanguage, fallback: String
+    ) -> String {
+        let name = language == .en ? en : zhCN
+        return name.isEmpty ? fallback : name
     }
 
     static func substitute(
