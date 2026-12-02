@@ -1,5 +1,11 @@
 import SwiftUI
 
+package enum TrainerMetricTint {
+    case vitality, energy, currency, protection
+    case impact, precision, tempo, reach, area, duration, mobility
+    case economy, recovery, capacity, evasion, resistance, chance, charge, stability
+}
+
 package struct TrainerTheme {
     let background: Color
     package let accent: Color
@@ -128,6 +134,32 @@ package struct TrainerTheme {
         popoverDetailsWidth: 360,
         toastMaxWidth: 560
     )
+
+    /// Metric glyph tints for graphite panels. Labels and values retain their
+    /// ordinary foreground colors, and locks keep the shared control colors.
+    package func metricTint(_ role: TrainerMetricTint) -> Color {
+        switch role {
+        case .vitality: .pink
+        case .energy: .cyan
+        case .currency: .yellow
+        case .protection: warning
+        case .impact: Color(red: 1.00, green: 0.57, blue: 0.52)
+        case .precision: Color(red: 1.00, green: 0.78, blue: 0.42)
+        case .tempo: Color(red: 0.56, green: 0.80, blue: 1.00)
+        case .reach: Color(red: 0.56, green: 0.67, blue: 1.00)
+        case .area: Color(red: 0.47, green: 0.84, blue: 0.85)
+        case .duration: Color(red: 1.00, green: 0.69, blue: 0.44)
+        case .mobility: Color(red: 0.49, green: 0.85, blue: 0.70)
+        case .economy: Color(red: 0.66, green: 0.84, blue: 0.57)
+        case .recovery: Color(red: 0.51, green: 0.81, blue: 0.87)
+        case .capacity: Color(red: 0.90, green: 0.67, blue: 0.89)
+        case .evasion: Color(red: 0.66, green: 0.83, blue: 0.96)
+        case .resistance: Color(red: 0.95, green: 0.65, blue: 0.73)
+        case .chance: Color(red: 0.73, green: 0.88, blue: 0.52)
+        case .charge: Color(red: 0.79, green: 0.68, blue: 1.00)
+        case .stability: Color(red: 0.88, green: 0.72, blue: 0.54)
+        }
+    }
 
     func boundaryColor(for contrast: ColorSchemeContrast) -> Color {
         contrast == .increased ? Color.primary.opacity(0.42) : separator

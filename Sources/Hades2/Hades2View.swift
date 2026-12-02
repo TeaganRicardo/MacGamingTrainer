@@ -1025,24 +1025,24 @@ struct Hades2TrainerView: View {
     private var primarySessionMetrics: some View {
         editableVitalMetric(
             text("hades2.vital.health"), icon: TrainerSemanticIcon.Concept.vitality, current: draft(.healthCurrent), maximum: draft(.healthMax),
-            currentField: .healthCurrent, maxField: .healthMax, color: .pink,
+            currentField: .healthCurrent, maxField: .healthMax, color: theme.metricTint(.vitality),
             vital: "health", locked: model.healthLocked
         )
         editableVitalMetric(
             text("hades2.vital.mana"), icon: TrainerSemanticIcon.Concept.energy, current: draft(.manaCurrent), maximum: draft(.manaMax),
-            currentField: .manaCurrent, maxField: .manaMax, color: .cyan,
+            currentField: .manaCurrent, maxField: .manaMax, color: theme.metricTint(.energy),
             vital: "mana", locked: model.manaLocked
         )
         editableAmountMetric(
             text("hades2.vital.armor"), icon: TrainerSemanticIcon.Concept.defense, text: draft(.armorCurrent), focus: .armorCurrent,
-            color: theme.warning, locked: model.armorLocked, enabled: model.canEditVital("armor", field: "current"),
+            color: theme.metricTint(.protection), locked: model.armorLocked, enabled: model.canEditVital("armor", field: "current"),
             edit: .vital("armor", field: "current"), lockEditable: model.canSetVital("armor"), observed: model.armor != nil
         ) {
             model.lockVital("armor", locked: !model.armorLocked)
         }
         editableAmountMetric(
             text("hades2.vital.runGold"), icon: TrainerSemanticIcon.Concept.currency, text: draft(.coins), focus: .coins,
-            color: .yellow, locked: model.moneyLocked, enabled: model.canEditRunGold,
+            color: theme.metricTint(.currency), locked: model.moneyLocked, enabled: model.canEditRunGold,
             edit: .resource("Money"), lockEnabled: !model.infiniteMoney || model.moneyLocked,
             lockEditable: model.canSetResource, observed: model.money != nil
         ) {
@@ -1064,7 +1064,7 @@ struct Hades2TrainerView: View {
         case .rerolls:
             editableAmountMetric(
                 text(metric.titleKey), icon: TrainerSemanticIcon.Concept.randomize, text: draft(.rerolls), focus: .rerolls,
-                color: accent, locked: model.rerollsLocked, enabled: model.canEditRerolls,
+                color: theme.metricTint(.chance), locked: model.rerollsLocked, enabled: model.canEditRerolls,
                 edit: .rerolls, lockEnabled: !model.infiniteRerolls || model.rerollsLocked,
                 lockEditable: model.canSetRerolls, observed: model.rerolls != nil
             ) {
@@ -1073,7 +1073,7 @@ struct Hades2TrainerView: View {
         case .spellCharge:
             editableCounterMetric(
                 text(metric.titleKey), icon: Hades2WorkbenchIcon.spellCharge, text: draft(.spellCharge),
-                focus: .spellCharge, color: .purple,
+                focus: .spellCharge, color: theme.metricTint(.charge),
                 detail: model.spellChargeCost.map { cost in
                     localization.string("hades2.metric.cost", arguments: [number(cost)])
                 },
@@ -1083,7 +1083,7 @@ struct Hades2TrainerView: View {
             editableAmountMetric(
                 text(metric.titleKey), icon: TrainerSemanticIcon.Concept.timer,
                 text: draft(.biomeTime), focus: .biomeTime,
-                color: .orange, locked: model.biomeTimeLocked,
+                color: theme.metricTint(.duration), locked: model.biomeTimeLocked,
                 enabled: model.canEditBiomeTime, edit: .biomeTime,
                 lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked,
                 lockEditable: model.canChangeBiomeTimeLock(!model.biomeTimeLocked), observed: model.biomeTime != nil
@@ -1095,6 +1095,25 @@ struct Hades2TrainerView: View {
                 stat: stat, text: draft(.stat(stat)), focus: .stat(stat),
                 suffix: statSuffix(stat), locked: model.isStatLocked(stat)
             )
+        }
+    }
+
+    private func statTint(_ stat: String) -> Color {
+        switch stat {
+        case "crit": theme.metricTint(.precision)
+        case "attackSpeed", "chargeSpeed": theme.metricTint(.tempo)
+        case "attackRange", "specialRange": theme.metricTint(.reach)
+        case "castRadius": theme.metricTint(.area)
+        case "castDuration", "dashInterval": theme.metricTint(.duration)
+        case "moveSpeed", "sprintSpeed", "dashSpeed": theme.metricTint(.mobility)
+        case "manaCost": theme.metricTint(.economy)
+        case "manaRegen": theme.metricTint(.recovery)
+        case "grasp": theme.metricTint(.capacity)
+        case "dodge": theme.metricTint(.evasion)
+        case "enemyProjectileSpeed": theme.metricTint(.tempo)
+        case "enemyDamage": theme.metricTint(.impact)
+        case "enemyHealth": theme.metricTint(.resistance)
+        default: accent
         }
     }
 
@@ -1121,6 +1140,7 @@ struct Hades2TrainerView: View {
     private var damageMetric: some View {
         TrainerCheatMultiplierCard(
             definition: Hades2CheatCatalog.definition(id: "damageMultiplier")!,
+            tint: theme.metricTint(.impact),
             text: draft(.damageMultiplier), focus: $focusedField, focusValue: .damageMultiplier,
             suffix: "×", editable: model.canEditDesired,
             onCommit: completing(.multiplier("damageMultiplier"))
@@ -2010,6 +2030,7 @@ struct Hades2TrainerView: View {
         return TrainerStatMetricCard(
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
+            tint: statTint(stat),
             text: text,
             focus: $focusedField,
             focusValue: focus,
@@ -2045,11 +2066,11 @@ struct Hades2TrainerView: View {
 
     private func elementStyle(_ id: String) -> (icon: String, tint: Color) {
         switch id {
-        case "Fire": return ("flame.fill", .orange)
-        case "Water": return ("drop.fill", .blue)
-        case "Earth": return ("mountain.2.fill", .brown)
-        case "Air": return ("wind", .cyan)
-        case "Aether": return ("sparkles", .purple)
+        case "Fire": return ("flame.fill", theme.metricTint(.impact))
+        case "Water": return ("drop.fill", theme.metricTint(.reach))
+        case "Earth": return ("mountain.2.fill", theme.metricTint(.stability))
+        case "Air": return ("wind", theme.metricTint(.mobility))
+        case "Aether": return ("sparkles", theme.metricTint(.charge))
         default: return ("circle.hexagongrid.fill", accent)
         }
     }

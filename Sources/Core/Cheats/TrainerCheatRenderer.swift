@@ -88,6 +88,7 @@ package struct TrainerCheatMultiplierRow: View {
 package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let definition: TrainerCheatDefinition
+    let tint: Color?
     @Binding var text: String
     let focus: Binding<FocusValue?>
     let focusValue: FocusValue
@@ -97,6 +98,7 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
 
     package init(
         definition: TrainerCheatDefinition,
+        tint: Color? = nil,
         text: Binding<String>,
         focus: Binding<FocusValue?>,
         focusValue: FocusValue,
@@ -105,6 +107,7 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
         self.definition = definition
+        self.tint = tint
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
@@ -117,6 +120,7 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         TrainerMultiplierMetricCard(
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
+            tint: tint,
             text: $text,
             focus: focus,
             focusValue: focusValue,

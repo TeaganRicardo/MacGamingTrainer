@@ -76,7 +76,9 @@ Rules are tagged by how they are enforced:
 
 5. **Metric Card Semantic Tint Palette** `[Hard review rule]`
    - Baseline cross-module metric card tints in `TrainerMetricGrid` follow `.pink` for Health/Vitality, `.cyan` for Mana/Energy, `.yellow` for primary Gold/Currency, `theme.warning` for Armor/Shield, and `theme.accent` as the default for Stats, Multipliers, Rerolls, and general counters.
-   - **Game-specific signature metrics may use distinct custom semantic tint colors** so unique per-game metrics remain visually distinguishable across cards.
+   - Use theme metric tints for game-specific signatures. Tint the glyph and keep the control and value text in their standard foreground colors. The label and symbol identify the metric at every availability state.
+   - Hades II groups impact, precision, speed, reach, area, duration, movement, resource use, recovery, capacity, evasion, resistance, chance, and charge by meaning. The primary row keeps the shared Life, Magick, Armor, and Gold colors. Elemental Affinity uses coral Fire, blue Water, sand Earth, mint Air, and violet Aether.
+   - The custom tint values have calculated sRGB contrast ratios of 7.33:1 to 11.00:1 against the standard graphite panel. Disabled and unavailable states still use the platform's shared opacity treatments.
 
 ---
 
