@@ -278,6 +278,8 @@
     "hades2.stat.dashInterval": "Dash Interval",
     "hades2.stat.enemyProjectileSpeed": "Enemy Projectile Speed",
     "hades2.stat.manaCost": "Ω Magick Cost",
+    "hades2.stat.manaUnavailable": "Connect and enter a live run where Omega Magick costs are available.",
+    "hades2.stat.projectileUnavailable": "Connect and enter a live run where enemy projectile trait values are available.",
     "hades2.stat.specialRange": "Special Area",
     "hades2.status.runtimeImageRequired": "Live cheats and Process Time Warp require the supported game executable.",
     "hades2.error.unverifiedBuildWarning": "Unverified game build: version={0}, build={1}, UUID={2}.",
