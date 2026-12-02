@@ -271,6 +271,7 @@
     "hades2.error.unknownElement": "未知元素。",
     "hades2.error.unknownFeature": "未知功能。",
     "hades2.error.unknownStat": "未知属性。",
+    "hades2.error.statUnlockValue": "解锁属性时不应携带属性值。",
     "hades2.error.unknownVital": "未知局内数值。",
     "hades2.error.unsupportedBuild": "当前 {0} 版本不受支持。请使用受支持的游戏版本后再连接。",
     "hades2.stat.attackRange": "攻击范围",
