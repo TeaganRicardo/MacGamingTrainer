@@ -3,10 +3,12 @@ import SwiftUI
 /// The bounded dashboard uses eager, stable children so collapsing additional
 /// rows cannot recycle native editors or their view-local drafts.
 package struct TrainerMetricGrid: Layout {
-    private let columns = 4
+    private let columns: Int
     private let spacing: CGFloat = 12
 
-    package init() {}
+    package init(columns: Int = 4) {
+        self.columns = columns
+    }
 
     private struct Metrics {
         let width: CGFloat

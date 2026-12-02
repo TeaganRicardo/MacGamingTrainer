@@ -165,10 +165,19 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     }
 }
 struct ElementCount: Identifiable, Equatable {
+    static let ids = ["Fire", "Water", "Earth", "Air", "Aether"]
+
     let id: String
     let name: String
-    let count: Double
+    let count: Double?
     var locked: Bool
+
+    static func inDisplayOrder(_ observations: [ElementCount]) -> [ElementCount] {
+        ids.map { id in
+            observations.first { $0.id == id }
+                ?? ElementCount(id: id, name: id, count: nil, locked: false)
+        }
+    }
 }
 
 struct Hades2DiagnosticCheck: Identifiable, Equatable {

@@ -663,7 +663,7 @@ struct Hades2StatePatch {
     private static func decodeElement(_ row: [String: Any]) -> ElementCount? {
         guard !(row["count"] is NSNull),
               let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
-        return ElementCount(id: id, name: name, count: number(row["count"]) ?? 0, locked: row["locked"] as? Bool ?? false)
+        return ElementCount(id: id, name: name, count: number(row["count"]), locked: row["locked"] as? Bool ?? false)
     }
 
     private static func decodeResource(_ row: [String: Any]) -> MaterialResource? {
