@@ -155,7 +155,7 @@ precondition(matches("花园瞬间成熟").contains { $0.shortcut == .matureGard
 precondition(matches("Chaos Gate").contains { $0.titleKey == "hades2.chaosGate.title" && $0.section == .rooms })
 for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.traits.chaos.cancelPair", "hades2.rarity.minimum"] {
     for label in resolve(key) {
-        precondition(matches(label).contains { $0.titleKey == key && $0.section == .boons },
+        precondition(matches(label).contains { $0.searchKeys.contains(key) && $0.section == .boons },
                      "a visible non-shortcut function is absent from search: \(label)")
     }
 }
@@ -176,13 +176,34 @@ precondition(Hades2WorkbenchCatalog.orderedShortcutActions.count == ShortcutActi
 precondition(entries.contains { $0.titleKey == "hades2.feature.damageMultiplier" && $0.shortcut == nil && $0.section == .values })
 precondition(!ShortcutAction.allCases.contains { $0.rawValue == "damageEnabled" })
 for action in ShortcutAction.allCases {
-    precondition(entries.filter { $0.shortcut == action }.count == 1, "a current shortcut action is absent or duplicated")
+    precondition(entries.filter { $0.searchKeys.contains(action.presentationKey) }.count == 1,
+                 "a current shortcut action is absent or duplicated")
 }
 for entry in entries {
     precondition(labels[entry.titleKey]?.count == 2, "search must use shipped bilingual labels: \(entry.titleKey)")
 }
+for (action, titleKey) in [
+    (ShortcutAction.decreaseGameSpeed, "hades2.gameSpeed.title"),
+    (.applyWorldExit, "hades2.worldActions.modifyExit"),
+    (.applyNextOccurrence, "hades2.occurrence.title"),
+    (.acquireExactBoon, "hades2.spawn.exactBoons"),
+    (.generateChaosGate, "hades2.chaosGate.title"),
+    (.spawnOlympian, "hades2.spawn.olympianBoons"),
+    (.spawnPickup, "hades2.spawn.pickupRewards"),
+    (.spawnSpecial, "hades2.spawn.characterRewards"),
+] {
+    let entry = entries.first { $0.shortcut == action }!
+    precondition(entry.titleKey == titleKey)
+    for (index, label) in resolve(titleKey).enumerated() {
+        let sameTitle = matches(label).filter { resolve($0.titleKey)[index] == label }
+        precondition(sameTitle.map(\.id) == [entry.id], "duplicate destination for \(label)")
+    }
+    for alias in resolve(action.presentationKey) {
+        precondition(matches(alias).contains { $0.id == entry.id }, "lost search alias \(alias)")
+    }
+}
 precondition(ShortcutAction.allCases.allSatisfy { action in
-    matches(resolve(action.presentationKey)[0]).contains { $0.shortcut == action }
+    matches(resolve(action.presentationKey)[0]).contains { $0.searchKeys.contains(action.presentationKey) }
 })
 print("hades2_workbench_navigation_ok")
 '''.replace('__LABELS__', json.dumps(labels, ensure_ascii=False))

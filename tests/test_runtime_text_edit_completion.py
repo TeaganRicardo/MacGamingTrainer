@@ -203,6 +203,59 @@ struct HeaderFixture: View {
   check(model.canSetResource && workerStartCount()==1,
         "duplicate initial observation restarted the Backend worker")
   if journey == "navigation" {
+   guard let catalog = Hades2GameModule.workbenchSearch(model: model) else {
+    fatalError("Hades II workbench search catalog is missing")
+   }
+   func dashResult() -> TrainerWorkbenchSearchCatalog.Result? {
+    let title = localization.string("hades2.stat.dashInterval")
+    return catalog.search(title, localization).first { $0.id == "hades2.stat.dashInterval" }
+   }
+   check(dashResult()?.isAvailable == false &&
+         dashResult()?.unavailableReason == localization.string("hades2.stat.dashIntervalUnavailable"),
+         "dash interval search did not explain its unavailable metric")
+   model.statSupport = ["dashInterval": true]
+   model.statAvailable = ["dashInterval": false]
+   check(dashResult()?.isAvailable == false, "search ignored an unavailable dash")
+   model.statAvailable = ["dashInterval": true]
+   check(dashResult()?.isAvailable == true && dashResult()?.unavailableReason == nil,
+         "search retained a refusal for an available dash")
+   func searchResult(_ key: String, id: String? = nil) -> TrainerWorkbenchSearchCatalog.Result? {
+    catalog.search(localization.string(key), localization).first { $0.id == (id ?? key) }
+   }
+   model.capabilities["spawnReward"] = true
+   model.capabilities["specialChoice"] = false
+   model.capabilities["traitMutation"] = true
+   model.applyBackendPayload([
+    "boons": [
+     ["id": "choice", "name": "Choice", "group": "special", "kind": "native_choice"],
+     ["id": "drop", "name": "Drop", "group": "special", "kind": "loot"],
+    ],
+    "currentRunTraits": [
+     ["generationId": "g", "runId": "r", "instanceId": "fixed", "name": "Fixed",
+      "levelReason": "permanentProgressionOwned"],
+     ["generationId": "g", "runId": "r", "instanceId": "editable", "name": "Editable",
+      "levelCapability": "increaseOne", "removalCapability": "singleInstanceForce"],
+    ],
+    "chaosGateProbability": 50.0,
+   ])
+   model.selectedSpecialReward = "choice"
+   check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == false,
+         "search used a different character reward's capability")
+   model.selectedSpecialReward = "drop"
+   check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == true,
+         "search refused the selected spawnable reward")
+   model.selectedManagedTraitID = "g:r:fixed"
+   check(searchResult("hades2.traits.remove")?.isAvailable == false,
+         "search used another trait's removal capability")
+   check(searchResult("hades2.traits.targetLevel")?.unavailableReason ==
+         localization.string("hades2.traits.limitation.permanentProgressionOwned"),
+         "search lost the selected trait's displayed limitation")
+   model.selectedManagedTraitID = "g:r:editable"
+   check(searchResult("hades2.traits.remove")?.isAvailable == true &&
+         searchResult("hades2.traits.targetLevel")?.isAvailable == true,
+         "search refused the selected editable and removable trait")
+   check(searchResult("hades2.gathering.restoreNative", id: "hades2.chaosGate.restoreNative")?.isAvailable == true,
+         "search did not offer the Chaos Gate reset")
    let visibility=PageVisibility()
    let host=NSHostingView(rootView:HeaderFixture(model:model,visibility:visibility).environmentObject(localization))
    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:700),styleMask:[.titled],backing:.buffered,defer:false)

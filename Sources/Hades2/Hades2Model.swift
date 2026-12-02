@@ -291,6 +291,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var enemyHealthLocked = false
     /// Current-run trait/buff inventory, projected from live runtime state.
     @Published var currentRunTraits: [CurrentRunTrait] = []
+    @Published var selectedManagedTraitID = ""
+    var selectedManagedTrait: CurrentRunTrait? {
+        currentRunTraits.first { $0.id == selectedManagedTraitID }
+    }
     /// The identity scope the runtime reported, so the UI never implies a
     /// durable identifier the runtime has not proven.
     @Published var currentRunTraitScope: CurrentRunTraitScope = .currentRun

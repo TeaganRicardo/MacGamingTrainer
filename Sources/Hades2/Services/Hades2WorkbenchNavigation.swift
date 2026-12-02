@@ -179,6 +179,16 @@ struct Hades2WorkbenchEntry: Identifiable {
     let shortcut: ShortcutAction?
     var boonStat: Hades2BoonStat? { Hades2BoonStat.allCases.first { $0.labelKey == titleKey } }
     var icon: String { shortcut?.icon ?? boonStat?.icon ?? Hades2WorkbenchIcon.icon(for: titleKey) ?? section.icon }
+
+    var searchKeys: [String] {
+        var keys = [titleKey, section.titleKey]
+        if let shortcut, shortcut.presentationKey != titleKey { keys.append(shortcut.presentationKey) }
+        if shortcut == .decreaseGameSpeed { keys.append(ShortcutAction.increaseGameSpeed.presentationKey) }
+        if titleKey == "hades2.traits.remove" {
+            keys += ["hades2.traits.removeAllMatching", "hades2.traits.temporary.cancel", "hades2.traits.chaos.cancelPair"]
+        }
+        return keys
+    }
 }
 
 /// Function discovery owns only stable destinations and existing label keys.
@@ -226,8 +236,8 @@ enum Hades2WorkbenchCatalog {
     }
 
     static let entries: [Hades2WorkbenchEntry] = {
-        var result = orderedShortcutActions.map { action in
-            Hades2WorkbenchEntry(id: "shortcut.\(action.rawValue)", titleKey: action.presentationKey,
+        var result = orderedShortcutActions.filter { $0 != .increaseGameSpeed }.map { action in
+            Hades2WorkbenchEntry(id: "shortcut.\(action.rawValue)", titleKey: titleKey(for: action),
                                  section: section(for: action), shortcut: action)
         }
         let numeric = [
@@ -235,18 +245,14 @@ enum Hades2WorkbenchCatalog {
         ] + Hades2ExpandedMetric.order.map(\.titleKey)
         let other: [(Hades2WorkbenchSection, [String])] = [
             (.values, numeric),
-            (.common, ["hades2.gameSpeed.title"]),
             (.boons, ["hades2.traits.manager", "hades2.traits.targetLevel", "hades2.traits.targetRarity",
-                      "hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.traits.temporary.cancel",
-                      "hades2.traits.remove", "hades2.traits.removeAllMatching",
-                      "hades2.traits.chaos.advance", "hades2.traits.chaos.cancelPair",
+                      "hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.traits.remove",
+                      "hades2.traits.chaos.advance",
                       "hades2.feature.forceLegendary", "hades2.feature.forceDuo",
-                      "hades2.rarity.minimum", "hades2.section.elements", "hades2.spawn.exactBoons"]),
+                      "hades2.rarity.minimum", "hades2.section.elements"]),
             (.resources, Hades2GatheringFamily.allCases.map(\.titleKey)
                 + ["hades2.resource.materials", "hades2.gathering.title", "hades2.gathering.restoreNative"]),
-            (.rooms, ["hades2.chaosGate.title", "hades2.chaosGate.probability", "hades2.worldActions.modifyExit",
-                      "hades2.occurrence.title", "hades2.spawn.olympianBoons", "hades2.spawn.pickupRewards",
-                      "hades2.spawn.characterRewards"]),
+            (.rooms, ["hades2.chaosGate.probability"]),
             (.management, ["hades2.manage.profiles", "hades2.saveEditor.title", "hades2.manage.diagnostics",
                            "hades2.manage.prepareSigning", "hades2.manage.restoreSigning", "host.saveManagement",
                            "host.shortcutSettings", "host.viewLog", "host.viewLogHistory", "host.clearCompletedLogs",
@@ -255,12 +261,28 @@ enum Hades2WorkbenchCatalog {
         for (section, keys) in other {
             result += keys.map { Hades2WorkbenchEntry(id: $0, titleKey: $0, section: section, shortcut: nil) }
         }
+        result.append(Hades2WorkbenchEntry(id: "hades2.chaosGate.restoreNative",
+            titleKey: "hades2.gathering.restoreNative", section: .rooms, shortcut: nil))
         return result
     }()
 
     static func matches(_ query: String, resolving labels: (String) -> [String]) -> [Hades2WorkbenchEntry] {
         TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
-            labels(entry.titleKey) + labels(entry.section.titleKey)
+            entry.searchKeys.flatMap(labels)
+        }
+    }
+
+    private static func titleKey(for action: ShortcutAction) -> String {
+        switch action {
+        case .decreaseGameSpeed, .increaseGameSpeed: "hades2.gameSpeed.title"
+        case .applyWorldExit: "hades2.worldActions.modifyExit"
+        case .applyNextOccurrence: "hades2.occurrence.title"
+        case .acquireExactBoon: "hades2.spawn.exactBoons"
+        case .generateChaosGate: "hades2.chaosGate.title"
+        case .spawnOlympian: "hades2.spawn.olympianBoons"
+        case .spawnPickup: "hades2.spawn.pickupRewards"
+        case .spawnSpecial: "hades2.spawn.characterRewards"
+        default: action.presentationKey
         }
     }
 
