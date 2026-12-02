@@ -1215,12 +1215,7 @@ struct Hades2TrainerView: View {
         default: localized = nil
         }
         if let localized { return localized }
-        if let option = model.boons.first(where: { $0.id == id }) {
-            if localization.language == .en {
-                return option.englishName.isEmpty ? option.name : option.englishName
-            }
-            return option.englishName.isEmpty ? option.name : "\(option.name) · \(option.englishName)"
-        }
+        if let option = model.boons.first(where: { $0.id == id }) { return exactItemLabel(option) }
         return id
     }
 
@@ -1506,11 +1501,11 @@ struct Hades2TrainerView: View {
     }
 
     private func resourcePopupLabel(_ resource: MaterialResource) -> TrainerPopupLabel {
-        let primary = localization.language == .en && !resource.englishName.isEmpty
-            ? resource.englishName : resource.name
-        let secondary = localization.language == .en ? resource.name : resource.englishName
-        var suffixes = secondary.isEmpty || secondary == primary ? [] : [" · " + secondary]
-        suffixes.append(" · " + number(resource.count))
+        let primary = Hades2Presentation.catalogName(
+            zhCN: resource.name, en: resource.englishName, language: localization.language,
+            fallback: text("hades2.resource.unnamed")
+        )
+        var suffixes = [" · " + number(resource.count)]
         if resource.locked {
             suffixes.append(" · " + text("hades2.vital.lockedSuffix"))
         }
@@ -1877,19 +1872,10 @@ struct Hades2TrainerView: View {
     }
 
     private func exactItemLabel(_ option: BoonOption) -> String {
-        if localization.language == .en {
-            if !option.englishName.isEmpty { return option.englishName }
-            if !option.name.isEmpty { return option.name }
-            return text("hades2.spawn.unnamedEffect")
-        }
-        if !option.name.isEmpty {
-            if !option.englishName.isEmpty && option.englishName != option.name {
-                return "\(option.name) · \(option.englishName)"
-            }
-            return option.name
-        }
-        if !option.englishName.isEmpty { return option.englishName }
-        return text("hades2.spawn.unnamedEffect")
+        Hades2Presentation.catalogName(
+            zhCN: option.name, en: option.englishName, language: localization.language,
+            fallback: text("hades2.spawn.unnamedEffect")
+        )
     }
 
     private func spawnRow(
