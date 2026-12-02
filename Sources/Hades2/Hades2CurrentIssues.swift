@@ -23,10 +23,10 @@ extension Hades2TrainerModel {
         }
         let warningLines = warning.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         if warningLines.count <= 1 {
-            append("warning", TrainerTextToken(key: warning))
+            append("warning", TrainerTextToken(key: warning, arguments: warningArguments[warning] ?? []))
         } else {
             for (index, line) in warningLines.enumerated() {
-                append(index == 0 ? "warning" : "warning.\(index)", TrainerTextToken(key: line))
+                append(index == 0 ? "warning" : "warning.\(index)", TrainerTextToken(key: line, arguments: warningArguments[line] ?? []))
             }
         }
         if let recoveryText { append("recovery", recoveryText) }

@@ -426,7 +426,7 @@ def _world_occurrence_cancel(raw):
     params = _params(raw)
     token = params.get("leaseToken")
     if not isinstance(token, str) or not token or len(token) > 768:
-        raise ValueError("World occurrence lease is invalid or stale")
+        raise Hades2ValueError("hades2.error.invalidNextOccurrence", "World occurrence lease is invalid or stale.")
     return {"leaseToken": token}
 
 
@@ -437,13 +437,13 @@ def _world_exit_apply(raw):
     room = params.get("room")
     reward = params.get("reward")
     if not isinstance(door_token, str) or not door_token or len(door_token) > 512:
-        raise ValueError("World exit token is invalid or stale")
+        raise Hades2ValueError("hades2.error.worldExitChanged", "World exit token is invalid or stale.")
     if not isinstance(room, str) or not room or len(room) > 256:
-        raise ValueError("World exit target is invalid")
+        raise Hades2ValueError("hades2.error.worldExitRoomUnavailable", "World exit room is invalid.")
     if reward is None:
         return {"doorToken": door_token, "room": room}
     if not isinstance(reward, str) or not reward or len(reward) > 256:
-        raise ValueError("World exit target is invalid")
+        raise Hades2ValueError("hades2.error.worldExitRewardUnavailable", "World exit reward is invalid.")
     return {"doorToken": door_token, "room": room, "reward": reward}
 
 
@@ -452,9 +452,9 @@ def _world_exit_cancel(raw):
     door_token = params.get("doorToken")
     lease_token = params.get("leaseToken")
     if not isinstance(door_token, str) or not door_token or len(door_token) > 512:
-        raise ValueError("World exit token is invalid or stale")
+        raise Hades2ValueError("hades2.error.worldExitChanged", "World exit token is invalid or stale.")
     if not isinstance(lease_token, str) or not lease_token or len(lease_token) > 768:
-        raise ValueError("World exit lease is invalid or stale")
+        raise Hades2ValueError("hades2.error.worldExitChanged", "World exit lease is invalid or stale.")
     return {"doorToken": door_token, "leaseToken": lease_token}
 
 
@@ -664,7 +664,10 @@ def _diagnostics(adapter, params):
 def _launch(adapter, params):
     url = adapter.context.steam_launch_url
     if url is None:
-        raise RuntimeError("Hades II module manifest is missing a valid steamAppId.")
+        raise Hades2ValueError(
+            "hades2.error.steamLaunchUnavailable",
+            "Hades II module manifest is missing a valid steamAppId.",
+        )
     subprocess.run(
         ["/usr/bin/open", url],
         check=True,

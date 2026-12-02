@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 from core.cheats import (
     CheatBackendAction,
@@ -13,29 +12,27 @@ from core.cheats import (
     CheatLabel,
 )
 
+from .config import MODULE_MANIFEST
 from .terminology import TerminologyRegistry, load_hades2_terminology
 
 _TERM_PATTERN = re.compile(r"\{term:([^}]+)\}")
 
 
-def _localization_path(language: str, module_file: Path = Path(__file__)) -> Path:
-    resource_root = module_file.resolve().parents[3]
-    if resource_root.name == "Resources" and resource_root.parent.name == "Contents":
-        return resource_root / "Modules" / "hades2" / f"hades2.{language}.json"
-    return (
-        resource_root
-        / "Sources"
-        / "Hades2"
-        / "Presentation"
-        / "Localization"
-        / f"hades2.{language}.json"
-    )
-
-
 def _load_entries(language: str) -> dict[str, str]:
-    payload = json.loads(_localization_path(language).read_text(encoding="utf-8"))
+    path = MODULE_MANIFEST.module_resource_path(f"hades2.{language}.json")
+    payload = json.loads(path.read_text(encoding="utf-8"))
     return dict(payload["entries"])
 
+
+def _disable_all_label(language: str) -> str:
+    root = MODULE_MANIFEST.source_path.resolve().parents[3]
+    packaged = root.name == "Resources" and root.parent.name == "Contents"
+    tables = root if packaged else root / "Resources" / "Localization"
+    source = (tables / f"{language}.lproj" / "Host.strings").read_text(encoding="utf-8")
+    match = re.search(r'^"host\.disableAll"\s*=\s*("(?:[^"\\]|\\.)*");$', source, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"Host.strings is missing host.disableAll for {language}.")
+    return str(json.loads(match[1]))
 
 def _resolve_terms(template: str, language: str, terminology: TerminologyRegistry) -> str:
     def replace(match: re.Match[str]) -> str:
@@ -423,7 +420,7 @@ def _build_catalog() -> CheatCatalog:
         CheatDefinition(
             id="disableAll",
             kind="one_shot",
-            label=CheatLabel(zh_cn="全部关闭", en="Disable All"),
+            label=CheatLabel(zh_cn=_disable_all_label("zh-CN"), en=_disable_all_label("en")),
             action=CheatBackendAction("disable_all"),
             shortcut_id="disableAll",
         ),

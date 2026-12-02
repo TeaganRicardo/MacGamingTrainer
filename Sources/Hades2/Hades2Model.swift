@@ -227,6 +227,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     @Published var money: Double?
     @Published var runCount: Int?
     @Published var warning = ""
+    private(set) var warningArguments: [String: [String]] = [:]
     @Published var runtimeIssue = ""
     @Published var moneyLocked = false
     @Published var moneyMultiplier = Hades2MultiplierKey.moneyMultiplier.defaultValue
@@ -832,6 +833,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         // its own key, so a restart returns to the awaiting-detection state.
         version = ""
         warning = ""
+        warningArguments = [:]
         runtimeIssue = ""
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
@@ -1031,6 +1033,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""
+            warningArguments = patch.warningArguments
             warning = nextWarning
             if !presentedDataMigrationWarning,
                nextWarning.split(separator: "\n").contains("hades2.warning.dataMigrationFailed") {
@@ -1071,16 +1074,9 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     private func applyManagementPatch(_ patch: Hades2StatePatch) {
         if let value = patch.profiles { profiles = value }
         if let value = patch.diagnostics {
-            diagnostics = value.map {
-                TrainerDiagnosticCheck(
-                    id: $0.id,
-                    name: TrainerTextToken(key: $0.name, arguments: $0.nameArguments),
-                    ok: $0.ok,
-                    detail: TrainerTextToken(key: $0.detail, arguments: $0.detailArguments)
-                )
-            }
-            diagnosticsPassed = patch.diagnosticsPassed ?? value.filter(\.ok).count
-            diagnosticsTotal = patch.diagnosticsTotal ?? value.count
+            diagnostics = value
+            diagnosticsPassed = value.filter(\.ok).count
+            diagnosticsTotal = value.count
         }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }
