@@ -577,31 +577,29 @@ private final class NestedMenuProbe {
     var handled = false
 }
 
-/// Open the real nested Target menu by pointer, hand its live NSMenu to
-/// `body`, then dismiss it. `body` reads structure and may pick a submenu item.
+/// Open the mounted popup and inspect its live menu during AppKit tracking.
 @MainActor
-private func withOpenNestedMenu(_ control: NativeAccessibilityControl, in window: NSWindow,
+private func withOpenNestedMenu(_ popup: NSPopUpButton, in window: NSWindow, step: String,
                                 _ body: @escaping (NSMenu) -> Void) {
     activateNativePickerWindow(window)
+    guard popup.window === window, popup.isEnabled, let targetMenu = popup.menu else {
+        fail("missing enabled Target popup for \(step)")
+    }
     let probe = NestedMenuProbe()
     let began = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
-        object: nil, queue: .main) { notification in
-        MainActor.assumeIsolated {
-            if probe.tracking == nil { probe.tracking = notification.object as? NSMenu }
-        }
+        object: targetMenu, queue: .main) { notification in
+        MainActor.assumeIsolated { probe.tracking = notification.object as? NSMenu }
     }
     let ended = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification,
-        object: nil, queue: .main) { notification in
-        MainActor.assumeIsolated {
-            if notification.object as? NSMenu === probe.tracking { probe.tracking = nil }
-        }
+        object: targetMenu, queue: .main) { _ in
+        MainActor.assumeIsolated { probe.tracking = nil }
     }
     let timer = Timer(timeInterval: 0.02, repeats: true) { timer in
         MainActor.assumeIsolated {
             guard !probe.handled, let menu = probe.tracking else { return }
             probe.handled = true
             body(menu)
-            menu.cancelTracking()
+            menu.cancelTrackingWithoutAnimation()
             timer.invalidate()
         }
     }
@@ -612,14 +610,8 @@ private func withOpenNestedMenu(_ control: NativeAccessibilityControl, in window
         NotificationCenter.default.removeObserver(began)
         NotificationCenter.default.removeObserver(ended)
     }
-    let point = window.convertPoint(fromScreen: NSPoint(x: control.frame.midX, y: control.frame.midY))
-    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
-        NSApp.postEvent(event, atStart: false)
-    }
-    nativePickerWait("nested Target menu opened, inspected and dismissed") {
+    popup.performClick(nil)
+    nativePickerWait("Target menu opened, inspected and dismissed for \(step)") {
         probe.handled && probe.tracking == nil
     }
     nativePickerPump()
@@ -803,6 +795,12 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         if let popup = view as? NSPopUpButton, popup.accessibilityIdentifier() == identifier { return popup }
         return view.subviews.lazy.compactMap { findPopupButton(in: $0, identifier: identifier) }.first
     }
+    func targetPopup() -> NSPopUpButton {
+        guard let popup = findPopupButton(in: host, identifier: "hades2.worldActions.target") else {
+            fail("missing mounted Target popup")
+        }
+        return popup
+    }
     func allTextFields(in view: NSView) -> [NSTextField] {
         (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(allTextFields)
     }
@@ -814,12 +812,11 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     guard targetMenu()?.valueText == inPlaceTitle else {
         fail("in-place selected summary lost its room reward warning: \(targetMenu()?.valueText ?? "nil")")
     }
-    let popupButton = findPopupButton(in: host, identifier: "hades2.worldActions.target")
-    checkMutedWarningStyling((popupButton?.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle,
+    checkMutedWarningStyling((targetPopup().cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle,
         primaryPrefix: combat + " · " + health, warningText: inPlaceWarn, context: "closed target summary")
     let anyReward = string("hades2.worldActions.anyReward")
     let routedAny = anyReward + warn + string("hades2.worldActions.unavailable.door_forced_destination")
-    withOpenNestedMenu(targetMenu()!, in: window) { menu in
+    withOpenNestedMenu(targetPopup(), in: window, step: "room routing warning") { menu in
         guard let submenu = visibleItems(menu).first(where: { $0.title == combat })?.submenu,
               let anyIndex = submenu.items.firstIndex(where: { $0.title == routedAny }),
               let healthItem = submenu.items.first(where: {
@@ -835,7 +832,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         model.selectedWorldExitTarget == "combat"
             && targetMenu()?.valueText == combat + " · " + routedAny
     }
-    withOpenNestedMenu(targetMenu()!, in: window) { menu in
+    withOpenNestedMenu(targetPopup(), in: window, step: "in-place reward selection") { menu in
         guard let submenu = visibleItems(menu).first(where: { $0.title == combat })?.submenu,
               let healthIndex = submenu.items.firstIndex(where: { $0.title.hasPrefix(health) }) else {
             fail("own-type reward choice disappeared")
@@ -863,7 +860,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
     // only the refused reward is disabled. Pick Satyr Champion > Zeus.
     let champion = "Satyr Champion"
     var structure: [String] = []
-    withOpenNestedMenu(targetMenu()!, in: window) { menu in
+    withOpenNestedMenu(targetPopup(), in: window, step: "named Warden selection") { menu in
         for item in visibleItems(menu) {
             structure.append((item.hasSubmenu ? "> " : "") + item.title + (item.isEnabled ? "" : " [off]"))
             guard let submenu = item.submenu else { continue }
@@ -915,7 +912,7 @@ private func exerciseWorldExitJourney(python: URL, worker: URL, commandLog: URL)
         targetMenu()?.valueText?.hasPrefix("萨提尔斗士 · 宙斯") == true
             && model.selectedWorldExitTarget == "N_MiniBoss01>ZeusUpgrade"
     }
-    withOpenNestedMenu(targetMenu()!, in: window) { menu in
+    withOpenNestedMenu(targetPopup(), in: window, step: "Simplified Chinese Warden names") { menu in
         let titles = visibleItems(menu).map(\.title)
         for name in ["萨提尔斗士", "塔罗斯", "巨龙"] where !titles.contains(name) {
             fail("missing Simplified Chinese Warden name \(name) in \(titles)")
