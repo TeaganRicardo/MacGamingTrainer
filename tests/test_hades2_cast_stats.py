@@ -130,6 +130,15 @@ def test_cast_stats():
             transport.evaluate("WeaponCastFired(); assert(LastRadius.Fraction == 0.75 and LastRadius.Duration == 1.5)")
 
             state = adapter.execute("set_stat", {"stat": "castDuration", "locked": True, "value": 6.5})
+            transport.evaluate("""
+                projectileFault = true
+                local ok = pcall(function()
+                    ApplyProjectilePropertyChanges({ WeaponCast = true }, SessionState.PropertyChangeList.ProjectileChanges)
+                end)
+                projectileFault = false
+                assert(not ok, "fixture must exercise the native projectile rebuild failure path")
+                CheckCastFuses(6.5)
+            """)
             assert state["stats"]["castDuration"] == {"value": 6.5, "locked": True, "target": 6.5}
             assert adapter.preferences["statLocks"] == {"castRadius": 75, "castDuration": 6.5}
             transport.evaluate("""
