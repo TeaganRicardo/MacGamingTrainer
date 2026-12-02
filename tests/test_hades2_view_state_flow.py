@@ -296,6 +296,12 @@ struct Main {
         localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix,
             resolver: Hades2GameModule.presentationText)
         if args.count == 4 && args[3] == "search" {
+            // The keyboard journey moves between Infinite Life and the Life card.
+            // Give both controls their own availability in this isolated model.
+            model.connected = true
+            model.capabilities["setHealth"] = true
+            model.health = 75
+            model.maxHealth = 100
             struct Hades2SearchFixture: View {
                 @ObservedObject var model: Hades2TrainerModel
                 var body: some View {
