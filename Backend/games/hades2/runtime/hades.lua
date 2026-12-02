@@ -1856,8 +1856,10 @@ if __MacGamingTrainerV1 == nil then
         apply(stat, record)
         if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
       elseif record.dirty then
-        record.dirty = nil
+        restore(record)
         apply(stat, record)
+        if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
+        record.dirty = nil
       end
     end
     local function release(stat)
