@@ -1,7 +1,7 @@
 -- Minimal native interfaces: room roll, eligibility, destination, entry/return.
 local gatheringCreate = CreateRoom
 local nativeRequirements = IsGameStateEligible
-RoomData = { BaseRoom = { SecretSpawnChance = .2 },
+RoomData = { BaseRoom = { SecretSpawnChance = .2, SecretDoorRequirements = { NamedRequirements = { 'ChaosUnlocked', 'NoRecentChaosEncounter' } } },
  Chaos_01 = { Name = 'Chaos_01', RoomSetName = 'Chaos', UsePreviousRoomSet = true, PauseBiomeState = true },
  F_Next = { Name = 'F_Next', RoomSetName = 'F' } }
 RoomSets = { Chaos = { 'Chaos_01' }, F = { 'F_Next' } }
@@ -42,8 +42,13 @@ IsSecretDoorEligible = function(run, room)
  if room.ForceSecretDoor then return true end
  if heroForce and room.Name ~= 'F_Boss01' then return true end
  if not room.SecretChanceSuccess or room.Name == 'F_Boss01' or not GameState.ChaosUnlocked then return false end
- for _, previous in ipairs(run.RoomHistory) do if previous.ForceSecretDoor then return false end end
- return nativeRequirements(room, room.SecretDoorRequirements)
+ local requirements = room.SecretDoorRequirements or RoomData.BaseRoom.SecretDoorRequirements
+ for _, name in ipairs(requirements.NamedRequirements or {}) do
+  if name == 'NoRecentChaosEncounter' then
+   for _, previous in ipairs(run.RoomHistory) do if previous.ForceSecretDoor then return false end end
+  end
+ end
+ return nativeRequirements(room, requirements)
 end
 local nativeEligible = IsSecretDoorEligible
 HandleSecretSpawns = function(run)

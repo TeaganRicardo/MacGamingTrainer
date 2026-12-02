@@ -1599,7 +1599,7 @@ if __MacGamingTrainerV1 == nil then
       or owns("UpdateStoreReroll") or owns("CreateSurfaceShopButtons") or owns("HandleSurfaceShopAction")
       or owns("HasHeroTraitValue") or owns("AssignRoomToExitDoor")
       or owns("AddResource") or owns("SpendResource") or owns("UpdateRerollUI")
-      or owns("CreateRoom") or owns("GetHarvestPointSpawnChance") or owns("IsSecretDoorEligible")
+      or owns("CreateRoom") or owns("GetHarvestPointSpawnChance") or owns("RandomChance") or owns("IsSecretDoorEligible")
       or owns("ChooseNextRoomData") or owns("IsRoomForced") or owns("StartRoom")
       or owns("IsEncounterForced") or owns("ChooseEncounter") or owns("GetRandomValue")
       or owns("LeaveRoom") or owns("CreateDoorRewardPreview")
@@ -5526,13 +5526,51 @@ if __MacGamingTrainerV1 == nil then
       shades = { point = "ExorcismPoint", num = "NumExorcismPoints", cache = "ExorcismPointChoices", allowed = "ExorcismPointsAllowed", flag = "ExorcismPointSuccess", usable = "UseableExorcismPoint", tool = "ToolExorcismBook", data = "ExorcismData", chosen = "ChosenExorcismPointData", used = "ExorcismPointUsed", complex = true, callback = "UseExorcismPoint" },
       fishing = { point = "FishingPoint", num = "NumFishingPoints", cache = "FishingPointChoices", allowed = "FishingPointsAllowed", flag = "FishingPointSuccess", usable = "UseableFishingPoint", tool = "ToolFishingRod", data = "FishingData", used = "FishingPointUsed", complex = true, callback = "UseFishingPoint" },
     }
+    local pointCounters = {}
+    for _, strategy in pairs(strategies) do pointCounters[strategy.num] = true end
+
+    local function gatheringRequirementsWithoutFrequencyLimits(requirements, isAccumulationBranch)
+      local copy = {}
+      for key, value in pairs(requirements) do
+        if type(key) ~= "number" then copy[key] = value end
+      end
+      if isAccumulationBranch then copy.ChanceToPlay = nil end
+      for _, rule in ipairs(requirements) do
+        local path = rule.Path
+        local spacing = rule.SumPrevRooms ~= nil and rule.Comparison == "<=" and rule.Value == 0
+          and type(path) == "table" and #path == 1 and pointCounters[path[1]]
+        if not spacing then copy[#copy + 1] = rule end
+      end
+      if requirements.OrRequirements ~= nil then
+        copy.OrRequirements = {}
+        for i, branch in ipairs(requirements.OrRequirements) do
+          -- Regional collection/accumulation alternatives add a second spawn roll.
+          copy.OrRequirements[i] = gatheringRequirementsWithoutFrequencyLimits(branch, true)
+        end
+      end
+      return copy
+    end
+
+    local function chaosRequirementsWithoutSpacing(requirements)
+      if type(requirements) ~= "table" or type(requirements.NamedRequirements) ~= "table" then return requirements end
+      local copy = ShallowCopyTable(requirements)
+      copy.NamedRequirements = {}
+      for _, name in ipairs(requirements.NamedRequirements) do
+        if name ~= "NoRecentChaosEncounter" then copy.NamedRequirements[#copy.NamedRequirements + 1] = name end
+      end
+      return copy
+    end
+
     local frames = setmetatable({}, { __mode = "k" })
     local chaosRooms = setmetatable({}, { __mode = "k" })
+    local preparedChaosFrame
     local function liveFrame(frame)
       return frame ~= nil and not M.terminalActionUnknown and frame.session == SessionState
         and frame.run == CurrentRun and type(CurrentRun) == "table" and frame.hero == CurrentRun.Hero
     end
-    local function enabled() return next(M.gatheringProbabilities) ~= nil or M.chaosGateProbability ~= nil end
+    local function enabled()
+      return next(M.gatheringProbabilities) ~= nil or M.chaosGateProbability ~= nil or liveFrame(preparedChaosFrame)
+    end
     local nativeFunctions = {
       room = { "CreateRoom", "DeepCopyTable", "ShallowCopyTable" },
       chaos = { "IsSecretDoorEligible", "IsRoomEligible", "GetIdsByType", "ChooseNextRoomData", "HandleSecretSpawns", "AttemptUseDoor", "GetSecretDoorCost" },
@@ -5540,7 +5578,7 @@ if __MacGamingTrainerV1 == nil then
         "RemoveRandomValue", "RandomSynchronize", "IsEmpty", "DeepCopyTable", "SetupHarvestPoints",
         "CheckRoomExitsReady", "CreateDoorRewardPreview", "ExitDoorUnlockedPresentation", "thread" },
       gathering = { "HasFamiliarTool", "GetTotalHeroTraitValue", "IsGameStateEligible" },
-      toolChance = { "GetHarvestPointSpawnChance" },
+      toolChance = { "GetHarvestPointSpawnChance", "RandomChance" },
     }
     local function functionsPresent(names)
       for _, name in ipairs(names) do if type(_G[name]) ~= "function" then return false end end
@@ -5561,8 +5599,7 @@ if __MacGamingTrainerV1 == nil then
         and (not usesToolChance() or functionsPresent(nativeFunctions.toolChance))
     end
     local function chaosAvailable()
-      return M.chaosGateProbability ~= nil and functionsPresent(nativeFunctions.room)
-        and functionsPresent(nativeFunctions.chaos)
+      return functionsPresent(nativeFunctions.room) and functionsPresent(nativeFunctions.chaos)
     end
     local function chaosDestinationAvailable(run, room)
       if type(RoomData) ~= "table" or type(RoomSets) ~= "table" or type(RoomSets.Chaos) ~= "table"
@@ -5584,59 +5621,98 @@ if __MacGamingTrainerV1 == nil then
     local function release()
       releaseHook("CreateRoom")
       releaseHook("GetHarvestPointSpawnChance")
+      releaseHook("RandomChance")
       releaseHook("IsSecretDoorEligible")
+      preparedChaosFrame = nil
+      if next(chaosRooms) ~= nil then chaosRooms = setmetatable({}, { __mode = "k" }) end
     end
     local function install()
       local gathering, chaos = gatheringAvailable(), chaosAvailable()
-      if not gathering and not chaos then release(); return end
-      if chaos then
+      local rollsChaos = chaos and M.chaosGateProbability ~= nil
+      -- Returning to Default stops new rolls but keeps positive prepared rooms
+      -- on their captured eligibility path until the run ends.
+      if chaos and (rollsChaos or liveFrame(preparedChaosFrame)) then
         installHook("IsSecretDoorEligible", function(original, run, room)
           local captured = chaosRooms[room]
-          if not chaosAvailable() or room.ForceSecretDoor or not liveFrame(captured)
-              or run ~= CurrentRun or room ~= CurrentRun.CurrentRoom then return original(run, room) end
+          if not liveFrame(captured) or room.ForceSecretDoor or run ~= CurrentRun
+              or room ~= CurrentRun.CurrentRoom or not chaosAvailable() then return original(run, room) end
           -- Zero suppresses uncommitted Hero force before its native owner can
           -- consume it. Nonzero retains that force source's native eligibility.
-          if captured.probability == 0 then return false end
+          if captured.probability == 0 then
+            if M.chaosGateProbability == nil then return original(run, room) end
+            return false
+          end
           local points = GetIdsByType({ Name = "SecretPoint" })
           if type(points) ~= "table" or next(points) == nil or not chaosDestinationAvailable(run, room) then return false end
-          return original(run, room)
+          local eligibilityRoom = ShallowCopyTable(room)
+          local requirements = room.SecretDoorRequirements or (RoomData.BaseRoom and RoomData.BaseRoom.SecretDoorRequirements)
+          eligibilityRoom.SecretDoorRequirements = chaosRequirementsWithoutSpacing(requirements)
+          return original(run, eligibilityRoom)
         end, "session")
       else releaseHook("IsSecretDoorEligible") end
       if gathering and usesToolChance() then
         installHook("GetHarvestPointSpawnChance", function(original, data, room)
           local frame = frames[coroutine.running()]
           if not liveFrame(frame) then return original(data, room) end
-          local family
-          for name, entry in pairs(strategies) do if entry.tool and _G[entry.data] == data then family = name; break end end
-          local percentage = frame.probabilities[family]
-          if percentage == nil then return original(data, room) end
-          if room[data.RoomChanceName] == 0 then return -1 end
-          if HasFamiliarTool(data.ToolName) and (type(CurrentRun.Hero) ~= "table" or type(CurrentRun.Hero.Traits) ~= "table") then return original(data, room) end
-          local quotaProbe = DeepCopyTable(room)
-          quotaProbe[data.RoomChanceName] = 1
-          local nativeChance = original(data, quotaProbe)
-          if not finite(nativeChance) or nativeChance <= 0 or percentage == 0 then return -1 end
-          return percentage / 100
+          for family, strategy in pairs(strategies) do
+            if strategy.tool and _G[strategy.data] == data then
+              local percentage = frame.probabilities[family]
+              if percentage == nil then break end
+              if percentage == 0 or room[data.RoomChanceName] == 0 then return -1 end
+              frame.nextGatheringRoll = strategy.flag
+              return percentage / 100
+            end
+          end
+          return original(data, room)
         end, "session")
-      else releaseHook("GetHarvestPointSpawnChance") end
+        installHook("RandomChance", function(original, ...)
+          local frame = frames[coroutine.running()]
+          local flag = liveFrame(frame) and frame.nextGatheringRoll
+          if not flag then return original(...) end
+          frame.nextGatheringRoll = nil
+          -- CreateRoom rolls immediately after reading the tool chance. Keep its
+          -- draw in place, but withhold this candidate from native arbitration.
+          if original(...) then frame.gatheringSuccesses[flag] = true end
+          return false
+        end, "session")
+      else
+        releaseHook("GetHarvestPointSpawnChance")
+        releaseHook("RandomChance")
+      end
+      if not gathering and not rollsChaos then releaseHook("CreateRoom"); return end
       installHook("CreateRoom", function(original, roomData, args)
-        local gatheringReady, chaosReady = gatheringAvailable(), chaosAvailable()
+        local gatheringReady = gatheringAvailable()
+        local chaosReady = M.chaosGateProbability ~= nil and chaosAvailable()
         if M.terminalActionUnknown or type(CurrentRun) ~= "table"
             or (not gatheringReady and not chaosReady) then return original(roomData, args) end
         local input, inputArgs = DeepCopyTable(roomData), DeepCopyTable(args or {})
         local probabilities = gatheringReady and ShallowCopyTable(M.gatheringProbabilities) or {}
         local chaos = chaosReady and M.chaosGateProbability or nil
-        local roomSet = type(inputArgs.RoomOverrides) == "table" and inputArgs.RoomOverrides.RoomSetName or input.RoomSetName
-        if chaos ~= nil and roomSet ~= "Chaos" then
-          inputArgs.RoomOverrides = inputArgs.RoomOverrides or {}
-          inputArgs.RoomOverrides.SecretSpawnChance = chaos == 0 and -1 or chaos / 100
+        local overrides = inputArgs.RoomOverrides or {}
+        local effective = ShallowCopyTable(input)
+        for key, value in pairs(overrides) do effective[key] = value end
+        if chaos ~= nil and effective.RoomSetName ~= "Chaos" then
+          overrides.SecretSpawnChance = chaos == 0 and -1 or chaos / 100
         else chaos = nil
+        end
+
+        local projectedRequirements = {}
+        if not CurrentRun.ActiveBounty and not CurrentRun.IsDreamRun then
+          for family, percentage in pairs(probabilities) do
+            local strategy = strategies[family]
+            if percentage > 0 and effective["Has" .. strategy.point] then
+              local key = strategy.point .. "Requirements"
+              local data = _G[strategy.data]
+              local requirements = effective[key] or (data and data.DefaultGameStateRequirements)
+              if type(requirements) == "table" then
+                overrides[key] = gatheringRequirementsWithoutFrequencyLimits(requirements, false)
+                projectedRequirements[key] = true
+              end
+            end
+          end
         end
         local flora = probabilities.flora
         if flora ~= nil then
-          local overrides = inputArgs.RoomOverrides
-          local effective = ShallowCopyTable(input)
-          for key, value in pairs(type(overrides) == "table" and overrides or {}) do effective[key] = value end
           local familiar = HasFamiliarTool("ToolHarvest")
           -- Native eligibility/force checks run exactly once in CreateRoom.
           -- The pure bonus read is safe only with the native Hero trait owner;
@@ -5648,19 +5724,30 @@ if __MacGamingTrainerV1 == nil then
             local bonus = familiar and GetTotalHeroTraitValue("FamiliarResourceBonusChance") or 0
             local projected = {}
             for index in ipairs(chances) do projected[index] = (flora == 0 and -1 or flora / 100) - bonus end
-            if type(overrides) == "table" and overrides.HarvestPointChances ~= nil then overrides.HarvestPointChances = projected
+            if overrides.HarvestPointChances ~= nil then overrides.HarvestPointChances = projected
             else input.HarvestPointChances = projected end
           end
         end
         local key = coroutine.running()
         local previous = frames[key]
-        local frame = { probabilities = probabilities, probability = chaos, session = SessionState, run = CurrentRun, hero = CurrentRun.Hero }
+        if next(overrides) ~= nil then inputArgs.RoomOverrides = overrides end
+        local frame = { probabilities = probabilities, probability = chaos, gatheringSuccesses = {},
+          session = SessionState, run = CurrentRun, hero = CurrentRun.Hero }
         frames[key] = frame
         local ok, result = pcall(original, input, inputArgs)
         frames[key] = previous
         if type(args) == "table" then args.RewardStoreName = inputArgs.RewardStoreName end
         if not ok then error(result) end
-        if chaos ~= nil and type(result) == "table" and liveFrame(frame) then chaosRooms[result] = frame end
+        if type(result) == "table" then
+          for field in pairs(projectedRequirements) do result[field] = effective[field] end
+          if liveFrame(frame) then
+            for flag in pairs(frame.gatheringSuccesses) do result[flag] = true end
+            if chaos ~= nil then
+              chaosRooms[result] = frame
+              if chaos > 0 then preparedChaosFrame = frame end
+            end
+          end
+        end
         return result
       end, "session")
     end

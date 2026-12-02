@@ -16,6 +16,7 @@ end
 DeepCopyTable = copy; ShallowCopyTable = copy
 local draw, draws, familiar, bonus, fault = 0, 0, nil, 0, false
 RandomChance = function(chance) draws = draws + 1; return draw <= chance end
+local nativeRandomChance = RandomChance
 HasFamiliarTool = function(tool) return familiar == tool end
 GetTotalHeroTraitValue = function(key) return key == 'FamiliarResourceBonusChance' and bonus or 0 end
 IsGameStateEligible = function(_, requirements) if fault then error('native room fault') end; return not requirements or requirements.allow ~= false end
@@ -41,24 +42,28 @@ CreateRoom = function(roomData, args)
   if not CurrentRun.ActiveBounty and not CurrentRun.IsDreamRun then
     if room.HasHarvestPoint then
       if room.HarvestPointForceRequirements and IsGameStateEligible(room, room.HarvestPointForceRequirements) then room.HarvestPointsAllowed = 1
-      elseif IsGameStateEligible(room, room.HarvestPointRequirements) then
+      elseif IsGameStateEligible(room, room.HarvestPointRequirements or HarvestData.DefaultGameStateRequirements) then
         for _, chance in ipairs(room.HarvestPointChances or HarvestData.DefaultSpawnChances) do
           if RandomChance(chance + (HasFamiliarTool('ToolHarvest') and bonus or 0)) then room.HarvestPointsAllowed = room.HarvestPointsAllowed + 1 end
         end
       end
     end
-    local successes = 0
     for _, data in ipairs(tools) do
       local prefix = data.HarvestPointName
-      if room['Has' .. prefix] and IsGameStateEligible(room, room[prefix .. 'Requirements']) then
+      if room['Has' .. prefix] and IsGameStateEligible(room, room[prefix .. 'Requirements'] or data.DefaultGameStateRequirements) then
         local forced = room[prefix .. 'ForceRequirements'] and IsGameStateEligible(room, room[prefix .. 'ForceRequirements'])
         room[prefix .. 'Success'] = forced or RandomChance(GetHarvestPointSpawnChance(data, room))
-        if room[prefix .. 'Success'] then successes = successes + 1 end
       end
     end
-    if room.AllowOnlyOneToolHarvestableResource and successes > 1 then
+    if room.AllowOnlyOneToolHarvestableResource then
       local kept = false
       for _, data in ipairs(tools) do local key = data.HarvestPointName .. 'Success'; if room[key] then if kept then room[key] = false else kept = true end end end
+    else
+      if room.ShovelPointSuccess and room.PickaxePointSuccess
+          and not (room.ShovelPointForceRequirements and room.PickaxePointForceRequirements) then
+        room.PickaxePointSuccess = false
+      end
+      if room.ExorcismPointSuccess and room.FishingPointSuccess then room.FishingPointSuccess = false end
     end
   end
   return room
