@@ -20,6 +20,7 @@ NATIVE_CAST = """
 MapState.EquippedWeapons = { WeaponCast = true }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 local naturalMultiplier = 1
+local projectileFault = false
 local fuses = { FuseStart = 3, Fuse = 3 }
 
 function GetHeroTraitValues(name, args)
