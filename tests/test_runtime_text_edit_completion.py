@@ -49,7 +49,9 @@ for raw in sys.stdin:
   if params['resource']=='Money': state['money']=params['amount']
   else: state['resources'][0]['count']=params['amount']
  if command=='set_vital': state[{'health':{'current':'health','max':'maxHealth'},'mana':{'current':'mana','max':'maxMana'},'armor':{'current':'armor'}}[params['vital']][params['field']]]=params['value']
+ if command=='lock_vital': state[params['vital']+'Locked']=params['locked']
  if command=='set_counter': state[params['counter']]=params['value']
+ if command=='lock_biome_time': state['biomeTimeLocked']=params['locked']
  if command=='set_rerolls': state['rerolls']=params['amount']
  if command=='set_element': state['elements'][0]['count']=params['amount']
  if command=='set_stat':
@@ -363,6 +365,100 @@ struct HeaderFixture: View {
     }
     pickerWindow.close()
    }
+   phase("controls:partial-numeric-observations")
+   localization.language = .en
+   model.applyBackendPayload(["connected": false, "hasCurrentRuntimeObservations": false])
+   model.numericControlsExpanded = true
+   let valuesHost = NSHostingView(rootView: ScrollView {
+    Hades2TrainerView(model: model)
+   }.frame(width: 900, height: 740).environmentObject(localization))
+   let valuesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 740),
+     styleMask: [.titled], backing: .buffered, defer: false)
+   valuesWindow.isReleasedWhenClosed = false
+   valuesWindow.contentView = valuesHost
+   valuesHost.layoutSubtreeIfNeeded()
+   let healthName = localization.string("hades2.vital.health")
+   let currentName = localization.localized("host.input.currentValue", arguments: [healthName])
+   let maximumName = localization.localized("host.input.maximumValue", arguments: [healthName])
+   let critName = localization.string("hades2.stat.crit")
+   func shows(_ title: String, _ value: String, enabled: Bool) -> Bool {
+    fields(valuesHost).contains {
+     $0.accessibilityLabel() == title && $0.stringValue == value && $0.isEnabled == enabled
+    }
+   }
+   for key in ["hades2.stat.enemyDamage", "hades2.stat.enemyHealth"] {
+    let title = localization.string(key)
+    wait("missing \(title) must use a disabled placeholder") { shows(title, "", enabled: false) }
+   }
+   model.applyBackendPayload([
+    "connected": true,
+    "capabilities": ["setHealth": true, "setBiomeTime": true, "setStats": true],
+    "health": 45, "maxHealth": 75, "healthLocked": true,
+    "stats": ["crit": ["value": 20, "locked": false]],
+   ])
+   wait("partial observations were not projected into health and crit fields") {
+    shows(currentName, "45", enabled: true) && shows(maximumName, "75", enabled: true)
+      && shows(critName, "20", enabled: true)
+   }
+   model.applyBackendPayload(["maxHealth": 80])
+   wait("a sparse observation cleared the previously observed current health") {
+    shows(currentName, "45", enabled: true) && shows(maximumName, "80", enabled: true)
+   }
+   valuesWindow.makeKeyAndOrderFront(nil)
+   guard let currentHealth = fields(valuesHost).first(where: { $0.accessibilityLabel() == currentName })
+    else { fatalError("current health editor missing") }
+   let healthEditor = edit(currentHealth, to: "46", in: valuesWindow)
+   check(healthEditor.string == "46", "the health draft did not reach the native editor")
+   model.applyBackendPayload(["health": NSNull(), "healthLocked": true])
+   let healthUnlockTitle = localization.localized("host.unlockValue", arguments: [healthName])
+   var healthUnlock: NativeAccessibilityControl?
+   wait("explicitly cleared health retained its native field editor") { currentHealth.currentEditor() == nil }
+   wait("explicitly cleared health did not show a disabled placeholder") {
+    shows(currentName, "", enabled: false)
+   }
+   wait("explicitly cleared health changed maximum health") { shows(maximumName, "80", enabled: true) }
+   wait("explicitly cleared health disabled its active unlock button") {
+    healthUnlock = namedNativeControl(valuesHost, role: "AXButton", name: healthUnlockTitle)
+    return healthUnlock?.enabled == true
+   }
+   check(healthUnlock?.press() == true, "vital unlock action could not be pressed without current health")
+   wait("vital unlock did not reach the fixture worker") { !model.healthLocked && !model.busy }
+   guard let critField = fields(valuesHost).first(where: { $0.accessibilityLabel() == critName })
+    else { fatalError("crit editor missing") }
+   _ = edit(critField, to: "35", in: valuesWindow)
+   model.applyBackendPayload([
+    "capabilities": ["setHealth": true, "setBiomeTime": true, "setStats": false],
+    "stats": ["crit": NSNull()],
+   ])
+   wait("explicitly cleared crit retained stale or focused draft") {
+    shows(critName, "", enabled: false) && critField.currentEditor() == nil
+   }
+   phase("controls:unlock-unavailable-biome-timer")
+   model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
+   let timerTitle = localization.string("hades2.metric.biomeTime")
+   let unlockTitle = localization.localized("host.unlockValue", arguments: [timerTitle])
+   var unlock: NativeAccessibilityControl?
+   wait("active biome timer lock could not be changed without a current timer") {
+    unlock = namedNativeControl(valuesHost, role: "AXButton", name: unlockTitle)
+    return shows(timerTitle, "", enabled: false) && unlock?.enabled == true
+   }
+   check(unlock?.press() == true, "biome timer unlock action could not be pressed")
+   wait("biome timer unlock did not reach the fixture worker") { !model.biomeTimeLocked && !model.busy }
+   let commandLog = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+   let recordedRequests = commandLog.split(separator: "\n").compactMap {
+    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+   }
+   check(!recordedRequests.contains(where: { $0["command"] as? String == "set_vital" }),
+         "an invalidated health editor submitted its abandoned draft")
+   check(!recordedRequests.contains(where: { $0["command"] as? String == "set_stat" }),
+         "an invalidated crit stat editor submitted its abandoned draft")
+   let vitalUnlockRequests = recordedRequests.filter { $0["command"] as? String == "lock_vital" }
+   check(vitalUnlockRequests.count == 1 && (vitalUnlockRequests[0]["params"] as? [String: Any])?["locked"] as? Bool == false,
+         "health unlock did not submit exactly one unlock")
+   let unlockRequests = recordedRequests.filter { $0["command"] as? String == "lock_biome_time" }
+   check(unlockRequests.count == 1 && (unlockRequests[0]["params"] as? [String: Any])?["locked"] as? Bool == false,
+         "biome timer did not submit exactly one unlock")
+   valuesWindow.close()
    session.stop(); phase("controls:complete"); return
   }
   let toolWindows=TrainerToolWindowStore()

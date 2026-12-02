@@ -17,6 +17,7 @@ struct Hades2ViewConnectionSnapshot: Equatable {
 }
 
 struct Hades2ViewStatSnapshot: Equatable {
+    let connected: Bool
     let grasp: Double?
     let dodge: Double?
     let crit: Double?

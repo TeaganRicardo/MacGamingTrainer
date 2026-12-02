@@ -23,8 +23,6 @@ struct Hades2TrainerView: View {
         .moneyMultiplier: String(format: "%g", Hades2MultiplierKey.moneyMultiplier.defaultValue),
         .resourceMultiplier: String(format: "%g", Hades2MultiplierKey.resourceMultiplier.defaultValue),
         .gameSpeed: String(Hades2MultiplierKey.gameSpeed.defaultValue),
-        .stat("enemyDamage"): "100",
-        .stat("enemyHealth"): "100",
     ]
 
     @ObservedObject var model: Hades2TrainerModel
@@ -35,18 +33,14 @@ struct Hades2TrainerView: View {
     @State private var drafts = TrainerObservedDrafts<EditField>(Self.defaultDrafts)
 
     private var accent: Color { theme.accent }
-    @State private var vitalsInitialized = false
-    @State private var coinsInitialized = false
     @State private var selectedMaterial = ""
     @State private var search = ""
     @State private var gameSpeedPreview: String?
-    @State private var rerollsInitialized = false
     @State private var exactSourceSelection = ""
     @State private var traitSearch = ""
     @State private var managedTraitSelection = ""
     @State private var traitLevelInputs: [String: String] = [:]
     @State private var traitRarityInputs: [String: String] = [:]
-    @State private var statsInitialized = false
     @State private var elementsInitialized = false
 
     private func draft(_ field: EditField) -> Binding<String> {
@@ -844,6 +838,7 @@ struct Hades2TrainerView: View {
 
     private var statSnapshot: Hades2ViewStatSnapshot {
         Hades2ViewStatSnapshot(
+            connected: model.connected,
             grasp: model.graspValue,
             dodge: model.dodgeValue,
             crit: model.critValue,
@@ -919,70 +914,45 @@ struct Hades2TrainerView: View {
     }
 
     private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {
-        guard snapshot.connected else {
-            resetEditorInputs()
-            return
-        }
-
-        if let value = snapshot.money {
-            drafts.observe(.coins, value: number(value), focused: focusedField, force: !coinsInitialized)
-            coinsInitialized = true
-        }
-
-        if let value = snapshot.rerolls {
-            drafts.observe(.rerolls, value: number(value), focused: focusedField, force: !rerollsInitialized)
-            rerollsInitialized = true
-        }
-
-        if !vitalsInitialized,
-           let health = snapshot.health,
-           let maxHealth = snapshot.maxHealth,
-           let mana = snapshot.mana,
-           let maxMana = snapshot.maxMana,
-           let armor = snapshot.armor {
-            drafts.observe([
-                .healthCurrent: number(health),
-                .healthMax: number(maxHealth),
-                .manaCurrent: number(mana),
-                .manaMax: number(maxMana),
-                .armorCurrent: number(armor),
-                .spellCharge: number(snapshot.spellCharge),
-                .biomeTime: Hades2TrainerModel.displayBiomeTime(snapshot.biomeTime),
-            ], focused: focusedField, force: true)
-            vitalsInitialized = true
-        } else if vitalsInitialized {
-            var observed: [EditField: String] = [
-                .biomeTime: Hades2TrainerModel.displayBiomeTime(snapshot.biomeTime),
-            ]
-            if let value = snapshot.health { observed[.healthCurrent] = number(value) }
-            if let value = snapshot.maxHealth { observed[.healthMax] = number(value) }
-            if let value = snapshot.mana { observed[.manaCurrent] = number(value) }
-            if let value = snapshot.maxMana { observed[.manaMax] = number(value) }
-            if let value = snapshot.armor { observed[.armorCurrent] = number(value) }
-            if let value = snapshot.spellCharge { observed[.spellCharge] = number(value) }
-            drafts.observe(observed, focused: focusedField)
-        }
+        let observed: [EditField: String] = [
+            .coins: snapshot.money.map { number($0) } ?? "",
+            .rerolls: snapshot.rerolls.map { number($0) } ?? "",
+            .healthCurrent: snapshot.health.map { number($0) } ?? "",
+            .healthMax: snapshot.maxHealth.map { number($0) } ?? "",
+            .manaCurrent: snapshot.mana.map { number($0) } ?? "",
+            .manaMax: snapshot.maxMana.map { number($0) } ?? "",
+            .armorCurrent: snapshot.armor.map { number($0) } ?? "",
+            .spellCharge: snapshot.spellCharge.map { number($0) } ?? "",
+            .biomeTime: Hades2TrainerModel.displayBiomeTime(snapshot.biomeTime),
+        ]
+        // Clear a lost observation even when its editor still owns focus.
+        let preservedFocus = focusedField.flatMap { observed[$0] == "" ? nil : $0 }
+        drafts.observe(snapshot.connected ? observed : observed.mapValues { _ in "" },
+                       focused: preservedFocus, force: !snapshot.connected)
     }
 
     private func syncStatSnapshot(_ snapshot: Hades2ViewStatSnapshot) {
-        guard model.connected else { return }
-        var observed: [EditField: String] = [:]
-        if let value = snapshot.grasp { observed[.stat("grasp")] = number(value) }
-        if let value = snapshot.dodge { observed[.stat("dodge")] = compactNumber(value) }
-        if let value = snapshot.crit { observed[.stat("crit")] = compactNumber(value) }
-        if let value = snapshot.chargeSpeed { observed[.stat("chargeSpeed")] = compactNumber(value) }
-        if let value = snapshot.moveSpeed { observed[.stat("moveSpeed")] = compactNumber(value) }
-        if let value = snapshot.sprintSpeed { observed[.stat("sprintSpeed")] = compactNumber(value) }
-        if let value = snapshot.dashSpeed { observed[.stat("dashSpeed")] = compactNumber(value) }
-        if let value = snapshot.attackSpeed { observed[.stat("attackSpeed")] = compactNumber(value) }
-        if let value = snapshot.manaRegen { observed[.stat("manaRegen")] = compactNumber(value) }
-        if let value = snapshot.enemyDamage { observed[.stat("enemyDamage")] = compactNumber(value) }
-        if let value = snapshot.enemyHealth { observed[.stat("enemyHealth")] = compactNumber(value) }
+        var observed: [EditField: String] = [
+            .stat("grasp"): snapshot.grasp.map { number($0) } ?? "",
+            .stat("dodge"): snapshot.dodge.map(compactNumber) ?? "",
+            .stat("crit"): snapshot.crit.map(compactNumber) ?? "",
+            .stat("chargeSpeed"): snapshot.chargeSpeed.map(compactNumber) ?? "",
+            .stat("moveSpeed"): snapshot.moveSpeed.map(compactNumber) ?? "",
+            .stat("sprintSpeed"): snapshot.sprintSpeed.map(compactNumber) ?? "",
+            .stat("dashSpeed"): snapshot.dashSpeed.map(compactNumber) ?? "",
+            .stat("attackSpeed"): snapshot.attackSpeed.map(compactNumber) ?? "",
+            .stat("manaRegen"): snapshot.manaRegen.map(compactNumber) ?? "",
+            .stat("enemyDamage"): snapshot.enemyDamage.map(compactNumber) ?? "",
+            .stat("enemyHealth"): snapshot.enemyHealth.map(compactNumber) ?? "",
+        ]
         for stat in Hades2BoonStat.allCases {
             observed[.stat(stat.rawValue)] = snapshot.boonValues[stat].map(compactNumber) ?? ""
         }
-        drafts.observe(observed, focused: focusedField, force: !statsInitialized)
-        statsInitialized = true
+        // Explicitly cleared stat values clear even an active draft without
+        // waiting for AppKit's focus-resign notification.
+        let preservedFocus = focusedField.flatMap { observed[$0] == "" ? nil : $0 }
+        drafts.observe(snapshot.connected ? observed : observed.mapValues { _ in "" },
+                       focused: preservedFocus, force: !snapshot.connected)
     }
 
     private func syncConfigSnapshot(_ snapshot: Hades2ViewConfigSnapshot) {
@@ -1033,22 +1003,13 @@ struct Hades2TrainerView: View {
 
     private func rebuildEditorDraftsFromModel() {
         focusedField = nil
-        resetEditorInputs()
-        syncConfigSnapshot(configSnapshot)
-        guard model.connected else { return }
-        syncConnectionSnapshot(connectionSnapshot)
-        syncStatSnapshot(statSnapshot)
-        drafts[.material] = material.map { number($0.count) } ?? ""
-    }
-
-    private func resetEditorInputs() {
-        coinsInitialized = false
-        rerollsInitialized = false
-        vitalsInitialized = false
-        statsInitialized = false
         elementsInitialized = false
         gameSpeedPreview = nil
         drafts.reset(to: Self.defaultDrafts)
+        syncConnectionSnapshot(connectionSnapshot)
+        syncStatSnapshot(statSnapshot)
+        syncConfigSnapshot(configSnapshot)
+        if model.connected { drafts[.material] = material.map { number($0.count) } ?? "" }
     }
 
     private var sessionStatsPanel: some View {
@@ -1074,15 +1035,16 @@ struct Hades2TrainerView: View {
         )
         editableAmountMetric(
             text("hades2.vital.armor"), icon: TrainerSemanticIcon.Concept.defense, text: draft(.armorCurrent), focus: .armorCurrent,
-            color: theme.warning, locked: model.armorLocked, enabled: model.canSetVital("armor"),
-            edit: .vital("armor", field: "current")
+            color: theme.warning, locked: model.armorLocked, enabled: model.canEditVital("armor", field: "current"),
+            edit: .vital("armor", field: "current"), lockEditable: model.canSetVital("armor"), observed: model.armor != nil
         ) {
             model.lockVital("armor", locked: !model.armorLocked)
         }
         editableAmountMetric(
             text("hades2.vital.runGold"), icon: TrainerSemanticIcon.Concept.currency, text: draft(.coins), focus: .coins,
-            color: .yellow, locked: model.moneyLocked, enabled: model.canSetResource,
-            edit: .resource("Money"), lockEnabled: !model.infiniteMoney
+            color: .yellow, locked: model.moneyLocked, enabled: model.canEditRunGold,
+            edit: .resource("Money"), lockEnabled: !model.infiniteMoney || model.moneyLocked,
+            lockEditable: model.canSetResource, observed: model.money != nil
         ) {
             model.lockResource("Money", locked: !model.moneyLocked)
         }
@@ -1102,8 +1064,9 @@ struct Hades2TrainerView: View {
         case .rerolls:
             editableAmountMetric(
                 text(metric.titleKey), icon: TrainerSemanticIcon.Concept.randomize, text: draft(.rerolls), focus: .rerolls,
-                color: accent, locked: model.rerollsLocked, enabled: model.canSetRerolls,
-                edit: .rerolls, lockEnabled: !model.infiniteRerolls
+                color: accent, locked: model.rerollsLocked, enabled: model.canEditRerolls,
+                edit: .rerolls, lockEnabled: !model.infiniteRerolls || model.rerollsLocked,
+                lockEditable: model.canSetRerolls, observed: model.rerolls != nil
             ) {
                 model.lockRerolls(!model.rerollsLocked)
             }
@@ -1121,8 +1084,9 @@ struct Hades2TrainerView: View {
                 text(metric.titleKey), icon: TrainerSemanticIcon.Concept.timer,
                 text: draft(.biomeTime), focus: .biomeTime,
                 color: .orange, locked: model.biomeTimeLocked,
-                enabled: model.canSetBiomeTime, edit: .biomeTime,
-                lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked
+                enabled: model.canEditBiomeTime, edit: .biomeTime,
+                lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked,
+                lockEditable: model.canChangeBiomeTimeLock(!model.biomeTimeLocked), observed: model.biomeTime != nil
             ) {
                 model.lockBiomeTime(!model.biomeTimeLocked)
             }
@@ -1995,14 +1959,18 @@ struct Hades2TrainerView: View {
             onMaximumCommit: completing(.vital(vital, field: "max")),
             maximumField: maxField,
             locked: locked,
-            editable: model.canSetVital(vital),
+            editable: model.canEditVital(vital, field: "current"),
+            maximumFieldEnabled: model.canEditVital(vital, field: "max"),
+            lockEditable: model.canSetVital(vital),
+            currentObserved: model.vitalValue(vital, field: "current") != nil,
+            maximumObserved: model.vitalValue(vital, field: "max") != nil,
             onLock: { model.lockVital(vital, locked: !locked) }
         )
     }
 
     private func editableAmountMetric(_ title: String, icon: String, text: Binding<String>, focus: EditField, color: Color,
         locked: Bool, enabled: Bool, edit: Hades2RuntimeTextEdit, lockEnabled: Bool = true,
-        onLock: @escaping () -> Void) -> some View {
+        lockEditable: Bool? = nil, observed: Bool, onLock: @escaping () -> Void) -> some View {
         TrainerAmountMetricCard(
             title: title,
             icon: icon,
@@ -2013,6 +1981,8 @@ struct Hades2TrainerView: View {
             locked: locked,
             editable: enabled,
             lockEnabled: lockEnabled,
+            lockEditable: lockEditable,
+            observed: observed,
             onLock: onLock,
             onCommit: completing(edit)
         )
@@ -2029,7 +1999,8 @@ struct Hades2TrainerView: View {
             focusValue: focus,
             detail: detail,
             onCommit: completing(edit),
-            editable: model.canSetSpellCharge
+            editable: model.canEditSpellCharge,
+            observed: model.spellCharge != nil
         )
     }
 
@@ -2048,6 +2019,7 @@ struct Hades2TrainerView: View {
             available: model.statAvailable[stat] != false,
             editable: model.canEditStat(stat),
             lockEnabled: locked || model.statValue(stat) != nil,
+            observed: model.statValue(stat) != nil,
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: completing(.stat(stat))
         )

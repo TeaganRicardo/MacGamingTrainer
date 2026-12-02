@@ -379,6 +379,16 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     var canSetSpellCharge: Bool { connected && capabilities["setSpellCharge"] == true && !exiting }
     var canSetBiomeTime: Bool { connected && capabilities["setBiomeTime"] == true && !exiting }
     var canSetResource: Bool { connected && capabilities["setResource"] == true && !exiting }
+    func canEditVital(_ vital: String, field: String) -> Bool {
+        canSetVital(vital) && vitalValue(vital, field: field) != nil
+    }
+    var canEditRunGold: Bool { canSetResource && money != nil }
+    var canEditRerolls: Bool { canSetRerolls && rerolls != nil }
+    var canEditSpellCharge: Bool { canSetSpellCharge && spellCharge != nil }
+    var canEditBiomeTime: Bool { canSetBiomeTime && biomeTime != nil }
+    func canChangeBiomeTimeLock(_ locked: Bool) -> Bool {
+        connected && !exiting && (!locked || (canEditBiomeTime && (biomeTime ?? 0) > 0))
+    }
     // Consecutive drop requests remain individually queued while unrelated
     // modal/lifecycle actions retain the existing single-flight barrier.
     private var canQueueAnotherSpawn: Bool {
@@ -1455,18 +1465,17 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         var apply: (String) -> Void
         switch edit {
         case let .vital(vital, field):
-            available = canSetVital(vital)
             if vital == "health" { range = 1...999_999 }
             current = vitalValue(vital, field: field)
-            available = available && current != nil
+            available = canEditVital(vital, field: field)
             apply = { self.setVital(vital, field: field, text: $0) }
         case let .resource(id):
             current = id == "Money" ? money : resources.first(where: { $0.id == id })?.count
             integer = true
-            available = canSetResource && current != nil
+            available = id == "Money" ? canEditRunGold : canSetResource && current != nil
             apply = { self.setResource(id, amount: $0) }
         case .rerolls:
-            current = rerolls; integer = true; available = canSetRerolls && current != nil
+            current = rerolls; integer = true; available = canEditRerolls
             apply = { self.setRerolls($0) }
         case let .element(id):
             current = elements.first(where: { $0.id == id })?.count
@@ -1479,11 +1488,11 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
             current = statValue(id)
             apply = { self.setStat(id, text: $0) }
         case .biomeTime:
-            current = biomeTime; available = canSetBiomeTime && current != nil
+            current = biomeTime; available = canEditBiomeTime
             apply = { self.setCounter("biomeTime", text: $0) }
         case let .counter(id):
             current = id == "spellCharge" ? spellCharge : nil
-            available = canSetSpellCharge && current != nil
+            available = id == "spellCharge" && canEditSpellCharge
             apply = { self.setCounter(id, text: $0) }
         case let .multiplier(id):
             let values = ["damageMultiplier": damageMultiplier, "moneyMultiplier": moneyMultiplier,
@@ -1551,7 +1560,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return normalized
     }
 
-    private func vitalValue(_ vital: String, field: String) -> Double? {
+    func vitalValue(_ vital: String, field: String) -> Double? {
         switch (vital, field) {
         case ("health", "current"): return health
         case ("health", "max"): return maxHealth
@@ -1576,8 +1585,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func lockBiomeTime(_ locked: Bool) {
-        guard connected && !exiting else { return }
-        guard !locked || (canSetBiomeTime && (biomeTime ?? 0) > 0) else { return }
+        guard canChangeBiomeTimeLock(locked) else { return }
         send(.lockBiomeTime(locked: locked),
              title: locked ? "hades2.op.lockBiomeTime" : "hades2.op.unlockBiomeTime")
     }

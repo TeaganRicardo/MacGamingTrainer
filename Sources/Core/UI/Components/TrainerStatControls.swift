@@ -15,9 +15,13 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let locked: Bool
     let editable: Bool
     let maximumEditable: Bool
+    let maximumFieldEnabled: Bool
+    let lockEditable: Bool
+    let currentObserved: Bool?
+    let maximumObserved: Bool?
     let onLock: () -> Void
 
-    package init(title: String, icon: String, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, onLock: @escaping () -> Void) {
+    package init(title: String, icon: String, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -31,22 +35,28 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.locked = locked
         self.editable = editable
         self.maximumEditable = maximumEditable
+        self.maximumFieldEnabled = maximumFieldEnabled ?? editable
+        self.lockEditable = lockEditable ?? editable
+        self.currentObserved = currentObserved
+        self.maximumObserved = maximumObserved
         self.onLock = onLock
     }
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            TrainerLockButton(title: title, locked: locked, enabled: editable, action: onLock)
+            TrainerLockButton(title: title, locked: locked, enabled: lockEditable, action: onLock)
         } content: {
             HStack(spacing: 2) {
-                TrainerTextField(title: "—", text: $current, accessibilityLabel: localization.localized("host.input.currentValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
+                TrainerTextField(title: "—", text: currentObserved == false ? .constant("") : $current, accessibilityLabel: localization.localized("host.input.currentValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
                     .frame(width: 54)
                     .disabled(!editable)
+                    .id(currentObserved)
                 Text("/").foregroundStyle(.secondary)
                 if maximumEditable {
-                    TrainerTextField(title: "—", text: $maximum, accessibilityLabel: localization.localized("host.input.maximumValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
+                    TrainerTextField(title: "—", text: maximumObserved == false ? .constant("") : $maximum, accessibilityLabel: localization.localized("host.input.maximumValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
                         .frame(width: 54)
-                        .disabled(!editable)
+                        .disabled(!maximumFieldEnabled)
+                        .id(maximumObserved)
                 } else {
                     Text(maximum.isEmpty ? "—" : maximum)
                         .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
@@ -70,6 +80,7 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
     let editable: Bool
     let lockEnabled: Bool
     let placeholder: String
+    let observed: Bool?
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
@@ -83,7 +94,9 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
         locked: Bool,
         editable: Bool,
         lockEnabled: Bool = true,
+        lockEditable: Bool? = nil,
         placeholder: String = "—",
+        observed: Bool? = nil,
         onLock: @escaping () -> Void,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
@@ -95,19 +108,21 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
         self.focusValue = focusValue
         self.locked = locked
         self.editable = editable
-        self.lockEnabled = lockEnabled
+        self.lockEnabled = lockEnabled && (lockEditable ?? editable)
         self.placeholder = placeholder
+        self.observed = observed
         self.onLock = onLock
         self.onCommit = onCommit
     }
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            TrainerLockButton(title: title, locked: locked, enabled: editable && lockEnabled, action: onLock)
+            TrainerLockButton(title: title, locked: locked, enabled: lockEnabled, action: onLock)
         } content: {
-            TrainerTextField(title: placeholder, text: $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
+            TrainerTextField(title: placeholder, text: observed == false ? .constant("") : $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
+                .id(observed)
         }
     }
 }
@@ -122,8 +137,9 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let detail: String?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
+    let observed: Bool?
 
-    package init(title: String, icon: String, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool) {
+    package init(title: String, icon: String, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -133,6 +149,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.detail = detail
         self.onCommit = onCommit
         self.editable = editable
+        self.observed = observed
     }
 
     package var body: some View {
@@ -145,9 +162,10 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 }
             }
         } content: {
-            TrainerTextField(title: "—", text: $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
+            TrainerTextField(title: "—", text: observed == false ? .constant("") : $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
+                .id(observed)
         }
     }
 }
@@ -165,10 +183,11 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let available: Bool
     let editable: Bool
     let lockEnabled: Bool
+    let observed: Bool?
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: String, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self._text = text
@@ -180,6 +199,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.available = available
         self.editable = editable
         self.lockEnabled = lockEnabled
+        self.observed = observed
         self.onLock = onLock
         self.onCommit = onCommit
     }
@@ -199,6 +219,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 enabled: isEditable,
                 onCommit: onCommit
             )
+            .id(observed)
         }
         .opacity(supported ? (available ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
     }
