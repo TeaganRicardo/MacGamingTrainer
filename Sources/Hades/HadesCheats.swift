@@ -215,21 +215,21 @@ package enum HadesCheatCatalog {
             TrainerCheatDefinition(
                 id: "healthLock",
                 kind: .lock,
-                label: .key("hades.lock.health"),
+                label: .key("hades.feature.lock.health"),
                 icon: TrainerSemanticIcon.Concept.vitality,
                 action: TrainerCheatActionSpec(command: "lock_vital", valueParam: "locked")
             ),
             TrainerCheatDefinition(
                 id: "moneyLock",
                 kind: .lock,
-                label: .key("hades.lock.money"),
+                label: .key("hades.feature.lock.money"),
                 icon: TrainerSemanticIcon.Concept.currency,
                 action: TrainerCheatActionSpec(command: "lock_resource", valueParam: "locked")
             ),
             TrainerCheatDefinition(
                 id: "rerollsLock",
                 kind: .lock,
-                label: .key("hades.lock.rerolls"),
+                label: .key("hades.feature.lock.rerolls"),
                 icon: TrainerSemanticIcon.Concept.randomize,
                 action: TrainerCheatActionSpec(command: "lock_rerolls", valueParam: "locked")
             ),
