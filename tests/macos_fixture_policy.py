@@ -384,7 +384,8 @@ def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
     pending_error: BaseException | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
-            directory = Path(temporary)
+            directory = Path(temporary) / "owner"
+            directory.mkdir()
             owner = _WorkerOwner(directory)
             registrar = threading.Thread(target=owner.register_workers, daemon=True)
             registrar.start()
@@ -399,6 +400,10 @@ def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
                     owner.close()
                 finally:
                     registrar.join(timeout=GROUP_TERMINATION_GRACE_SECONDS)
+                    # A pin whose handoff is still pending is not our child to
+                    # wait for. Withdraw its path so it cannot add a file while
+                    # the directory is being removed.
+                    directory.rename(directory.with_name("closed"))
     except BaseException:
         if pending_error is not None:
             raise pending_error

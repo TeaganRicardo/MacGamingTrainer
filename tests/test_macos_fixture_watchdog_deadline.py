@@ -63,6 +63,19 @@ class TimedProcess:
         return self.returncode
 
 
+def wait_for_start(marker):
+    """Hold a patched communicate() until its fixture has started.
+
+    macOS assesses a newly written launcher on its first run, which can outlast
+    the sub-second budgets below. The watchdog chose its timeout before this
+    call, so the real communicate() that follows still waits that long.
+    """
+    until = time.monotonic() + 10.0
+    while not marker.exists() and time.monotonic() < until:
+        time.sleep(0.005)
+    assert marker.exists(), f"fixture did not start: {marker.name} is missing"
+
+
 budget = policy.FixtureBudget("fixture.deadline", "test", 10.0)
 for finish, early, exit_status in (
     (9.0, (6.0,), 0),
@@ -261,11 +274,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-worker-") as temporary:
                         def communicate_after_release(*args, **options):
                             nonlocal interrupted
                             release.touch()
+                            wait_for_start(identity)
                             if mode in ("cancel", "broken") and not interrupted:
-                                until = time.monotonic() + 2.0
-                                while not identity.exists() and time.monotonic() < until:
-                                    time.sleep(0.005)
-                                assert identity.exists(), "worker was not ready for cancellation"
                                 interrupted = True
                                 raise failure
                             return communicate(*args, **options)
@@ -360,36 +370,33 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
             delivered = []
             cancellation = KeyboardInterrupt("cancel before worker launch")
             signal_failure = PermissionError(errno.EPERM, "first group signal denied")
-            source = "print('fixture-done', flush=True)" if mode.startswith("complete") else "import time; time.sleep(60)"
             signal_ready = Path(signal_temporary) / "ready"
             signal_ready.unlink(missing_ok=True)
-            if mode.startswith("cancel"):
-                disposition = "SIG_IGN" if mode.endswith("signal-error") else "SIG_DFL"
-                source = ("import signal, time\nfrom pathlib import Path\n"
-                          f"signal.signal(signal.SIGTERM, signal.{disposition})\n"
-                          f"Path({str(signal_ready)!r}).touch()\n"
-                          "time.sleep(60)\n")
+            disposition = "SIG_IGN" if mode == "cancel-signal-error" else "SIG_DFL"
+            body = "print('fixture-done', flush=True)" if mode.startswith("complete") else "time.sleep(60)"
+            source = ("import signal, time\nfrom pathlib import Path\n"
+                      f"signal.signal(signal.SIGTERM, signal.{disposition})\n"
+                      f"Path({str(signal_ready)!r}).touch()\n"
+                      f"{body}\n")
             command = [policy.FixtureWorker(sys.executable), "-c", source]
 
             def capture_owned_launch(argv, **kwargs):
                 process = real_popen(argv, **kwargs)
                 owned_launches.append(process)
-                if kwargs.get("process_group") == 0 and mode.startswith("cancel"):
+                if kwargs.get("process_group") == 0:
                     communicate = process.communicate
                     interrupted = False
 
-                    def cancel_once(*args, **options):
+                    def communicate_after_start(*args, **options):
                         nonlocal interrupted
-                        if not interrupted:
-                            until = time.monotonic() + 2.0
-                            while not signal_ready.exists() and time.monotonic() < until:
-                                time.sleep(0.005)
-                            assert signal_ready.exists(), "fixture did not finish native group registration"
+                        # The payload runs only once its group anchor is retained.
+                        wait_for_start(signal_ready)
+                        if mode.startswith("cancel") and not interrupted:
                             interrupted = True
                             raise cancellation
                         return communicate(*args, **options)
 
-                    process.communicate = cancel_once
+                    process.communicate = communicate_after_start
                 return process
 
             def anchor_state():
@@ -447,6 +454,23 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-signals-") as signal_tempor
     finally:
         unrelated.terminate()
         unrelated.wait(timeout=2)
+
+# A pin whose handoff is still pending is not the owner's child to wait for. It
+# can write its .closed marker while the owner's directory is being removed.
+real_rmdir = os.rmdir
+
+
+def rmdir_after_late_marker(*args, **kwargs):
+    try:
+        (owner.directory / "late.closed").touch()
+    except FileNotFoundError:
+        pass  # what the pin does once its directory is gone
+    real_rmdir(*args, **kwargs)
+
+
+with patch.object(os, "rmdir", rmdir_after_late_marker), policy._fixture_worker_owner() as owner:
+    pass
+assert not owner.directory.parent.exists(), "owner left its temporary directory behind"
 
 # Exercise the actual pin/anchor handoff at its lifecycle boundaries. Barriers
 # delay only request publication or the native join; the real pin must retain
