@@ -228,7 +228,9 @@ class SaveRestoreTransaction:
         parent.mkdir(parents=True, exist_ok=True)
         if parent.is_symlink() or not parent.is_dir():
             raise SaveRestoreError('Save transaction storage path is unsafe.')
-        return parent
+        # The Save Manager reports resolved recovery folders. Resolve here too so
+        # Save Editor records and rollback errors name each folder the same way.
+        return parent.resolve()
 
     def _ensure_cold_target_still_stopped(self, target_running):
         if not target_running and self.target_running_probe is not None and self.target_running_probe():
