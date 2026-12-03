@@ -445,7 +445,7 @@ func exerciseDisclosureClickHandoff() {
     nativePickerWait("mouse collapsed numeric disclosure") { !model.expanded && !field.isEnabled }
     check(model.commits == ["13"] && field.currentEditor() == nil && field.stringValue == "14.5"
             && model.draft == "14.5",
-          "mouse disclosure collapse submitted or discarded its unfinished numeric draft")
+          "mouse disclosure collapse submitted or discarded its unfinished numeric draft: commits=\(model.commits) hasEditor=\(field.currentEditor() != nil) native=\(field.stringValue.debugDescription) model=\(model.draft.debugDescription)")
     click(buttonPoint())
     nativePickerWait("mouse reopened numeric disclosure") { model.expanded && field.isEnabled }
     check(fields(in: host).first { $0.placeholderString == "Disclosure number" } === field,
