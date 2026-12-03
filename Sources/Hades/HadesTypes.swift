@@ -7,7 +7,7 @@ enum HadesFeature: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var cheatDefinition: TrainerCheatDefinition { HadesCheatCatalog.definition(id: rawValue)! }
-    var key: String { cheatDefinition.label.rawKey ?? "hades.\(rawValue)" }
+    var key: String { cheatDefinition.label.rawKey }
     var isToggle: Bool { cheatDefinition.kind == .toggle }
     var helpKey: String { cheatDefinition.help?.rawKey ?? "hades.noConsumptionHelp" }
     var neutralValue: Double {

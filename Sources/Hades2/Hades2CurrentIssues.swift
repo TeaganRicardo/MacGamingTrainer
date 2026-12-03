@@ -18,8 +18,8 @@ extension Hades2TrainerModel {
                 case "gameSpeed":
                     title = TrainerTextToken(key: "hades2.gameSpeed.title")
                 case "damageMultiplier", "moneyMultiplier", "resourceMultiplier":
-                    title = Hades2CheatCatalog.definition(id: issue.featureID)?.label.rawKey
-                        .map { TrainerTextToken(key: $0) }
+                    title = Hades2CheatCatalog.definition(id: issue.featureID)
+                        .map { TrainerTextToken(key: $0.label.rawKey) }
                 default:
                     title = ShortcutAction(rawValue: issue.featureID).map { TrainerTextToken(key: $0.presentationKey) }
                 }

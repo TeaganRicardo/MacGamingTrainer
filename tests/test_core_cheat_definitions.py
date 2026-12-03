@@ -641,7 +641,7 @@ struct CheatDefinitionHarness {
             TrainerCheatDefinition(
                 id: "alpha",
                 kind: .toggle,
-                label: .bilingual(TrainerCheatText(zhCN: "甲", en: "Alpha")),
+                label: .key("host.alpha"),
                 icon: "bolt.fill",
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value"),
                 shortcutID: "alpha",
@@ -655,7 +655,7 @@ struct CheatDefinitionHarness {
             TrainerCheatDefinition(
                 id: "",
                 kind: .toggle,
-                label: .bilingual(TrainerCheatText(zhCN: "", en: "NoZh")),
+                label: .key(""),
                 icon: "bolt.fill",
                 action: TrainerCheatActionSpec(command: " "),
                 shortcutID: "",
@@ -682,6 +682,8 @@ struct CheatDefinitionHarness {
         ]
         let issues = TrainerCheatCatalog.validationErrors(definitions: invalidDefs, retiredIDs: ["oldRetired"])
         check(issues.contains(.emptyID), "missing emptyID issue")
+        check(issues.contains(.emptyLabel("")), "missing empty label issue")
+        check(issues.contains(.emptyLabel("collision")), "missing whitespace-only label issue")
         check(issues.contains(.duplicateID("collision")), "missing duplicateID issue")
         check(issues.contains(.duplicateShortcutID("sameShortcut")), "missing duplicateShortcutID issue")
         check(issues.contains(.aliasCollidesWithCanonicalID("collision")), "missing canonical alias collision")
