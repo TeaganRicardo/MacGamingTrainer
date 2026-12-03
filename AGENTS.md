@@ -97,7 +97,7 @@ Architectures are separate. The App runs on the `app.json` architectures. The ga
 
 These protect players. Don't weaken them without the owner's agreement.
 
-1. **Tests never touch real saves or real user data.** Use temporary directories and fixtures. No test, script or agent run may point at a real game save folder or at `~/Library/Application Support/MacGamingTrainer`. Launch the App for a smoke check with a temporary `HOME`.
+1. **Tests never touch real saves or real user data.** Use temporary directories and fixtures. No test, script or agent run may point at a real game save folder or at `~/Library/Application Support/MacGamingTrainer`. For an App smoke check, copy the built App to a scratch folder, give the copy a throwaway `CFBundleIdentifier` (a temporary home does not isolate preferences), re-sign it with `codesign --force --sign - --preserve-metadata=entitlements`, launch it with a temporary `HOME` and `CFFIXED_USER_HOME`, then `defaults delete` the throwaway ID.
 2. **Unknown outcomes are never replayed.** When a request to the game times out or loses its reply, its result is unknown. Never retry it automatically. Tell the player, and block further changes to that game process until the game restarts. A restarted backend is not a new game process. Only durable settings (toggles, locks, speed) are re-applied, and only after the runtime is verified ready.
 3. **A persisted-format change needs a migration.** Profiles, preferences, shortcuts, data folders and save snapshots carry a schema version. A change ships a migration from the previous version, with a test. A newer version is refused, never overwritten. Write the new data before you remove the old.
 4. **Supported-build identity comes from `module.json`.** Native offsets and injected code run only on the exact verified game image. An unknown build fails closed.
@@ -118,7 +118,7 @@ This replaces the owner's 2026-11-07 instruction that selected all executable op
 
 Open issues are the work queue, and the owner decides what is open. An agent may develop, review and merge work on any open issue. New features, new games, refactors, and any new gate, process test or governance doc need the owner to ask for them. An agent may open an issue for a defect it has seen.
 
-Agents may build the App, run the tests, and launch the built App with a temporary `HOME`. An agent launches or attaches to a real game only when the owner asks for that run, with an isolated `CFFIXED_USER_HOME` so real saves are out of reach. Real-game and rendered-App acceptance belong to the owner.
+Agents may build the App, run the tests, and launch the built App as hard rule 1 describes. An agent launches or attaches to a real game only when the owner asks for that run, with an isolated `CFFIXED_USER_HOME` so real saves are out of reach. Real-game and rendered-App acceptance belong to the owner.
 
 Fix a demonstrated defect where it starts. Don't add guards, scans or gates for hypothetical failures. Prefer deleting code to adding it. No version bump or release unless the owner asks.
 
