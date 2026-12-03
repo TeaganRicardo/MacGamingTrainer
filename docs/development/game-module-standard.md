@@ -48,7 +48,7 @@ Rules are tagged by how they are enforced:
 
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
    - Tooling checks only two of these: manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`, and at runtime `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix. Everything else in this section is a review rule.
-   - The `presentationKeyPrefix` is the module's one key prefix: use it for localization keys, `UserDefaults` keys, accessibility identifiers and operation names. For a single-word `id` it equals `<id>.`; for `dead_cells` it is `deadCells.`, never `dead_cells.`.
+   - A module has two key prefixes, and they differ only for a multi-word `id`. `UserDefaults` keys start with the `id` (`dead_cells.`); [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) builds shortcut keys from it. Localization keys, accessibility identifiers and operation names start with the `presentationKeyPrefix` (`deadCells.`). For `hades2` both are `hades2.`.
 
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ Rules are tagged by how they are enforced:
 | `accessibilityIdentifier` | `<prefix><area>.<control>` (`camelCase`) | `hades2.numericDisclosure`, `hades2.worldActions.apply` | Unprefixed IDs |
 | `cheat.id` & `shortcutID` | `camelCase` | `damageMultiplier`, `decreaseGameSpeed`, `increaseGameSpeed` | `snake_case` or space-separated IDs |
 | Wire JSONL commands | `snake_case` (Core Save `core.save.*`) | `set_desired`, `set_stat`, `save_editor_open` | `camelCase` command names |
-| `UserDefaults` keys | `<prefix><key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades2.shortcut.decreaseGameSpeed`, `deadCells.shortcut.increaseGameSpeed` | Unprefixed keys, a snake_case `<id>.` prefix (`dead_cells.`), or `snake_case` keys |
+| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades2.shortcut.decreaseGameSpeed`, `dead_cells.shortcut.increaseGameSpeed` | Unprefixed keys, the `presentationKeyPrefix` (`deadCells.`), or `snake_case` keys |
 
 4. **Localization Key Namespaces & Shared Copy** `[Hard review rule]`
    - Group keys strictly under standard namespaces inside `<prefix>`: `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
@@ -181,7 +181,7 @@ Rules are tagged by how they are enforced:
    - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Sources/Hades2/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Sources/Hades/HadesTypes.swift#L457-L467).
 
 3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
-   - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `UserDefaults` keys under the module's `presentationKeyPrefix`. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings.
+   - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings.
 
 ---
 
@@ -205,7 +205,7 @@ Rules are tagged by how they are enforced:
    - Preserve POSIX permissions, mtimes, xattrs, and **Finder tags** across writes/restores via descriptor-bound `copy_save_metadata` (`#928`, `#937`, `#970`, `#1003`).
    - Preserve raw IEEE-754 `NaN` payloads and unedited deep structures bit-for-bit across codec round-trips while keeping UI slider bounds strictly finite (`#951`, `#979`, `#999`).
    - Default save-capable manifests to `hotBackup: true`, `restorePolicy: "hotPreferred"`, `stagedRestore: true` (`#1030`, `#1042`). See [`docs/reference/core/automatic-backup-retention.md`](../reference/core/automatic-backup-retention.md) and [`docs/reference/core/management-workflows.md`](../reference/core/management-workflows.md).
-   - Prefix all module `UserDefaults` keys with the module's `presentationKeyPrefix` ([§3.1](#3-naming-file-layout--identifier-conventions)).
+   - Prefix all module `UserDefaults` keys with `<id>.`.
 
 ---
 
