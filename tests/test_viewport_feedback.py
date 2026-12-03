@@ -841,7 +841,12 @@ struct Main {
         // issues separate from the preceding one-shot receipt journey.
         model.backendWillRestart()
         session.restart()
-        wait { model.backendAvailable && !model.busy }
+        // The hosted page redraws when the restart begins, when the old worker
+        // exits and when the new one starts: seconds of main-thread work on a
+        // hosted runner, too close to the default limit.
+        wait(10, message: "restarted backend did not return to idle") {
+            model.backendAvailable && !model.busy
+        }
         model.refreshFromHost()
         wait(message: "structured runtime issues did not reach the current-issues projection") {
             !model.busy && model.currentIssues.contains { $0.id == "runtime.gameSpeed" }
