@@ -77,7 +77,14 @@ private struct WindowCloseBridge: NSViewRepresentable {
     }
 }
 
-/// Only this leaf follows the coordinator, so a publication does not rebuild the window.
+/// Keeps the coordinator for the app scene without observing it: this object never
+/// publishes, so a coordinator publication does not rebuild the window scene.
+private final class ApplicationOwner: ObservableObject {
+    let coordinator: TrainerApplicationCoordinator
+    init(_ coordinator: TrainerApplicationCoordinator) { self.coordinator = coordinator }
+}
+
+/// Follows the coordinator for the window title alone.
 private struct WindowTitleBridge: View {
     let delegate: AppDelegate
     @ObservedObject var application: TrainerApplicationCoordinator
@@ -93,8 +100,10 @@ private struct WindowTitleBridge: View {
 
 @main struct TrainerApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var application: TrainerApplicationCoordinator
+    @StateObject private var owner: ApplicationOwner
     @StateObject private var localization: TrainerLocalizationStore
+
+    private var application: TrainerApplicationCoordinator { owner.coordinator }
 
     private var appDisplayName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mac Gaming Trainer"
@@ -103,10 +112,10 @@ private struct WindowTitleBridge: View {
     init() {
         let localization = TrainerLocalizationStore()
         _localization = StateObject(wrappedValue: localization)
-        _application = State(initialValue: TrainerApplicationCoordinator(
+        _owner = StateObject(wrappedValue: ApplicationOwner(TrainerApplicationCoordinator(
             contexts: TrainerGameCatalog.makeContexts(),
             localization: localization
-        ))
+        )))
     }
 
     var body: some Scene {
