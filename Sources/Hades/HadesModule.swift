@@ -111,7 +111,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     private var shortcuts: HadesShortcutStore
     private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
-        self?.shortcutRegistrationFailure = failure
+        // Every page switch re-registers; an unchanged write would redraw the page.
+        if self?.shortcutRegistrationFailure != failure { self?.shortcutRegistrationFailure = failure }
     }) { [weak self] action in self?.performShortcut(action) }
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }

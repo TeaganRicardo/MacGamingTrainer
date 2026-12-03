@@ -49,13 +49,15 @@ private struct WindowCloseBridge: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             configureWindow()
+            // Once only: the scene turns this off again, which is the look today.
+            window?.titlebarAppearsTransparent = true
         }
 
         func configureWindow() {
             window?.delegate = closeDelegate
             window?.title = title
-            window?.titlebarAppearsTransparent = true
-            window?.backgroundColor = .clear
+            // Setting the same colour again still redraws every view in the window.
+            if window?.backgroundColor != .clear { window?.backgroundColor = .clear }
         }
     }
 
@@ -75,10 +77,33 @@ private struct WindowCloseBridge: NSViewRepresentable {
     }
 }
 
+/// Keeps the coordinator for the app scene without observing it: this object never
+/// publishes, so a coordinator publication does not rebuild the window scene.
+private final class ApplicationOwner: ObservableObject {
+    let coordinator: TrainerApplicationCoordinator
+    init(_ coordinator: TrainerApplicationCoordinator) { self.coordinator = coordinator }
+}
+
+/// Follows the coordinator for the window title alone.
+private struct WindowTitleBridge: View {
+    let delegate: AppDelegate
+    @ObservedObject var application: TrainerApplicationCoordinator
+    let appDisplayName: String
+
+    var body: some View {
+        WindowCloseBridge(
+            delegate: delegate, application: application,
+            title: "\(application.context(id: application.selectedGameID)?.descriptor.displayName ?? "") · \(appDisplayName)"
+        )
+    }
+}
+
 @main struct TrainerApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var application: TrainerApplicationCoordinator
+    @StateObject private var owner: ApplicationOwner
     @StateObject private var localization: TrainerLocalizationStore
+
+    private var application: TrainerApplicationCoordinator { owner.coordinator }
 
     private var appDisplayName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mac Gaming Trainer"
@@ -87,10 +112,10 @@ private struct WindowCloseBridge: NSViewRepresentable {
     init() {
         let localization = TrainerLocalizationStore()
         _localization = StateObject(wrappedValue: localization)
-        _application = StateObject(wrappedValue: TrainerApplicationCoordinator(
+        _owner = StateObject(wrappedValue: ApplicationOwner(TrainerApplicationCoordinator(
             contexts: TrainerGameCatalog.makeContexts(),
             localization: localization
-        ))
+        )))
     }
 
     var body: some Scene {
@@ -99,10 +124,8 @@ private struct WindowCloseBridge: NSViewRepresentable {
                 .trainerTheme(.standard)
                 .tint(TrainerTheme.standard.accent)
                 .environmentObject(localization)
-                .background(WindowCloseBridge(
-                    delegate: delegate, application: application,
-                    title: "\(application.context(id: application.selectedGameID)?.descriptor.displayName ?? "") · \(appDisplayName)"
-                ).frame(width: 0, height: 0))
+                .background(WindowTitleBridge(delegate: delegate, application: application, appDisplayName: appDisplayName)
+                    .frame(width: 0, height: 0))
                 .onAppear { delegate.application = application }
         }
         .defaultSize(width: 1160, height: 860)

@@ -42,7 +42,8 @@ final class TrainerSectionNavigation: ObservableObject {
 
     func setVisible(_ visible: Bool) {
         if !visible {
-            request = nil
+            // An unchanged write would still redraw the page being hidden.
+            if request != nil { request = nil }
             let finish = activeScroll?.finish
             activeScroll = nil
             // The context calls this before changing page presentation. Resolve

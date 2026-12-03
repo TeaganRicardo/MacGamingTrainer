@@ -50,9 +50,10 @@ struct HadesTrainerView: View {
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
-                    model.shortcutSettingsPresented = false
-                    model.profilesPresented = false
-                    model.diagnosticsPresented = false
+                    // Unchanged writes would still redraw the whole page.
+                    if model.shortcutSettingsPresented { model.shortcutSettingsPresented = false }
+                    if model.profilesPresented { model.profilesPresented = false }
+                    if model.diagnosticsPresented { model.diagnosticsPresented = false }
                 }
             }
         }
