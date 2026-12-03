@@ -1,8 +1,8 @@
 name: Build 2 macOS
 
 # The App build and two halves of the macOS tests run on separate runners at
-# the same time. Each half still runs its tests one at a time, so every native
-# journey keeps the hosted conditions its watchdog budget was measured on.
+# the same time. Each half still runs its tests one at a time, as the native
+# journeys' watchdog budgets assume.
 on:
   pull_request:
 

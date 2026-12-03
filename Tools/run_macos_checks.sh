@@ -25,7 +25,7 @@ while (($#)); do
   shift
 done
 if [ "$foreground" = --skip-foreground ]; then
-  for test in $FOREGROUND; do selection+=(--exclude "$test"); done
+  for test in $FOREGROUND; do selection+=(--exclude "$test"); echo "SKIP (foreground): $test"; done
 fi
 
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
