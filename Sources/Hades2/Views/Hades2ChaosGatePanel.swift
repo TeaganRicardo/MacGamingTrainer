@@ -48,6 +48,9 @@ struct Hades2ChaosGatePanel: View {
         .trainerGroupedRows()
         .onAppear { synchronize() }
         .onChange(of: model.chaosGateProbability) { _, _ in synchronize() }
-        .onChange(of: model.editGeneration) { _, _ in synchronize() }
+        .onChange(of: model.editGeneration) { _, _ in
+            editing = false
+            synchronize()
+        }
     }
 }

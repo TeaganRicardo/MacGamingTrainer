@@ -1420,6 +1420,43 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
     print("scenario7_sidebar_pages_ok")
 }
 
+private final class DraftGenerationState: ObservableObject {
+    @Published var generation: UInt64 = 0
+}
+
+private struct DraftGenerationFixture: View {
+    @ObservedObject var state: DraftGenerationState
+    let record: (String) -> Void
+    var body: some View {
+        TrainerTextField(title: "Draft", text: .constant("12"),
+            onEditingChanged: { record($0 ? "begin" : "end") },
+            onCommit: { record("commit"); return $0.text })
+            .environment(\.trainerDraftGeneration, state.generation)
+    }
+}
+
+@MainActor
+private func exerciseDraftGeneration() {
+    let state = DraftGenerationState()
+    var events: [String] = []
+    let (window, host) = makeWindow(width: 240, height: 80,
+        root: DraftGenerationFixture(state: state) { events.append($0) })
+    waitWindow(host, "draft generation field mounted") { textFields(in: host).first?.stringValue == "12" }
+    let field = textFields(in: host)[0]
+    check(window.makeFirstResponder(field) && field.currentEditor() != nil, "draft field refused focus")
+    let editor = field.currentEditor() as! NSTextView
+    editor.insertText("99", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    check(field.stringValue == "99", "draft field did not take the typed text")
+    state.generation = 1
+    waitWindow(host, "a new draft generation drops the unfinished text") {
+        field.currentEditor() == nil && field.stringValue == "12" && events.last == "end"
+    }
+    check(textFields(in: host).first === field, "a new draft generation replaced the native field")
+    check(events == ["begin", "end"], "a discarded draft was completed: \(events)")
+    window.close()
+    print("scenario8_draft_generation_ok")
+}
+
 @main
 struct Main {
     @MainActor
@@ -1447,6 +1484,7 @@ struct Main {
         exerciseResourceControls(localization: localization)
         exerciseDisclosureProfilePickerPopover(localization: localization)
         exerciseSidebarAndPages(localization: localization)
+        exerciseDraftGeneration()
         print("core_ui_primitives_macos_ok")
     }
 }
