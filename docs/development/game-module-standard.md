@@ -220,7 +220,8 @@ Rules are tagged by how they are enforced:
 
 1. **Test Isolation (Hard Rule #1)** `[CI-enforced]`
    - Tests, local scripts, and smoke launches MUST NEVER touch real game save directories or `~/Library/Application Support/MacGamingTrainer`.
-   - Always run local App smoke checks or standalone Python scripts with temporary `HOME` and `TMPDIR`; [`Tools/run_linux_checks.sh`](../../Tools/run_linux_checks.sh) and [`Tools/run_macos_checks.sh`](../../Tools/run_macos_checks.sh) set isolated temporary roots automatically.
+   - Always run standalone Python scripts with temporary `HOME` and `TMPDIR`; [`Tools/run_linux_checks.sh`](../../Tools/run_linux_checks.sh) and [`Tools/run_macos_checks.sh`](../../Tools/run_macos_checks.sh) set isolated temporary roots automatically.
+   - A temporary `HOME` does not isolate the built App: run App smoke checks as [`AGENTS.md`](../../AGENTS.md) hard rule 1 describes, with a temporary `TMPDIR`.
 
 2. **`git ls-files` Discovery & Platform Split** `[CI-enforced]`
    - Both check runners collect tests via **`git ls-files`** — newly written untracked `tests/test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
