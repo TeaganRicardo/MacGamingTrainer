@@ -240,7 +240,6 @@ Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with ev
 
 | Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
 | --- | --- | --- |
-| **Save Editor architecture** | Core foundation (`Backend/core/save_*`, `SaveEditorWorkspaceRegistry`, `.trainerSaveEditorWindow()`, `TrainerSaveEditorShell` primitives; `SaveEditorSpec`/`CatalogSaveWorkspace`/`TrainerSaveEditorModel.makeWindow` when catalog-driven tables suffice) + per-game customization | [`HadesSaveEditorView.swift`](../../Sources/Hades/HadesSaveEditorView.swift) builds its own Review header instead of using `TrainerSaveEditorReviewHeader` |
 | **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
 | **Save recovery & codec path** | Unified Core Save transactions + `copy_save_metadata` + raw `NaN` bit preservation | Historical Hades I exclusive recovery codec paths predate full unification |
 | **Shortcut & cheat-ID migration** | Versioned `TrainerShortcutStorage` (`canWrite`) + `CheatCatalog` `migrate_shortcut_payload` | Legacy unversioned shortcut migration tables |
