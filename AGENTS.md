@@ -61,7 +61,7 @@ A PR that changes only Markdown skips the work in both jobs. A manual run of `Bu
 
 Read the [hard UI specification](docs/development/hard-ui-specification.md) and [game module standard](docs/development/game-module-standard.md) before adding a game or changing a module's workbench, UI, connection, commands or Save workflow. Use Hades II to choose the equivalent interaction and show one working player journey before expanding the module.
 
-1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase module ID.
+1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase module ID. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
 2. Fill in `Backend/games/<id>/module.json`. Add optional blocks only when needed.
 
 | Block | Use it when |
