@@ -39,7 +39,7 @@ Rules are tagged by how they are enforced:
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
    - Every shipping game module under `Backend/games/<id>/` MUST declare `commandContract` in its `module.json` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
-   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`; CI checks drift with `--check` and validates contracts via [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py).
+   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 ---
@@ -47,7 +47,13 @@ Rules are tagged by how they are enforced:
 ## 3. Naming, File Layout & Identifier Conventions
 
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
-   - Tooling checks only two of these: manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`, and at runtime `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix. Everything else in this section is a review rule.
+   - What is checked automatically:
+     - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
+     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
+     - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
+     - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
+
+     The rest of this section is a review rule.
    - A module has two key prefixes, and they differ only for a multi-word `id`. `UserDefaults` keys start with the `id` (`dead_cells.`); [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) builds shortcut keys from it. Localization keys, accessibility identifiers and operation names start with the `presentationKeyPrefix` (`deadCells.`). For `hades2` both are `hades2.`.
 
 | Artifact | Convention | Valid Examples | Avoid |
@@ -77,7 +83,7 @@ Rules are tagged by how they are enforced:
 | `accessibilityIdentifier` | `<prefix><area>.<control>` (`camelCase`) | `hades2.numericDisclosure`, `hades2.worldActions.apply` | Unprefixed IDs |
 | `cheat.id` & `shortcutID` | `camelCase` | `damageMultiplier`, `decreaseGameSpeed`, `increaseGameSpeed` | `snake_case` or space-separated IDs |
 | Wire JSONL commands | `snake_case` (Core Save `core.save.*`) | `set_desired`, `set_stat`, `save_editor_open` | `camelCase` command names |
-| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades2.shortcut.decreaseGameSpeed`, `dead_cells.shortcut.increaseGameSpeed` | Unprefixed keys, the `presentationKeyPrefix` (`deadCells.`), or `snake_case` keys |
+| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades.shortcut.decreaseGameSpeed`, `hades2.shortcut.action.decreaseGameSpeed`, `dead_cells.shortcut.increaseGameSpeed` | Unprefixed keys, the `presentationKeyPrefix` (`deadCells.`), or `snake_case` `<key>` segments |
 
 4. **Localization Key Namespaces & Shared Copy** `[Hard review rule]`
    - Group keys strictly under standard namespaces inside `<prefix>`: `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
