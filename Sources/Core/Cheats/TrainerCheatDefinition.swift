@@ -7,27 +7,13 @@ package enum TrainerCheatKind: String, Codable, CaseIterable, Equatable, Hashabl
     case oneShot = "one_shot"
 }
 
-package struct TrainerCheatText: Equatable, Hashable, Sendable {
-    package let zhCN: String
-    package let en: String
-
-    package init(zhCN: String, en: String) {
-        self.zhCN = zhCN
-        self.en = en
-    }
-
-    package func resolve(languageCode: String) -> String {
-        languageCode == "en" ? en : zhCN
-    }
-}
-
 package enum TrainerCheatLabel: Equatable, Hashable, Sendable {
     case key(String)
-    case bilingual(TrainerCheatText)
 
-    package var rawKey: String? {
-        guard case .key(let value) = self else { return nil }
-        return value
+    package var rawKey: String {
+        switch self {
+        case .key(let value): return value
+        }
     }
 }
 
@@ -190,16 +176,8 @@ package struct TrainerCheatCatalog: Equatable, Sendable {
                 errors.append(.retiredIDCollision(definition.id))
             }
 
-            switch definition.label {
-            case .key(let key):
-                if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    errors.append(.emptyLabel(definition.id))
-                }
-            case .bilingual(let text):
-                if text.zhCN.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || text.en.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    errors.append(.emptyLabel(definition.id))
-                }
+            if definition.label.rawKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                errors.append(.emptyLabel(definition.id))
             }
 
             if definition.action.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
