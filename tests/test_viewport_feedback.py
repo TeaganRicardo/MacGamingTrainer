@@ -825,6 +825,9 @@ struct Main {
 
         check(defaultScroll.frame == scroll.frame,
               "visible Hades feedback changed the viewport geometry")
+        // The rest reads model state only. A hosted page would redraw on every
+        // change below, which took the backend restart past its wait in CI.
+        window.contentView = nil
 
         // Current issues are a projection of owner state, not a notification
         // history. Structured Host arguments and feature identities survive;
