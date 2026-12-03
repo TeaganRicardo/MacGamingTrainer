@@ -58,11 +58,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-module-contract-') as td:
     assert normalized['frontend']['moduleType'] == 'ReferenceFixtureGameModule'
     assert normalized['appResources'] == [
         {
-            'source': 'Sources/ReferenceFixture/Localization/reference_fixture.zh-CN.json',
+            'source': 'Sources/ReferenceFixture/Presentation/Localization/reference_fixture.zh-CN.json',
             'destination': 'reference_fixture.zh-CN.json',
         },
         {
-            'source': 'Sources/ReferenceFixture/Localization/reference_fixture.en.json',
+            'source': 'Sources/ReferenceFixture/Presentation/Localization/reference_fixture.en.json',
             'destination': 'reference_fixture.en.json',
         },
     ]

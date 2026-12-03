@@ -720,7 +720,7 @@ def run_context_journey(*, state_only=False):
             (frontend_dir / "Generated").mkdir(parents=True)
             for language in ("zh-CN", "en"):
                 raw_table = (
-                    FIXTURE / f"frontend/Localization/reference_fixture.{language}.json"
+                    FIXTURE / f"frontend/Presentation/Localization/reference_fixture.{language}.json"
                 ).read_text(encoding="utf-8")
                 table = json.loads(raw_table.replace("referenceFixture.", word.lower() + "Fixture."))
                 for index in range(3):
@@ -755,19 +755,7 @@ def run_context_journey(*, state_only=False):
                 "reference_fixture.", f"{name}.").replace(
                 "ReferenceFixture", word + "Fixture").replace(
                 f'    static func workbenchSections(model: {word}FixtureModel) -> [TrainerWorkbenchSectionItem] {{\n'
-                f'        [\n'
-                f'            TrainerWorkbenchSectionItem(\n'
-                f'                id: "{word.lower()}Fixture.main",\n'
-                f'                titleKey: "{word.lower()}Fixture.section.main",\n'
-                f'                icon: TrainerSemanticIcon.Section.general\n'
-                f'            ),\n'
-                f'            TrainerWorkbenchSectionItem(\n'
-                f'                id: "{word.lower()}Fixture.management",\n'
-                f'                titleKey: "{word.lower()}Fixture.section.management",\n'
-                f'                icon: TrainerSemanticIcon.Section.settings,\n'
-                f'                separatedFromPrevious: true\n'
-                f'            ),\n'
-                f'        ]\n'
+                f'        {word}FixtureWorkbenchSection.allCases.map(\\.item)\n'
                 f'    }}',
                 section_items
             ).replace(

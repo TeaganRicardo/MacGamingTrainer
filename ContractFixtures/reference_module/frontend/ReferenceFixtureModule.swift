@@ -37,6 +37,48 @@ enum ReferenceFixtureShortcutAction: String, CaseIterable {
     }
 }
 
+/// The module's standard cheats, declared once and drawn by Core's cheat
+/// renderers. The backend declares the same entries in `cheats.py`.
+enum ReferenceFixtureCheats {
+    static let sampleFeature = TrainerCheatDefinition(
+        id: "sampleFeature",
+        kind: .toggle,
+        label: .key("referenceFixture.feature.sample"),
+        icon: TrainerSemanticIcon.Concept.controls,
+        action: TrainerCheatActionSpec(command: ReferenceFixtureCommand.setEnabled.rawValue, valueParam: "value"),
+        shortcutID: ReferenceFixtureShortcutAction.toggleFeature.rawValue
+    )
+
+    static let catalog = TrainerCheatCatalog(definitions: [sampleFeature])
+}
+
+/// Sections run Values, Common Controls, any game-specific sections, then
+/// Game Management. Section IDs follow `<id>-workbench-<section>`.
+enum ReferenceFixtureWorkbenchSection: String, CaseIterable {
+    case values
+    case common
+    case management
+
+    var id: String { "\(ReferenceFixtureGameModule.descriptor.id)-workbench-\(rawValue)" }
+    var titleKey: String { "referenceFixture.section.\(rawValue)" }
+
+    var item: TrainerWorkbenchSectionItem {
+        switch self {
+        case .values:
+            TrainerWorkbenchSectionItem(id: id, titleKey: titleKey, icon: TrainerSemanticIcon.Section.metrics)
+        case .common:
+            TrainerWorkbenchSectionItem(id: id, titleKey: titleKey, icon: TrainerSemanticIcon.Section.general)
+        case .management:
+            TrainerWorkbenchSectionItem(
+                id: id,
+                titleKey: titleKey,
+                icon: TrainerSemanticIcon.Section.settings,
+                separatedFromPrevious: true
+            )
+        }
+    }
+}
+
 struct ReferenceFixtureShortcutStore {
     static let orderedActions: [ReferenceFixtureShortcutAction] = [.toggleFeature, .disableAll]
     private var core: TrainerShortcutStore<ReferenceFixtureShortcutAction>
@@ -226,6 +268,15 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
             .setEnabled(value),
             operation: value ? "host.feature.enable" : "host.feature.disable"
         )
+    }
+
+    func isOn(_ cheat: TrainerCheatDefinition) -> Bool {
+        cheat.id == ReferenceFixtureCheats.sampleFeature.id && enabled
+    }
+
+    func toggle(_ cheat: TrainerCheatDefinition) {
+        guard cheat.id == ReferenceFixtureCheats.sampleFeature.id else { return }
+        setEnabled(!enabled)
     }
 
     func disableAll() {
@@ -455,50 +506,64 @@ struct ReferenceFixtureContent: View {
             Text(ReferenceFixtureLocalizationProbe.hostGameLibrary(using: localization))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            // Values: up to four of the most-used values go in one always-visible
+            // TrainerMetricGrid row, and the rest inside the disclosure. This
+            // fixture has one value, so it sits inside the disclosure.
             VStack(alignment: .leading, spacing: 8) {
-                TrainerFeatureToggleRow(
-                    title: localization.string(ReferenceFixtureShortcutAction.toggleFeature.labelKey),
-                    icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
-                    state: TrainerFeatureControlState(
-                        isOn: model.enabled,
-                        isInteractive: featureUnavailableKey == nil,
-                        canEditValue: false,
-                        opacity: 1,
-                        indicatorColor: .accentColor,
-                        helpText: featureUnavailableKey.map { localization.string($0) } ?? "",
-                        isWarning: false
-                    ),
-                    shortcutText: model.shortcutText(.toggleFeature)
-                ) {
-                    model.setEnabled(!model.enabled)
-                }
                 TrainerDisclosureButton(
                     isExpanded: $model.detailsExpanded,
                     expandTitle: localization.string("referenceFixture.disclosure.show"),
                     collapseTitle: localization.string("referenceFixture.disclosure.hide")
                 )
                 TrainerDisclosure(isExpanded: model.detailsExpanded) {
-                    TrainerCounterMetricCard(
-                        title: localization.string("referenceFixture.metric.profiles"),
-                        icon: TrainerSemanticIcon.Tool.profiles,
-                        tint: theme.accent,
-                        text: $metricDrafts.binding(.profileCount),
-                        focus: $focusedMetric,
-                        focusValue: .profileCount,
-                        detail: localization.string("referenceFixture.metric.profilesDetail"),
-                        editable: false
-                    )
+                    TrainerMetricGrid {
+                        TrainerCounterMetricCard(
+                            title: localization.string("referenceFixture.metric.profiles"),
+                            icon: TrainerSemanticIcon.Tool.profiles,
+                            tint: theme.accent,
+                            text: $metricDrafts.binding(.profileCount),
+                            focus: $focusedMetric,
+                            focusValue: .profileCount,
+                            detail: localization.string("referenceFixture.metric.profilesDetail"),
+                            editable: false
+                        )
+                    }
                 }
             }
-            .trainerSectionTarget("referenceFixture.main")
+            .trainerSectionTarget(ReferenceFixtureWorkbenchSection.values.id)
             .trainerObservedDrafts(
                 $metricDrafts,
                 observed: [.profileCount: String(model.profiles.count)],
                 focused: focusedMetric
             )
+            // Common Controls: the catalog's toggles in visible order, which is
+            // also the order of their default hotkeys.
+            VStack(spacing: 1) {
+                ForEach(ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle)) { cheat in
+                    TrainerCheatToggleRow(
+                        definition: cheat,
+                        state: TrainerFeatureControlState(
+                            isOn: model.isOn(cheat),
+                            isInteractive: featureUnavailableKey == nil,
+                            canEditValue: false,
+                            opacity: 1,
+                            indicatorColor: .accentColor,
+                            helpText: featureUnavailableKey.map { localization.string($0) } ?? "",
+                            isWarning: false
+                        ),
+                        shortcutText: cheat.shortcutID
+                            .flatMap(ReferenceFixtureShortcutAction.init(rawValue:))
+                            .map(model.shortcutText)
+                    ) {
+                        model.toggle(cheat)
+                    }
+                }
+            }
+            .trainerGroupedRows()
+            .trainerSectionTarget(ReferenceFixtureWorkbenchSection.common.id)
             TrainerManagementGroups(groups: managementGroups)
                 .trainerPanel()
-                .trainerSectionTarget("referenceFixture.management")
+                .trainerSectionTarget(ReferenceFixtureWorkbenchSection.management.id)
         }
         .sheet(isPresented: $model.shortcutSettingsPresented) {
             ReferenceFixtureShortcutSettingsView(model: model)
@@ -636,19 +701,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
     }
 
     static func workbenchSections(model: ReferenceFixtureModel) -> [TrainerWorkbenchSectionItem] {
-        [
-            TrainerWorkbenchSectionItem(
-                id: "referenceFixture.main",
-                titleKey: "referenceFixture.section.main",
-                icon: TrainerSemanticIcon.Section.general
-            ),
-            TrainerWorkbenchSectionItem(
-                id: "referenceFixture.management",
-                titleKey: "referenceFixture.section.management",
-                icon: TrainerSemanticIcon.Section.settings,
-                separatedFromPrevious: true
-            ),
-        ]
+        ReferenceFixtureWorkbenchSection.allCases.map(\.item)
     }
 
     static func workbenchSearch(model: ReferenceFixtureModel) -> TrainerWorkbenchSearchCatalog? {
@@ -664,30 +717,48 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let featureUnavailableKey = model.featureUnavailableKey
             let diagnosticsUnavailableKey = model.backendActionUnavailableKey
-            let results = [
+            let values = ReferenceFixtureWorkbenchSection.values
+            let common = ReferenceFixtureWorkbenchSection.common
+            let management = ReferenceFixtureWorkbenchSection.management
+            // A result reads the same availability as its control and only
+            // reveals it: navigating opens any enclosing disclosure.
+            let valueResults = [
                 TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.toggleFeature",
-                    title: localization.string(ReferenceFixtureShortcutAction.toggleFeature.labelKey),
-                    detail: localization.string("referenceFixture.section.main"),
-                    icon: ReferenceFixtureShortcutAction.toggleFeature.icon,
-                    sectionID: "referenceFixture.main",
-                    isAvailable: featureUnavailableKey == nil,
-                    unavailableReason: featureUnavailableKey.map { localization.string($0) },
+                    id: "referenceFixture.search.profiles",
+                    title: localization.string("referenceFixture.metric.profiles"),
+                    detail: localization.string(values.titleKey),
+                    icon: TrainerSemanticIcon.Tool.profiles,
+                    sectionID: values.id,
                     onNavigate: {
                         model.detailsExpanded = true
                     }
                 ),
+            ]
+            let cheatResults = ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle).map { cheat in
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search.\(cheat.id)",
+                    title: cheat.label.resolve(using: localization),
+                    detail: localization.string(common.titleKey),
+                    icon: cheat.icon,
+                    sectionID: common.id,
+                    isAvailable: featureUnavailableKey == nil,
+                    unavailableReason: featureUnavailableKey.map { localization.string($0) },
+                    onNavigate: {}
+                )
+            }
+            let managementResults = [
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "referenceFixture.search.diagnostics",
                     title: localization.string("referenceFixture.manage.diagnostics"),
-                    detail: localization.string("referenceFixture.section.management"),
+                    detail: localization.string(management.titleKey),
                     icon: TrainerSemanticIcon.Tool.diagnostics,
-                    sectionID: "referenceFixture.management",
+                    sectionID: management.id,
                     isAvailable: diagnosticsUnavailableKey == nil,
                     unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
                     onNavigate: model.openDiagnostics
                 ),
             ]
+            let results = valueResults + cheatResults + managementResults
             guard !normalized.isEmpty else { return results }
             return results.filter {
                 $0.title.localizedCaseInsensitiveContains(normalized)

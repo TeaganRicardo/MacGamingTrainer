@@ -40,7 +40,7 @@ TABLES = {"host": {
     language: strings_table(ROOT / f"Resources/Localization/{language}.lproj/Host.strings") for language in LANGUAGES
 }}
 for english in [*sorted(ROOT.glob("Sources/*/Presentation/Localization/*.en.json")),
-                ROOT / "ContractFixtures/reference_module/frontend/Localization/reference_fixture.en.json"]:
+                ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization/reference_fixture.en.json"]:
     tables = {
         language: json.loads(english.with_name(english.name.replace(".en.", f".{language}.")).read_text(
             encoding="utf-8"))["entries"]

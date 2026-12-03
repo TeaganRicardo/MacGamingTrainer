@@ -387,11 +387,13 @@ let localizationContractPassed = MainActor.assumeIsolated {
         return false
     }
     guard ReferenceFixtureGameModule.workbenchSections(model: model).map(\.id) == [
-        "referenceFixture.main",
-        "referenceFixture.management",
+        "reference_fixture-workbench-values",
+        "reference_fixture-workbench-common",
+        "reference_fixture-workbench-management",
     ],
-          localization.string("referenceFixture.section.main") == "General",
-          localization.string("referenceFixture.section.management") == "Management & Diagnostics" else {
+          localization.string("referenceFixture.section.values") == "Values",
+          localization.string("referenceFixture.section.common") == "Common Controls",
+          localization.string("referenceFixture.section.management") == "Game Management" else {
         return false
     }
     guard model.connectionMode == .attachable, model.primaryConnectionAction == nil else {
@@ -402,7 +404,11 @@ let localizationContractPassed = MainActor.assumeIsolated {
         return false
     }
     let items = searchCatalog.search("", localization)
-    guard items.map(\.id) == ["referenceFixture.search.toggleFeature", "referenceFixture.search.diagnostics"],
+    guard items.map(\.id) == [
+        "referenceFixture.search.profiles",
+        "referenceFixture.search.sampleFeature",
+        "referenceFixture.search.diagnostics",
+    ],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
     }
@@ -537,7 +543,10 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     ] {
         searchLocalization.language = language
         let items = catalog.search("", searchLocalization)
-        guard items.count == 2, items.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
+        // The read-only profile count stays reachable; backend controls report the busy reason.
+        let controls = items.filter { $0.id != "referenceFixture.search.profiles" }
+        guard items.count == 3, controls.count == 2,
+              controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
         }
     }
@@ -596,7 +605,8 @@ guard waitUntil(2.0, { !model.connected && !model.enabled && !model.busy }) else
 let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
     guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { return false }
     let results = catalog.search("", searchLocalization)
-    guard let toggleItem = results.first(where: { $0.id == "referenceFixture.search.toggleFeature" }),
+    guard let profilesItem = results.first(where: { $0.id == "referenceFixture.search.profiles" }),
+          let toggleItem = results.first(where: { $0.id == "referenceFixture.search.sampleFeature" }),
           let diagItem = results.first(where: { $0.id == "referenceFixture.search.diagnostics" }),
           let diagnostics = context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics else {
         return false
@@ -606,10 +616,13 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
           diagItem.title == diagnostics.title else {
         return false
     }
+    // Only the value inside the collapsed disclosure needs it opened.
     let navigatedBefore = model.detailsExpanded
     toggleItem.onNavigate()
+    let toggleLeftDisclosure = model.detailsExpanded == navigatedBefore
+    profilesItem.onNavigate()
     diagItem.onNavigate()
-    return !navigatedBefore && model.detailsExpanded && model.diagnosticsPresented
+    return !navigatedBefore && toggleLeftDisclosure && model.detailsExpanded && model.diagnosticsPresented
 }
 guard disconnectedSearchPassed, waitUntil(2.0, { !model.busy && !model.connected }) else {
     fail("workbench search disagreed with offline controls or did not open diagnostics")
