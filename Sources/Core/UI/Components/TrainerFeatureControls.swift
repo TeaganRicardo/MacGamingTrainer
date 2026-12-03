@@ -26,8 +26,19 @@ package struct TrainerFeaturePresentation: Equatable {
     let activationPending: Bool
     let canActivate: Bool
     let canEditDesired: Bool
+    private let unavailableReason: TrainerTextToken?
 
-    package init(enabled: Bool, supported: Bool, connected: Bool, active: Bool, dormant: Bool, activationPending: Bool, canActivate: Bool, canEditDesired: Bool) {
+    package init(
+        enabled: Bool,
+        supported: Bool,
+        connected: Bool,
+        active: Bool,
+        dormant: Bool,
+        activationPending: Bool,
+        canActivate: Bool,
+        canEditDesired: Bool,
+        unavailableReason: TrainerTextToken? = nil
+    ) {
         self.enabled = enabled
         self.supported = supported
         self.connected = connected
@@ -36,6 +47,7 @@ package struct TrainerFeaturePresentation: Equatable {
         self.activationPending = activationPending
         self.canActivate = canActivate
         self.canEditDesired = canEditDesired
+        self.unavailableReason = unavailableReason
     }
 
     var phase: TrainerFeaturePhase {
@@ -64,6 +76,7 @@ package struct TrainerFeaturePresentation: Equatable {
     /// comparable (no localized string inside a presentation struct) and a
     /// language switch re-renders without rebuilding the model.
     var helpToken: TrainerTextToken? {
+        if !isInteractive, let unavailableReason { return unavailableReason }
         switch phase {
         case .waiting: return TrainerTextToken(key: "host.feature.phase.waiting")
         case .detached: return TrainerTextToken(key: "host.feature.phase.detached")
