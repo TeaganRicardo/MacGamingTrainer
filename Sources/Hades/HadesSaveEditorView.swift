@@ -359,33 +359,19 @@ struct HadesSaveEditorView: View {
     private var changes: some View {
         let baseline = model.review.baselineGeneration
         return VStack(alignment: .leading, spacing: theme.controlPadding) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(text("hades.saveEditor.changes"))
-                        .font(.headline)
-                    Text(text("hades.saveEditor.basket.summary", arguments: [
-                        String(model.review.count),
-                        String(model.review.effectCount),
-                    ]))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                TrainerSecondaryActionButton(
-                    title: text("hades.saveEditor.discard"),
-                    enabled: !model.busy && model.canEditRows,
-                    widthRole: .sheet
-                ) {
-                    model.cancel(baseline: baseline)
-                }
-                TrainerPrimaryActionButton(
-                    title: text("hades.saveEditor.apply"),
-                    enabled: model.canApply,
-                    widthRole: .sheet
-                ) {
-                    model.apply(baseline: baseline)
-                }
-            }
+            TrainerSaveEditorReviewHeader(
+                title: text("hades.saveEditor.changes"),
+                subtitle: text("hades.saveEditor.basket.summary", arguments: [
+                    String(model.review.count),
+                    String(model.review.effectCount),
+                ]),
+                discardTitle: text("hades.saveEditor.discard"),
+                discardEnabled: !model.busy && model.canEditRows,
+                applyTitle: text("hades.saveEditor.apply"),
+                applyEnabled: model.canApply,
+                onDiscard: { model.cancel(baseline: baseline) },
+                onApply: { model.apply(baseline: baseline) }
+            )
             Text(text("hades.saveEditor.workbench.target", arguments: [
                 !model.selectedTargetID.isEmpty ? selectedTargetLabel : text("hades.saveEditor.selectTarget"),
             ]))
