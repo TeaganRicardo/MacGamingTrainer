@@ -273,6 +273,7 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
         let supported = cheat.id == ReferenceFixtureCheats.sampleFeature.id
         let observedEnabled = supported && enabled
+        let unavailableReason = featureUnavailableKey.map { TrainerTextToken(key: $0) }
         return TrainerFeaturePresentation(
             enabled: observedEnabled,
             supported: supported,
@@ -281,7 +282,8 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
             dormant: false,
             activationPending: false,
             canActivate: connected,
-            canEditDesired: featureUnavailableKey == nil
+            canEditDesired: unavailableReason == nil,
+            unavailableReason: unavailableReason
         )
     }
 

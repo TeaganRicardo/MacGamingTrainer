@@ -548,7 +548,10 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
         let items = catalog.search("", searchLocalization)
         // The read-only profile count stays reachable; backend controls report the busy reason.
         let controls = items.filter { $0.id != "referenceFixture.search.profiles" }
-        guard items.count == 3, controls.count == 2,
+        let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
+            .trainerControlState(using: .standard, localization: searchLocalization)
+        guard !toggle.isInteractive, toggle.helpText == reason,
+              items.count == 3, controls.count == 2,
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
         }
