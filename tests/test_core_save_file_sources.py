@@ -331,7 +331,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-rollback-final-directory-") as temp
     def redirect_after_final_rollback_read(path):
         global changed
         digest = real_hash(path)
-        if rollback_requested and not changed and Path(path) == target:
+        if rollback_requested and not changed and Path(path) == captured:
             assert target.read_bytes() == baseline
             changed = True
             selected.rename(saves / "departed")
