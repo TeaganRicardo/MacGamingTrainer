@@ -2517,7 +2517,8 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     private func installHotkeys() {
         hotkeys = nil
         let instance = services.makeHotkeys(registrationChanged: { [weak self] failure in
-            self?.shortcutRegistrationFailure = failure
+            // Every page switch re-registers; an unchanged write would redraw the page.
+            if self?.shortcutRegistrationFailure != failure { self?.shortcutRegistrationFailure = failure }
         }) { [weak self] actionID in
             guard let self, let action = ShortcutAction(rawValue: actionID) else { return }
             self.performShortcut(action)
