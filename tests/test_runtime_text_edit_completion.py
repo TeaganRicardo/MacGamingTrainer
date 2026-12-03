@@ -79,7 +79,8 @@ import Foundation
 import Darwin
 func phase(_ name: String) {
  RuntimeTextTrace.currentPhase=name
- FileHandle.standardError.write(Data("runtime_text_edit_completion:\(name)\n".utf8))
+ // The uptime stamp lets a watchdog expiry show how long each phase took.
+ FileHandle.standardError.write(Data("runtime_text_edit_completion:\(name) t=\(ProcessInfo.processInfo.systemUptime)\n".utf8))
 }
 func check(_ test: @autoclosure () -> Bool, _ message: String) { if !test() { fatalError(message) } }
 func pump(_ time: TimeInterval = 0.10) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
