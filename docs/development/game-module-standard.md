@@ -230,7 +230,7 @@ Rules are tagged by how they are enforced:
 
 3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
    - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `ruff check`, `ruff format --check` and `mypy`. CI verifies generated Swift bindings through the parity test in §2.2.
-   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus manual foreground run when touching activation/focus flows).
+   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus the manual `macOS foreground` workflow when touching activation/focus flows).
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 
 ---

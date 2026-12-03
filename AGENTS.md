@@ -36,7 +36,7 @@ MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh   # use when the repo is in
 
 ```bash
 bash Tools/run_linux_checks.sh                   # every portable test (Linux or macOS)
-bash Tools/run_macos_checks.sh                   # every macOS test; --skip-foreground leaves out 3 journeys
+bash Tools/run_macos_checks.sh                   # every macOS test; --skip-foreground leaves out 3 journeys, --foreground-only runs just them
 python3 Tools/validate_game_module.py --all
 python3 Tools/supported_build.py
 ```
@@ -46,16 +46,16 @@ python3 Tools/supported_build.py
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
 - A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Every other test runs in the portable lane.
 - A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`.
-- Three foreground-activation journeys fail on a busy local desktop, so PR CI skips them and a manual run covers them.
+- Three foreground-activation journeys fail on a busy local desktop, so PR CI skips them and the manual `macOS foreground` workflow runs them.
 
 ## CI
 
 Every PR needs two checks, and both always run:
 
 - `backend-contracts` (`.github/workflows/linux-contracts.yml`): lint, Lua 5.2, then `Tools/run_linux_checks.sh`.
-- `build` (`.github/workflows/build2-macos.yml`): `./build.sh --all`, `codesign --verify`, then `Tools/run_macos_checks.sh --skip-foreground`, and uploads the App.
+- `build` (`.github/workflows/build2-macos.yml`): passes when its macOS jobs pass. They run at once on separate runners: `app` runs `./build.sh --all` and `codesign --verify` and uploads the App; `tests (1)` and `tests (2)` each run half of `Tools/run_macos_checks.sh --skip-foreground` (`--shard K/2`), one test at a time.
 
-A PR that changes only Markdown skips the work in both jobs. A manual run of `Build 2 macOS` also runs the foreground journeys. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
+A PR that changes only Markdown skips the work in both checks. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
 
 ## Add a game
 

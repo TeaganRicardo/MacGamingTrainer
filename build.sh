@@ -5,12 +5,14 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 MODULE_VALIDATOR="${ROOT}/Tools/validate_game_module.py"
 BINDING_GENERATOR="${ROOT}/Tools/generate_game_binding.py"
 
-for tool in xcrun xcode-select codesign plutil grep find uname xattr curl shasum tar file; do
+for tool in xcrun xcode-select codesign plutil grep find uname curl shasum tar file sysctl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 SWIFTC="$(xcrun --find swiftc)"
+# Without -j the Swift driver runs one compile job at a time.
+SWIFT_JOBS="$(sysctl -n hw.activecpu)"
 CLANG="$(xcrun --find clang 2>/dev/null || true)"
 [[ -n "$CLANG" ]] || { echo "Xcode developer tools must provide clang." >&2; exit 1; }
 [[ -x "$MODULE_VALIDATOR" && -x "$BINDING_GENERATOR" ]] || { echo "Missing game module build tools under Tools/." >&2; exit 1; }
@@ -225,6 +227,7 @@ compile_swift_modules() {
             -sdk "$SDK"
             -module-name "$name"
             -package-name "$SWIFT_PACKAGE_NAME"
+            -j "$SWIFT_JOBS"
         )
         if [[ "$mode" == "typecheck" ]]; then
             arguments+=(-strict-concurrency=targeted -warnings-as-errors)
