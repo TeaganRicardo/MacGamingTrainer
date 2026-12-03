@@ -3,12 +3,7 @@ import SwiftUI
 extension TrainerCheatLabel {
     @MainActor
     package func resolve(using localization: TrainerLocalizationStore) -> String {
-        switch self {
-        case .key(let key):
-            return localization.string(key)
-        case .bilingual(let text):
-            return localization.language == .en ? text.en : text.zhCN
-        }
+        localization.string(rawKey)
     }
 }
 

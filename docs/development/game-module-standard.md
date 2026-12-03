@@ -126,7 +126,6 @@ Rules are tagged by how they are enforced:
 2. **Declarative Cheat Catalog (`Backend/core/cheats.py` & `Sources/Core/Cheats/`)** `[Regression-tested]` `[Hard review rule]`
    - Declare standard toggles, value multipliers, locks, and one-shot triggers once using Core's declarative schema: [`CheatCatalog`](../../Backend/core/cheats.py), `CheatDefinition`, `CheatKind`, `CheatLabel`, and `CheatBackendAction` on Python side paired 1:1 with [`TrainerCheatCatalog`](../../Sources/Core/Cheats/TrainerCheatDefinition.swift), `TrainerCheatDefinition`, `TrainerCheatKind` (`.toggle`, `.value`, `.lock`, `.oneShot`), and `TrainerCheatLabel` in Swift, rendered through [`TrainerCheatRenderer.swift`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift).
    - **Contract Validation & ID Migration**: Validate every declared backend action against `commandContract` with `validate_commands`; track deprecated IDs via `retired_ids`; apply canonical-wins alias migration through `migrate_identity_map` and `migrate_shortcut_payload`.
-   - **No Legacy Bilingual Labels**: New modules MUST use `.key(String)` (never `.bilingual(...)`).
 
 ---
 
@@ -241,7 +240,6 @@ Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with ev
 
 | Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
 | --- | --- | --- |
-| **Cheat label localization** | Declarative `CheatCatalog` + `.key(String)` localization only (`#828`, `#841`) | Three Hades I lock labels in [`HadesCheats.swift`](../../Sources/Hades/HadesCheats.swift) still use `TrainerCheatLabel.bilingual(...)` |
 | **Save Editor architecture** | Core foundation (`Backend/core/save_*`, `SaveEditorWorkspaceRegistry`, `.trainerSaveEditorWindow()`, `TrainerSaveEditorShell` primitives; `SaveEditorSpec`/`CatalogSaveWorkspace`/`TrainerSaveEditorModel.makeWindow` when catalog-driven tables suffice) + per-game customization | [`HadesSaveEditorView.swift`](../../Sources/Hades/HadesSaveEditorView.swift) builds its own Review header instead of using `TrainerSaveEditorReviewHeader` |
 | **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
 | **Save recovery & codec path** | Unified Core Save transactions + `copy_save_metadata` + raw `NaN` bit preservation | Historical Hades I exclusive recovery codec paths predate full unification |
