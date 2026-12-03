@@ -1,0 +1,29 @@
+name: Diagnose disclosure draft handoff
+
+on:
+  push:
+    branches: [diag/ci-disclosure-handoff-83ea358]
+
+permissions:
+  contents: read
+
+jobs:
+  disclosure:
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      MGT_MACOS_RUNNER_LABEL: macos-26
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install the pinned Python runtime
+        run: bash Tools/ci_prerequisites/python.sh
+      - name: Repeat the existing text-field fixture with failure details
+        env:
+          MGT_DIAG_REPEAT: '16'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          lane="$(mktemp -d "$RUNNER_TEMP/mgt-disclosure.XXXXXXXX")"
+          mkdir "$lane/home" "$lane/tmp"
+          export HOME="$lane/home" CFFIXED_USER_HOME="$lane/home" TMPDIR="$lane/tmp/"
+          python3 tests/test_trainer_text_field_appearance.py

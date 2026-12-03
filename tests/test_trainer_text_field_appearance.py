@@ -5,6 +5,7 @@ from fixture_budgets.core_ui import JOURNEY_BUDGETS
 from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 """Exercise the real shared SwiftUI/AppKit text control on macOS."""
 import shutil
+import os
 import subprocess
 import sys
 import tempfile
@@ -445,7 +446,7 @@ func exerciseDisclosureClickHandoff() {
     nativePickerWait("mouse collapsed numeric disclosure") { !model.expanded && !field.isEnabled }
     check(model.commits == ["13"] && field.currentEditor() == nil && field.stringValue == "14.5"
             && model.draft == "14.5",
-          "mouse disclosure collapse submitted or discarded its unfinished numeric draft")
+          "mouse disclosure collapse submitted or discarded its unfinished numeric draft: commits=\(model.commits) hasEditor=\(field.currentEditor() != nil) native=\(field.stringValue.debugDescription) model=\(model.draft.debugDescription)")
     click(buttonPoint())
     nativePickerWait("mouse reopened numeric disclosure") { model.expanded && field.isEnabled }
     check(fields(in: host).first { $0.placeholderString == "Disclosure number" } === field,
@@ -671,4 +672,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-field-appearance-") as temporary:
         swiftc=SWIFTC,
         cwd=ROOT,
     )
-    launch_fixture([str(binary)], cwd=ROOT, check=True, journey='native.trainer_text_field_appearance', budgets=JOURNEY_BUDGETS)
+    repeat = int(os.environ.get("MGT_DIAG_REPEAT", "1"))
+    failures = []
+    for index in range(repeat):
+        print(f"field-appearance diagnostic run {index + 1}/{repeat}", flush=True)
+        try:
+            launch_fixture([str(binary)], cwd=ROOT, check=True, journey='native.trainer_text_field_appearance', budgets=JOURNEY_BUDGETS)
+        except subprocess.CalledProcessError as error:
+            print(f"field-appearance failed: trial={index + 1} status={error.returncode}", flush=True)
+            failures.append(index + 1)
+    if failures:
+        raise SystemExit(f"field-appearance failed in trials {failures}")
