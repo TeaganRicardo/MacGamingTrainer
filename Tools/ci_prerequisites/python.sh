@@ -31,6 +31,10 @@ mkdir -p "$runtime"
 tar -xzf "$archive" -C "$runtime"
 actual="$("$runtime/python/bin/python3" -c 'import platform; print(platform.python_version())')"
 [[ "$actual" == "$version" ]] || { echo "Pinned Python is $actual, expected $version." >&2; exit 1; }
+# The archive ships no standard-library bytecode, and the Host starts every
+# backend with PYTHONDONTWRITEBYTECODE=1, so each backend start would compile
+# its imports from source. That made restart waits in native journeys time out.
+"$runtime/python/bin/python3" -m compileall -q -j0 "$("$runtime/python/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   echo "$runtime/python/bin" >> "$GITHUB_PATH"
   echo "MGT_PYTHON_RUNTIME_CACHE_DIR=$cache_root" >> "$GITHUB_ENV"
