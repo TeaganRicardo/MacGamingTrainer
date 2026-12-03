@@ -1918,9 +1918,17 @@ struct Main {
         model.search = "pagination-fixture"
         model.submitSearch()
         pumpUntil { !model.querying && model.total == 205 }
+        func pageQueries() -> [[String: Any]] {
+            commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }
+        }
         for language in [TrainerPresentationLanguage.en, .zhCN] {
             localization.language = language
-            pumpUntil { !model.querying && model.total == 205 }
+            // A changed language re-queries the page from the view's next
+            // update. Paging stays unavailable until that query replies.
+            pumpUntil {
+                !model.querying && model.total == 205
+                    && (pageQueries().last?["params"] as? [String: Any])?["language"] as? String == language.rawValue
+            }
             pump(0.10)
             let previousName = localization.string("hades2.saveEditor.previousPage")
             let nextName = localization.string("hades2.saveEditor.nextPage")
@@ -1940,17 +1948,14 @@ struct Main {
             }
             pumpUntil { !model.querying && model.offset == 0 }
             let refreshRowsName = localization.string("hades2.saveEditor.refreshRows")
-            let beforeRowsRefresh = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count
+            let beforeRowsRefresh = pageQueries().count
             guard let refreshRows = namedNativeControl(content, role: "AXButton", name: refreshRowsName),
                   refreshRows.enabled,
                   refreshRows.help == refreshRowsName,
                   refreshRows.press() else {
                 fail("Hades II Save Editor workbench refresh action missing")
             }
-            pumpUntil {
-                !model.querying
-                    && commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count > beforeRowsRefresh
-            }
+            pumpUntil { !model.querying && pageQueries().count > beforeRowsRefresh }
         }
         localization.language = .en
         model.setLanguage(.en)
@@ -1961,9 +1966,6 @@ struct Main {
             fail("multi-page browse did not return a complete second page")
         }
         model.retainTextDraft("unfinished page draft", for: retainedPageEntry)
-        func pageQueries() -> [[String: Any]] {
-            commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }
-        }
         let beforePageSearch = pageQueries().count
         try holdReply("save_editor_query")
         model.search = "pagination-fixture-interim"
