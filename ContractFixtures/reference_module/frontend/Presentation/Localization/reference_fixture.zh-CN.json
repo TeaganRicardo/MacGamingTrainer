@@ -32,8 +32,6 @@
     "referenceFixture.diagnostics.session.detail": "{0} 已完成上下文握手",
     "referenceFixture.diagnostics.profileStore.name": "示例配置存储",
     "referenceFixture.diagnostics.profileStore.detail": "已发现 {0} 个已保存配置",
-    "referenceFixture.disclosure.show": "展开",
-    "referenceFixture.disclosure.hide": "收起",
     "referenceFixture.metric.profiles": "已保存配置",
     "referenceFixture.metric.profilesDetail": "当前观测",
     "referenceFixture.search.placeholder": "搜索功能…",

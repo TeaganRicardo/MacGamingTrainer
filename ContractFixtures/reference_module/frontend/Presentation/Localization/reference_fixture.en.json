@@ -32,8 +32,6 @@
     "referenceFixture.diagnostics.session.detail": "{0} completed context handshake",
     "referenceFixture.diagnostics.profileStore.name": "Profile Store",
     "referenceFixture.diagnostics.profileStore.detail": "{0} saved profile(s)",
-    "referenceFixture.disclosure.show": "Expand",
-    "referenceFixture.disclosure.hide": "Collapse",
     "referenceFixture.metric.profiles": "Saved Profiles",
     "referenceFixture.metric.profilesDetail": "Observed",
     "referenceFixture.search.placeholder": "Search functions…",

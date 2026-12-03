@@ -386,7 +386,8 @@ let localizationContractPassed = MainActor.assumeIsolated {
     guard localization.string(TrainerTextToken(key: "host.gameLibrary")) == "Game Library" else {
         return false
     }
-    guard ReferenceFixtureGameModule.workbenchSections(model: model).map(\.id) == [
+    let sections = ReferenceFixtureGameModule.workbenchSections(model: model)
+    guard sections.map(\.id) == [
         "reference_fixture-workbench-values",
         "reference_fixture-workbench-common",
         "reference_fixture-workbench-management",
@@ -409,6 +410,8 @@ let localizationContractPassed = MainActor.assumeIsolated {
         "referenceFixture.search.sampleFeature",
         "referenceFixture.search.diagnostics",
     ],
+          items.map(\.sectionID) == sections.map(\.id),
+          searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
     }
@@ -611,21 +614,35 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
           let diagnostics = context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics else {
         return false
     }
-    guard toggleItem.isAvailable, toggleItem.unavailableReason == nil,
+    guard profilesItem.isAvailable, profilesItem.unavailableReason == nil,
+          toggleItem.isAvailable, toggleItem.unavailableReason == nil,
           diagnostics.isEnabled, diagItem.isAvailable, diagItem.unavailableReason == nil,
           diagItem.title == diagnostics.title else {
         return false
     }
-    // Only the value inside the collapsed disclosure needs it opened.
-    let navigatedBefore = model.detailsExpanded
-    toggleItem.onNavigate()
-    let toggleLeftDisclosure = model.detailsExpanded == navigatedBefore
     profilesItem.onNavigate()
+    toggleItem.onNavigate()
+    guard !model.busy, !model.enabled else { return false }
     diagItem.onNavigate()
-    return !navigatedBefore && toggleLeftDisclosure && model.detailsExpanded && model.diagnosticsPresented
+    return model.diagnosticsPresented
 }
 guard disconnectedSearchPassed, waitUntil(2.0, { !model.busy && !model.connected }) else {
     fail("workbench search disagreed with offline controls or did not open diagnostics")
+}
+
+model.setEnabled(true)
+guard waitUntil(2.0, { model.enabled && !model.connected && !model.busy }) else {
+    fail("offline fixture enable did not round-trip through session")
+}
+let detachedPresentationPassed = MainActor.assumeIsolated {
+    let theme = TrainerTheme.standard
+    let state = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
+        .trainerControlState(using: theme, localization: searchLocalization)
+    return state.isOn && state.isInteractive && state.indicatorColor == theme.warning
+        && state.helpText == searchLocalization.string("host.feature.phase.detached")
+}
+if !detachedPresentationPassed {
+    fail("offline fixture toggle did not use the shared detached presentation")
 }
 
 var canTerminate: Bool? = nil
