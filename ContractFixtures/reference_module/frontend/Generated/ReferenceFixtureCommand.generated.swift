@@ -15,9 +15,7 @@ enum ReferenceFixtureCommand: String {
     case fail = "fail"
 
     var timeout: TimeInterval {
-        switch self {
-        default: return 6.0
-        }
+        return 6.0
     }
 
     var supportsOfflineIntent: Bool {

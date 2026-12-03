@@ -3,6 +3,8 @@ from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
 
+from .cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
+
 _PROFILE_SCHEMA_VERSION = 1
 
 
@@ -94,9 +96,13 @@ class ReferenceFixtureAdapter(GameAdapter):
         if command == 'load_profile':
             record = self.profiles.load(params.get('name'))
             self.enabled = bool(record['features'].get('enabled', False))
+            shortcuts = record['shortcuts']
+            if isinstance(shortcuts, dict):
+                # Saved profiles may name a shortcut by an alias the catalog has since renamed.
+                shortcuts = REFERENCE_FIXTURE_CHEAT_CATALOG.migrate_shortcut_payload(shortcuts)
             return {
                 **self._state_payload(),
-                'shortcuts': record['shortcuts'],
+                'shortcuts': shortcuts,
                 'profiles': self.profiles.list(),
             }
         if command == 'delete_profile':

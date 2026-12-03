@@ -49,6 +49,8 @@ Rules are tagged by how they are enforced:
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
    - What is checked automatically:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
+     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) requires each buildable `module.json` to live directly under `Backend/games/<id>/`, with a folder name matching the manifest `id`.
+     - [`Tools/module_support.py`](../../Tools/module_support.py) requires `frontend.sourceDirectory` to exist under `Sources/`. Its final component is the Swift module name, which must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
      - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
@@ -227,7 +229,7 @@ Rules are tagged by how they are enforced:
    - Native AppKit/SwiftUI UI journey tests inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
 
 3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
-   - Static & contract verification: `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `python3 Tools/generate_module_commands.py --check`, `ruff check`, `ruff format --check`, `mypy`.
+   - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `ruff check`, `ruff format --check` and `mypy`. CI verifies generated Swift bindings through the parity test in §2.2.
    - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus manual foreground run when touching activation/focus flows).
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 
