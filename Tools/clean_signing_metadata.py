@@ -1,14 +1,35 @@
 #!/usr/bin/env python3
 import argparse
+import ctypes
+import errno
 import os
-import shutil
-import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 
 CLEANUP_XATTRS = frozenset({'com.apple.FinderInfo', 'com.apple.ResourceFork'})
-XATTR = shutil.which('xattr')
+# <sys/xattr.h>: act on a symbolic link itself, never on its target.
+XATTR_NOFOLLOW = 0x0001
+
+
+@lru_cache(maxsize=1)
+def _libc():
+    # The bundle holds thousands of files; one xattr process per file made each
+    # pass take seconds, so read and remove the attributes in this process.
+    if sys.platform != 'darwin':
+        raise OSError('signing metadata cleanup needs macOS extended attributes')
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.listxattr.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int)
+    libc.listxattr.restype = ctypes.c_ssize_t
+    libc.removexattr.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int)
+    libc.removexattr.restype = ctypes.c_int
+    return libc
+
+
+def _raise_errno(path):
+    code = ctypes.get_errno()
+    raise OSError(code, os.strerror(code), str(path))
 
 
 def _tree_paths(root):
@@ -22,14 +43,26 @@ def _tree_paths(root):
 
 
 def _attributes(path):
-    if not XATTR:
-        raise OSError('xattr tool is required to verify a clean signing target')
-    result = subprocess.run(
-        [XATTR, '-s', str(path)], capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        raise OSError(result.stderr.strip() or f'xattr failed for {path}')
-    return frozenset(line for line in result.stdout.splitlines() if line)
+    libc = _libc()
+    encoded = os.fsencode(path)
+    while True:
+        size = libc.listxattr(encoded, None, 0, XATTR_NOFOLLOW)
+        if size < 0:
+            _raise_errno(path)
+        if size == 0:
+            return frozenset()
+        names = ctypes.create_string_buffer(size)
+        written = libc.listxattr(encoded, names, size, XATTR_NOFOLLOW)
+        if written >= 0:
+            return frozenset(os.fsdecode(name) for name in names.raw[:written].split(b'\0') if name)
+        if ctypes.get_errno() != errno.ERANGE:
+            _raise_errno(path)
+        # The list grew between the two calls; size it again.
+
+
+def _remove_attribute(path, name):
+    if _libc().removexattr(os.fsencode(path), name.encode('utf-8'), XATTR_NOFOLLOW):
+        _raise_errno(path)
 
 
 def clean_signing_metadata(path, staging_root):
@@ -41,9 +74,7 @@ def clean_signing_metadata(path, staging_root):
         raise ValueError(f'Cleanup target must be a real .app directly inside staging: {root}')
     for item in _tree_paths(root):
         for name in CLEANUP_XATTRS.intersection(_attributes(item)):
-            if XATTR is None:
-                raise OSError('xattr tool is required to remove signing metadata')
-            subprocess.run([XATTR, '-d', '-s', name, str(item)], check=True)
+            _remove_attribute(item, name)
         remaining = CLEANUP_XATTRS.intersection(_attributes(item))
         if remaining:
             raise OSError(f'Unable to remove signing metadata from {item}: {sorted(remaining)}')
