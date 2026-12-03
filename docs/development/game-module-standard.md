@@ -8,7 +8,7 @@ Rules are tagged by how they are enforced:
 - **`[Regression-tested]`** — guarded by portable or macOS behavior/contract tests.
 - **`[Hard review rule]`** — mandatory review gate across all new modules and platform PRs.
 
-> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. Existing modules still carry pre-unification exceptions documented in [§12](#12-current-hades-i--ii-drift--forbidden-legacy-exceptions).
+> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. Existing modules still carry pre-unification exceptions documented in [§12](#12-current-hades-i--ii-drift--forbidden-legacy-exceptions). The template keeps its frontend in one Swift file because Core contract tests patch it as a single source; split your copy along [§3.2](#3-naming-file-layout--identifier-conventions) as soon as you start filling it in. It has no Save Editor; `_sample_spec()` in [`tests/test_core_generic_save_editor.py`](../../tests/test_core_generic_save_editor.py) is the smallest working `SaveEditorSpec`.
 
 ---
 
@@ -39,14 +39,22 @@ Rules are tagged by how they are enforced:
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
    - Every shipping game module under `Backend/games/<id>/` MUST declare `commandContract` in its `module.json` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
-   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`; CI checks drift with `--check` and validates contracts via [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py).
+   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 ---
 
 ## 3. Naming, File Layout & Identifier Conventions
 
-1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[CI-enforced]` `[Hard review rule]`
+1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
+   - What is checked automatically:
+     - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
+     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
+     - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
+     - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
+
+     The rest of this section is a review rule.
+   - A module has two key prefixes, and they differ only for a multi-word `id`. `UserDefaults` keys start with the `id` (`dead_cells.`); [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) builds shortcut keys from it. Localization keys, accessibility identifiers and operation names start with the `presentationKeyPrefix` (`deadCells.`). For `hades2` both are `hades2.`.
 
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
@@ -66,7 +74,7 @@ Rules are tagged by how they are enforced:
      - **Python backend (`Backend/games/<id>/`)**:
        - `module.json`, `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
 
-3. **Identifier Formats Across Swift, Wire & Persistence** `[CI-enforced]` `[Hard review rule]`
+3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
 
 | Identifier | Required Format | Valid Example | Invalid Drift |
 | --- | --- | --- | --- |
@@ -75,7 +83,7 @@ Rules are tagged by how they are enforced:
 | `accessibilityIdentifier` | `<prefix><area>.<control>` (`camelCase`) | `hades2.numericDisclosure`, `hades2.worldActions.apply` | Unprefixed IDs |
 | `cheat.id` & `shortcutID` | `camelCase` | `damageMultiplier`, `decreaseGameSpeed`, `increaseGameSpeed` | `snake_case` or space-separated IDs |
 | Wire JSONL commands | `snake_case` (Core Save `core.save.*`) | `set_desired`, `set_stat`, `save_editor_open` | `camelCase` command names |
-| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades2.shortcut.decreaseGameSpeed` | Unprefixed or `snake_case` keys |
+| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades.shortcut.decreaseGameSpeed`, `hades2.shortcut.action.decreaseGameSpeed`, `dead_cells.shortcut.increaseGameSpeed` | Unprefixed keys, the `presentationKeyPrefix` (`deadCells.`), or `snake_case` `<key>` segments |
 
 4. **Localization Key Namespaces & Shared Copy** `[Hard review rule]`
    - Group keys strictly under standard namespaces inside `<prefix>`: `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
@@ -231,12 +239,11 @@ Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with ev
 
 | Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
 | --- | --- | --- |
-| **Cheat label localization** | Declarative `CheatCatalog` + `.key(String)` localization only (`#828`, `#841`) | Legacy inline CJK / `TrainerCheatLabel.bilingual(...)` strings still appear in historical definitions |
-| **Save Editor architecture** | Core foundation (`Backend/core/save_*`, `SaveEditorWorkspaceRegistry`, `.trainerSaveEditorWindow()`, `TrainerSaveEditorShell` primitives; `SaveEditorSpec`/`CatalogSaveWorkspace`/`TrainerSaveEditorModel.makeWindow` when catalog-driven tables suffice) + per-game customization | [`HadesSaveEditorView.swift`](../../Sources/Hades/HadesSaveEditorView.swift) pre-dates `TrainerSaveEditorShell` primitives, and [`Hades2SaveEditorView.swift`](../../Sources/Hades2/Views/Hades2SaveEditorView.swift) still hand-rolls its Review header and omits `documentContext` |
+| **Cheat label localization** | Declarative `CheatCatalog` + `.key(String)` localization only (`#828`, `#841`) | Three Hades I lock labels in [`HadesCheats.swift`](../../Sources/Hades/HadesCheats.swift) still use `TrainerCheatLabel.bilingual(...)` |
+| **Save Editor architecture** | Core foundation (`Backend/core/save_*`, `SaveEditorWorkspaceRegistry`, `.trainerSaveEditorWindow()`, `TrainerSaveEditorShell` primitives; `SaveEditorSpec`/`CatalogSaveWorkspace`/`TrainerSaveEditorModel.makeWindow` when catalog-driven tables suffice) + per-game customization | [`HadesSaveEditorView.swift`](../../Sources/Hades/HadesSaveEditorView.swift) builds its own Review header instead of using `TrainerSaveEditorReviewHeader` |
 | **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
 | **Save recovery & codec path** | Unified Core Save transactions + `copy_save_metadata` + raw `NaN` bit preservation | Historical Hades I exclusive recovery codec paths predate full unification |
 | **Shortcut & cheat-ID migration** | Versioned `TrainerShortcutStorage` (`canWrite`) + `CheatCatalog` `migrate_shortcut_payload` | Legacy unversioned shortcut migration tables |
 | **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Older flat `Picker` dropdowns in `Hades` / `Hades2` do not yet uniformly gray out levels, rarities, counts, caveats, or disabled reasons |
 | **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
 | **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
-| **Save management defaults** | `hotBackup: true`, `restorePolicy: "hotPreferred"`, `stagedRestore: true` (`#1030`, `#1042`) | Earlier `stoppedOnly` patterns existed prior to unified hot-preferred defaults |
