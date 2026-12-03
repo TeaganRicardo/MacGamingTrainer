@@ -825,6 +825,9 @@ struct Main {
 
         check(defaultScroll.frame == scroll.frame,
               "visible Hades feedback changed the viewport geometry")
+        // The rest reads model state only. A hosted page would redraw on every
+        // change below, which took the backend restart past its wait in CI.
+        window.contentView = nil
 
         // Current issues are a projection of owner state, not a notification
         // history. Structured Host arguments and feature identities survive;
@@ -841,12 +844,7 @@ struct Main {
         // issues separate from the preceding one-shot receipt journey.
         model.backendWillRestart()
         session.restart()
-        // The hosted page redraws when the restart begins, when the old worker
-        // exits and when the new one starts: seconds of main-thread work on a
-        // hosted runner, too close to the default limit.
-        wait(10, message: "restarted backend did not return to idle") {
-            model.backendAvailable && !model.busy
-        }
+        wait { model.backendAvailable && !model.busy }
         model.refreshFromHost()
         wait(message: "structured runtime issues did not reach the current-issues projection") {
             !model.busy && model.currentIssues.contains { $0.id == "runtime.gameSpeed" }
