@@ -402,6 +402,7 @@
     "hades.removeAllMatching": "Remove all {0}",
     "hades.kind.temporary": "Temporary Effects",
     "hades.kind.special": "NPC Effects",
+    "hades.kind.other": "Other Effects",
     "hades.fullGodGauge": "Full God Gauge",
     "hades.boonRarityEnabled": "Boon Rarity Control",
     "hades.boonRarityHelp": "New or rerolled Olympian and Hermes offers meet the selected minimum rarity and optionally force eligible Legendary or Duo boons while preserving higher native odds, prerequisites and Force Common. Chaos, Hammers and existing offers are unchanged.",

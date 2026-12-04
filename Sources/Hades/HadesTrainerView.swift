@@ -479,9 +479,7 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceID(_ entry: HadesCatalogEntry) -> String {
-        let nativeName = entry.sourceNames?["en"] ?? entry.kind
-        if entry.kind == "boon" && nativeName.contains(" / ") { return "boon:duo" }
-        return entry.kind + ":" + nativeName
+        entry.presentationSourceID
     }
 
     private var sourceGroups: [SourceGroup] {
@@ -523,10 +521,7 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceTitle(_ group: SourceGroup) -> String {
-        if group.id == "boon:duo" { return text("hades.kind.duo") }
-        if group.kind == "keepsake" || group.kind == "companion" {
-            return text("hades.kind." + group.kind)
-        }
+        if let key = group.entries[0].presentationSourceLabelKey { return text(key) }
         return group.entries[0].source(language: localization.language.rawValue)
     }
 
@@ -782,7 +777,10 @@ private struct HadesCurrentTraitsPanel: View {
 
     private func sourceLabel(_ trait: HadesCurrentTrait, language: TrainerPresentationLanguage) -> String {
         guard let entry = catalogEntry(trait) else {
-            return localization.string("hades.kind.special", language: language)
+            return localization.string("hades.kind.other", language: language)
+        }
+        if let key = entry.presentationSourceLabelKey {
+            return localization.string(key, language: language)
         }
         let source = entry.source(language: language.rawValue)
         if !source.isEmpty { return source }
@@ -813,18 +811,20 @@ private struct HadesCurrentTraitsPanel: View {
     }
 
     private var pickerSections: [TrainerPickerSection<HadesCurrentTrait>] {
-        var titles: [String] = []
+        var order: [String] = []
+        var titles: [String: String] = [:]
         var buckets: [String: [HadesCurrentTrait]] = [:]
         for trait in matches {
-            let title = sourceLabel(trait, language: localization.language)
-            if buckets[title] == nil {
-                titles.append(title)
-                buckets[title] = []
+            let groupID = catalogEntry(trait)?.presentationSourceID ?? "unclassified"
+            if buckets[groupID] == nil {
+                order.append(groupID)
+                titles[groupID] = sourceLabel(trait, language: localization.language)
+                buckets[groupID] = []
             }
-            buckets[title, default: []].append(trait)
+            buckets[groupID, default: []].append(trait)
         }
-        return titles.enumerated().map { index, title in
-            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+        return order.enumerated().map { index, groupID in
+            TrainerPickerSection(id: index, title: titles[groupID] ?? "", items: buckets[groupID] ?? [])
         }
     }
 

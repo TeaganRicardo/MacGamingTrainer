@@ -172,6 +172,21 @@ def generate(content, lua):
         if not all(names.values()):
             raise ValueError(f'Missing native bilingual name: {identifier} / {trait["textId"]}')
         sources = sorted(trait['sources'])
+
+        def source_title(records, source, language):
+            # Store_Title is the same native text identity used by the world
+            # catalog. Bouldy's variants share their native reward title.
+            if source == 'TemporaryEffects':
+                title = render_text(records, 'Store_Title', 'DisplayName')
+                if not title:
+                    raise ValueError(f'Missing native well title for {language}')
+                return title
+            if source == 'NPCSpecialEffects':
+                return names[language]
+            return render_text(records, source, 'DisplayName') or (
+                {'zh-CN': '信物', 'en': 'Keepsakes'}[language] if source == 'GiftOrdering' else source
+            )
+
         rarities = [value for value in ('Common', 'Rare', 'Epic', 'Heroic', 'Legendary')
                     if value in trait['rarities']] or ['Common']
         entries.append({
@@ -180,12 +195,8 @@ def generate(content, lua):
             'descriptions': {language: render_text(records, trait['textId'], 'Description')
                              for language, records in localized.items()},
             'source': sources[0], 'sources': sources,
-            'sourceNames': {language: ' / '.join(render_text(records, source, 'DisplayName')
-                or {'GiftOrdering': {'zh-CN': '信物', 'en': 'Keepsakes'}[language]}
-                    .get(source, {'TemporaryEffects': {'zh-CN': '临时效果', 'en': 'Temporary Effects'},
-                                  'NPCSpecialEffects': {'zh-CN': 'NPC 特殊效果', 'en': 'NPC Effects'}}
-                            .get(source, {}).get(language, source)) for source in sources)
-                for language, records in localized.items()},
+            'sourceNames': {language: ' / '.join(source_title(records, source, language) for source in sources)
+                            for language, records in localized.items()},
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],
             **({'acquirable': False} if trait['kind'] == 'curse' else {}),

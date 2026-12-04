@@ -202,15 +202,19 @@ struct Hades2BoonAcquisitionPanel: View {
     }
 
     private func exactSourceGroupID(_ option: BoonOption) -> String {
-        // Stable machine identity only: localized titles and item names never
-        // participate in source selection, so language changes and same-name
-        // effects cannot move the user's selection.
+        if let group = option.sourceGroup { return group.id }
+        // Legacy snapshots do not carry the presentation projection. Keep
+        // their selection stable without using a localized label or sort rank.
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        let source = ["arcana", "biomeState"].contains(mode) ? "" : option.sourceId
-        return "\(source)|\(mode)|\(option.sortGroup)"
+        let source = ["arcana", "biomeState", "keepsake", "familiar", "weaponAspect"].contains(mode)
+            ? "" : option.sourceId
+        return "\(source)|\(mode)"
     }
 
     private func exactSourceTitle(_ option: BoonOption) -> String {
+        if let group = option.sourceGroup {
+            return localization.language == .en ? group.englishTitle : group.title
+        }
         let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
         if !section.isEmpty { return section }
         let source = localization.language == .en ? option.sourceEnglishName : option.sourceName

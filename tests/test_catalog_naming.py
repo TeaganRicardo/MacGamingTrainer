@@ -368,3 +368,44 @@ assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted
 assert (exact['name'], exact['englishName']) == ('原生托盘名称', 'Native Tray Title')
 
 print('catalog_naming_ok')
+
+# Source grouping is a presentation projection. Native Well ownership joins
+# different acquisition strategies and mounted rows without changing routing.
+group_fixture = {
+    'rewards': [
+        {'id': 'effect:LimitedSwapBonusTrait', 'trait': 'LimitedSwapBonusTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'sourceId': 'WellShop', 'acquisitionMode': 'standaloneEffect', 'sortGroup': 900},
+        {'id': 'effect:ManaOverTimeRefundTrait', 'trait': 'ManaOverTimeRefundTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'other',
+         'sourceId': 'WellShop', 'acquisitionMode': 'standaloneEffect', 'sortGroup': 900},
+        {'id': 'temporary:TemporaryDoorHealTrait', 'trait': 'TemporaryDoorHealTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'acquisitionMode': 'storeTrait', 'sortGroup': 12},
+        {'id': 'managed:UnclassifiedTemporary', 'trait': 'UnclassifiedTemporary',
+         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'acquisitionMode': 'managedObserved', 'sortGroup': 900},
+        {'id': 'arcana:First', 'trait': 'FirstArcana', 'kind': 'trait', 'group': 'exact',
+         'family': 'arcana', 'sourceId': 'First', 'acquisitionMode': 'arcana'},
+        {'id': 'arcana:Second', 'trait': 'SecondArcana', 'kind': 'trait', 'group': 'exact',
+         'family': 'arcana', 'sourceId': 'Second', 'acquisitionMode': 'managedObserved'},
+    ],
+    'currentRunTraits': [
+        {'name': 'TemporaryDoorHealTrait', 'family': 'temporary'},
+        {'name': 'ManaOverTimeRefundTrait', 'family': 'other', 'sourceId': 'WellShop'},
+        {'name': 'UnclassifiedTemporary', 'family': 'temporary'},
+    ],
+}
+source_groups = localized(group_fixture, {'WellShop_Title': '卡戎之井'},
+                          {'WellShop_Title': 'Well of Charon'})
+well_group = {'id': 'native:WellShop_Title', 'title': '卡戎之井',
+              'englishTitle': 'Well of Charon', 'nativeTitleId': 'WellShop_Title'}
+assert all(row['sourceGroup'] == well_group for row in source_groups['rewards'][:3])
+assert all(row['sourceGroup'] == well_group for row in source_groups['currentRunTraits'][:2])
+assert source_groups['rewards'][0]['acquisitionMode'] == 'standaloneEffect'
+assert source_groups['rewards'][2]['acquisitionMode'] == 'storeTrait'
+assert source_groups['rewards'][0]['sortGroup'] == 900
+assert source_groups['rewards'][2]['sortGroup'] == 12
+assert source_groups['rewards'][3]['sourceGroup'] != well_group
+assert source_groups['rewards'][3]['sourceGroup'] == source_groups['currentRunTraits'][2]['sourceGroup']
+assert source_groups['rewards'][4]['sourceGroup'] == source_groups['rewards'][5]['sourceGroup']

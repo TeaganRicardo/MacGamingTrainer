@@ -1,5 +1,6 @@
 from . import localization
 from .config import DISPLAY_NAME
+from .terminology import TermClass, load_hades2_terminology
 
 _SPECIAL_SOURCE_LOCALIZATION_IDS = {
     'Artemis': 'NPC_Artemis_Field_01',
@@ -281,6 +282,64 @@ def _english_group_label(value, english_names):
     return _PRODUCT_LABEL_EN_BY_ZH.get(value, '')
 
 
+def _source_group(item, zh, en, reference_terms, well_traits):
+    """Project a display group without changing catalog routing or eligibility."""
+    mode = item.get('acquisitionMode')
+    family = item.get('family') or 'other'
+    source = item.get('sourceId')
+    trait = item.get('trait') or item.get('name')
+
+    def native(text_id):
+        if not text_id:
+            return None
+        term = reference_terms.get(text_id)
+        title = _clean(zh.get(text_id)) or (term.zh_cn if term else None)
+        english = _clean(en.get(text_id)) or (term.english if term else None)
+        if not title or not english:
+            return None
+        return {'id': 'native:' + text_id, 'title': title,
+                'englishTitle': english, 'nativeTitleId': text_id}
+
+    # Acquisition strategy is evidence of ownership, never part of a display
+    # key. Both the native Well consumables and its standalone traits belong
+    # under the same original screen title.
+    if mode == 'storeTrait' or source in ('WellShop', 'RoomShop') or trait in well_traits:
+        group = native('WellShop_Title')
+        if group:
+            return group
+
+    # Keep the genuinely distinct native reward screens distinct.
+    if mode == 'echoLastRunExact':
+        text_id = _ECHO_LAST_RUN_TITLE_ID
+    elif mode == 'seleneTalent' or family == 'hexTalent':
+        text_id = _SELENE_TALENT_TITLE_ID
+    elif mode == 'seleneSpell' or family == 'hex':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Selene']
+    elif mode in ('chaosBlessing', 'chaosCurse') or family == 'chaos':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Chaos']
+    elif mode == 'hammerNative' or family == 'hammer':
+        text_id = _HAMMER_TITLE_ID
+    elif source == 'Echo':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Echo']
+    elif family in ('arcana', 'keepsake', 'familiar', 'weaponAspect', 'biomeState'):
+        # The owner here is a member of a system (a card, a weapon, etc.).
+        # Do not split the picker into individual owner/strategy buckets.
+        text_id = None
+    else:
+        text_id = _SPECIAL_SOURCE_LOCALIZATION_IDS.get(source, source)
+    group = native(text_id)
+    if group:
+        return group
+
+    # No verified bilingual native title: retain an explicitly Trainer-owned
+    # family label, rather than inventing a native source or using an internal id.
+    if family not in _CURRENT_RUN_FAMILY_LABELS:
+        family = 'other'
+    title, english = _CURRENT_RUN_FAMILY_LABELS[family]
+    return {'id': 'family:' + family, 'title': title, 'englishTitle': english,
+            'nativeTitleId': None}
+
+
 def localize_catalog(decoded, game_path=None):
     entries=decoded.get('rewards')
     if not isinstance(entries,list):entries=decoded.get('boons')
@@ -323,6 +382,17 @@ def localize_catalog(decoded, game_path=None):
     localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
+    reference_terms = {
+        term.localization_id: term
+        for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
+        if term.localization_id
+    }
+    well_traits = {
+        item.get('trait') for item in entries
+        if isinstance(item, dict) and item.get('trait')
+        and (item.get('acquisitionMode') == 'storeTrait'
+             or item.get('sourceId') in ('WellShop', 'RoomShop'))
+    }
     fallback_special=[]
     for item in entries:
         if not isinstance(item,dict):continue
@@ -444,6 +514,8 @@ def localize_catalog(decoded, game_path=None):
                         item['sectionTitle']=official_title
                     if isinstance(official_title_en,str) and official_title_en:
                         item['englishSectionTitle']=official_title_en
+        if group == 'exact':
+            item['sourceGroup'] = _source_group(item, zh, en, reference_terms, well_traits)
     for item in resources:
         if not isinstance(item,dict) or not isinstance(item.get('id'),str):continue
         identifier=item['id']
@@ -584,6 +656,7 @@ def localize_catalog(decoded, game_path=None):
 
         item['displayName']=display_zh
         item['englishName']=display_en
+        item['sourceGroup'] = _source_group(item, zh, en, reference_terms, well_traits)
 
         linked_trait=item.get('linkedTrait')
         if isinstance(linked_trait,str) and linked_trait:

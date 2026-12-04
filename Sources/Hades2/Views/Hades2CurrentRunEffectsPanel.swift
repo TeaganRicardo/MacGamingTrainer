@@ -69,6 +69,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                 trait.displayName, trait.englishName,
                 trait.linkedDisplayName, trait.linkedEnglishName,
                 trait.sourceName, trait.sourceEnglishName,
+                trait.sourceGroup?.title ?? "", trait.sourceGroup?.englishTitle ?? "",
             ].contains { $0.localizedCaseInsensitiveContains(traitSearch) }
         }
         return rows.sorted {
@@ -81,7 +82,18 @@ struct Hades2CurrentRunEffectsPanel: View {
         }
     }
 
+    private func traitSourceGroupID(_ trait: CurrentRunTrait) -> String {
+        if let group = trait.sourceGroup { return group.id }
+        if trait.family == "arcana" || trait.sourceID.isEmpty {
+            return "family:\(trait.family)"
+        }
+        return "source:\(trait.sourceID)"
+    }
+
     private func traitSourceLabel(_ trait: CurrentRunTrait) -> String {
+        if let group = trait.sourceGroup {
+            return localization.language == .en ? group.englishTitle : group.title
+        }
         let presentationKey = "hades2.traits.family.\(trait.family)"
         let localizedFamily = text(presentationKey)
 
@@ -100,18 +112,20 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private var currentRunTraitPickerSections: [TrainerPickerSection<CurrentRunTrait>] {
-        var titles: [String] = []
+        var order: [String] = []
+        var titles: [String: String] = [:]
         var buckets: [String: [CurrentRunTrait]] = [:]
         for trait in filteredCurrentRunTraits {
-            let title = traitSourceLabel(trait)
-            if buckets[title] == nil {
-                titles.append(title)
-                buckets[title] = []
+            let groupID = traitSourceGroupID(trait)
+            if buckets[groupID] == nil {
+                order.append(groupID)
+                titles[groupID] = traitSourceLabel(trait)
+                buckets[groupID] = []
             }
-            buckets[title, default: []].append(trait)
+            buckets[groupID, default: []].append(trait)
         }
-        return titles.enumerated().map { index, title in
-            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+        return order.enumerated().map { index, groupID in
+            TrainerPickerSection(id: index, title: titles[groupID] ?? "", items: buckets[groupID] ?? [])
         }
     }
 

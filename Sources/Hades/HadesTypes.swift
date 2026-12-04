@@ -365,6 +365,20 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
     let rarities: [String]
     let supportsLevel: Bool
     let acquirable: Bool?
+    var sources: [String]? = nil
+    var isDuo: Bool? = nil
+
+    var presentationSourceID: String {
+        if kind == "boon", isDuo == true { return "boon:duo" }
+        guard let sources, !sources.isEmpty else { return "\(kind):\(id)" }
+        return "\(kind):\(sources.sorted().joined(separator: "|"))"
+    }
+
+    var presentationSourceLabelKey: String? {
+        if kind == "boon", isDuo == true { return "hades.kind.duo" }
+        if kind == "keepsake" || kind == "companion" { return "hades.kind.\(kind)" }
+        return nil
+    }
 
     func name(language: String) -> String { names[language] ?? names["en"] ?? id }
     func description(language: String) -> String { descriptions[language] ?? descriptions["en"] ?? "" }

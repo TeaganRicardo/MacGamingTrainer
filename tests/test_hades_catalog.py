@@ -37,6 +37,13 @@ assert get_entry('ChaosCurseNoMoneyTrait')['kind'] == 'curse'
 assert get_entry('ChaosCurseNoMoneyTrait')['acquirable'] is False
 assert get_entry('TemporaryImprovedWeaponTrait')['kind'] == 'temporary'
 assert get_entry('BouldyBlessing_Attack')['kind'] == 'special'
+well_entries = [row for row in data()['entries'] if row['source'] == 'TemporaryEffects']
+assert len(well_entries) == 18
+assert all(row['sourceNames'] == {'zh-CN': '卡戎之井', 'en': 'Well of Charon'} for row in well_entries)
+bouldy_entries = [row for row in data()['entries'] if row['source'] == 'NPCSpecialEffects']
+assert len(bouldy_entries) == 7
+assert all(row['sourceNames'] == row['names'] == {'zh-CN': '石之心', 'en': 'Heart of Stone'}
+           for row in bouldy_entries)
 patroclus_traits = {'TemporaryDoorHealTrait_Patroclus', 'TemporaryImprovedWeaponTrait_Patroclus',
                     'UpgradedTemporaryLastStandHealTrait'}
 for identifier in patroclus_traits:
@@ -62,6 +69,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-catalog-') as directory:
       NativeHammer = {}, NativeBlessing = {}, NativeGift = { Slot = "Keepsake" },
       NativeCompanion = { Slot = "Assist" }, EnemyOnlyTrait = {}, NativeCurse = {},
       NativeRuntimeTrait = { CustomTitle = "NativeRuntimeTitle" }, NativePatroclus = {},
+      NativeStoreTrait = {},
     }''')
     (scripts / 'LootData.lua').write_text('''LootData = {
       ZeusUpgrade = { Traits = { "NativeBoon" }, LinkedUpgrades = { NativeBoon = {} } },
@@ -70,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-catalog-') as directory:
       WeaponUpgrade={ Traits={"NativeHammer"} },
       TrialUpgrade={PermanentTraits={"NativeBlessing"}, TemporaryTraits={"NativeCurse"}},
     }''')
-    (scripts / 'StoreData.lua').write_text('StoreData = {}')
+    (scripts / 'StoreData.lua').write_text('StoreData = { RoomShop = { Traits = { "NativeStoreTrait" } } }')
     (scripts / 'NPCData.lua').write_text('''PresetEventArgs = { PatroclusBenefitChoices = {
       { { PostLineThreadedFunctionName="PatroclusBuff", PostLineFunctionArgs={ TraitName="NativePatroclus" } } },
       { { PostLineThreadedFunctionName="PatroclusBuff", PostLineFunctionArgs={ LastStand={Count=100} } } },
@@ -85,7 +93,8 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
         text.mkdir(parents=True)
         names = ['NativeBoon', 'NativeHammer', 'NativeBlessing', 'NativeGift', 'NativeCompanion',
                  'NativeCurse', 'ZeusUpgrade', 'WeaponUpgrade', 'TrialUpgrade', 'NativeRuntimeTitle',
-                 'NativePatroclus', 'NPC_Patroclus_01', *RESOURCE_TEXT_IDS.values()]
+                 'NativePatroclus', 'NPC_Patroclus_01', 'NativeStoreTrait', 'Store_Title',
+                 *RESOURCE_TEXT_IDS.values()]
         records = '\n'.join('{ Id = ' + json.dumps(name) + ' DisplayName = ' + json.dumps(language + ':' + name)
                             + ' Description = "Native {#BoldFormat}description{#PreviousFormat} {$TooltipData.Value}" }'
                             for name in names)
@@ -94,7 +103,10 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
     result = generate(content, require_lua52('Hades catalog generation'))
     entries = {row['id']: row for row in result['entries']}
     assert set(entries) == {'NativeBoon', 'NativeHammer', 'NativeBlessing', 'NativeCurse', 'NativeGift',
-                            'NativeCompanion', 'NativePatroclus'}
+                            'NativeCompanion', 'NativePatroclus', 'NativeStoreTrait'}
+    assert entries['NativeStoreTrait']['sourceNames'] == {
+        'zh-CN': 'zh-CN:Store_Title', 'en': 'en:Store_Title'
+    }
     assert entries['NativePatroclus']['sourceNames']['zh-CN'] == 'zh-CN:NPC_Patroclus_01'
     assert entries['NativeBoon']['rarities'] == ['Common', 'Heroic']
     assert entries['NativeCompanion']['kind'] == 'companion'
