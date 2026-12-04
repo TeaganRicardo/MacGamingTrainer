@@ -206,7 +206,7 @@ struct Hades2BoonAcquisitionPanel: View {
         // Legacy snapshots do not carry the presentation projection. Keep
         // their selection stable without using a localized label or sort rank.
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        let source = ["arcana", "biomeState", "keepsake", "familiar", "weaponAspect"].contains(mode)
+        let source = ["arcana", "biomeState"].contains(mode)
             ? "" : option.sourceId
         return "\(source)|\(mode)"
     }

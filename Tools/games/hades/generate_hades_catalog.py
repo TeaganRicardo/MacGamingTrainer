@@ -146,6 +146,21 @@ def render_text(records, identifier, field, seen=()):
     return re.sub(r'[ \t]+', ' ', value).strip()
 
 
+def source_title(records, source, language, trait_title):
+    # Store_Title is the same native text identity used by the world catalog.
+    # Bouldy's variants share their native reward title.
+    if source == 'TemporaryEffects':
+        title = render_text(records, 'Store_Title', 'DisplayName')
+        if not title:
+            raise ValueError(f'Missing native well title for {language}')
+        return title
+    if source == 'NPCSpecialEffects':
+        return trait_title
+    return render_text(records, source, 'DisplayName') or (
+        {'zh-CN': '信物', 'en': 'Keepsakes'}[language] if source == 'GiftOrdering' else source
+    )
+
+
 def generate(content, lua):
     content = Path(content)
     paths = [content / 'Scripts' / name for name in SCRIPTS]
@@ -173,20 +188,6 @@ def generate(content, lua):
             raise ValueError(f'Missing native bilingual name: {identifier} / {trait["textId"]}')
         sources = sorted(trait['sources'])
 
-        def source_title(records, source, language):
-            # Store_Title is the same native text identity used by the world
-            # catalog. Bouldy's variants share their native reward title.
-            if source == 'TemporaryEffects':
-                title = render_text(records, 'Store_Title', 'DisplayName')
-                if not title:
-                    raise ValueError(f'Missing native well title for {language}')
-                return title
-            if source == 'NPCSpecialEffects':
-                return names[language]
-            return render_text(records, source, 'DisplayName') or (
-                {'zh-CN': '信物', 'en': 'Keepsakes'}[language] if source == 'GiftOrdering' else source
-            )
-
         rarities = [value for value in ('Common', 'Rare', 'Epic', 'Heroic', 'Legendary')
                     if value in trait['rarities']] or ['Common']
         entries.append({
@@ -195,7 +196,7 @@ def generate(content, lua):
             'descriptions': {language: render_text(records, trait['textId'], 'Description')
                              for language, records in localized.items()},
             'source': sources[0], 'sources': sources,
-            'sourceNames': {language: ' / '.join(source_title(records, source, language) for source in sources)
+            'sourceNames': {language: ' / '.join(source_title(records, source, language, names[language]) for source in sources)
                             for language, records in localized.items()},
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],

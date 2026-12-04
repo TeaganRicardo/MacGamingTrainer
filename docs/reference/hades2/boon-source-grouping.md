@@ -3,7 +3,7 @@
 The source selector and the mounted-effect picker use a presentation group identity independent of acquisition strategy, sort rank, and language. A group's title is resolved from the same native localization identity in both languages when verified.
 
 - Olympian and NPC rewards use their native source identity.
-- Well of Charon uses `WellShop_Title` for both native shop traits and standalone entries whose explicit source is WellShop. A duration/counter alone is not evidence of shop ownership.
+- Well of Charon uses `WellShop_Title` for both native shop traits and standalone entries whose explicit source is WellShop. The resident's mounted temporary family already requires native ShopTrait inheritance, so a mounted-only snapshot has the same grouping. A duration/counter alone is not evidence of shop ownership.
 - Selene's gifts and Path of Stars, Echo's previous-run choice, Chaos and Hammer retain distinct native screen identities where appropriate.
 - Arcana, Keepsakes, Familiar, Weapon Aspect and Biome State are system groups. Their existing Trainer-owned family labels are fallback presentation vocabulary, not verified native screen titles.
 - Unknown effects retain an explicit family fallback; internal IDs are never displayed as source names.

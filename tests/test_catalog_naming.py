@@ -367,8 +367,6 @@ exact, mounted = parity['rewards'][0], parity['currentRunTraits'][0]
 assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted['englishName'])
 assert (exact['name'], exact['englishName']) == ('原生托盘名称', 'Native Tray Title')
 
-print('catalog_naming_ok')
-
 # Source grouping is a presentation projection. Native Well ownership joins
 # different acquisition strategies and mounted rows without changing routing.
 group_fixture = {
@@ -383,7 +381,7 @@ group_fixture = {
          'kind': 'trait', 'group': 'exact', 'family': 'temporary',
          'acquisitionMode': 'storeTrait', 'sortGroup': 12},
         {'id': 'managed:UnclassifiedTemporary', 'trait': 'UnclassifiedTemporary',
-         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'kind': 'trait', 'group': 'exact', 'family': 'other', 'remainingUses': 3,
          'acquisitionMode': 'managedObserved', 'sortGroup': 900},
         {'id': 'arcana:First', 'trait': 'FirstArcana', 'kind': 'trait', 'group': 'exact',
          'family': 'arcana', 'sourceId': 'First', 'acquisitionMode': 'arcana'},
@@ -393,7 +391,7 @@ group_fixture = {
     'currentRunTraits': [
         {'name': 'TemporaryDoorHealTrait', 'family': 'temporary'},
         {'name': 'ManaOverTimeRefundTrait', 'family': 'other', 'sourceId': 'WellShop'},
-        {'name': 'UnclassifiedTemporary', 'family': 'temporary'},
+        {'name': 'UnclassifiedTemporary', 'family': 'other', 'remainingUses': 3},
     ],
 }
 source_groups = localized(group_fixture, {'WellShop_Title': '卡戎之井'},
@@ -409,3 +407,26 @@ assert source_groups['rewards'][2]['sortGroup'] == 12
 assert source_groups['rewards'][3]['sourceGroup'] != well_group
 assert source_groups['rewards'][3]['sourceGroup'] == source_groups['currentRunTraits'][2]['sourceGroup']
 assert source_groups['rewards'][4]['sourceGroup'] == source_groups['rewards'][5]['sourceGroup']
+# A mounted-only status update carries the same ShopTrait ownership proof;
+# the result must not depend on whether the catalog was included in the reply.
+mounted_only = localized({'currentRunTraits': [
+    {'name': 'TemporaryDoorHealTrait', 'family': 'temporary'},
+]}, {}, {})['currentRunTraits'][0]
+assert mounted_only['sourceGroup'] == well_group
+
+assert ordinary['sourceGroup'] == {
+    'id': 'native:ZeusUpgrade', 'title': '宙斯', 'englishTitle': 'Zeus',
+    'nativeTitleId': 'ZeusUpgrade'
+}
+assert direct['sourceGroup']['id'] == 'native:NPC_Artemis_Field_01'
+assert hex_row['sourceGroup']['id'] == 'native:SpellScreenMenu_Title'
+assert talent_row['sourceGroup']['id'] == 'native:TalentScreenMenu_Title'
+assert echo_direct['sourceGroup']['id'] == 'native:EchoChoiceMenu_Title'
+assert echo_last_run['sourceGroup']['id'] == 'native:EchoChoiceMenu_LastRun'
+assert hammer_exact['sourceGroup'] == hammer_live['sourceGroup']
+assert frog['sourceGroup'] == cat['sourceGroup'] == raven['sourceGroup']
+assert frog['sourceGroup']['nativeTitleId'] is None
+assert arcana['sourceGroup']['id'] == 'family:arcana'
+assert keepsake['sourceGroup']['id'] == 'family:keepsake'
+
+print('catalog_naming_ok')

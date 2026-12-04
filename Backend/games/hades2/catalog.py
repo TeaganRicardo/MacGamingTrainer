@@ -282,12 +282,14 @@ def _english_group_label(value, english_names):
     return _PRODUCT_LABEL_EN_BY_ZH.get(value, '')
 
 
-def _source_group(item, zh, en, reference_terms, well_traits):
+def _source_group(item, zh, en, reference_terms):
     """Project a display group without changing catalog routing or eligibility."""
     mode = item.get('acquisitionMode')
     family = item.get('family') or 'other'
     source = item.get('sourceId')
-    trait = item.get('trait') or item.get('name')
+    # The resident's temporary family is backed by ShopTrait inheritance
+    # (temporaryModel.isManaged == isWellOwner), not a duration counter.
+    # Consequently mounted-only snapshots retain the same native group.
 
     def native(text_id):
         if not text_id:
@@ -303,7 +305,7 @@ def _source_group(item, zh, en, reference_terms, well_traits):
     # Acquisition strategy is evidence of ownership, never part of a display
     # key. Both the native Well consumables and its standalone traits belong
     # under the same original screen title.
-    if mode == 'storeTrait' or source in ('WellShop', 'RoomShop') or trait in well_traits:
+    if mode == 'storeTrait' or source in ('WellShop', 'RoomShop') or family == 'temporary':
         group = native('WellShop_Title')
         if group:
             return group
@@ -386,12 +388,6 @@ def localize_catalog(decoded, game_path=None):
         term.localization_id: term
         for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
         if term.localization_id
-    }
-    well_traits = {
-        item.get('trait') for item in entries
-        if isinstance(item, dict) and item.get('trait')
-        and (item.get('acquisitionMode') == 'storeTrait'
-             or item.get('sourceId') in ('WellShop', 'RoomShop'))
     }
     fallback_special=[]
     for item in entries:
@@ -515,7 +511,7 @@ def localize_catalog(decoded, game_path=None):
                     if isinstance(official_title_en,str) and official_title_en:
                         item['englishSectionTitle']=official_title_en
         if group == 'exact':
-            item['sourceGroup'] = _source_group(item, zh, en, reference_terms, well_traits)
+            item['sourceGroup'] = _source_group(item, zh, en, reference_terms)
     for item in resources:
         if not isinstance(item,dict) or not isinstance(item.get('id'),str):continue
         identifier=item['id']
@@ -656,7 +652,7 @@ def localize_catalog(decoded, game_path=None):
 
         item['displayName']=display_zh
         item['englishName']=display_en
-        item['sourceGroup'] = _source_group(item, zh, en, reference_terms, well_traits)
+        item['sourceGroup'] = _source_group(item, zh, en, reference_terms)
 
         linked_trait=item.get('linkedTrait')
         if isinstance(linked_trait,str) and linked_trait:
