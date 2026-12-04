@@ -6,7 +6,7 @@ waiting and receipts; this module maps them onto Hades errors.
 from core.adapter import AdapterError
 from core.command_mailbox import (  # noqa: F401 - re-exported status values
     BUSY, CANCELLED, CAPACITY, CLOSED, DUPLICATE, EMPTY, ERROR, INVALID, OK,
-    POISONED, STALE, SUCCESS, UNKNOWN, CommandMailbox,
+    POISONED, STALE, SUCCESS, UNKNOWN, CommandMailbox, Refusal, UnknownOutcome,
 )
 from .operation_budgets import EXPRESSION_TIMEOUT_MICROSECONDS
 
@@ -84,33 +84,26 @@ class HadesCommandMailbox(CommandMailbox):
             diagnostic=f'MGTMailboxClose returned {status}',
         )
 
-    def _interpret(self, receipt, text, *, mutating):
-        if receipt.outcome == CANCELLED:
-            self.acknowledge()
-            raise AdapterError('runtime_not_ready', 'hades.error.runtimeNotReady',
-                               diagnostic='Hades mailbox command was cancelled before execution')
-        if receipt.outcome == ERROR:
-            if 'hades.error.outcomeUnknown' in text or 'MGT_OUTCOME_UNKNOWN:' in text:
-                raise self._unknown(text)
-            if receipt.status == GENERATION_CHANGED:
-                self.acknowledge()
-                raise AdapterError('resident_generation_missing', 'hades.error.runtimeNotReady',
-                                   diagnostic=text or 'Lua runtime generation changed before command execution')
-            if receipt.status == STACK_UNAVAILABLE:
-                self.acknowledge()
-                raise AdapterError('runtime_not_ready', 'hades.error.runtimeNotReady', diagnostic=text)
-            if 'hades.error.restartRequired' in text:
-                self.acknowledge()
-                raise AdapterError('restart_required', 'hades.error.restartRequired', diagnostic=text)
-            for key in KNOWN_LUA_REFUSAL_KEYS:
-                if 'hades.error.' + key in text:
-                    self.acknowledge()
-                    raise AdapterError('runtime_not_ready', 'hades.error.' + key, diagnostic=text)
-            if mutating:
-                raise self._unknown(text or 'Unexpected Lua error during mutating command')
-            self.acknowledge()
-            raise AdapterError('lua_error', 'hades.error.debuggerCall', diagnostic=text or 'Lua execution failed')
-        return text
+    def _cancelled_error(self):
+        return AdapterError('runtime_not_ready', 'hades.error.runtimeNotReady',
+                            diagnostic='Hades mailbox command was cancelled before execution')
+
+    def _classify_error(self, receipt, text, *, mutating):
+        if 'hades.error.outcomeUnknown' in text or 'MGT_OUTCOME_UNKNOWN:' in text:
+            return UnknownOutcome(text)
+        if receipt.status == GENERATION_CHANGED:
+            return Refusal(AdapterError('resident_generation_missing', 'hades.error.runtimeNotReady',
+                                        diagnostic=text or 'Lua runtime generation changed before command execution'))
+        if receipt.status == STACK_UNAVAILABLE:
+            return Refusal(AdapterError('runtime_not_ready', 'hades.error.runtimeNotReady', diagnostic=text))
+        if 'hades.error.restartRequired' in text:
+            return Refusal(AdapterError('restart_required', 'hades.error.restartRequired', diagnostic=text))
+        for key in KNOWN_LUA_REFUSAL_KEYS:
+            if 'hades.error.' + key in text:
+                return Refusal(AdapterError('runtime_not_ready', 'hades.error.' + key, diagnostic=text))
+        if mutating:
+            return UnknownOutcome(text or 'Unexpected Lua error during mutating command')
+        return Refusal(AdapterError('lua_error', 'hades.error.debuggerCall', diagnostic=text or 'Lua execution failed'))
 
     def execute(self, source, *, timeout_seconds=EXPRESSION_TIMEOUT_MICROSECONDS / 1_000_000, mutating=False):
         return self._execute(source, timeout_seconds, mutating=mutating)

@@ -6,12 +6,16 @@ and unknown work. The module's native mailbox library is also loaded locally,
 so C11 atomics, rather than Python mmap writes, publish every cross-process
 transition (Native/CommandMailbox/MailboxProtocol.h).
 
-A module subclasses CommandMailbox, sets the class attributes below and
-defines the error hooks and `_interpret`, which turns a completed receipt into
-a reply or a module error. The payload language is the module's business.
+Core owns every receipt transition: it acknowledges a cancellation or a known
+refusal, and poisons the lease when an outcome is unknown. A successful reply
+stays pending until the caller accepts it with acknowledge(). A module
+subclasses CommandMailbox, sets the class attributes below, defines the error
+hooks and classifies each ERROR receipt with `_classify_error`. The payload
+language is the module's business.
 """
 
 import ctypes
+from dataclasses import dataclass
 import logging
 import math
 import mmap
@@ -27,6 +31,20 @@ from core.operation_profile import record
 OK, EMPTY, BUSY, STALE, INVALID, CLOSED, POISONED, DUPLICATE, CAPACITY = range(9)
 SUCCESS, ERROR, CANCELLED, UNKNOWN = range(4)
 ABI_VERSION = 2
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """The request's outcome is known. Core acknowledges the receipt and raises `error`."""
+
+    error: Exception
+
+
+@dataclass(frozen=True)
+class UnknownOutcome:
+    """The request may have changed the game. Core poisons the lease and raises the outcome-unknown error."""
+
+    detail: str
 
 
 class _Receipt(ctypes.Structure):
@@ -149,14 +167,17 @@ class CommandMailbox:
         """The request was cancelled before the game began it."""
         raise NotImplementedError
 
+    def _cancelled_error(self):
+        """The game completed the request as CANCELLED: it never ran."""
+        raise NotImplementedError
+
     def _close_failed_error(self, status):
         raise NotImplementedError
 
-    def _interpret(self, receipt, text, **options):
-        """Return the reply for a SUCCESS receipt or raise for CANCELLED/ERROR.
+    def _classify_error(self, receipt, text, **options):
+        """Return Refusal(error) or UnknownOutcome(detail) for an ERROR receipt.
 
-        The receipt is pending; call acknowledge() before raising a known
-        refusal, and raise self._unknown(...) to leave it unacknowledged.
+        Never acknowledge or poison here; Core does both from the verdict.
         """
         raise NotImplementedError
 
@@ -266,7 +287,18 @@ class CommandMailbox:
             receipt.status,
         )
         self._pending_sequence = sequence
-        return self._interpret(receipt, text, **options)
+        if receipt.outcome == SUCCESS:
+            return text
+        if receipt.outcome == CANCELLED:
+            self.acknowledge()
+            raise self._cancelled_error()
+        verdict = self._classify_error(receipt, text, **options)
+        if isinstance(verdict, Refusal):
+            self.acknowledge()
+            raise verdict.error
+        if isinstance(verdict, UnknownOutcome):
+            raise self._unknown(verdict.detail)
+        raise self._unknown(f"{self.label} returned no verdict for an error receipt: {text}")
 
     def _execute(self, source, timeout_seconds, **options):
         if self.tainted:

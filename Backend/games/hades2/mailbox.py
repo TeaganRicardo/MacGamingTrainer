@@ -6,7 +6,7 @@ waiting and receipts; this module maps them onto Hades II errors.
 from core.adapter import AdapterError
 from core.command_mailbox import (  # noqa: F401 - re-exported status values
     BUSY, CANCELLED, CAPACITY, CLOSED, DUPLICATE, EMPTY, ERROR, INVALID, OK,
-    POISONED, STALE, SUCCESS, UNKNOWN, CommandMailbox,
+    POISONED, STALE, SUCCESS, UNKNOWN, CommandMailbox, Refusal, UnknownOutcome,
 )
 from .config import LUA_TRANSPORT_RESULT_LIMIT_BYTES, LUA_TRANSPORT_SOURCE_LIMIT_BYTES
 from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
@@ -55,18 +55,17 @@ class Hades2CommandMailbox(CommandMailbox):
             diagnostic=f"MGTMailboxClose returned {status}",
         )
 
-    def _interpret(self, receipt, text):
-        if receipt.outcome == CANCELLED:
-            self.acknowledge()
-            raise AdapterError("waiting", "hades2.error.commandNotExecuted")
-        if receipt.outcome == ERROR:
-            if "MGT_OUTCOME_UNKNOWN:" in text:
-                raise self._unknown(text)
-            self.acknowledge()
-            if receipt.status == GENERATION_CHANGED:
-                raise AdapterError("resident_generation_missing", "Lua runtime generation changed before command execution")
-            raise AdapterError("lua_error", text or "hades2.error.luaFailed")
-        return text
+    def _cancelled_error(self):
+        return AdapterError("waiting", "hades2.error.commandNotExecuted")
+
+    def _classify_error(self, receipt, text):
+        if "MGT_OUTCOME_UNKNOWN:" in text:
+            return UnknownOutcome(text)
+        if receipt.status == GENERATION_CHANGED:
+            return Refusal(
+                AdapterError("resident_generation_missing", "Lua runtime generation changed before command execution")
+            )
+        return Refusal(AdapterError("lua_error", text or "hades2.error.luaFailed"))
 
     def execute(self, source, *, timeout_seconds=LUA_EXPRESSION_TIMEOUT_SECONDS):
         return self._execute(source, timeout_seconds)
