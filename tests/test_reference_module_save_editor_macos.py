@@ -1,0 +1,128 @@
+"""Open the reference module's real Save Editor action and Apply one native edit."""
+
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from fixture_budgets.core_save import JOURNEY_BUDGETS
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from test_reference_module_save_editor import FIXTURE, ORIGINAL, ROOT, UPDATED
+
+MGT_PLATFORM = "macos"
+
+JOURNEY = r"""
+func wait(_ message: String, for predicate: () -> Bool) {
+    let deadline = Date().addingTimeInterval(5)
+    while !predicate() && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    precondition(predicate(), message)
+}
+
+func fields(_ view: NSView) -> [NSTextField] {
+    (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields)
+}
+
+NSApplication.shared.setActivationPolicy(.accessory)
+enableNativeAccessibility()
+let args = CommandLine.arguments
+let defaults = InMemoryDefaults()
+let localization = TrainerLocalizationStore(defaults: defaults)
+localization.language = .en
+let session = TrainerBackendSession(client: BackendClient(process:
+    BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"])))
+let context = TrainerGameContext<ReferenceFixtureGameModule>(
+    session: session,
+    backendScriptURL: URL(fileURLWithPath: args[2]),
+    logSink: TrainerLogSink(url: URL(fileURLWithPath: args[3]).appendingPathComponent("trainer.log")),
+    localization: localization,
+    makeModel: { ReferenceFixtureModel(services: $0, defaults: defaults) }
+)
+wait("reference module backend unavailable") { context.model.canUseBackend }
+let windows = TrainerToolWindowStore()
+var editor: NSWindow?
+let actions = TrainerToolWindowActions { id, title, content in
+    editor = windows.open(id: id, title: title, localization: localization, theme: .standard, content: content)
+}
+let catalog = ReferenceFixtureGameModule.makeManagementCatalog(
+    model: context.model, localization: localization, toolWindows: actions
+)
+catalog?.saveEditor?.perform()
+guard let window = editor, let root = window.contentView else { fatalError("Save Editor action did not open") }
+wait("Gold did not load") {
+    root.layoutSubtreeIfNeeded()
+    return fields(root).contains { $0.accessibilityLabel() == "Gold" && $0.stringValue == "12" }
+}
+let field = fields(root).first { $0.accessibilityLabel() == "Gold" }!
+field.scrollToVisible(field.bounds)
+precondition(window.makeFirstResponder(field), "Gold field did not focus")
+guard let input = field.currentEditor() as? NSTextView else { fatalError("Gold field editor missing") }
+input.selectAll(nil)
+input.insertText("46", replacementRange: input.selectedRange())
+input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+window.makeFirstResponder(nil)
+let applyTitle = localization.localized("host.saveEditor.apply")
+wait("Apply was not enabled after editing Gold") {
+    root.layoutSubtreeIfNeeded()
+    return namedNativeControl(root, role: "AXButton", name: applyTitle)?.enabled == true
+}
+precondition(namedNativeControl(root, role: "AXButton", name: applyTitle)?.press() == true)
+let slot = URL(fileURLWithPath: args[4])
+wait("Apply did not write the fixture save") {
+    (try? String(contentsOf: slot, encoding: .utf8))?.contains("\"gold\" : 46") == true
+}
+print("reference_module_native_save_editor_ok")
+"""
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="mgt-reference-native-save-") as td:
+        temp = Path(td).resolve()
+        checkout = temp / "project"
+        (checkout / "Backend/games").mkdir(parents=True)
+        shutil.copytree(ROOT / "Backend/core", checkout / "Backend/core")
+        shutil.copytree(FIXTURE / "backend", checkout / "Backend/games/reference_fixture")
+        shutil.copytree(ROOT / "Sources/Core", checkout / "Sources/Core")
+        shutil.copytree(FIXTURE / "frontend", checkout / "Sources/ReferenceFixture")
+        shutil.copytree(ROOT / "Tools", checkout / "Tools")
+        shutil.copy2(ROOT / "Info.plist", checkout / "Info.plist")
+        home = temp / "home"
+        slot = home / "ReferenceFixture/Saves/Slot1.json"
+        slot.parent.mkdir(parents=True)
+        slot.write_bytes(ORIGINAL)
+        worker = checkout / "Backend/core/server.py"
+        harness = temp / "main.swift"
+        harness.write_text("import AppKit\nimport SwiftUI\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
+        binary = temp / "reference-save"
+        compile_swift_test(
+            games=("reference_fixture",),
+            checkout=checkout,
+            harness_sources=[
+                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                harness,
+            ],
+            output=binary,
+            cwd=checkout,
+        )
+        result = launch_fixture(
+            [str(binary), FixtureWorker(sys.executable), str(worker), str(temp), str(slot)],
+            journey="native.reference_module_save_editor",
+            budgets=JOURNEY_BUDGETS,
+            cwd=checkout,
+            env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(temp)},
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode == 0 and "reference_module_native_save_editor_ok" in result.stdout, (
+            result.stdout, result.stderr, (temp / "trainer.log").read_text(encoding="utf-8")
+        )
+        assert slot.read_bytes() == UPDATED
+    print("reference_module_save_editor_macos_ok")
+
+
+if __name__ == "__main__":
+    main()
