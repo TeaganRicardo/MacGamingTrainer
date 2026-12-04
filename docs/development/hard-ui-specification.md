@@ -295,6 +295,12 @@ Rules are tagged by how they are enforced:
    - [`TrainerGamePages`](../../Sources/Core/Host/TrainerGamePages.swift#L29-L36) keeps every game page mounted in a `ZStack` (using `.opacity`, `.allowsHitTesting`, `.accessibilityHidden`, `.zIndex`).
    - Subscribe to [`TrainerGamePageVisibilityGate` / `TrainerGamePageVisibilityObserver`](../../Sources/Core/Host/TrainerGameContext.swift#L29-L68) **at the narrowest leaf view that needs visibility** (e.g., an individual slider, `TrainerWorkbenchSearchField`, `TrainerFeedbackOverlay`, `TrainerCurrentIssuesEntry`, or `TrainerDisclosure`). **Never** attach it at a module's root page view, or switching games invalidates and diffs the entire workbench tree.
 
+3. **One View per Workbench Section (`#1112`)** `[Regression-tested]` `[Hard review rule]`
+   - A module page is one view per workbench section, reading the module's `@Observable` model ([module standard §2.3](game-module-standard.md#2-architecture-module-boundaries--core-purity)). Each section's body reads only the state that section shows, so a change redraws that section and no other.
+   - The page root stacks the sections, presents sheets and observes page visibility. It reads nothing else from the model. Pass the model to each section; never pass values read at the root, since that redraws every section whenever one of those values changes.
+   - Read `trainerManagementGroups` only in the Management section. The Host rebuilds those groups whenever its own state changes.
+   - The [reference template](../../ContractFixtures/reference_module/frontend/ReferenceFixtureModule.swift) shows the shape.
+
 ---
 
 ## 10. Feedback, Current Issues, Workbench Search, Management & Tool Windows
@@ -334,6 +340,7 @@ Rules are tagged by how they are enforced:
 | **Verb buttons & destructive actions** | Icon-free `TrainerPrimaryActionButton` / `TrainerSecondaryActionButton` sized cleanly via `TrainerActionWidthRole` | Legacy destructive buttons (e.g. `Remove` with an icon) and ad-hoc widths such as `.sheet` on main-workbench controls or hardcoded `maxWidth: 88` |
 | **Declarative cheat views vs hand-rolled rows** | `CheatCatalog` + [`TrainerCheatRenderer`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) with `.key(String)` labels & panel-local shortcut-lane equalization | Legacy hand-rolled single-row actions (`openSellTraits`) and uneven multi-row shortcut alignment still exist from earlier migrations |
 | **Inline warning vs failure tone & alignment** | `TrainerDiagnosticsView` status semantics; panel-local shared shortcut lane + `ZStack` hidden caption/shortcut equalization | Older custom views contain ad-hoc badge/notice layouts that predate `TrainerDualPickerActionRow` / `TrainerDualInlinePickerLayout` |
+| **Page shape** | One view per workbench section over an `@Observable` model ([§9.3](#9-motion--page-visibility-isolation)) | `Hades2TrainerView` and `HadesTrainerView` observe the whole `ObservableObject` model, so every publish redraws every section (Hades II: `#1104`) |
 
 ---
 
