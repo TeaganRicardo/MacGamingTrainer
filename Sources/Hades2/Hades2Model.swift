@@ -576,9 +576,6 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         self.services = services
         self.runLogDirectoryURL = runLogDirectoryURL
         self.shortcutStore = Hades2ShortcutStore(defaults: shortcutDefaults)
-        services.feedback.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &subscriptions)
         services.backendStatusTransitions
             .sink { [weak self] previous, current in
                 guard let self else { return }

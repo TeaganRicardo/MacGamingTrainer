@@ -27,7 +27,6 @@ struct Hades2TrainerView: View {
 
     @ObservedObject var model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.trainerToolWindows) private var toolWindows
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
     @State private var drafts = TrainerObservedDrafts<EditField>(Self.defaultDrafts)
