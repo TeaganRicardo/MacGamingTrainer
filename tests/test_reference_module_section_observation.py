@@ -138,6 +138,22 @@ expect("host change", hostOnly, redrawn: "{MANAGEMENT}", unchanged: ["{PAGE}", "
 
 window.contentView = nil
 window.close()
+
+// Reconciliation can synchronously call code that changes another tracked
+// value. The one-shot observation must already be rearmed when it does.
+var reconciledConnections: [Bool] = []
+let reentrantSubscription = context.objectWillChange.sink {{ _ in
+    reconciledConnections.append(model.connected)
+    if reconciledConnections.count == 1 {{
+        model.applyBackendPayload(["connected": true])
+    }}
+}}
+model.applyBackendPayload(["connected": false])
+pump(0.4)
+reentrantSubscription.cancel()
+if reconciledConnections != [false, true] {{
+    fail("the Host missed a change during reconciliation: \\(reconciledConnections)")
+}}
 _ = hostSubscription
 print("reference_module_section_observation_ok")
 """

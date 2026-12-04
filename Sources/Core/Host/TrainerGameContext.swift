@@ -404,9 +404,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                // Reconciliation can synchronously change more host state.
+                self.trackHostState()
                 self.feedback.syncCurrentIssues()
                 self.modelChanged()
-                self.trackHostState()
             }
         }
     }
