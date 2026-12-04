@@ -760,17 +760,17 @@ def run_context_journey(*, state_only=False):
                 section_items
             ).replace(
                 "    func setEnabled(_ value: Bool)",
-                "    @Published var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
+                "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
                 "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
                 "        pendingTermination = nil\n        done?()\n    }\n"
                 "    func prepareForTermination(completion: @escaping () -> Void) {\n"
                 "        if postponeTermination { pendingTermination = completion; return }\n"
                 "        completion()\n    }\n"
-                "    @Published var activations = 0\n    func hostDidBecomeActive() { activations += 1 }\n"
+                "    var activations = 0\n    func hostDidBecomeActive() { activations += 1 }\n"
                 "    func setEnabled(_ value: Bool)"
             ).replace(
-                "    @ObservedObject var model:",
-                '    @State private var draft = "' + word + ' draft"\n    @ObservedObject var model:'
+                "    @Bindable var model:",
+                '    @State private var draft = "' + word + ' draft"\n    @Bindable var model:'
             ).replace(
                 "        VStack(alignment: .leading, spacing: 12) {",
                 '        VStack(alignment: .leading, spacing: 12) {\n            TextField("Draft", text: $draft)\n'

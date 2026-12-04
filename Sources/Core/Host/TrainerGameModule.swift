@@ -192,6 +192,11 @@ package enum TrainerHostPrimaryActionState {
 
 /// The App owns application lifecycle. A game model only prepares its own
 /// runtime for committed termination after the Host has drained all contexts.
+///
+/// Declare a new model `@Observable` and read it from one view per workbench
+/// section: a change then redraws only the views that read it, and the Host
+/// tracks only these requirements. A model that publishes through
+/// `ObservableObject` redraws its whole page on every change.
 @MainActor
 package protocol TrainerHostModel: ObservableObject {
     var connected: Bool { get }

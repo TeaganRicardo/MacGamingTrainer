@@ -35,7 +35,6 @@ assert "model.enabled.toggle()" not in fixture_source, (
 
 harness = r"""
 import AppKit
-import Combine
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -498,7 +497,7 @@ let profileGate = URL(fileURLWithPath: temporaryHome).appendingPathComponent("ho
 let profileReady = URL(fileURLWithPath: temporaryHome).appendingPathComponent("reference-profile-ready")
 do { try Data().write(to: profileGate) } catch { fail("could not hold reference profile reply") }
 var staleConnectionApplied = false
-let profileObservation = model.$connected.dropFirst().sink { if !$0 { staleConnectionApplied = true } }
+model.testConnectionDidSet = { if !$0 { staleConnectionApplied = true } }
 model.loadProfile("fixture-preset")
 guard waitUntil(2.0, { FileManager.default.fileExists(atPath: profileReady.path) }) else {
     fail("reference profile reply was not held")
@@ -512,7 +511,7 @@ guard waitUntil(2.0, { !model.busy && model.shortcutText(.toggleFeature) == "⌃
     && model.profiles.map(\.name) == ["fixture-preset"] }) else {
     fail("target replacement discarded independent Profile metadata")
 }
-profileObservation.cancel()
+model.testConnectionDidSet = nil
 if staleConnectionApplied || !model.connected || !model.enabled {
     fail("stale Profile connection state reached the current target")
 }
@@ -709,6 +708,17 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
     variant_path.write_text(json.dumps(variant))
     shutil.copytree(ROOT / "Sources/Core", project / "Sources/Core")
     shutil.copytree(FIXTURE / "frontend", project / "Sources/ReferenceFixture")
+
+    # Catch even a transient stale write before a refresh restores the state.
+    # Observation invalidates before the write and can coalesce multiple writes.
+    model_path = project / "Sources/ReferenceFixture/ReferenceFixtureModule.swift"
+    model_source = model_path.read_text()
+    connected = "    private(set) var connected = false"
+    assert model_source.count(connected) == 1
+    model_path.write_text(model_source.replace(connected, '''    @ObservationIgnored var testConnectionDidSet: ((Bool) -> Void)?
+    private(set) var connected = false {
+        didSet { testConnectionDidSet?(connected) }
+    }'''))
     for language in ("zh-CN", "en"):
         shutil.copytree(
             ROOT / f"Resources/Localization/{language}.lproj",

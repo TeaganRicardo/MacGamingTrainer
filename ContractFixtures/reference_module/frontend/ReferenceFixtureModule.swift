@@ -167,25 +167,31 @@ enum ReferenceFixtureRequest {
     }
 }
 
-final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
-    @Published private(set) var connected = false
-    @Published private(set) var enabled = false
-    @Published private(set) var profiles: [TrainerProfileEntry] = []
-    @Published private(set) var diagnostics: [TrainerDiagnosticCheck] = []
-    @Published private(set) var shortcutRevision = 0
-    @Published private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    @Published private(set) var profileShortcutWarning: TrainerTextToken?
-    @Published private(set) var sampleIssueArgument: String?
-    @Published var searchQuery = ""
-    @Published var shortcutSettingsPresented = false
-    @Published var profilesPresented = false
-    @Published var diagnosticsPresented = false
+/// Observation tracks each stored property a view reads, so a change redraws
+/// only the views that read it. The Host tracks only the `TrainerHostModel`
+/// requirements. Mark bookkeeping that no view shows `@ObservationIgnored`.
+@Observable
+final class ReferenceFixtureModel: TrainerHostModel {
+    private(set) var connected = false
+    private(set) var enabled = false
+    private(set) var profiles: [TrainerProfileEntry] = []
+    private(set) var diagnostics: [TrainerDiagnosticCheck] = []
+    private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
+    private(set) var profileShortcutWarning: TrainerTextToken?
+    private(set) var sampleIssueArgument: String?
+    /// The session's status, copied so that only views showing busy state or
+    /// errors redraw when it changes.
+    private(set) var backendStatus: TrainerBackendStatus
+    var searchQuery = ""
+    var shortcutSettingsPresented = false
+    var profilesPresented = false
+    var diagnosticsPresented = false
 
     private let services: TrainerModuleServices
-    private var statusObserver: UUID?
+    @ObservationIgnored private var statusObserver: UUID?
     private var shortcuts: ReferenceFixtureShortcutStore
-    private var diagnosticsGeneration: UInt = 0
-    private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
+    @ObservationIgnored private var diagnosticsGeneration: UInt = 0
+    @ObservationIgnored private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
         self?.shortcutRegistrationFailure = failure
     }) { [weak self] action in
         self?.performShortcut(action)
@@ -194,7 +200,6 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
     private var backendSession: TrainerBackendSession { services.session }
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
-    var backendStatus: TrainerBackendStatus { services.backendStatus }
     var backendAvailable: Bool { backendStatus.backendAvailable }
     var busy: Bool { backendStatus.busy }
     var canUseBackend: Bool { backendAvailable && backendStatus.protocolCompatible }
@@ -236,8 +241,9 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
     init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
         self.services = services
         self.shortcuts = ReferenceFixtureShortcutStore(defaults: defaults)
-        statusObserver = backendSession.observeStatus { [weak self] _, _ in
-            self?.objectWillChange.send()
+        backendStatus = services.backendStatus
+        statusObserver = services.session.observeStatus { [weak self] _, current in
+            self?.backendStatus = current
         }
         installShortcuts()
     }
@@ -376,14 +382,12 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
         if let conflict = shortcuts.set(action, chord: chord) {
             return .conflict(actionID: conflict.rawValue)
         }
-        shortcutRevision += 1
         installShortcuts()
         return .applied
     }
 
     func resetShortcuts() {
         shortcuts.reset()
-        shortcutRevision += 1
         installShortcuts()
     }
 
@@ -454,7 +458,6 @@ final class ReferenceFixtureModel: ObservableObject, TrainerHostModel {
             switch shortcuts.applyProfile(profileShortcuts) {
             case .applied:
                 profileShortcutWarning = nil
-                shortcutRevision += 1
                 installShortcuts()
             case .unsupportedLayoutVersion(let version):
                 profileShortcutWarning = TrainerTextToken(
@@ -501,62 +504,21 @@ enum ReferenceFixtureLocalizationProbe {
     }
 }
 
+/// The page is one view per workbench section. Each section reads only the
+/// model state it shows, so a change redraws that section, not the page. The
+/// page itself reads only the sheet flags from the model.
 struct ReferenceFixtureContent: View {
-    private enum MetricField: Hashable {
-        case profileCount
-    }
-
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerManagementGroups) private var managementGroups
-    @Environment(\.trainerTheme) private var theme
-    @ObservedObject var model: ReferenceFixtureModel
-    @State private var focusedMetric: MetricField?
-    @State private var metricDrafts = TrainerObservedDrafts<MetricField>([.profileCount: "0"])
+    @Bindable var model: ReferenceFixtureModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ReferenceFixtureLocalizationProbe.hostGameLibrary(using: localization))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TrainerMetricGrid {
-                TrainerCounterMetricCard(
-                    title: localization.string("referenceFixture.metric.profiles"),
-                    icon: TrainerSemanticIcon.Tool.profiles,
-                    tint: theme.accent,
-                    text: $metricDrafts.binding(.profileCount),
-                    focus: $focusedMetric,
-                    focusValue: .profileCount,
-                    detail: localization.string("referenceFixture.metric.profilesDetail"),
-                    editable: false
-                )
-            }
-            .trainerSectionTarget(ReferenceFixtureWorkbenchSection.values.id)
-            .trainerObservedDrafts(
-                $metricDrafts,
-                observed: [.profileCount: String(model.profiles.count)],
-                focused: focusedMetric
-            )
-            // Common Controls: the catalog's toggles in visible order, which is
-            // also the order of their default hotkeys.
-            VStack(spacing: 1) {
-                ForEach(ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle)) { cheat in
-                    TrainerCheatToggleRow(
-                        definition: cheat,
-                        state: model.featurePresentation(cheat)
-                            .trainerControlState(using: theme, localization: localization),
-                        shortcutText: cheat.shortcutID
-                            .flatMap(ReferenceFixtureShortcutAction.init(rawValue:))
-                            .map(model.shortcutText)
-                    ) {
-                        model.toggle(cheat)
-                    }
-                }
-            }
-            .trainerGroupedRows()
-            .trainerSectionTarget(ReferenceFixtureWorkbenchSection.common.id)
-            TrainerManagementGroups(groups: managementGroups)
-                .trainerPanel()
-                .trainerSectionTarget(ReferenceFixtureWorkbenchSection.management.id)
+            ReferenceFixtureValuesSection(model: model)
+            ReferenceFixtureCommonControlsSection(model: model)
+            ReferenceFixtureManagementSection()
         }
         .sheet(isPresented: $model.shortcutSettingsPresented) {
             ReferenceFixtureShortcutSettingsView(model: model)
@@ -579,8 +541,79 @@ struct ReferenceFixtureContent: View {
     }
 }
 
+private struct ReferenceFixtureValuesSection: View {
+    private enum MetricField: Hashable {
+        case profileCount
+    }
+
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    let model: ReferenceFixtureModel
+    @State private var focusedMetric: MetricField?
+    @State private var metricDrafts = TrainerObservedDrafts<MetricField>([.profileCount: "0"])
+
+    var body: some View {
+        TrainerMetricGrid {
+            TrainerCounterMetricCard(
+                title: localization.string("referenceFixture.metric.profiles"),
+                icon: TrainerSemanticIcon.Tool.profiles,
+                tint: theme.accent,
+                text: $metricDrafts.binding(.profileCount),
+                focus: $focusedMetric,
+                focusValue: .profileCount,
+                detail: localization.string("referenceFixture.metric.profilesDetail"),
+                editable: false
+            )
+        }
+        .trainerSectionTarget(ReferenceFixtureWorkbenchSection.values.id)
+        .trainerObservedDrafts(
+            $metricDrafts,
+            observed: [.profileCount: String(model.profiles.count)],
+            focused: focusedMetric
+        )
+    }
+}
+
+/// Common Controls: the catalog's toggles in visible order, which is also the
+/// order of their default hotkeys.
+private struct ReferenceFixtureCommonControlsSection: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    let model: ReferenceFixtureModel
+
+    var body: some View {
+        VStack(spacing: 1) {
+            ForEach(ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle)) { cheat in
+                TrainerCheatToggleRow(
+                    definition: cheat,
+                    state: model.featurePresentation(cheat)
+                        .trainerControlState(using: theme, localization: localization),
+                    shortcutText: cheat.shortcutID
+                        .flatMap(ReferenceFixtureShortcutAction.init(rawValue:))
+                        .map(model.shortcutText)
+                ) {
+                    model.toggle(cheat)
+                }
+            }
+        }
+        .trainerGroupedRows()
+        .trainerSectionTarget(ReferenceFixtureWorkbenchSection.common.id)
+    }
+}
+
+/// The Host builds these groups and redraws them when its own state changes.
+private struct ReferenceFixtureManagementSection: View {
+    @Environment(\.trainerManagementGroups) private var managementGroups
+
+    var body: some View {
+        TrainerManagementGroups(groups: managementGroups)
+            .trainerPanel()
+            .trainerSectionTarget(ReferenceFixtureWorkbenchSection.management.id)
+    }
+}
+
 private struct ReferenceFixtureShortcutSettingsView: View {
-    @ObservedObject var model: ReferenceFixtureModel
+    @Bindable var model: ReferenceFixtureModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
@@ -609,7 +642,7 @@ private struct ReferenceFixtureShortcutSettingsView: View {
 }
 
 private struct ReferenceFixtureProfileManagerView: View {
-    @ObservedObject var model: ReferenceFixtureModel
+    let model: ReferenceFixtureModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String { localization.string(key) }
@@ -648,7 +681,7 @@ private struct ReferenceFixtureProfileManagerView: View {
 }
 
 private struct ReferenceFixtureDiagnosticsView: View {
-    @ObservedObject var model: ReferenceFixtureModel
+    let model: ReferenceFixtureModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String { localization.string(key) }
