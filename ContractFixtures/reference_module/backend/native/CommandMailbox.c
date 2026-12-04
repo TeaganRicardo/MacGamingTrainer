@@ -24,6 +24,11 @@ typedef struct {
 /* Module status for a request refused before any of it ran. */
 enum { REQUEST_REFUSED = -1000 };
 
+/* The stand-in target supplies this gate; a normal echo needs no test hooks. */
+static void (*testHoldGate)(void);
+
+EXPORT void MGTReferenceMailboxSetHoldGate(void (*gate)(void)) { testHoldGate = gate; }
+
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == REQUEST_REFUSED; }
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
@@ -32,8 +37,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         finishRequest(lease, request, MGT_MAILBOX_ERROR, REQUEST_REFUSED, refused, sizeof(refused) - 1, started);
         return;
     }
-    /* "hold" outlives the producer's deadline once claimed: its outcome is unknown. */
-    if (request->length == 4 && memcmp(request->source, "hold", 4) == 0) sleep(2);
+    /* The test can hold a claimed request until it has observed the unknown outcome. */
+    if (testHoldGate && request->length == 4 && memcmp(request->source, "hold", 4) == 0) {
+        testHoldGate();
+    }
     finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, (const char *)request->source, request->length, started);
 }
 
