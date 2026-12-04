@@ -34,7 +34,15 @@ class MailboxTransport:
     def alive(self):
         return self.resident.alive()
 
+    def attach(self, pid):
+        self.resident.attach(pid)
+
+    def detach(self):
+        self.resident.detach()
+        self.pid = None
+
     def execute(self, source, **kwargs):
+        assert self.mailbox._pending_sequence is None, "previous mailbox reply is still pending"
         self.calls += 1
         reply = json.loads(self.resident.execute(source, **kwargs))
         result = reply["text"]
@@ -42,6 +50,8 @@ class MailboxTransport:
                                   status=0 if reply["ok"] else 2,
                                   execution_ns=0, queue_ns=0, length=len(result.encode()))
         try:
+            if receipt.length > self.mailbox.result_limit:
+                raise self.mailbox._unknown("Lua receipt exceeds mailbox capacity")
             return self.mailbox._finish(self.calls, (receipt, result), 0.0, len(source.encode()))
         finally:
             self.tainted |= self.mailbox.tainted
@@ -88,6 +98,73 @@ class ActionObservationTests(unittest.TestCase):
     @staticmethod
     def reward(adapter, request_id="first", reward="MetaCurrencyDrop"):
         return adapter.execute("spawn_reward", {"reward": reward, "requestId": request_id})
+
+    def test_connect_receives_full_catalog_larger_than_one_mailbox_reply(self):
+        with patch.dict(os.environ, {"MGT_PROFILE_CATALOG": "768"}):
+            fixture = self.resident()
+        self.lua(fixture, r"""
+            local M = __MacGamingTrainerV1
+            local observe = M.observe
+            fixtureStatusCalls = 0
+            M.observe = function(command, ...)
+              local snapshot = observe(command, ...)
+              if command == "status" then
+                fixtureStatusCalls = fixtureStatusCalls + 1
+                if snapshot.rewards then
+                  snapshot.runtimeDiagnostics.fixtureText = string.rep('祝福🌙"\n', 25000)
+                end
+              end
+              return snapshot
+            end
+            return '{}'
+        """)
+        transport = MailboxTransport(fixture)
+        adapter = self.adapter(transport)
+        with patch.object(adapter, "scan", side_effect=lambda: adapter.state.update(pid=fixture.pid)):
+            state = adapter.connect()
+
+        self.assertTrue(state["connected"])
+        native_rewards = [row for row in state["rewards"] if row.get("acquisitionMode") == "ordinaryNative"]
+        self.assertEqual(len(native_rewards), 768)
+        self.assertEqual(state["runtimeDiagnostics"]["fixtureText"], '祝福🌙"\n' * 25_000)
+        self.assertEqual(self.lua(fixture, "return tostring(fixtureStatusCalls)"), 1)
+        self.assertGreater(transport.calls, 1)
+        self.assertIsNone(transport.mailbox._pending_sequence)
+        self.assertIsNone(adapter.recovery.read())
+        self.assertFalse(transport.tainted)
+
+        calls = transport.calls
+        refreshed = adapter.execute("status", {})
+        self.assertEqual(transport.calls, calls + 1)
+        self.assertEqual(refreshed["rewards"], state["rewards"])
+
+    def test_invalid_status_page_leaves_the_observation_unconfirmed(self):
+        with patch.dict(os.environ, {"MGT_PROFILE_CATALOG": "768"}):
+            fixture = self.resident()
+        transport = MailboxTransport(fixture)
+        adapter = self.adapter(transport)
+        execute = transport.execute
+
+        def duplicate_offset(source):
+            raw = execute(source)
+            if not source.startswith("return __MacGamingTrainerV1.readStatusPage("):
+                return raw
+            page = json.loads(raw)
+            page["offset"] = 0
+            return json.dumps(page)
+
+        with patch.object(transport, "execute", side_effect=duplicate_offset):
+            with patch.object(adapter, "scan", side_effect=lambda: adapter.state.update(pid=fixture.pid)):
+                with self.assertRaises(AdapterError) as raised:
+                    adapter.connect()
+
+        self.assertEqual(raised.exception.code, "outcome_unknown")
+        self.assertFalse(adapter.state["connected"])
+        self.assertEqual(adapter.state["rewards"], [])
+        self.assertEqual(transport.calls, 2, "the original status request was repeated")
+        self.assertEqual(transport.mailbox._pending_sequence, 2)
+        self.assertTrue(transport.tainted)
+        self.assertEqual(adapter.recovery.read()["requests"][0]["outcome"], "unknown")
 
     def test_preflight_refusal_and_normal_action(self):
         fixture = self.resident()
