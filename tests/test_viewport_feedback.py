@@ -203,7 +203,7 @@ final class FeedbackInteractionWindow: NSWindow {
 }
 
 struct FeedbackInteractionPage: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     let visibility: FeedbackPageVisibility
     let editor: NSTextField
 
