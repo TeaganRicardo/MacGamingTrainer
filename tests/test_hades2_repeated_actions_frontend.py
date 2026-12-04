@@ -34,6 +34,22 @@ for line in sys.stdin:
     request = json.loads(line)
     with log.open("a", encoding="utf-8") as file:
         file.write(json.dumps(request, sort_keys=True) + "\n")
+    if request["command"] in ("status", "scan"):
+        held = log.with_suffix(".hold_refresh")
+        if held.exists():
+            held.unlink()
+            release = log.with_suffix(".release_refresh")
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            assert release.exists(), "fixture did not release Refresh"
+            release.unlink()
+            print(json.dumps({
+                "type": "result", "id": request["id"], "protocolVersion": 6,
+                "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game,
+                "ok": True, "result": {},
+            }), flush=True)
+            continue
     # Special reward deliberately exceeds the old fixed 0.26s wait:
     # dispatch logging happens before this delay and before Host completion.
     if request["command"] == "spawn_reward" and request["params"].get("reward") == "SpecialDrop":
@@ -706,6 +722,57 @@ struct Main {
                 pump(0.05)
             }
 
+
+            // Reuse the mounted workbench and existing worker to test observation
+            // isolation, not a wall-clock performance budget.
+            let refreshGate = logURL.deletingPathExtension().appendingPathExtension("hold_refresh")
+            model.applyBackendPayload([
+                "gatheringTargets": ["mining": ["available": true, "scopeToken": "fixture-mining"]],
+            ])
+            func awaitObservation(_ message: String, _ condition: () -> Bool) {
+                let deadline = Date().addingTimeInterval(5)
+                while !condition() && Date() < deadline { pump(0.02) }
+                check(condition(), message)
+            }
+            check(SectionObservationProbe.counts["Hades2View", default: 0] > 0
+                  && SectionObservationProbe.counts["Hades2ValuesSection", default: 0] > 0,
+                  "section observation probes never rendered")
+            for connected in [false, true] {
+                SectionObservationProbe.gatheringStates = []
+                model.connected = connected
+                awaitObservation("gathering did not render its initial state") {
+                    SectionObservationProbe.gatheringStates.last == connected
+                }
+                SectionObservationProbe.counts = [:]
+                SectionObservationProbe.gatheringStates = []
+                try Data().write(to: refreshGate)
+                model.refreshFromHost()
+                awaitObservation("Refresh did not go busy") { model.busy }
+                if connected {
+                    awaitObservation("connected Refresh did not disable the rendered gathering action") {
+                        SectionObservationProbe.gatheringStates.last == false
+                    }
+                }
+                awaitObservation("Refresh did not reach the worker") {
+                    !FileManager.default.fileExists(atPath: refreshGate.path)
+                }
+                try Data().write(to: logURL.deletingPathExtension().appendingPathExtension("release_refresh"))
+                waitForIdle(model, logURL: logURL, phase: "section observation refresh")
+                if connected {
+                    awaitObservation("connected Refresh did not restore the rendered gathering action") {
+                        SectionObservationProbe.gatheringStates.last == true
+                    }
+                }
+                pump(0.05)
+                check(SectionObservationProbe.counts.isEmpty,
+                      "Refresh (connected=\(connected)) redrew unrelated views: \(SectionObservationProbe.counts)")
+                if !connected {
+                    check(SectionObservationProbe.gatheringStates.isEmpty,
+                          "disconnected Refresh redrew the gathering action")
+                }
+            }
+            print("hades2_section_observation_ok")
+
             // Owner Decision #4: pickers and settings stay editable when catalog exists,
             // even while disconnected or capabilities are false, while execution buttons disable.
             model.selectedExactBoon = exact.id
@@ -959,8 +1026,43 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
     home_path.mkdir()
     worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     swift_path.write_text(textwrap.dedent(harness), encoding="utf-8")
+    probe = root / "SectionObservationProbe.swift"
+    probe.write_text("""
+@MainActor package enum SectionObservationProbe {
+    package static var counts: [String: Int] = [:]
+    package static var gatheringStates: [Bool] = []
+    package static func record(_ name: String) { counts[name, default: 0] += 1 }
+    package static func gathering(_ available: Bool) -> Bool {
+        gatheringStates.append(available)
+        return available
+    }
+}
+""", encoding="utf-8")
+    patched = {}
+    body = "    var body: some View {\n"
+    for name in ("Hades2View", "Views/Hades2ValuesSection"):
+        source = ROOT / f"Sources/Hades2/{name}.swift"
+        text = source.read_text(encoding="utf-8")
+        assert text.count(body) == 1, source
+        patched[source] = root / source.name
+        patched[source].write_text(
+            text.replace(body, body + f'        let _ = SectionObservationProbe.record("{source.stem}")\n'),
+            encoding="utf-8",
+        )
+    gathering = ROOT / "Sources/Hades2/Views/Hades2GatheringPanel.swift"
+    enabled = "canGenerate: model.canGenerateGathering(family),"
+    text = gathering.read_text(encoding="utf-8")
+    assert text.count(enabled) == 1
+    patched[gathering] = root / gathering.name
+    patched[gathering].write_text(text.replace(
+        enabled,
+        "canGenerate: family == .mining ? SectionObservationProbe.gathering(model.canGenerateGathering(family))"
+        " : model.canGenerateGathering(family),",
+    ), encoding="utf-8")
     compile_swift_test(
         games=("hades2",),
+        instrumentation={"Hades2": [probe]},
+        patched=patched,
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
