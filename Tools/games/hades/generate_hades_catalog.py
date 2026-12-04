@@ -148,11 +148,9 @@ def render_text(records, identifier, field, seen=()):
     return re.sub(r'[ \t]+', ' ', value).strip()
 
 
-def source_title(records, source, language, trait_title, trait):
+def source_title(records, source, trait_title, trait):
     # These source identities and headings come from the installed game's data.
-    if trait['isDuo']:
-        text_id = 'Duo'
-    elif source == 'RoomShop':
+    if source == 'RoomShop':
         text_id = 'Store_Title'
     elif source == 'GiftOrdering' and trait['kind'] == 'keepsake':
         text_id = 'Keepsakes'
@@ -198,8 +196,12 @@ def generate(content, lua):
             'descriptions': {language: render_text(records, trait['textId'], 'Description')
                              for language, records in localized.items()},
             'source': sources[0], 'sources': sources,
-            'sourceNames': {language: ' / '.join(source_title(records, source, language, names[language], trait) for source in sources)
-                            for language, records in localized.items()},
+            'sourceNames': {language: (
+                render_text(records, 'Duo', 'DisplayName') or names[language]
+                if trait['isDuo'] else ' / '.join(
+                    source_title(records, source, names[language], trait) for source in sources
+                )
+            ) for language, records in localized.items()},
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],
             **({'acquirable': False} if trait['kind'] == 'curse' else {}),

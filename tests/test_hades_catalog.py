@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-catalog-') as directory:
     }''')
     (scripts / 'LootData.lua').write_text('''LootData = {
       ZeusUpgrade = { Traits = { "NativeBoon", "NativeDuo" }, LinkedUpgrades = { NativeBoon = {} } },
-      PoseidonUpgrade={}, AthenaUpgrade={}, AphroditeUpgrade={}, AresUpgrade={},
+      PoseidonUpgrade={}, AthenaUpgrade={ Traits = { "NativeDuo" } }, AphroditeUpgrade={}, AresUpgrade={},
       ArtemisUpgrade={}, DionysusUpgrade={}, DemeterUpgrade={}, HermesUpgrade={},
       WeaponUpgrade={ Traits={"NativeHammer"} },
       TrialUpgrade={PermanentTraits={"NativeBlessing"}, TemporaryTraits={"NativeCurse"}},
