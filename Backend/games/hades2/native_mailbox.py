@@ -8,7 +8,7 @@ from .native_library import load_native_library
 from .operation_budgets import LUA_CLEANUP_TIMEOUT_SECONDS, LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
-# These values mirror MGTMailboxInstallStatus in native/MailboxProtocol.h.
+# These values mirror MGTMailboxInstallStatus in Native/CommandMailbox/MailboxProtocol.h.
 INSTALL_SUCCESS = 0
 INSTALL_FAILURE = -1
 INSTALL_RESTART_REQUIRED = -2

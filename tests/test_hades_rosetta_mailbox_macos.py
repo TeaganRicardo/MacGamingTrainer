@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
     subprocess.run([
         clangxx, "-std=c++17", "-arch", "x86_64", "-isysroot", sdk,
         "-mmacosx-version-min=14.0", "-Wall", "-Wextra", "-Werror",
-        "-I", str(ROOT / "Backend/games/hades/native"),
+        "-I", str(ROOT / "Backend/games/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
         str(host_cpp), "-lpthread", "-o", str(host_bin),
     ], check=True)
     subprocess.run(["xcrun", "lipo", str(host_bin), "-verify_arch", "x86_64"], check=True)

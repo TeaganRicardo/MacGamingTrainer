@@ -14,7 +14,7 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
 | `Backend/games/<id>/**` | One game's backend: `module.json`, adapter, transport, resident Lua, catalogs, save codec |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. Start a new game from it |
-| `Native/` | Native helpers, such as Process Time Warp |
+| `Native/` | Native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Build, packaging and validation scripts. Game generators are in `Tools/games/<id>/` |
 | `tests/` | Behavior tests, named `test_<subject>.py` |
 | `docs/reference/<id>/` | Versioned game research. Some files are packaged data; `module.json` says which |
