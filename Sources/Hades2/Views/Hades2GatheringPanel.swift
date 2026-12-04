@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2GatheringPanel: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedFamily: Hades2GatheringFamily?
     @State private var percentages: [Hades2GatheringFamily: String] = [:]
@@ -56,6 +56,7 @@ struct Hades2GatheringPanel: View {
         }
         .trainerShortcutBadgeLane(Hades2GatheringFamily.allCases.map { model.shortcutText($0.shortcutAction) })
         .trainerGroupedRows()
+        .environment(\.trainerDraftGeneration, generation)
         .onAppear { synchronize() }
         .onChange(of: model.editGeneration) { _, _ in
             focusedFamily = nil

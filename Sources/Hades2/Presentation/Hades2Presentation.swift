@@ -49,6 +49,19 @@ enum Hades2Presentation {
         return message == key ? localization.string("hades2.traits.limitation.default") : message
     }
 
+    @MainActor
+    static func traitRarity(_ rarity: String, using localization: TrainerLocalizationStore) -> String {
+        let key = "hades2.rarity." + rarity
+        let localized = localization.string(key)
+        return localized == key ? rarity : localized
+    }
+
+    @MainActor
+    static func boonName(_ option: BoonOption, using localization: TrainerLocalizationStore) -> String {
+        catalogName(zhCN: option.name, en: option.englishName, language: localization.language,
+                    fallback: localization.string("hades2.spawn.unnamedEffect"))
+    }
+
     /// Resolves keys against a Host language. The catalogue holds only immutable
     /// tables; the language is supplied per call because the Host store, not this
     /// Read-only bilingual table + terminology expander. `Localization` inside

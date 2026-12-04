@@ -340,7 +340,7 @@ Rules are tagged by how they are enforced:
 | **Verb buttons & destructive actions** | Icon-free `TrainerPrimaryActionButton` / `TrainerSecondaryActionButton` sized cleanly via `TrainerActionWidthRole` | Legacy destructive buttons (e.g. `Remove` with an icon) and ad-hoc widths such as `.sheet` on main-workbench controls or hardcoded `maxWidth: 88` |
 | **Declarative cheat views vs hand-rolled rows** | `CheatCatalog` + [`TrainerCheatRenderer`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) with `.key(String)` labels & panel-local shortcut-lane equalization | Legacy hand-rolled single-row actions (`openSellTraits`) and uneven multi-row shortcut alignment still exist from earlier migrations |
 | **Inline warning vs failure tone & alignment** | `TrainerDiagnosticsView` status semantics; panel-local shared shortcut lane + `ZStack` hidden caption/shortcut equalization | Older custom views contain ad-hoc badge/notice layouts that predate `TrainerDualPickerActionRow` / `TrainerDualInlinePickerLayout` |
-| **Page shape** | One view per workbench section over an `@Observable` model ([§9.3](#9-motion--page-visibility-isolation)) | `Hades2TrainerView` and `HadesTrainerView` observe the whole `ObservableObject` model, so every publish redraws every section (Hades II: `#1104`) |
+| **Page shape** | One view per workbench section over an `@Observable` model ([§9.3](#9-motion--page-visibility-isolation)) | `HadesTrainerView` observes the whole `ObservableObject` model, so each publish redraws every section |
 
 ---
 

@@ -159,7 +159,7 @@ final class GenerateAction: NSObject {
  var destinations: [String] = []
 }
 struct HeaderFixture: View {
- @ObservedObject var model: Hades2TrainerModel
+ let model: Hades2TrainerModel
  let visibility: PageVisibility
  var body: some View {
   VStack {
@@ -519,7 +519,7 @@ struct HeaderFixture: View {
   let toolWindowActions=toolWindows.actions(localization:localization,theme:.standard)
   var backupPresentations=0
   struct ManagementGroupsProvider: ViewModifier {
-   @ObservedObject var model: Hades2TrainerModel
+   let model: Hades2TrainerModel
    @ObservedObject var localization: TrainerLocalizationStore
    let toolWindows: TrainerToolWindowActions
    let onSaveManagement: () -> Void
@@ -1260,14 +1260,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-text-edit-") as temporary:
             defer { RuntimeTextTrace.write("focus-notification:after \(String(describing:field)) active=\(active)") }
             if active { focus.wrappedValue = field }'''),
         ],
-        ROOT / "Sources/Hades2/Hades2View.swift": [
+        ROOT / "Sources/Hades2/Views/Hades2ValuesSection.swift": [
             ("    private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {", r'''
     private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {
         RuntimeTextTrace.write("connection:enter money=\(String(describing:snapshot.money)) focus=\(String(describing:focusedField))")
         defer { RuntimeTextTrace.write("connection:exit") }'''),
-            ("    private func applyCatalogChanges(from oldValue: Hades2ViewCatalogSnapshot, to newValue: Hades2ViewCatalogSnapshot) {", r'''
-    private func applyCatalogChanges(from oldValue: Hades2ViewCatalogSnapshot, to newValue: Hades2ViewCatalogSnapshot) {
-        RuntimeTextTrace.write("catalog:enter \(String(describing:oldValue)) -> \(String(describing:newValue))")
+        ],
+        ROOT / "Sources/Hades2/Views/Hades2ResourcesSection.swift": [
+            ("    private func applyMaterialChanges(from previous: MaterialSnapshot, to current: MaterialSnapshot) {", r'''
+    private func applyMaterialChanges(from previous: MaterialSnapshot, to current: MaterialSnapshot) {
+        RuntimeTextTrace.write("catalog:enter \(String(describing:previous)) -> \(String(describing:current))")
         defer { RuntimeTextTrace.write("catalog:exit") }'''),
         ],
     }

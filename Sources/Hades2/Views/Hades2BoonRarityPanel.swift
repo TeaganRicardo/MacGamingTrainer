@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2BoonRarityPanel: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
