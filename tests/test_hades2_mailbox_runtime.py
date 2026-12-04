@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-mailbox-runtime-") as temporary:
     executable = Path(temporary) / "mailbox_runtime"
     subprocess.run([
         compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-        "-I", str(ROOT / "Backend/games/hades2/native"),
+        "-I", str(ROOT / "Backend/games/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"),
         str(ROOT / "tests/fixtures/hades2/mailbox_runtime.c"), *lua_flags,
         "-lm", *(["-ldl"] if sys.platform.startswith("linux") else []),
         "-o", str(executable),

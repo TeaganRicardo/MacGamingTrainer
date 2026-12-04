@@ -211,7 +211,7 @@ class MailboxClientTests(unittest.TestCase):
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O2",
             "-DMGT_MAILBOX_PORTABLE_TEST", "-fPIC",
             "-dynamiclib" if sys.platform == "darwin" else "-shared",
-            "-I", str(ROOT / "Backend/games/hades2/native"),
+            "-I", str(ROOT / "Backend/games/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"),
             str(ROOT / "Backend/games/hades2/native/CommandMailbox.c"),
             str(ROOT / "tests/fixtures/hades2/mailbox_client.c"),
             "-o", str(cls.library_path),

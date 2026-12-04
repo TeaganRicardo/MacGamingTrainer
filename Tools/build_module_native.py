@@ -7,6 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Core native headers every module library may include, such as the command
+# mailbox protocol shared by producer and game-side consumer.
+CORE_NATIVE_INCLUDE = Path(__file__).resolve().parents[1] / 'Native' / 'CommandMailbox'
+
 PROCESS_TIME_WARP_LIBRARY = {
     'source': 'ProcessTimeWarp.c',
     'extraSources': ['vendor/fishhook/fishhook.c'],
@@ -45,6 +49,7 @@ def build_libraries(
         if license_spec is not None and not (module / license_spec['source']).is_file():
             raise FileNotFoundError(f"Missing native license: {module / license_spec['source']}")
         include_args = [f'-I{module / item}' for item in library.get('includeDirectories', ())]
+        include_args.append(f'-I{CORE_NATIVE_INCLUDE}')
         framework_args = [arg for fw in library.get('frameworks', ()) for arg in ('-framework', fw)]
         destination = target_dir / library['filename']
         destination.parent.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
-#ifndef MGT_HADES2_MAILBOX_PROTOCOL_H
-#define MGT_HADES2_MAILBOX_PROTOCOL_H
+#ifndef MGT_MAILBOX_PROTOCOL_H
+#define MGT_MAILBOX_PROTOCOL_H
 
 /* One serialized producer and one successful consumer claim per request.
  * Both processes map the same storage. Initialization happens before sharing;
@@ -104,7 +104,14 @@ typedef struct {
 
 _Static_assert(sizeof(_Atomic uint32_t) == sizeof(uint32_t), "Mailbox requires a fixed atomic ABI");
 _Static_assert(sizeof(_Atomic uint64_t) == sizeof(uint64_t), "Mailbox requires a fixed atomic ABI");
+_Static_assert(sizeof(_Atomic uintptr_t) == sizeof(uintptr_t), "Mailbox requires fixed atomic pointer size");
 _Static_assert(sizeof(MGTMailboxSlot) < UINT32_MAX, "Mailbox size must fit its ABI header");
+_Static_assert(sizeof(MGTMailboxSlot) == 1310856, "Mailbox slot size must match across arm64 and x86_64");
+_Static_assert(offsetof(MGTMailboxSlot, control) == 40, "Mailbox control offset mismatch");
+_Static_assert(offsetof(MGTMailboxSlot, highest_sequence) == 48, "Mailbox highest_sequence offset mismatch");
+_Static_assert(offsetof(MGTMailboxSlot, sequence) == 88, "Mailbox sequence offset mismatch");
+_Static_assert(offsetof(MGTMailboxSlot, source) == 136, "Mailbox source offset mismatch");
+_Static_assert(offsetof(MGTMailboxSlot, result) == 136 + MGT_MAILBOX_SOURCE_CAPACITY, "Mailbox result offset mismatch");
 
 /* Both mappings use the OS-wide monotonic clock, including when the producer
  * loads only the portable ABI and never runs the native installer. POSIX

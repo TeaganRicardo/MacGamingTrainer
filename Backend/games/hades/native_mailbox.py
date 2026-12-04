@@ -20,7 +20,7 @@ from .operation_budgets import (
 )
 
 
-# These values mirror MGTMailboxInstallStatus in native/MailboxProtocol.h.
+# These values mirror MGTMailboxInstallStatus in Native/CommandMailbox/MailboxProtocol.h.
 INSTALL_SUCCESS = 0
 INSTALL_FAILURE = -1
 INSTALL_RESTART_REQUIRED = -2
