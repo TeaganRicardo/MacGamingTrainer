@@ -521,8 +521,7 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceTitle(_ group: SourceGroup) -> String {
-        if let key = group.entries[0].presentationSourceLabelKey { return text(key) }
-        return group.entries[0].source(language: localization.language.rawValue)
+        group.entries[0].source(language: localization.language.rawValue)
     }
 
     private func selectExactSource(_ sourceID: String) {
@@ -777,14 +776,10 @@ private struct HadesCurrentTraitsPanel: View {
 
     private func sourceLabel(_ trait: HadesCurrentTrait, language: TrainerPresentationLanguage) -> String {
         guard let entry = catalogEntry(trait) else {
-            return localization.string("hades.kind.other", language: language)
-        }
-        if let key = entry.presentationSourceLabelKey {
-            return localization.string(key, language: language)
+            return model.traitName(trait, language: language)
         }
         let source = entry.source(language: language.rawValue)
-        if !source.isEmpty { return source }
-        return localization.string("hades.kind.\(entry.kind)", language: language)
+        return source.isEmpty ? model.traitName(trait, language: language) : source
     }
 
     private var matches: [HadesCurrentTrait] {
@@ -815,7 +810,7 @@ private struct HadesCurrentTraitsPanel: View {
         var titles: [String: String] = [:]
         var buckets: [String: [HadesCurrentTrait]] = [:]
         for trait in matches {
-            let groupID = catalogEntry(trait)?.presentationSourceID ?? "unclassified"
+            let groupID = catalogEntry(trait)?.presentationSourceID ?? "trait:\(trait.name)"
             if buckets[groupID] == nil {
                 order.append(groupID)
                 titles[groupID] = sourceLabel(trait, language: localization.language)

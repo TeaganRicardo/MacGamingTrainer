@@ -374,12 +374,6 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
         return "\(kind):\(sources.sorted().joined(separator: "|"))"
     }
 
-    var presentationSourceLabelKey: String? {
-        if kind == "boon", isDuo == true { return "hades.kind.duo" }
-        if kind == "keepsake" || kind == "companion" { return "hades.kind.\(kind)" }
-        return nil
-    }
-
     func name(language: String) -> String { names[language] ?? names["en"] ?? id }
     func description(language: String) -> String { descriptions[language] ?? descriptions["en"] ?? "" }
     func source(language: String) -> String { sourceNames?[language] ?? sourceNames?["en"] ?? "" }

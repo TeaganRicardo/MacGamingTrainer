@@ -37,13 +37,20 @@ assert get_entry('ChaosCurseNoMoneyTrait')['kind'] == 'curse'
 assert get_entry('ChaosCurseNoMoneyTrait')['acquirable'] is False
 assert get_entry('TemporaryImprovedWeaponTrait')['kind'] == 'temporary'
 assert get_entry('BouldyBlessing_Attack')['kind'] == 'special'
-well_entries = [row for row in data()['entries'] if row['source'] == 'TemporaryEffects']
+well_entries = [row for row in data()['entries'] if row['source'] == 'RoomShop']
 assert len(well_entries) == 18
+assert all(row['sources'] == ['RoomShop'] for row in well_entries)
 assert all(row['sourceNames'] == {'zh-CN': '卡戎之井', 'en': 'Well of Charon'} for row in well_entries)
-bouldy_entries = [row for row in data()['entries'] if row['source'] == 'NPCSpecialEffects']
+bouldy_entries = [row for row in data()['entries'] if row['source'] == 'NPC_Bouldy_01']
 assert len(bouldy_entries) == 7
-assert all(row['sourceNames'] == row['names'] == {'zh-CN': '石之心', 'en': 'Heart of Stone'}
-           for row in bouldy_entries)
+assert all(row['sourceNames'] == {'zh-CN': '巨石', 'en': 'Bouldy'} for row in bouldy_entries)
+duo_entries = [row for row in data()['entries'] if row['isDuo']]
+assert len(duo_entries) == 28
+assert all(row['sourceNames'] == {'zh-CN': '双重祝福', 'en': 'Duo'} for row in duo_entries)
+keepsake_entries = [row for row in data()['entries'] if row['kind'] == 'keepsake']
+companion_entries = [row for row in data()['entries'] if row['kind'] == 'companion']
+assert all(row['sourceNames'] == {'zh-CN': '信物', 'en': 'Keepsakes'} for row in keepsake_entries)
+assert all(row['sourceNames'] == {'zh-CN': '召唤', 'en': 'Summon'} for row in companion_entries)
 patroclus_traits = {'TemporaryDoorHealTrait_Patroclus', 'TemporaryImprovedWeaponTrait_Patroclus',
                     'UpgradedTemporaryLastStandHealTrait'}
 for identifier in patroclus_traits:
@@ -65,14 +72,15 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-catalog-') as directory:
     (scripts / 'WeaponSets.lua').write_text('WeaponSets = {}\n')
     (scripts / 'TraitData.lua').write_text('''TraitData = {
       Base = { RarityLevels = { Common = {}, Heroic = {} } },
-      NativeBoon = { InheritFrom = { "Base" } },
+      NativeBoon = { InheritFrom = { "Base" } }, NativeDuo = { InheritFrom = { "Base" }, IsDuoBoon = true },
       NativeHammer = {}, NativeBlessing = {}, NativeGift = { Slot = "Keepsake" },
       NativeCompanion = { Slot = "Assist" }, EnemyOnlyTrait = {}, NativeCurse = {},
+      BouldyBlessing = {}, NativeBouldy = { InheritFrom = { "BouldyBlessing" } },
       NativeRuntimeTrait = { CustomTitle = "NativeRuntimeTitle" }, NativePatroclus = {},
       NativeStoreTrait = {},
     }''')
     (scripts / 'LootData.lua').write_text('''LootData = {
-      ZeusUpgrade = { Traits = { "NativeBoon" }, LinkedUpgrades = { NativeBoon = {} } },
+      ZeusUpgrade = { Traits = { "NativeBoon", "NativeDuo" }, LinkedUpgrades = { NativeBoon = {} } },
       PoseidonUpgrade={}, AthenaUpgrade={}, AphroditeUpgrade={}, AresUpgrade={},
       ArtemisUpgrade={}, DionysusUpgrade={}, DemeterUpgrade={}, HermesUpgrade={},
       WeaponUpgrade={ Traits={"NativeHammer"} },
@@ -91,10 +99,10 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
     for language in ('zh-CN', 'en'):
         text = content / 'Game/Text' / language
         text.mkdir(parents=True)
-        names = ['NativeBoon', 'NativeHammer', 'NativeBlessing', 'NativeGift', 'NativeCompanion',
-                 'NativeCurse', 'ZeusUpgrade', 'WeaponUpgrade', 'TrialUpgrade', 'NativeRuntimeTitle',
-                 'NativePatroclus', 'NPC_Patroclus_01', 'NativeStoreTrait', 'Store_Title',
-                 *RESOURCE_TEXT_IDS.values()]
+        names = ['NativeBoon', 'NativeDuo', 'NativeHammer', 'NativeBlessing', 'NativeGift', 'NativeCompanion',
+                 'NativeBouldy', 'NativeCurse', 'ZeusUpgrade', 'WeaponUpgrade', 'TrialUpgrade',
+                 'NativeRuntimeTitle', 'NativePatroclus', 'NPC_Patroclus_01', 'NPC_Bouldy_01',
+                 'NativeStoreTrait', 'Store_Title', 'Duo', 'Keepsakes', 'Assist', *RESOURCE_TEXT_IDS.values()]
         records = '\n'.join('{ Id = ' + json.dumps(name) + ' DisplayName = ' + json.dumps(language + ':' + name)
                             + ' Description = "Native {#BoldFormat}description{#PreviousFormat} {$TooltipData.Value}" }'
                             for name in names)
@@ -102,12 +110,21 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
         (text / f'MiscText.{language}.sjson').write_text('{ Texts = [] }')
     result = generate(content, require_lua52('Hades catalog generation'))
     entries = {row['id']: row for row in result['entries']}
-    assert set(entries) == {'NativeBoon', 'NativeHammer', 'NativeBlessing', 'NativeCurse', 'NativeGift',
-                            'NativeCompanion', 'NativePatroclus', 'NativeStoreTrait'}
+    assert set(entries) == {'NativeBoon', 'NativeDuo', 'NativeHammer', 'NativeBlessing', 'NativeCurse',
+                             'NativeGift', 'NativeCompanion', 'NativeBouldy', 'NativePatroclus', 'NativeStoreTrait'}
+    assert entries['NativeStoreTrait']['sources'] == ['RoomShop']
     assert entries['NativeStoreTrait']['sourceNames'] == {
         'zh-CN': 'zh-CN:Store_Title', 'en': 'en:Store_Title'
     }
     assert entries['NativePatroclus']['sourceNames']['zh-CN'] == 'zh-CN:NPC_Patroclus_01'
+    assert entries['NativeBouldy']['sources'] == ['NPC_Bouldy_01']
+    assert entries['NativeBouldy']['sourceNames'] == {
+        'zh-CN': 'zh-CN:NPC_Bouldy_01', 'en': 'en:NPC_Bouldy_01'
+    }
+    assert entries['NativeDuo']['isDuo'] is True
+    assert entries['NativeDuo']['sourceNames'] == {'zh-CN': 'zh-CN:Duo', 'en': 'en:Duo'}
+    assert entries['NativeGift']['sourceNames'] == {'zh-CN': 'zh-CN:Keepsakes', 'en': 'en:Keepsakes'}
+    assert entries['NativeCompanion']['sourceNames'] == {'zh-CN': 'zh-CN:Assist', 'en': 'en:Assist'}
     assert entries['NativeBoon']['rarities'] == ['Common', 'Heroic']
     assert entries['NativeCompanion']['kind'] == 'companion'
     assert entries['NativeBoon']['descriptions']['en'] == 'Native description …'

@@ -32,7 +32,7 @@
       "Scripts/UpgradeChoice.lua": "de82d04b14ebf13f7793e41c6c8c16448ecf030a503174a31adab65f6c4fb2c1",
       "Scripts/WeaponSets.lua": "2672ff2c4ab332b1e43645a26d9dcd95a46e385ec4367ef1511253e9986b73b7"
     },
-    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData traits, NPCData PatroclusBuff choices, BouldyBlessing inheritance and GiftOrdering; TraitData inheritance; same-ID official bilingual HelpText/MiscText.",
+    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.",
     "dataLoadContext": "Data chunks only; NPCData loads only PresetEventArgs before UnitSetData.NPCs. Unrelated Color, voice-line, GameData and ConstantsData tables are empty during extraction.",
     "descriptionValues": "Native text templates; runtime numeric substitutions are shown as ellipses."
   },
@@ -54,8 +54,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -86,8 +86,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿尔忒弥斯 / 宙斯",
-        "en": "Artemis / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -591,8 +591,8 @@
         "ArtemisUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 阿尔忒弥斯",
-        "en": "Ares / Artemis"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -889,8 +889,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿尔忒弥斯 / 波塞冬",
-        "en": "Artemis / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -977,8 +977,8 @@
         "AthenaUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿尔忒弥斯 / 雅典娜",
-        "en": "Artemis / Athena"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -1395,8 +1395,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 宙斯",
-        "en": "Ares / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -1452,8 +1452,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "得墨忒尔 / 波塞冬",
-        "en": "Demeter / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -1593,13 +1593,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 伤害减免： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Damage Reduction: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1620,13 +1620,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 普通攻击 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Attack Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1647,13 +1647,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1674,13 +1674,13 @@
         "zh-CN": "你不知道你是否相信巨石…… \n 模糊奖励： +2%",
         "en": "You do not know if you believe in Bouldy... \n Ambiguity Bonus: +2%"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1701,13 +1701,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 投弹 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Cast Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1728,13 +1728,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 特殊攻击 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Special Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -1755,13 +1755,13 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 移动速度奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Move Speed Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "石之心",
-        "en": "Heart of Stone"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
@@ -2139,8 +2139,8 @@
         "AthenaUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 雅典娜",
-        "en": "Aphrodite / Athena"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -3142,8 +3142,8 @@
         "AresUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 阿瑞斯",
-        "en": "Aphrodite / Ares"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -3410,8 +3410,8 @@
         "DionysusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 迪奥尼索司",
-        "en": "Aphrodite / Dionysus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -3879,8 +3879,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -4639,8 +4639,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -5189,8 +5189,8 @@
         "ArtemisUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 阿尔忒弥斯",
-        "en": "Aphrodite / Artemis"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5307,8 +5307,8 @@
         "DemeterUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿尔忒弥斯 / 得墨忒尔",
-        "en": "Artemis / Demeter"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5335,8 +5335,8 @@
         "DionysusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "得墨忒尔 / 迪奥尼索司",
-        "en": "Demeter / Dionysus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5363,8 +5363,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "波塞冬 / 宙斯",
-        "en": "Poseidon / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5391,8 +5391,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 波塞冬",
-        "en": "Aphrodite / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5476,8 +5476,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "得墨忒尔 / 宙斯",
-        "en": "Demeter / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5563,8 +5563,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "迪奥尼索司 / 宙斯",
-        "en": "Dionysus / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5823,8 +5823,8 @@
         "DemeterUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "雅典娜 / 得墨忒尔",
-        "en": "Athena / Demeter"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5970,8 +5970,8 @@
         "DionysusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿尔忒弥斯 / 迪奥尼索司",
-        "en": "Artemis / Dionysus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -5998,8 +5998,8 @@
         "DionysusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 迪奥尼索司",
-        "en": "Ares / Dionysus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -6026,8 +6026,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 波塞冬",
-        "en": "Ares / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -6324,8 +6324,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "迪奥尼索司 / 波塞冬",
-        "en": "Dionysus / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -6352,8 +6352,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "雅典娜 / 宙斯",
-        "en": "Athena / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -6380,8 +6380,8 @@
         "ZeusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 宙斯",
-        "en": "Aphrodite / Zeus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -6587,8 +6587,8 @@
         "DemeterUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿弗洛狄忒 / 得墨忒尔",
-        "en": "Aphrodite / Demeter"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -7319,8 +7319,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -7350,8 +7350,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -7442,8 +7442,8 @@
         "DionysusUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "雅典娜 / 迪奥尼索司",
-        "en": "Athena / Dionysus"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -7851,8 +7851,8 @@
         "DemeterUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 得墨忒尔",
-        "en": "Ares / Demeter"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -7879,8 +7879,8 @@
         "PoseidonUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "雅典娜 / 波塞冬",
-        "en": "Athena / Poseidon"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"
@@ -8282,9 +8282,9 @@
         "zh-CN": "被动道具：对未受伤敌人造成的伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage striking undamaged foes. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8309,9 +8309,9 @@
         "zh-CN": "被动道具：对护甲伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage to Armor. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8336,9 +8336,9 @@
         "zh-CN": "被动道具：背刺伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage striking foes from behind. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8363,9 +8363,9 @@
         "zh-CN": "被动道具： … 不会在遭遇战出现。\n 持续时间： … 次遭遇战",
         "en": "Passive: Prevent … foes from appearing in Encounter(s). \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8390,9 +8390,9 @@
         "zh-CN": "被动道具：你见到的下一个祝福会提升稀有度。",
         "en": "Passive: The next Boon you find has upgraded Rarity."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8417,9 +8417,9 @@
         "zh-CN": "被动道具：每次进入房间时恢复 …%。 \n 持续时间： … 个房间",
         "en": "Passive: Restore …% when you enter a chamber. \n Duration: … Chamber(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8471,9 +8471,9 @@
         "zh-CN": "被动道具：确保在前方刷出地狱宝藏（若条件允许）。",
         "en": "Passive: Ensure an Infernal Trove will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8498,9 +8498,9 @@
         "zh-CN": "被动道具：确保在前方刷出钓鱼点（若条件允许)。",
         "en": "Passive: Ensure a Fishing Point will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8525,9 +8525,9 @@
         "zh-CN": "被动道具：确保在前方刷出混沌之门（若条件允许）。",
         "en": "Passive: Ensure a Chaos Gate will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8552,9 +8552,9 @@
         "zh-CN": "被动道具：投弹造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Cast deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8579,9 +8579,9 @@
         "zh-CN": "被动道具：特殊攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Special deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8606,9 +8606,9 @@
         "zh-CN": "被动道具：陷阱对敌人造成的伤害… 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Traps deal … damage to your foes. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8633,9 +8633,9 @@
         "zh-CN": "被动道具：普通攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Attack deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8687,9 +8687,9 @@
         "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 … \n 持续时间： … 遭遇战",
         "en": "Passive: Stubborn Defiance restores … more than usual. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8714,9 +8714,9 @@
         "zh-CN": "被动道具：数量上限 +…，供投弹使用。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Gain +… for your Cast. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8741,9 +8741,9 @@
         "zh-CN": "被动道具：移动速度提升…%。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Gain …% move speed. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8768,9 +8768,9 @@
         "zh-CN": "被动道具：遭遇战开始时神力槽里就有…%能量。\n 持续时间： … 次遭遇战",
         "en": "Passive: You start Encounter(s) with your God Gauge …% full. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8795,9 +8795,9 @@
         "zh-CN": "被动道具：被杀的敌人有 …% 的几率掉落 物品。 \n 持续时间： … 遭遇战",
         "en": "Passive: Slain foes have a … chance to drop items. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
         "zh-CN": "卡戎之井",
@@ -8827,8 +8827,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -8889,8 +8889,8 @@
         "AthenaUpgrade"
       ],
       "sourceNames": {
-        "zh-CN": "阿瑞斯 / 雅典娜",
-        "en": "Ares / Athena"
+        "zh-CN": "双重祝福",
+        "en": "Duo"
       },
       "rarities": [
         "Legendary"

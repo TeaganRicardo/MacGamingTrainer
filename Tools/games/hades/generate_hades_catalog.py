@@ -82,13 +82,15 @@ for _, source in ipairs(gods) do
 end
 for _, name in ipairs(LootData.TrialUpgrade.PermanentTraits or {}) do add(name, 'chaos', 'TrialUpgrade') end
 for _, name in ipairs(LootData.TrialUpgrade.TemporaryTraits or {}) do add(name, 'curse', 'TrialUpgrade') end
-local function shopTraits(value)
+local function shopTraits(value, source)
   if type(value) ~= 'table' then return end
-  if value.Type == 'Trait' then add(value.Name, 'temporary', 'TemporaryEffects') end
-  for _, name in ipairs(value.Traits or {}) do add(name, 'temporary', 'TemporaryEffects') end
-  for _, child in pairs(value) do if type(child) == 'table' then shopTraits(child) end end
+  if value.Type == 'Trait' then add(value.Name, 'temporary', source) end
+  for _, name in ipairs(value.Traits or {}) do add(name, 'temporary', source) end
+  for key, child in pairs(value) do
+    if type(child) == 'table' then shopTraits(child, source or key) end
+  end
 end
-shopTraits(StoreData)
+for source, data in pairs(StoreData) do shopTraits(data, source) end
 for _, choice in ipairs(PresetEventArgs.PatroclusBenefitChoices) do
   for _, action in ipairs(choice) do
     if action.PostLineThreadedFunctionName == 'PatroclusBuff' then
@@ -98,7 +100,7 @@ for _, choice in ipairs(PresetEventArgs.PatroclusBenefitChoices) do
 end
 for name, trait in pairs(TraitData) do
   for _, parent in ipairs(trait.InheritFrom or {}) do
-    if parent == 'BouldyBlessing' then add(name, 'special', 'NPCSpecialEffects') end
+    if parent == 'BouldyBlessing' then add(name, 'special', 'NPC_Bouldy_01') end
   end
 end
 for _, name in ipairs(GiftOrdering) do
@@ -146,19 +148,19 @@ def render_text(records, identifier, field, seen=()):
     return re.sub(r'[ \t]+', ' ', value).strip()
 
 
-def source_title(records, source, language, trait_title):
-    # Store_Title is the same native text identity used by the world catalog.
-    # Bouldy's variants share their native reward title.
-    if source == 'TemporaryEffects':
-        title = render_text(records, 'Store_Title', 'DisplayName')
-        if not title:
-            raise ValueError(f'Missing native well title for {language}')
-        return title
-    if source == 'NPCSpecialEffects':
-        return trait_title
-    return render_text(records, source, 'DisplayName') or (
-        {'zh-CN': '信物', 'en': 'Keepsakes'}[language] if source == 'GiftOrdering' else source
-    )
+def source_title(records, source, language, trait_title, trait):
+    # These source identities and headings come from the installed game's data.
+    if trait['isDuo']:
+        text_id = 'Duo'
+    elif source == 'RoomShop':
+        text_id = 'Store_Title'
+    elif source == 'GiftOrdering' and trait['kind'] == 'keepsake':
+        text_id = 'Keepsakes'
+    elif source == 'GiftOrdering' and trait['kind'] == 'companion':
+        text_id = 'Assist'
+    else:
+        text_id = source
+    return render_text(records, text_id, 'DisplayName') or trait_title
 
 
 def generate(content, lua):
@@ -196,7 +198,7 @@ def generate(content, lua):
             'descriptions': {language: render_text(records, trait['textId'], 'Description')
                              for language, records in localized.items()},
             'source': sources[0], 'sources': sources,
-            'sourceNames': {language: ' / '.join(source_title(records, source, language, names[language]) for source in sources)
+            'sourceNames': {language: ' / '.join(source_title(records, source, language, names[language], trait) for source in sources)
                             for language, records in localized.items()},
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],
@@ -222,7 +224,7 @@ def generate(content, lua):
         'sourceEvidence': {
             'files': {path.relative_to(content).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(paths)},
-            'method': 'Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData traits, NPCData PatroclusBuff choices, BouldyBlessing inheritance and GiftOrdering; TraitData inheritance; same-ID official bilingual HelpText/MiscText.',
+            'method': 'Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.',
             'dataLoadContext': 'Data chunks only; NPCData loads only PresetEventArgs before UnitSetData.NPCs. Unrelated Color, voice-line, GameData and ConstantsData tables are empty during extraction.',
             'descriptionValues': 'Native text templates; runtime numeric substitutions are shown as ellipses.',
         }, 'entries': entries, 'resources': resources, 'traitNames': trait_names}
