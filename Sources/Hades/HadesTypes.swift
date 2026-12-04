@@ -362,6 +362,9 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
     let names: [String: String]
     let descriptions: [String: String]
     let sourceNames: [String: String]?
+    /// Native source IDs used for stable grouping, independent of localized labels.
+    let sources: [String]?
+    let isDuo: Bool?
     let rarities: [String]
     let supportsLevel: Bool
     let acquirable: Bool?

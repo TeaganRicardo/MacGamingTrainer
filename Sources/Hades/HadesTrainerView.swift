@@ -479,9 +479,10 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceID(_ entry: HadesCatalogEntry) -> String {
-        let nativeName = entry.sourceNames?["en"] ?? entry.kind
-        if entry.kind == "boon" && nativeName.contains(" / ") { return "boon:duo" }
-        return entry.kind + ":" + nativeName
+        if entry.kind == "boon" && entry.isDuo == true { return "boon:duo" }
+        let nativeSources = (entry.sources ?? []).sorted()
+        let sourceIdentity = nativeSources.isEmpty ? entry.kind : nativeSources.joined(separator: "+")
+        return entry.kind + ":" + sourceIdentity
     }
 
     private var sourceGroups: [SourceGroup] {
@@ -523,11 +524,7 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceTitle(_ group: SourceGroup) -> String {
-        if group.id == "boon:duo" { return text("hades.kind.duo") }
-        if group.kind == "keepsake" || group.kind == "companion" {
-            return text("hades.kind." + group.kind)
-        }
-        return group.entries[0].source(language: localization.language.rawValue)
+        group.entries[0].source(language: localization.language.rawValue)
     }
 
     private func selectExactSource(_ sourceID: String) {

@@ -17,11 +17,18 @@ _SPECIAL_SOURCE_LOCALIZATION_IDS = {
     'Charon': 'NPC_Charon_01',
     'Chaos': 'NPC_Chaos_01',
     'Selene': 'NPC_Selene_01',
+    'WellShop': 'WellShop_Title',
+    'Keepsakes': 'Keepsakes',
 }
 
 _SELENE_TALENT_TITLE_ID = 'TalentScreenMenu_Title'
 _HAMMER_TITLE_ID = 'WeaponUpgradeChoiceMenu_Title'
 _ECHO_LAST_RUN_TITLE_ID = 'EchoChoiceMenu_LastRun'
+
+_NATIVE_MANAGED_SECTION_TITLE_IDS = {
+    'WellShop': 'WellShop_Title',
+    'Keepsakes': 'Keepsakes',
+}
 
 _NATIVE_CHOICE_TITLE_IDS = {
     'Artemis': 'UpgradeChoiceMenu_Artemis',
@@ -77,15 +84,15 @@ _CURRENT_RUN_FAMILY_LABELS = {
     'chaos': ('卡俄斯效果', 'Chaos Effect'),
     'costume': ('服装效果', 'Costume Effect'),
     'directSpecial': ('特殊角色效果', 'Special NPC Effect'),
-    'familiar': ('魔宠效果', 'Familiar Effect'),
+    'familiar': ('魔宠', 'Familiars'),
     'hammer': ('代达罗斯 / 武器效果', 'Daedalus / Weapon Effect'),
     'hex': ('巫咒', 'Hex'),
     'hexTalent': ('繁星之路天赋', 'Path of Stars Talent'),
-    'keepsake': ('信物效果', 'Keepsake Effect'),
+    'keepsake': ('信物', 'Keepsakes'),
     'olympianHermes': ('奥林匹斯 / 赫尔墨斯祝福', 'Olympian / Hermes Boon'),
     'other': ('其他效果', 'Other Effect'),
     'temporary': ('临时效果', 'Temporary Effect'),
-    'weaponAspect': ('武器形态效果', 'Weapon Aspect Effect'),
+    'weaponAspect': ('武器形态', 'Weapon Aspects'),
 }
 
 # Supported-build snapshot mounted TraitData rows that do not
@@ -414,15 +421,22 @@ def localize_catalog(decoded, game_path=None):
                     if item.get('acquisitionMode') == 'hammerNative'
                     else _ECHO_LAST_RUN_TITLE_ID
                     if item.get('acquisitionMode') == 'echoLastRunExact'
-                    else _NATIVE_CHOICE_TITLE_IDS.get(source_id)
+                    else (_NATIVE_MANAGED_SECTION_TITLE_IDS.get(source_id)
+                          or _NATIVE_CHOICE_TITLE_IDS.get(source_id))
                 )
                 item['sectionTitle']=_clean(zh.get(title_text_id)) or item.get('sectionTitle','')
                 item['englishSectionTitle']=_clean(en.get(title_text_id)) or item.get('englishSectionTitle','')
-            if managed_mode and item.get('family') in ('weaponAspect','familiar'):
-                if official_source:
-                    item['sectionTitle']=f"{item['sectionTitle']} · {official_source}"
+            if managed_mode and official_source and item.get('family') in (
+                'temporary','other','weaponAspect','familiar','biomeState'
+            ):
+                item['sectionTitle']=official_source
                 if official_source_en:
-                    item['englishSectionTitle']=f"{item['englishSectionTitle']} · {official_source_en}"
+                    item['englishSectionTitle']=official_source_en
+            elif managed_mode and item.get('family') in ('temporary','other','weaponAspect','familiar','biomeState'):
+                # With no native owner heading, use the official item title rather
+                # than presenting a Trainer-defined family as a source.
+                item['sectionTitle']=item['name']
+                item['englishSectionTitle']=item.get('englishName') or item['name']
             if derived_name and item.get('family') in ('arcana','familiar'):
                 if official_source:
                     item['name']=f'{official_source} · {derived_name[0]}'
@@ -555,10 +569,6 @@ def localize_catalog(decoded, game_path=None):
 
         source_zh=item['sourceName']
         source_en=item['sourceEnglishName']
-        family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS.get(
-            family, ('其他效果','Other Effect')
-        )
-
         # Arcana keeps its native card title; Familiar derived rows keep the native
         # familiar owner. Only the Trainer-owned function descriptor comes from
         # the exception registry.
@@ -570,7 +580,7 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_zh:
             display_zh=f'{source_zh} · {display_zh}'
         elif display_zh == '未命名效果' or not display_zh:
-            display_zh=f'{source_zh} · {family_zh}' if source_zh else family_zh
+            display_zh=source_zh or identifier
 
         if family == 'arcana' and source_en:
             if display_en == 'Unnamed Effect' or not display_en:
@@ -580,7 +590,7 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_en:
             display_en=f'{source_en} · {display_en}'
         elif display_en == 'Unnamed Effect' or not display_en:
-            display_en=f'{source_en} · {family_en}' if source_en else family_en
+            display_en=source_en or identifier
 
         item['displayName']=display_zh
         item['englishName']=display_en

@@ -495,6 +495,7 @@ final class Hades2TrainerModel: TrainerHostModel {
                 sectionTitle: option.sectionTitle,
                 englishSectionTitle: option.englishSectionTitle,
                 sourceId: option.sourceId,
+                sourceGroupId: option.sourceGroupId,
                 sourceName: option.sourceName,
                 sourceEnglishName: option.sourceEnglishName,
                 nativeChoice: true,

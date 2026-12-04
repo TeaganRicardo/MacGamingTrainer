@@ -202,12 +202,20 @@ struct Hades2BoonAcquisitionPanel: View {
     }
 
     private func exactSourceGroupID(_ option: BoonOption) -> String {
-        // Stable machine identity only: localized titles and item names never
-        // participate in source selection, so language changes and same-name
-        // effects cannot move the user's selection.
-        let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        let source = ["arcana", "biomeState"].contains(mode) ? "" : option.sourceId
-        return "\(source)|\(mode)|\(option.sortGroup)"
+        // The runtime supplies a language-neutral identity for the native source
+        // section. Legacy replies use the same stable owner/screen identities.
+        if !option.sourceGroupId.isEmpty { return option.sourceGroupId }
+        switch option.acquisitionMode {
+        case "seleneSpell": return "source:Selene:SpellScreenMenu_Title"
+        case "seleneTalent": return "source:Selene:TalentScreenMenu_Title"
+        case "echoLastRunExact": return "source:Echo:EchoChoiceMenu_LastRun"
+        case "hammerNative": return "source:WeaponUpgrade:WeaponUpgradeChoiceMenu_Title"
+        case "arcana": return "family:arcana"
+        case "keepsake": return "family:keepsake"
+        default: break
+        }
+        if !option.sourceId.isEmpty { return "source:\(option.sourceId)" }
+        return "trait:\(option.targetID)"
     }
 
     private func exactSourceTitle(_ option: BoonOption) -> String {
@@ -215,8 +223,8 @@ struct Hades2BoonAcquisitionPanel: View {
         if !section.isEmpty { return section }
         let source = localization.language == .en ? option.sourceEnglishName : option.sourceName
         if !source.isEmpty { return source }
-        let category = localization.language == .en ? option.englishCategory : option.category
-        return category.isEmpty ? text("hades2.spawn.exactBoons") : category
+        let name = localization.language == .en ? option.englishName : option.name
+        return name.isEmpty ? text("hades2.spawn.exactBoons") : name
     }
 
     private var exactBoonSourceGroups: [ExactBoonSourceGroup] {

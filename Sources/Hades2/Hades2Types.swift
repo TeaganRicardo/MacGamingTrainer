@@ -35,6 +35,8 @@ struct BoonOption: Identifiable, Equatable {
     let sectionTitle: String
     let englishSectionTitle: String
     let sourceId: String
+    /// Stable source-section identity; deliberately independent of acquisition mode and sort order.
+    let sourceGroupId: String
     let sourceName: String
     let sourceEnglishName: String
     let nativeChoice: Bool

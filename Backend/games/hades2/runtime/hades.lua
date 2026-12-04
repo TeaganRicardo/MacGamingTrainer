@@ -2625,6 +2625,20 @@ if __MacGamingTrainerV1 == nil then
       for _, name in ipairs(fallback) do add(name) end
       return result
     end
+    local function sourceGroupIdentity(family, mode, sourceId, name)
+      -- Source identity describes the native owner/section. Acquisition mode and
+      -- sortGroup remain operation and ordering metadata, never group identity.
+      if mode == "seleneSpell" then return "source:Selene:SpellScreenMenu_Title" end
+      if mode == "seleneTalent" then return "source:Selene:TalentScreenMenu_Title" end
+      if mode == "echoLastRunExact" then return "source:Echo:EchoChoiceMenu_LastRun" end
+      if mode == "hammerNative" then return "source:WeaponUpgrade:WeaponUpgradeChoiceMenu_Title" end
+      if family == "arcana" then return "family:arcana" end
+      if family == "keepsake" then return "family:keepsake" end
+      if type(sourceId) == "string" and sourceId ~= "" then return "source:" .. sourceId end
+      if type(name) == "string" and name ~= "" then return "trait:" .. name end
+      return "trait:unknown"
+    end
+
     local function sortRewards(result)
       table.sort(result, function(a, b)
         local sa, sb = a.sortSection or 999, b.sortSection or 999
@@ -2666,6 +2680,7 @@ if __MacGamingTrainerV1 == nil then
             id = "managed:" .. target.name, name = target.name, trait = target.name,
             kind = "trait", group = "exact", acquisitionMode = "managedObserved",
             family = target.family, sourceId = target.sourceId, displayId = target.displayId,
+            sourceGroupId = sourceGroupIdentity(target.family, "managedObserved", target.sourceId, target.name),
             rarities = setmetatable({}, arrayMeta), supportsLevel = false,
             sortSection = 25, sortGroup = 900, sortOrder = 0,
           }
@@ -2702,6 +2717,10 @@ if __MacGamingTrainerV1 == nil then
         if allowed[entry.id] then return end
         local traitId = entry.trait
         if traitId == nil and entry.kind == "trait" then traitId = string.match(entry.id, "^trait:(.+)$") end
+        local sourceId = entry.sourceId
+        if (type(sourceId) ~= "string" or sourceId == "") and entry.family == "well" then
+          sourceId = "WellShop"
+        end
         local exists = (entry.kind == "loot" and type(LootData) == "table" and type(LootData[entry.id]) == "table")
           or (entry.kind == "consumable" and type(ConsumableData) == "table" and type(ConsumableData[entry.id]) == "table")
           or (entry.kind == "trait" and type(TraitData) == "table" and type(TraitData[traitId]) == "table")
@@ -2711,9 +2730,10 @@ if __MacGamingTrainerV1 == nil then
             id = entry.id, name = entry.name, category = entry.category, group = entry.group or "pickup", kind = entry.kind,
             family = entry.family, trait = traitId, storeTrait = entry.storeTrait, spawnMode = entry.spawnMode,
             acquisitionMode = entry.acquisitionMode, spellName = entry.spellName, sortSection = section,
+            sourceGroupId = entry.sourceGroupId or sourceGroupIdentity(entry.family, entry.acquisitionMode, sourceId, traitId or entry.id),
             sortGroup = (entry.group == "special" or entry.group == "exact")
               and (officialSourceOrder[entry.sourceId] or entry.familyOrder or 999) or (entry.familyOrder or 0),
-            sortOrder = entry.itemOrder or 0, sourceId = entry.sourceId, sourceName = entry.sourceName,
+            sortOrder = entry.itemOrder or 0, sourceId = sourceId, sourceName = entry.sourceName,
             sectionTitle = (entry.group == "special" or entry.group == "exact") and entry.sourceName or familyTitles[entry.family],
           }
           result[#result + 1] = allowed[entry.id]
@@ -2786,6 +2806,7 @@ if __MacGamingTrainerV1 == nil then
               local item = {
                 id = id, name = traitName, category = "奥林匹斯的祝福", group = "exact", kind = "trait",
                 trait = traitName, family = "olympianHermes", sourceId = entry.id, sourceName = entry.name,
+                sourceGroupId = sourceGroupIdentity("olympianHermes", "ordinaryNative", entry.id, traitName),
                 sectionTitle = entry.name, acquisitionMode = "ordinaryNative",
                 rarities = options.rarities, supportsLevel = options.supportsLevel,
                 sortSection = 25, sortGroup = officialGodOrder[entry.id] or entry.order or 999, sortOrder = index,
@@ -2813,6 +2834,7 @@ if __MacGamingTrainerV1 == nil then
               local item = {
                 id = id, name = traitName, category = "卡俄斯的祝福", group = "exact", kind = "trait",
                 trait = traitName, family = "chaos", sourceId = "Chaos", sourceName = "卡俄斯",
+                sourceGroupId = sourceGroupIdentity("chaos", mode, "Chaos", traitName),
                 sectionTitle = sectionTitle, acquisitionMode = mode,
                 rarities = options.rarities, supportsLevel = options.supportsLevel,
                 sortSection = 25, sortGroup = chaosOrder + orderOffset, sortOrder = index,
@@ -2849,6 +2871,7 @@ if __MacGamingTrainerV1 == nil then
           local item = {
             id = id, name = spellData.TraitName, category = "角色奖励", group = "exact", kind = "trait",
             trait = spellData.TraitName, family = "hex", sourceId = "Selene", sourceName = "塞勒涅",
+            sourceGroupId = sourceGroupIdentity("hex", "seleneSpell", "Selene", spellData.TraitName),
             sectionTitle = "塞勒涅", acquisitionMode = "seleneSpell", spellName = spellName,
             rarities = setmetatable({}, arrayMeta), supportsLevel = false,
             sortSection = 25, sortGroup = seleneOrder, sortOrder = index,
@@ -2879,6 +2902,7 @@ if __MacGamingTrainerV1 == nil then
             local item = {
               id = id, name = traitName, category = "角色奖励", group = "exact", kind = "trait",
               trait = traitName, family = "hexTalent", sourceId = "Selene", sourceName = "塞勒涅",
+              sourceGroupId = sourceGroupIdentity("hexTalent", "seleneTalent", "Selene", traitName),
               sectionTitle = "繁星之路", acquisitionMode = "seleneTalent", spellName = slotted.Name,
               rarities = setmetatable({}, arrayMeta), supportsLevel = false,
               sortSection = 25, sortGroup = seleneOrder + 1, sortOrder = index,
@@ -2899,6 +2923,7 @@ if __MacGamingTrainerV1 == nil then
           local item = {
             id = id, name = target.name, category = "角色奖励", group = "exact", kind = "trait",
             trait = target.name, family = "Echo", sourceId = "Echo", sourceName = "回声",
+            sourceGroupId = sourceGroupIdentity("Echo", "echoLastRunExact", "Echo", target.name),
             sectionTitle = "上局祝福", acquisitionMode = "echoLastRunExact",
             rarities = setmetatable({}, arrayMeta), supportsLevel = false,
             sortSection = 25, sortGroup = echoOrder, sortOrder = index,
@@ -2924,6 +2949,7 @@ if __MacGamingTrainerV1 == nil then
           local item = {
             id = id, name = traitName, category = "角色奖励", group = "exact", kind = "trait",
             trait = traitName, family = "hammer", sourceId = "WeaponUpgrade",
+            sourceGroupId = sourceGroupIdentity("hammer", "hammerNative", "WeaponUpgrade", traitName),
             sourceName = "狄德勒斯之锤", sectionTitle = "狄德勒斯之锤",
             acquisitionMode = "hammerNative",
             rarities = options.rarities, supportsLevel = options.supportsLevel,
@@ -2976,6 +3002,7 @@ if __MacGamingTrainerV1 == nil then
             local item = {
               id = id, name = traitName, category = "角色奖励", group = "exact", kind = "trait", trait = traitName,
               family = source.id, sourceId = source.id, sourceName = source.name, sectionTitle = source.name,
+              sourceGroupId = sourceGroupIdentity(source.id, mode, source.id, traitName),
               nativeChoice = catalogs.nativeSpecialChoiceSources[source.id] == true,
               acquisitionMode = mode,
               rarities = options.rarities, supportsLevel = options.supportsLevel,
@@ -2992,6 +3019,7 @@ if __MacGamingTrainerV1 == nil then
         local item = {
           id = id, name = name, group = "exact", kind = "trait", trait = name,
           displayId = displayId, family = family, sourceId = sourceId, acquisitionMode = mode,
+          sourceGroupId = sourceGroupIdentity(family, mode, sourceId, name),
           rarities = setmetatable({}, arrayMeta), supportsLevel = false,
           sortSection = 25, sortGroup = 900, sortOrder = order or 0,
         }
@@ -3003,22 +3031,22 @@ if __MacGamingTrainerV1 == nil then
       end
       local rack = type(ScreenData) == "table" and ScreenData.KeepsakeRack or nil
       for index, name in ipairs(orderedTraitIds(type(rack) == "table" and rack.ItemOrder or nil)) do
-        addManagedTrait("keepsake:" .. name, name, "keepsake", "keepsake", nil, nil, index)
+        addManagedTrait("keepsake:" .. name, name, "keepsake", "keepsake", "Keepsakes", nil, index)
       end
       for _, entry in ipairs(catalogs.rewardDefinitions) do
         if entry.storeTrait then
-          addManagedTrait("temporary:" .. entry.trait, entry.trait, "temporary", "storeTrait", nil, nil, entry.itemOrder)
+          addManagedTrait("temporary:" .. entry.trait, entry.trait, "temporary", "storeTrait", "WellShop", nil, entry.itemOrder)
         end
       end
       if type(StoreData) == "table" and type(StoreData.RoomShop) == "table" then
         local shop = StoreData.RoomShop
         for _, name in ipairs(orderedTraitIds(shop.Traits)) do
-          addManagedTrait("temporary:" .. name, name, "temporary", "storeTrait")
+          addManagedTrait("temporary:" .. name, name, "temporary", "storeTrait", "WellShop")
         end
         local healing = type(shop.HealingOffers) == "table" and shop.HealingOffers.WeightedList or nil
         for _, offer in ipairs(type(healing) == "table" and healing or {}) do
           if type(offer) == "table" and offer.Type == "Trait" and type(offer.Name) == "string" then
-            addManagedTrait("temporary:" .. offer.Name, offer.Name, "temporary", "storeTrait")
+            addManagedTrait("temporary:" .. offer.Name, offer.Name, "temporary", "storeTrait", "WellShop")
           end
         end
       end

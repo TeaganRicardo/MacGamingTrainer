@@ -528,6 +528,7 @@ struct Hades2StatePatch {
             sectionTitle: row["sectionTitle"] as? String ?? "",
             englishSectionTitle: row["englishSectionTitle"] as? String ?? "",
             sourceId: row["sourceId"] as? String ?? "",
+            sourceGroupId: row["sourceGroupId"] as? String ?? "",
             sourceName: row["sourceName"] as? String ?? "",
             sourceEnglishName: row["sourceEnglishName"] as? String ?? "",
             nativeChoice: row["nativeChoice"] as? Bool ?? false,

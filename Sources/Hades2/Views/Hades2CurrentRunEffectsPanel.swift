@@ -96,7 +96,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             let label = localization.language == .en ? trait.sourceEnglishName : trait.sourceName
             if !label.isEmpty { return label }
         }
-        return localizedFamily == presentationKey ? trait.family : localizedFamily
+        return currentRunTraitName(trait)
     }
 
     private var currentRunTraitPickerSections: [TrainerPickerSection<CurrentRunTrait>] {
