@@ -51,6 +51,7 @@ package struct TrainerTheme {
     let sidebarWidth: CGFloat
     let sidebarPadding: CGFloat
     let sidebarCardPadding: CGFloat
+    let sidebarTrailingColumnWidth: CGFloat = 24
     let rowContentSpacing: CGFloat
     let rowIconSpacing: CGFloat
     let rowIconSize: CGFloat

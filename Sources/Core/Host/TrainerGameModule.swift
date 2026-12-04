@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import SwiftUI
@@ -29,10 +30,15 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
 }
 
 package struct TrainerGamePresentation: Hashable {
-    let sidebarIconSystemName: String
+    let sidebarIcon: NSImage?
 
-    package init(sidebarIconSystemName: String = "gamecontroller.fill") {
-        self.sidebarIconSystemName = sidebarIconSystemName
+    package init() {
+        sidebarIcon = nil
+    }
+
+    package init(moduleID: String, sidebarIconResource: String) {
+        sidebarIcon = TrainerModuleResources.url(moduleID: moduleID, relativePath: sidebarIconResource)
+            .flatMap { NSImage(contentsOf: $0) }
     }
 }
 

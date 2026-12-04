@@ -1417,7 +1417,7 @@ private struct PendingBoonRarityIntent {
 }
 
 struct HadesGameModule: TrainerGameModule {
-    static let presentation = TrainerGamePresentation(sidebarIconSystemName: "flame.fill")
+    static let presentation = TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")
     static let presentationKeyPrefix = "hades."
 
     static func makeModel(services: TrainerModuleServices) -> HadesTrainerModel { HadesTrainerModel(services: services) }

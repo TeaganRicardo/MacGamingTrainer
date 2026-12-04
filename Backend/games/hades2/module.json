@@ -61,6 +61,10 @@
     {
       "source": "Sources/Hades2/Presentation/Localization/hades2.en.json",
       "destination": "hades2.en.json"
+    },
+    {
+      "source": "Sources/Hades2/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
     }
   ],
   "targetApplication": {

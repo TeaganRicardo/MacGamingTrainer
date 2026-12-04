@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TrainerConnectionStatusCard: View {
+    @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let connected: Bool
@@ -113,7 +114,7 @@ struct TrainerConnectionStatusCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 if showsPrimaryButton {
                     let button = TrainerPrimaryActionButton(
                         title: primaryButtonTitle,
@@ -132,10 +133,15 @@ struct TrainerConnectionStatusCard: View {
                         button
                     }
                 }
-                Button(action: onRefresh) { Image(systemName: TrainerSemanticIcon.Tool.refreshStatus) }
-                    .help(localization.localized("host.refreshStatusHelp"))
-                    .accessibilityLabel(localization.localized("host.refreshStatus"))
-                    .disabled(!backendAvailable || !refreshEnabled)
+                Spacer(minLength: 8)
+                Button(action: onRefresh) {
+                    Image(systemName: TrainerSemanticIcon.Tool.refreshStatus)
+                        .frame(width: theme.sidebarTrailingColumnWidth)
+                        .contentShape(Rectangle())
+                }
+                .help(localization.localized("host.refreshStatusHelp"))
+                .accessibilityLabel(localization.localized("host.refreshStatus"))
+                .disabled(!backendAvailable || !refreshEnabled)
             }
             if let unavailableReasonToken {
                 Text(localization.string(unavailableReasonToken))
