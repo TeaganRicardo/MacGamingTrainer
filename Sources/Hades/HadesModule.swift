@@ -241,9 +241,6 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         self.runLogSettleInterval = runLogSettleInterval
         self.playHotkeyFeedback = hotkeyFeedback
         self.shortcuts = HadesShortcutStore(defaults: defaults)
-        services.feedback.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &subscriptions)
         services.backendStatusTransitions
             .sink { [weak self] previous, current in
                 guard let self else { return }
