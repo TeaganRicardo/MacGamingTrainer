@@ -75,6 +75,10 @@
     {
       "source": "Sources/Hades/Presentation/Localization/hades.en.json",
       "destination": "hades.en.json"
+    },
+    {
+      "source": "Sources/Hades/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
     }
   ]
 }

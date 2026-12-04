@@ -162,7 +162,7 @@ struct LocalizationBehaviorTest {
                 id: "alpha", displayName: "Alpha", targetProcessName: "MGTAlphaNone", targetBundleIdentifier: "test.alpha",
                 expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1, supportsSaveManagement: false
             )
-            static let presentation = TrainerGamePresentation(sidebarIconSystemName: "circle")
+            static let presentation = TrainerGamePresentation()
             static let presentationKeyPrefix = "alpha."
             @MainActor static func makeModel(services: TrainerModuleServices) -> Model { Model() }
             @MainActor static func makeContent(model: Model) -> some View { EmptyView() }
@@ -186,7 +186,7 @@ struct LocalizationBehaviorTest {
                 id: "beta", displayName: "Beta", targetProcessName: "MGTBetaNone", targetBundleIdentifier: "test.beta",
                 expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1, supportsSaveManagement: false
             )
-            static let presentation = TrainerGamePresentation(sidebarIconSystemName: "square")
+            static let presentation = TrainerGamePresentation()
             static let presentationKeyPrefix = "beta."
             @MainActor static func makeModel(services: TrainerModuleServices) -> Model { Model() }
             @MainActor static func makeContent(model: Model) -> some View { EmptyView() }

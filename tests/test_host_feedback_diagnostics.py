@@ -48,7 +48,7 @@ struct StubModule: TrainerGameModule {
         expectedModuleProtocolVersion: 1,
         supportsSaveManagement: false
     )
-    static let presentation = TrainerGamePresentation(sidebarIconSystemName: "star")
+    static let presentation = TrainerGamePresentation()
     static let presentationKeyPrefix = "stub."
     @MainActor static func makeModel(services: TrainerModuleServices) -> StubModuleModel { StubModuleModel(services: services) }
     @MainActor static func makeContent(model: StubModuleModel) -> some View { EmptyView() }

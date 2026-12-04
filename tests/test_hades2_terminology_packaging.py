@@ -117,6 +117,10 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             "source": "Sources/Hades2/Presentation/Localization/hades2.en.json",
             "destination": "hades2.en.json",
         },
+        {
+            "source": "Sources/Hades2/Presentation/SidebarIcon.icns",
+            "destination": "SidebarIcon.icns",
+        },
     ]
     assert resolved_resource_source(
         manifest["appResources"][0]["source"], SUPPORTED_BUILD
