@@ -24,6 +24,14 @@ _SELENE_TALENT_TITLE_ID = 'TalentScreenMenu_Title'
 _HAMMER_TITLE_ID = 'WeaponUpgradeChoiceMenu_Title'
 _ECHO_LAST_RUN_TITLE_ID = 'EchoChoiceMenu_LastRun'
 
+_NATIVE_SYSTEM_SOURCE_TITLE_IDS = {
+    'arcana': 'CardPlural',
+    'keepsake': 'Keepsakes',
+    'familiar': 'FamiliarPlural',
+    'weaponAspect': 'Aspect',
+    'biomeState': 'Biome',
+}
+
 _NATIVE_CHOICE_TITLE_IDS = {
     'Artemis': 'UpgradeChoiceMenu_Artemis',
     'Athena': 'UpgradeChoiceMenu_Athena',
@@ -323,23 +331,24 @@ def _source_group(item, zh, en, reference_terms):
         text_id = _HAMMER_TITLE_ID
     elif source == 'Echo':
         text_id = _NATIVE_CHOICE_TITLE_IDS['Echo']
-    elif family in ('arcana', 'keepsake', 'familiar', 'weaponAspect', 'biomeState'):
-        # The owner here is a member of a system (a card, a weapon, etc.).
-        # Do not split the picker into individual owner/strategy buckets.
-        text_id = None
+    elif family in _NATIVE_SYSTEM_SOURCE_TITLE_IDS:
+        # These are native system names, not owner names or acquisition modes.
+        text_id = _NATIVE_SYSTEM_SOURCE_TITLE_IDS[family]
     else:
         text_id = _SPECIAL_SOURCE_LOCALIZATION_IDS.get(source, source)
     group = native(text_id)
     if group:
         return group
 
-    # No verified bilingual native title: retain an explicitly Trainer-owned
-    # family label, rather than inventing a native source or using an internal id.
-    if family not in _CURRENT_RUN_FAMILY_LABELS:
-        family = 'other'
-    title, english = _CURRENT_RUN_FAMILY_LABELS[family]
-    return {'id': 'family:' + family, 'title': title, 'englishTitle': english,
-            'nativeTitleId': None}
+    # Unknown ownership falls back to the item's own native title. If the game
+    # has no bilingual title for either the source or the item, omit the group
+    # projection; the UI keeps the item visible as its own row.
+    identifier = item.get('displayId') or item.get('trait') or item.get('name') or item.get('id')
+    item_group = native(identifier)
+    if item_group:
+        return {'id': 'item:' + str(identifier), 'title': item_group['title'],
+                'englishTitle': item_group['englishTitle'], 'nativeTitleId': identifier}
+    return None
 
 
 def localize_catalog(decoded, game_path=None):
@@ -381,7 +390,7 @@ def localize_catalog(decoded, game_path=None):
     unique=set(lookup)
     linked_ids=set(_LINKED_OFFICIAL_NAME_IDS.values())
     linked_ids.update(base_id for base_id,_,_ in _LINKED_PROVISIONAL_RULES.values())
-    localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
+    localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
     reference_terms = {
@@ -623,10 +632,6 @@ def localize_catalog(decoded, game_path=None):
 
         source_zh=item['sourceName']
         source_en=item['sourceEnglishName']
-        family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS.get(
-            family, ('其他效果','Other Effect')
-        )
-
         # Arcana keeps its native card title; Familiar derived rows keep the native
         # familiar owner. Only the Trainer-owned function descriptor comes from
         # the exception registry.
@@ -638,7 +643,7 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_zh:
             display_zh=f'{source_zh} · {display_zh}'
         elif display_zh == '未命名效果' or not display_zh:
-            display_zh=f'{source_zh} · {family_zh}' if source_zh else family_zh
+            display_zh=identifier
 
         if family == 'arcana' and source_en:
             if display_en == 'Unnamed Effect' or not display_en:
@@ -648,7 +653,7 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_en:
             display_en=f'{source_en} · {display_en}'
         elif display_en == 'Unnamed Effect' or not display_en:
-            display_en=f'{source_en} · {family_en}' if source_en else family_en
+            display_en=identifier
 
         item['displayName']=display_zh
         item['englishName']=display_en

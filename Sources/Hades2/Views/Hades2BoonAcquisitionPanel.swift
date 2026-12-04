@@ -203,24 +203,48 @@ struct Hades2BoonAcquisitionPanel: View {
 
     private func exactSourceGroupID(_ option: BoonOption) -> String {
         if let group = option.sourceGroup { return group.id }
-        // Legacy snapshots do not carry the presentation projection. Keep
-        // their selection stable without using a localized label or sort rank.
+        // Compatibility for older snapshots: group by native source identity,
+        // never by acquisition strategy or catalog sort rank.
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        let source = ["arcana", "biomeState"].contains(mode)
-            ? "" : option.sourceId
-        return "\(source)|\(mode)"
+        if mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId) {
+            return "native:WellShop_Title"
+        }
+        let systemTitles = [
+            "arcana": "CardPlural", "keepsake": "Keepsakes", "familiar": "FamiliarPlural",
+            "weaponAspect": "Aspect", "biomeState": "Biome",
+        ]
+        if let titleID = systemTitles[mode] { return "native:\(titleID)" }
+        switch mode {
+        case "seleneSpell": return "native:SpellScreenMenu_Title"
+        case "seleneTalent": return "native:TalentScreenMenu_Title"
+        case "echoLastRunExact": return "native:EchoChoiceMenu_LastRun"
+        case "hammerNative": return "native:WeaponUpgradeChoiceMenu_Title"
+        default: break
+        }
+        if !option.sourceId.isEmpty { return "source:\(option.sourceId)" }
+        return "trait:\(option.targetID)"
     }
 
     private func exactSourceTitle(_ option: BoonOption) -> String {
         if let group = option.sourceGroup {
             return localization.language == .en ? group.englishTitle : group.title
         }
+        let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
+        let legacySystemKey: String? = switch mode {
+        case "storeTrait": "hades2.traits.family.temporary"
+        case "arcana": "hades2.traits.family.arcana"
+        case "keepsake": "hades2.traits.family.keepsake"
+        case "familiar": "hades2.traits.family.familiar"
+        case "weaponAspect": "hades2.traits.family.weaponAspect"
+        case "biomeState": "hades2.traits.family.biomeState"
+        default: nil
+        }
+        if let legacySystemKey { return text(legacySystemKey) }
         let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
         if !section.isEmpty { return section }
         let source = localization.language == .en ? option.sourceEnglishName : option.sourceName
         if !source.isEmpty { return source }
-        let category = localization.language == .en ? option.englishCategory : option.category
-        return category.isEmpty ? text("hades2.spawn.exactBoons") : category
+        return localization.language == .en ? option.englishName : option.name
     }
 
     private var exactBoonSourceGroups: [ExactBoonSourceGroup] {

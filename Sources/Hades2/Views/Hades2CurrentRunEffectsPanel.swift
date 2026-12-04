@@ -84,31 +84,26 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func traitSourceGroupID(_ trait: CurrentRunTrait) -> String {
         if let group = trait.sourceGroup { return group.id }
-        if trait.family == "arcana" || trait.sourceID.isEmpty {
-            return "family:\(trait.family)"
+        if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
+            return "legacy-family:\(trait.family)"
         }
-        return "source:\(trait.sourceID)"
+        if !trait.sourceID.isEmpty { return "source:\(trait.sourceID)" }
+        return "trait:\(trait.name)"
     }
 
     private func traitSourceLabel(_ trait: CurrentRunTrait) -> String {
         if let group = trait.sourceGroup {
             return localization.language == .en ? group.englishTitle : group.title
         }
-        let presentationKey = "hades2.traits.family.\(trait.family)"
-        let localizedFamily = text(presentationKey)
-
-        // Arcana cards are one player-facing system. The exact card owner is
-        // carried by the item label; using each card name as a section heading
-        // fragments one deck into dozens of one-item groups.
-        if trait.family == "arcana" {
-            return localizedFamily == presentationKey ? trait.family : localizedFamily
+        let legacySystemKey = "hades2.traits.family.\(trait.family)"
+        if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
+            return text(legacySystemKey)
         }
-
         if !trait.sourceID.isEmpty {
             let label = localization.language == .en ? trait.sourceEnglishName : trait.sourceName
             if !label.isEmpty { return label }
         }
-        return localizedFamily == presentationKey ? trait.family : localizedFamily
+        return currentRunTraitName(trait)
     }
 
     private var currentRunTraitPickerSections: [TrainerPickerSection<CurrentRunTrait>] {

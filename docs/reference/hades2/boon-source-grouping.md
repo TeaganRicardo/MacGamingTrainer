@@ -1,14 +1,28 @@
 # Boon source presentation
 
-The source selector and the mounted-effect picker use a presentation group identity independent of acquisition strategy, sort rank, and language. A group's title is resolved from the same native localization identity in both languages when verified.
+The exact-acquisition selector and mounted-effect picker use one language-neutral presentation group identity. It is independent of acquisition strategy, sort rank, and localized display text. Titles resolve from native localization IDs in both supported languages.
 
-- Olympian and NPC rewards use their native source identity.
-- Well of Charon uses `WellShop_Title` for both native shop traits and standalone entries whose explicit source is WellShop. The resident's mounted temporary family already requires native ShopTrait inheritance, so a mounted-only snapshot has the same grouping. A duration/counter alone is not evidence of shop ownership.
-- Selene's gifts and Path of Stars, Echo's previous-run choice, Chaos and Hammer retain distinct native screen identities where appropriate.
-- Arcana, Keepsakes, Familiar, Weapon Aspect and Biome State are system groups. Their existing Trainer-owned family labels are fallback presentation vocabulary, not verified native screen titles.
-- Unknown effects retain an explicit family fallback; internal IDs are never displayed as source names.
-- Acquisition IDs, capabilities and eligibility are unchanged.
+## Native source groups
 
-## Remaining evidence check
+| Source group | Native text ID | 中文 | English |
+|---|---|---|---|
+| Well of Charon | `WellShop_Title` | 卡戎之井 | Well of Charon |
+| Arcana | `CardPlural` | 阿卡那牌 | Arcana |
+| Keepsakes | `Keepsakes` | 信物 | Keepsakes |
+| Familiars | `FamiliarPlural` | 魔宠 | Animal Familiars |
+| Weapon aspects | `Aspect` | 形态 | Aspect |
+| Biome states | `Biome` | 区域 | Region |
+| Selene's Hexes | `SpellScreenMenu_Title` | 月之礼赠 | Gifts of the Moon |
+| Path of Stars | `TalentScreenMenu_Title` | 繁星之路 | Path of Stars |
+| Chaos | `UpgradeChoiceMenu_Chaos` | 卡俄斯的祝福 | Boons of Chaos |
+| Daedalus Hammer | `WeaponUpgradeChoiceMenu_Title` | 狄德勒斯之锤 | Daedalus Hammer |
+| Echo's previous-run choice | `EchoChoiceMenu_LastRun` | 上局祝福 | Boons from Last Night |
 
-The full current-build Text/ and Scripts/ originals were unavailable during this change (RDC Mac offline; Drive contains the reference manifests rather than the native text bytes). The supported-build terminology reference verifies Well of Charon and the documented native choice/character names. Before declaring the entire source taxonomy native-verified, inspect the installed game's bilingual screen titles for the system groups, standalone effects, and mounted rows whose source metadata is missing; check the actual catalog in both UI languages. Do not infer source identity from a temporary lifetime or a substring of a trait name. Hades I's existing world catalog proves `Store_Title`, and the generated trait catalog proves the common Heart of Stone name and native Duo flag.
+The labels above were checked against the supported 1.143476 / Steam 25481925 bilingual source archive. The HelpText file hashes match the archive's source manifest and the hashes recorded in `ui_terminology.json`.
+
+- Native Well of Charon store traits and standalone effects with `ShopTrait` ownership share `WellShop_Title`. The mounted-only path uses the same inheritance proof; a remaining-use counter alone never establishes Well ownership.
+- Arcana, Keepsakes, Familiars, Weapon Aspects, and Biome State entries group by their native system terms, not individual owner names or acquisition modes.
+- Selene's Hex screen and Path of Stars remain separate native screens. Echo's previous-run choice and Daedalus Hammer retain their own native screen identities.
+- NPC-owned rewards use the native NPC or reward-screen title.
+- Unknown ownership falls back to the item's own bilingual native title. If neither source nor item has a native bilingual title, the backend omits the source-group projection and the UI keeps the item as its own row; it does not manufacture an "Other Effects" source heading.
+- Acquisition IDs, capabilities, eligibility, and removal semantics are unchanged.
