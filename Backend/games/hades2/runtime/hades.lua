@@ -13744,6 +13744,38 @@ if __MacGamingTrainerV1 == nil then
   end)()
   M.encodeObservation = actionLedger.encodeObservation
 
+  do
+    local statusPayload
+
+    function M.readStatusPage(offset, limit)
+      local payload = statusPayload
+      assert(payload and offset >= 0 and offset < #payload, "Resident status page is unavailable")
+      local page = { __trainerStatusPage = "", offset = offset, totalBytes = #payload }
+      -- The fragment is already JSON text. Quoting it can at most double it.
+      local last = math.min(offset + math.floor((limit - #M.json(page)) / 2), #payload)
+      if last < #payload then
+        -- Keep each reply valid UTF-8 even if a character crosses the byte limit.
+        while true do
+          local nextByte = payload:byte(last + 1)
+          if nextByte < 128 or nextByte >= 192 then break end
+          last = last - 1
+        end
+      end
+      page.__trainerStatusPage = payload:sub(offset + 1, last)
+      if last == #payload then statusPayload = nil end
+      return M.json(page)
+    end
+
+    function M.encodeStatus(result, limit)
+      local payload = M.encodeObservation(result)
+      statusPayload = nil
+      if #payload <= limit then return payload end
+      -- Subsequent reads transfer these same bytes without observing the game again.
+      statusPayload = payload
+      return M.readStatusPage(0, limit)
+    end
+  end
+
   local rewardAcquisition = (function()
     local function listContains(list, wanted)
       if type(list) ~= "table" then return false end

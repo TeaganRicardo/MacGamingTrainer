@@ -19,15 +19,21 @@ from core.adapter import AdapterError
 from core.resident_source import resident_source
 
 from .catalog import localize_catalog
+from .config import LUA_TRANSPORT_RESULT_LIMIT_BYTES
 from .error_presentation import Hades2ValueError
 from .localization import invalidate_display_names
-from .operation_budgets import REPLAY_EXPRESSION_TIMEOUT_SECONDS, TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
+from .operation_budgets import (
+    LUA_EXPRESSION_TIMEOUT_SECONDS,
+    REPLAY_EXPRESSION_TIMEOUT_SECONDS,
+    TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS,
+)
 
 
 TransportError = AdapterError
 
 _TRAIT_TRAY_HANDOFF_KEY = "__trainerTraitTrayHandoff"
 _ACTION_OBSERVATION_ERROR_KEY = "__trainerActionObservationError"
+_STATUS_PAGE_KEY = "__trainerStatusPage"
 _TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS = TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
 _TRAIT_TRAY_HANDOFF_POLL_SECONDS = 0.05
 _REPLAY_EXPRESSION_TIMEOUT_SECONDS = REPLAY_EXPRESSION_TIMEOUT_SECONDS
@@ -325,9 +331,13 @@ class Hades2ResidentSession:
                 )
 
             observation = self._observation_source(command, runtime_params, batch)
-            if command != "status":
+            if command == "status":
+                dispatch = (
+                    f"return __MacGamingTrainerV1.encodeStatus({observation},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
+                )
+            else:
                 observation = self._mutation_handoff_source(observation)
-            dispatch = "return __MacGamingTrainerV1.encodeObservation(" + observation + ")"
+                dispatch = "return __MacGamingTrainerV1.encodeObservation(" + observation + ")"
             code = self._bootstrap + "\n" + dispatch if not self._generation_ready else dispatch
 
             boundary_started = time.monotonic()
@@ -531,6 +541,39 @@ class Hades2ResidentSession:
             + 'return ' + observation + ' end)()'
         )
 
+    def _read_status_pages(self, page, recovery_request):
+        total = page.get("totalBytes")
+        if type(total) is not int or total <= LUA_TRANSPORT_RESULT_LIMIT_BYTES:
+            raise ValueError("Invalid resident status length")
+        offset = 0
+        fragments = []
+        deadline = time.monotonic() + LUA_EXPRESSION_TIMEOUT_SECONDS
+        while True:
+            if not isinstance(page, dict) or page.get("offset") != offset or page.get("totalBytes") != total:
+                raise ValueError("Unexpected resident status page")
+            fragment = page.get(_STATUS_PAGE_KEY)
+            if not isinstance(fragment, str) or not fragment:
+                raise ValueError("Missing resident status fragment")
+            offset += len(fragment.encode("utf-8"))
+            if offset > total:
+                raise ValueError("Resident status exceeds its declared length")
+            fragments.append(fragment)
+            if offset == total:
+                logging.info("LuaStatus replyBytes=%d pages=%d", total, len(fragments))
+                return "".join(fragments)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out receiving resident status")
+
+            # Acknowledge each validated fragment. Keep the last reply pending
+            # until the reassembled observation passes the normal receipt checks.
+            self._transport.acknowledge_result()
+            raw = self._transport.execute(
+                f"return __MacGamingTrainerV1.readStatusPage({offset},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
+            )
+            if self._recovery is not None:
+                self._recovery.require_current(recovery_request, self.pid)
+            page = json.loads(raw)
+
     def _cross(self, command, source, *, replay, read_only, expression_timeout_seconds, request_id=None):
         recovery_request = self._recovery.begin(self.pid, command, request_id) if self._recovery is not None else None
         started = time.monotonic()
@@ -556,6 +599,11 @@ class Hades2ResidentSession:
 
             phase = time.monotonic()
             payload = json.loads(raw)
+            if command == "status" and isinstance(payload, dict) and _STATUS_PAGE_KEY in payload:
+                raw = self._read_status_pages(payload, recovery_request)
+                boundary_duration = time.monotonic() - started
+                phase = time.monotonic()
+                payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise TypeError("resident observation must be a JSON object")
             json_duration = time.monotonic() - phase
