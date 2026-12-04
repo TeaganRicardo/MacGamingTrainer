@@ -84,6 +84,8 @@ Backend code reads a declared App resource with `GameAdapterContext.module_resou
 
 For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 
+For commands that must run on the game's main thread, start from the reference module's `native/CommandMailbox.c` and `mailbox.py`. Core (`Native/CommandMailbox/`, `Backend/core/command_mailbox.py`) owns the protocol, the pump, the install steps, the install-status mapping and every receipt transition; the module owns its lease, its exact-image check, its update hook, its payload and whether an error receipt is a known refusal or an unknown outcome. A module that injects the consumer through LLDB loads it with `load_native_image` from `Backend/debugger/`. `tests/test_reference_module_mailbox_macos.py` runs that pair end to end in a stand-in target process.
+
 Architectures are separate. The App runs on the `app.json` architectures. The game's architecture belongs in `supportedBuild`, and injected code must match the game. An arm64 App can drive an x86_64 game through Rosetta and LLDB.
 
 ## Versions

@@ -62,7 +62,8 @@ static int readSelf(uintptr_t address, void *destination, size_t size) {
         (mach_vm_address_t)destination, &copied) == KERN_SUCCESS && copied == size;
 }
 
-static int prefixMatches(uintptr_t address, const char *hex) {
+/* For modules that verify a function's first 16 bytes before hooking it. */
+__attribute__((unused)) static int prefixMatches(uintptr_t address, const char *hex) {
     uint8_t bytes[16];
     if (!readSelf(address, bytes, sizeof(bytes))) return 0;
     for (size_t index = 0; index < sizeof(bytes); ++index) {

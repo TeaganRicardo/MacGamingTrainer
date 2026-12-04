@@ -128,7 +128,7 @@ router.close()
     assert refused.returncode == 2 and 'steamAppId' in refused.stderr, refused
 
     native_source = backend_module / 'native/Query.c'
-    native_source.parent.mkdir()
+    native_source.parent.mkdir(exist_ok=True)
     native_source.write_text('int fixture_query(void) { return 1; }\n')
     declaration = {'source': 'native/Query.c', 'filename': 'libFixtureQuery.dylib'}
     declared = json.loads(original_manifest)
