@@ -198,11 +198,25 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     private var backendSession: TrainerBackendSession { services.session }
+    func makeSaveEditorWindow(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        TrainerSaveEditorModel.makeWindow(
+            session: backendSession,
+            snapshotID: snapshotID,
+            titleKey: "referenceFixture.saveEditor.title"
+        )
+    }
+
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var backendAvailable: Bool { backendStatus.backendAvailable }
     var busy: Bool { backendStatus.busy }
-    var canUseBackend: Bool { backendAvailable && backendStatus.protocolCompatible }
+    var canUseBackend: Bool { saveEditorUnavailableKey == nil }
+
+    var saveEditorUnavailableKey: String? {
+        if !backendAvailable { return "host.backend.error.unavailable" }
+        if !backendStatus.protocolCompatible { return "host.backend.error.protocolMismatch" }
+        return nil
+    }
 
     // Language-neutral tokens resolved against the Host / module presentation layer.
     var statusTitle: TrainerTextToken {
@@ -767,7 +781,18 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     onNavigate: {}
                 )
             }
+            let saveEditorUnavailableKey = model.saveEditorUnavailableKey
             let managementResults = [
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search.saveEditor",
+                    title: localization.string("referenceFixture.saveEditor.title"),
+                    detail: localization.string(management.titleKey),
+                    icon: TrainerSemanticIcon.Tool.saveEditor,
+                    sectionID: management.id,
+                    isAvailable: saveEditorUnavailableKey == nil,
+                    unavailableReason: saveEditorUnavailableKey.map { localization.string($0) },
+                    onNavigate: {}
+                ),
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "referenceFixture.search.diagnostics",
                     title: localization.string("referenceFixture.manage.diagnostics"),
@@ -825,8 +850,22 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 icon: TrainerSemanticIcon.Tool.diagnostics,
                 enabled: { model.hostActionsEnabled },
                 action: model.openDiagnostics
-            )
+            ),
+            saveEditor: .init(
+                id: "saveEditor",
+                title: localization.string("referenceFixture.saveEditor.title"),
+                icon: TrainerSemanticIcon.Tool.saveEditor,
+                enabled: canUseBackend
+            ) {
+                toolWindows.open("\(descriptor.id)-save-editor", localization.string("referenceFixture.saveEditor.title")) {
+                    model.makeSaveEditorWindow()
+                }
+            }
         )
+    }
+
+    static var managedBackupEditor: (@MainActor (ReferenceFixtureModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
+        { model, snapshot in model.makeSaveEditorWindow(snapshotID: snapshot.id) }
     }
 
     // A module owns its own key namespace and resolves its packaged string

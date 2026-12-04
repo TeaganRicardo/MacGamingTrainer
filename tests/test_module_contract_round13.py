@@ -78,20 +78,24 @@ with tempfile.TemporaryDirectory(prefix='mgt-module-contract-') as td:
         'debuggerEntitlement': False,
         'entitlements': '',
     }
-    assert 'saveManagement' not in normalized
+    assert normalized['saveManagement'] == {
+        'supported': True, 'hotBackup': True, 'restorePolicy': 'hotPreferred', 'stagedRestore': True,
+    }
 
-    # Removing optional appResources / commandContract leaves a minimal valid module.
+    # Removing optional capabilities leaves a minimal valid module.
     manifest_path = backend_module / 'module.json'
     base_manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     minimal = dict(base_manifest)
     minimal.pop('appResources', None)
     minimal.pop('commandContract', None)
+    minimal.pop('saveManagement', None)
     manifest_path.write_text(json.dumps(minimal), encoding='utf-8')
     minimal_normalized = json.loads(subprocess.check_output([
         'python3', str(tools / 'validate_game_module.py'), game_id, '--json'
     ], text=True, cwd=project, env=env))
     assert minimal_normalized['appResources'] == []
     assert 'commandContract' not in minimal_normalized
+    assert 'saveManagement' not in minimal_normalized
     manifest_path.write_text(json.dumps(base_manifest), encoding='utf-8')
 
     # Modules that return full observations need no replay callback override.
@@ -206,7 +210,7 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
     assert 'package enum ReferenceFixtureGameModuleBinding' in text
     assert 'expectedHostProtocolVersion: 6' in text
     assert 'expectedModuleProtocolVersion: 1' in text
-    assert 'supportsSaveManagement: false' in text
+    assert 'supportsSaveManagement: true' in text
     assert 'import ReferenceFixture\n' in catalog.read_text()
 
     core = sorted((project / 'Sources/Core').rglob('*.swift'))

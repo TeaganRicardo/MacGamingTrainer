@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "referenceFixture.saveEditor.title": "存档编辑器",
+    "referenceFixture.saveEditor.negativeGold": "金币不能为负数。",
     "referenceFixture.connected": "夹具已连接",
     "referenceFixture.operable": "夹具可操作",
     "referenceFixture.section.values": "数值调整",

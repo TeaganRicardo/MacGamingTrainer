@@ -67,8 +67,8 @@ if args[3] == "absent" {
     fail("generated suffix-only descriptor did not recognize its exact target process")
 }
 if args[4] == "identity-only" { print("reference_suffix_identity_ok"); exit(0) }
-if ReferenceFixtureGameModule.managedBackupEditor != nil {
-    fail("A module without an editor must retain the default absent backup action")
+if !descriptor.supportsSaveManagement || ReferenceFixtureGameModule.managedBackupEditor == nil {
+    fail("The reference module must expose both save management and its backup editor")
 }
 
 // Exercise the actual connection card's callbacks without launching a game.
@@ -407,9 +407,10 @@ let localizationContractPassed = MainActor.assumeIsolated {
     guard items.map(\.id) == [
         "referenceFixture.search.profiles",
         "referenceFixture.search.sampleFeature",
+        "referenceFixture.search.saveEditor",
         "referenceFixture.search.diagnostics",
     ],
-          items.map(\.sectionID) == sections.map(\.id),
+          items.map(\.sectionID) == sections.map(\.id) + [sections.last!.id],
           searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
@@ -419,6 +420,8 @@ let localizationContractPassed = MainActor.assumeIsolated {
     guard groups.map(\.id) == ["daily", "settings", "maintenance"],
           groups.flatMap(\.actions).map(\.id) == [
               "refreshStatus",
+              "saveEditor",
+              "saveManagement",
               "disableAll",
               "profiles",
               "shortcuts",
@@ -545,12 +548,14 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     ] {
         searchLocalization.language = language
         let items = catalog.search("", searchLocalization)
-        // The read-only profile count stays reachable; backend controls report the busy reason.
-        let controls = items.filter { $0.id != "referenceFixture.search.profiles" }
+        // The profile count and the independent Save Editor entry stay reachable.
+        let availableIDs = ["referenceFixture.search.profiles", "referenceFixture.search.saveEditor"]
+        let controls = items.filter { !availableIDs.contains($0.id) }
         let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
             .trainerControlState(using: .standard, localization: searchLocalization)
         guard !toggle.isInteractive, toggle.helpText == reason,
-              items.count == 3, controls.count == 2,
+              items.count == 4, controls.count == 2,
+              items.filter({ availableIDs.contains($0.id) }).allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }),
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
         }

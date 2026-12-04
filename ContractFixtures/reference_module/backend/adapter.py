@@ -2,8 +2,10 @@ import json
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
+from core.save_editor import CatalogSaveWorkspace
 
 from .cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
+from .save_editor import SAVE_EDITOR_SPEC
 
 _PROFILE_SCHEMA_VERSION = 1
 
@@ -39,6 +41,7 @@ class ReferenceFixtureAdapter(GameAdapter):
         super().__init__(context)
         self.connected = False
         self.enabled = False
+        self.save_workspaces = CatalogSaveWorkspace.registry(lambda: self.save_service, SAVE_EDITOR_SPEC)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
             schema_version=_PROFILE_SCHEMA_VERSION,
@@ -70,6 +73,8 @@ class ReferenceFixtureAdapter(GameAdapter):
         return {'connected': self.connected, 'enabled': self.enabled}
 
     def dispatch(self, command, params, request_id):
+        if command.startswith('save_editor_'):
+            return self.dispatch_save_editor(command, params)
         if command == 'status':
             return self._state_payload()
         if command == 'connect':
@@ -141,4 +146,6 @@ class ReferenceFixtureAdapter(GameAdapter):
         raise ValueError('unknown reference-fixture command')
 
     def close(self):
+        if self.save_workspaces is not None:
+            self.save_workspaces.clear()
         self.connected = False
