@@ -89,7 +89,10 @@ class Target:
     def stop(self):
         try:
             if not self.process.stdin.closed:
-                self.process.stdin.close()
+                try:
+                    self.process.stdin.close()
+                except BrokenPipeError:
+                    pass
             try:
                 self.process.wait(2)
             except subprocess.TimeoutExpired:

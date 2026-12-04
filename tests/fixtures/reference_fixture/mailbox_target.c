@@ -30,6 +30,8 @@ int main(int argc, char **argv) {
     SetHoldGateFunction setHoldGate =
         library ? (SetHoldGateFunction)dlsym(library, "MGTReferenceMailboxSetHoldGate") : NULL;
     if (install == NULL || pump == NULL || setHoldGate == NULL) return 3;
+    /* poll() observes the fd, so stdio must not read ahead past the hold release. */
+    setvbuf(stdin, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
     setHoldGate(waitForHoldRelease);
     printf("ready\n");
