@@ -5,7 +5,7 @@ struct Hades2GameModule: TrainerGameModule {
     // Identity/protocol descriptor is generated from module.json. Presentation
     // belongs to the Swift module, not the backend manifest.
     static let presentation = TrainerGamePresentation(
-        sidebarIconSystemName: "moonphase.waning.crescent"
+        moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns"
     )
 
     /// Hades-owned presentation namespace. The Host registers this so it can

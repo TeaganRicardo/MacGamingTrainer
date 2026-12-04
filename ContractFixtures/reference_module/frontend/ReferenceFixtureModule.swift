@@ -681,9 +681,7 @@ private struct ReferenceFixtureDiagnosticsView: View {
 }
 
 struct ReferenceFixtureGameModule: TrainerGameModule {
-    static let presentation = TrainerGamePresentation(
-        sidebarIconSystemName: "checkmark.seal"
-    )
+    static let presentation = TrainerGamePresentation()
 
     static func makeModel(services: TrainerModuleServices) -> ReferenceFixtureModel {
         ReferenceFixtureModel(services: services)

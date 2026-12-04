@@ -100,11 +100,15 @@ struct TrainerSidebarCard<Actions: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onSelect) {
                 HStack(spacing: 12) {
-                    Image(systemName: presentation.sidebarIconSystemName)
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(selected ? theme.accent : .secondary)
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
+                    if let sidebarIcon = presentation.sidebarIcon {
+                        Image(nsImage: sidebarIcon)
+                            .renderingMode(.original)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
+                    }
                     Text(descriptor.displayName)
                         .font(.headline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
