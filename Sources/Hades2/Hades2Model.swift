@@ -793,7 +793,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     func restoreOriginalSignature() { send(.restore, title: "hades2.manage.restoreSigning") }
     var canDisableAll: Bool {
         backendAvailable && protocolCompatible && !exiting && canAcceptRuntimeAction
-            && backendSession.hasTargetOwnership
+            && backendAccess.hasTargetOwnership
     }
 
     func disableAll(completion: ((Bool) -> Void)? = nil) {
