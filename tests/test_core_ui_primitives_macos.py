@@ -1468,6 +1468,14 @@ private func exerciseDraftGeneration() {
               "a discarded draft was completed or written back; composing=\(composing) events=\(state.events)")
         check(textFields(in: host).first === field, "a new draft generation replaced the native field")
     }
+    state.events = []
+    check(window.makeFirstResponder(field) && field.currentEditor() != nil, "kept field refused focus")
+    let editor = field.currentEditor() as! NSTextView
+    editor.insertText("7", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    window.makeFirstResponder(nil)
+    waitWindow(host, "the kept field completes its next edit") { state.events.last == "end" }
+    check(state.events.filter { $0 == "commit" }.count == 1 && state.source == "7",
+          "the kept field lost its commit after a discarded draft: \(state.events)")
     window.close()
     print("scenario8_draft_generation_ok")
 }
