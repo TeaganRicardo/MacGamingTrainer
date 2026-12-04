@@ -87,7 +87,7 @@ struct TrainerSidebarCard<Actions: View>: View {
         Circle()
             .fill(statusColor)
             .frame(width: 8, height: 8)
-            .frame(width: 12, height: 12)
+            .frame(width: theme.sidebarTrailingColumnWidth, height: 12)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: connected)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: targetRunning)

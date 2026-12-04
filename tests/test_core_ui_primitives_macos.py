@@ -1219,6 +1219,10 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
                 detailToken: .init(key: "host.refreshStatus"),
                 selected: true, onSelect: {}
             ) {
+                TrainerConnectionStatusCard(
+                    connected: false, backendAvailable: true, actionsEnabled: true, restartEnabled: true,
+                    onRefresh: {}, onPrimary: {}, onRestart: {}
+                )
                 Button("ExpandedAction") { expandedActions += 1 }
                     .frame(height: 50)
                     .accessibilityIdentifier("card.expandedAction")
@@ -1233,7 +1237,10 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
                 detailToken: .init(key: "host.connected"),
                 selected: true, onSelect: {}
             ) {
-                Text("ConnectedAction")
+                TrainerConnectionStatusCard(
+                    connected: true, backendAvailable: true, actionsEnabled: true, restartEnabled: true,
+                    onRefresh: {}, onPrimary: {}, onRestart: {}, connectionMode: .offlineOnly
+                )
             }
 
             TrainerSidebarCard(
@@ -1265,11 +1272,17 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
     .environmentObject(localization)
 
     let (win, host) = makeWindow(width: 280, height: 640, root: view)
+    func refreshButtons() -> [NativeAccessibilityControl] {
+        nativeAccessibilityControls(host).filter {
+            $0.role == "AXButton" && $0.label == localization.localized("host.refreshStatus")
+        }
+    }
     waitWindow(host, "sidebar cards mounted") {
         probeFrame("card.expanded", in: host, to: host) != nil
             && probeFrame("card.collapsed", in: host, to: host) != nil
             && nativeAccessibilityControls(host).contains { $0.identifier == "card.expandedAction" }
             && nativeAccessibilityControls(host).filter { $0.identifier == "host.game.side" }.count == 4
+            && refreshButtons().count == 2
     }
     check(!nativeAccessibilityControls(host).contains { $0.role == "AXProgressIndicator" },
           "TrainerSidebarCard unexpectedly rendered a ProgressView spinner")
@@ -1322,7 +1335,7 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
     let panelSurfaceLuma = luminance(bitmap, ptX: collapsedRect.minX + 6, ptY: collapsedRect.minY + 4, host: host)
     check(raisedSurfaceLuma > panelSurfaceLuma + 0.02,
           "selected TrainerSidebarCard did not use raised surface vs panel: raised=\(raisedSurfaceLuma) panel=\(panelSurfaceLuma)")
-    func checkStatusDot(_ header: NSRect, _ state: String, matching: (NSColor) -> Bool) {
+    func checkStatusDot(_ header: NSRect, _ state: String, matching: (NSColor) -> Bool) -> CGFloat {
         let step: CGFloat = 0.5
         var paintedBounds = CGRect.null
         var paintedSamples = 0
@@ -1339,12 +1352,35 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
         // A filled circle covers about π/4 of its bounds. Allow for pixel rounding and antialiasing.
         let coverage = CGFloat(paintedSamples) * step * step / (paintedBounds.width * paintedBounds.height)
         check((0.65...0.92).contains(coverage), "\(state) status dot lost its circular paint: \(coverage)")
+        return paintedBounds.midX
     }
-    checkStatusDot(headers[0], "busy cyan", matching: isCyan)
-    checkStatusDot(headers[1], "connected green", matching: isGreen)
-    checkStatusDot(headers[2], "running orange", matching: isOrange)
+    let refreshFrames = refreshButtons()
+        .map { localRect($0.frame, in: host, window: win) }
+        .sorted { $0.minY < $1.minY }
+    // SwiftUI can expose the entire refresh-only row as the button's AX frame.
+    // Compare the painted arrow to the painted dot for both connection rows.
+    func refreshGlyphX(in row: NSRect, below header: NSRect) -> CGFloat {
+        let columns = stride(from: header.maxX - 44, to: header.maxX, by: 0.5).filter { x in
+            stride(from: row.minY, to: row.maxY, by: 0.5).contains { y in
+                luminance(bitmap, ptX: x, ptY: y, host: host) > 0.55
+            }
+        }
+        guard let first = columns.first, let last = columns.last else {
+            fatalError("core UI primitives: no refresh glyph painted near the trailing edge")
+        }
+        return (first + last) / 2
+    }
+    let busyDotX = checkStatusDot(headers[0], "busy cyan", matching: isCyan)
+    let connectedDotX = checkStatusDot(headers[1], "connected green", matching: isGreen)
+    let refreshWithPrimaryX = refreshGlyphX(in: refreshFrames[0], below: headers[0])
+    let refreshOnlyX = refreshGlyphX(in: refreshFrames[1], below: headers[1])
+    check(abs(refreshWithPrimaryX - busyDotX) <= 1,
+          "refresh button does not align with status dot: refresh=\(refreshWithPrimaryX) dot=\(busyDotX)")
+    check(abs(refreshOnlyX - connectedDotX) <= 1,
+          "refresh-only card does not align with status dot: refresh=\(refreshOnlyX) dot=\(connectedDotX)")
+    _ = checkStatusDot(headers[2], "running orange", matching: isOrange)
     let idlePanelLuma = luminance(bitmap, ptX: collapsedRect.minX + 6, ptY: headers[3].minY, host: host)
-    checkStatusDot(headers[3], "idle gray") { c in
+    _ = checkStatusDot(headers[3], "idle gray") { c in
         let luma = (c.redComponent + c.greenComponent + c.blueComponent) / 3.0
         let sat = max(c.redComponent, c.greenComponent, c.blueComponent) - min(c.redComponent, c.greenComponent, c.blueComponent)
         return luma > idlePanelLuma + 0.15 && sat < 0.08
