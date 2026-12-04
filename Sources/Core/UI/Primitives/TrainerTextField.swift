@@ -257,6 +257,10 @@ package struct TrainerTextField: NSViewRepresentable {
         }
 
         private func discardDraft(_ field: NSTextField) {
+            // Resigning during an input-method composition calls begin again.
+            // A draft being discarded cannot start a new edit.
+            if case .live = nativeLifetime { nativeLifetime = .suspending }
+            defer { if case .suspending = nativeLifetime { nativeLifetime = .live } }
             suspensionGeneration &+= 1
             suspendedDraft = nil
             let cancelled = edit
