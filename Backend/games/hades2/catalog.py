@@ -80,23 +80,6 @@ _RESOURCE_SECTION_PRODUCT_LABELS = {
     'boss': ('首领素材', 'Boss Materials'),
 }
 
-_CURRENT_RUN_FAMILY_LABELS = {
-    'arcana': ('阿卡那牌', 'Arcana'),
-    'biomeState': ('环境状态', 'Biome States'),
-    'chaos': ('卡俄斯效果', 'Chaos Effect'),
-    'costume': ('服装效果', 'Costume Effect'),
-    'directSpecial': ('特殊角色效果', 'Special NPC Effect'),
-    'familiar': ('魔宠效果', 'Familiar Effect'),
-    'hammer': ('代达罗斯 / 武器效果', 'Daedalus / Weapon Effect'),
-    'hex': ('巫咒', 'Hex'),
-    'hexTalent': ('繁星之路天赋', 'Path of Stars Talent'),
-    'keepsake': ('信物效果', 'Keepsake Effect'),
-    'olympianHermes': ('奥林匹斯 / 赫尔墨斯祝福', 'Olympian / Hermes Boon'),
-    'other': ('其他效果', 'Other Effect'),
-    'temporary': ('临时效果', 'Temporary Effect'),
-    'weaponAspect': ('武器形态效果', 'Weapon Aspect Effect'),
-}
-
 # Supported-build snapshot mounted TraitData rows that do not
 # have a sufficiently specific standalone native title. Values are Trainer
 # Product Terms derived from the target build's effect data/descriptions. Arcana
@@ -456,10 +439,6 @@ def localize_catalog(decoded, game_path=None):
             item['sectionTitle']=_OLYMPIAN_GROUP_TITLE
             item['englishSectionTitle']=_OLYMPIAN_GROUP_TITLE_EN
         elif group in ('special','exact'):
-            if managed_mode:
-                family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS[item['family']]
-                item['sectionTitle']=family_zh
-                item['englishSectionTitle']=family_en
             if group=='special':
                 item['category']=_CHARACTER_REWARD_CATEGORY
                 item['englishCategory']=_CHARACTER_REWARD_CATEGORY_EN
@@ -493,11 +472,6 @@ def localize_catalog(decoded, game_path=None):
                 )
                 item['sectionTitle']=_clean(zh.get(title_text_id)) or item.get('sectionTitle','')
                 item['englishSectionTitle']=_clean(en.get(title_text_id)) or item.get('englishSectionTitle','')
-            if managed_mode and item.get('family') in ('weaponAspect','familiar'):
-                if official_source:
-                    item['sectionTitle']=f"{item['sectionTitle']} · {official_source}"
-                if official_source_en:
-                    item['englishSectionTitle']=f"{item['englishSectionTitle']} · {official_source_en}"
             if derived_name and item.get('family') in ('arcana','familiar'):
                 if official_source:
                     item['name']=f'{official_source} · {derived_name[0]}'
@@ -520,7 +494,14 @@ def localize_catalog(decoded, game_path=None):
                     if isinstance(official_title_en,str) and official_title_en:
                         item['englishSectionTitle']=official_title_en
         if group == 'exact':
-            item['sourceGroup'] = _source_group(item, zh, en, reference_terms)
+            source_group = _source_group(item, zh, en, reference_terms)
+            item['sourceGroup'] = source_group
+            if source_group:
+                item['sectionTitle'] = source_group['title']
+                item['englishSectionTitle'] = source_group['englishTitle']
+            else:
+                item['sectionTitle'] = ''
+                item['englishSectionTitle'] = ''
     for item in resources:
         if not isinstance(item,dict) or not isinstance(item.get('id'),str):continue
         identifier=item['id']

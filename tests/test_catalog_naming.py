@@ -343,8 +343,8 @@ assert (chaos['linkedDisplayName'], chaos['linkedEnglishName']) == ('丰盛', 'A
 
 # Every known current-run trait without a native title has a curated
 # bilingual label, never a generic "Unnamed Effect" or family fallback.
-generic_zh = {'未命名效果', *[value[0] for value in catalog._CURRENT_RUN_FAMILY_LABELS.values()]}
-generic_en = {'Unnamed Effect', *[value[1] for value in catalog._CURRENT_RUN_FAMILY_LABELS.values()]}
+generic_zh = {'未命名效果'}
+generic_en = {'Unnamed Effect'}
 for trait_id, pair in catalog._CURRENT_RUN_DERIVED_NAMES.items():
     assert isinstance(pair, tuple) and len(pair) == 2 and all(isinstance(v, str) and v.strip() for v in pair), trait_id
     assert trait_id not in pair and pair[0] not in generic_zh and pair[1] not in generic_en, trait_id
@@ -426,8 +426,10 @@ assert source_groups['rewards'][0]['acquisitionMode'] == 'standaloneEffect'
 assert source_groups['rewards'][2]['acquisitionMode'] == 'storeTrait'
 assert source_groups['rewards'][0]['sortGroup'] == 900
 assert source_groups['rewards'][2]['sortGroup'] == 12
-assert source_groups['rewards'][3]['sourceGroup'] != well_group
-assert source_groups['rewards'][3]['sourceGroup'] == source_groups['currentRunTraits'][2]['sourceGroup']
+assert source_groups['rewards'][3]['sourceGroup'] is None
+assert source_groups['rewards'][3]['sectionTitle'] == ''
+assert source_groups['rewards'][3]['englishSectionTitle'] == ''
+assert source_groups['currentRunTraits'][2]['sourceGroup'] is None
 assert source_groups['rewards'][4]['sourceGroup'] == source_groups['rewards'][5]['sourceGroup']
 assert source_groups['rewards'][6]['sourceGroup']['id'] == 'native:Aspect'
 assert source_groups['rewards'][7]['sourceGroup']['id'] == 'native:Biome'

@@ -206,7 +206,9 @@ struct Hades2BoonAcquisitionPanel: View {
         // Compatibility for older snapshots: group by native source identity,
         // never by acquisition strategy or catalog sort rank.
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        if mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId) {
+        let legacySection = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
+        if mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId)
+            || ["Temporary Effects", "临时效果"].contains(legacySection) {
             return "native:WellShop_Title"
         }
         let systemTitles = [
@@ -241,9 +243,7 @@ struct Hades2BoonAcquisitionPanel: View {
         }
         if let legacySystemKey { return text(legacySystemKey) }
         let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
-        if !section.isEmpty { return section }
-        let source = localization.language == .en ? option.sourceEnglishName : option.sourceName
-        if !source.isEmpty { return source }
+        if !section.isEmpty && !["Temporary Effects", "临时效果"].contains(section) { return section }
         return localization.language == .en ? option.englishName : option.name
     }
 
