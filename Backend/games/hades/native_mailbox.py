@@ -5,7 +5,10 @@ import sys
 import time
 
 from core.adapter import AdapterError
-from core.macho import (
+from core.command_mailbox import (  # noqa: F401 - re-exported install status values
+    INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, check_install_status,
+)
+from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module tests
     CPU_TYPE_ARM64,
     CPU_TYPE_X86_64,
     FAT_MAGIC,
@@ -14,16 +17,11 @@ from core.macho import (
     MH_MAGIC_64,
     macho_slice_uuid,
 )
+from debugger.native_image import load_native_image
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,
     PROCESS_CONTROL_TIMEOUT_SECONDS,
 )
-
-
-# These values mirror MGTMailboxInstallStatus in Native/CommandMailbox/MailboxProtocol.h.
-INSTALL_SUCCESS = 0
-INSTALL_FAILURE = -1
-INSTALL_RESTART_REQUIRED = -2
 
 # Instruction boundary immediately after `subq $0x58, %rsp` in sgg::HadesApp::Update(float),
 # outside the verified 16-byte entry prologue so the stack frame is established.
@@ -41,19 +39,9 @@ def slice_uuid(path, *, target_cputype=CPU_TYPE_X86_64):
 
 
 def _check_install_status(status, message, mailbox, transport):
-    if status == INSTALL_SUCCESS:
-        return
-    if status == INSTALL_RESTART_REQUIRED:
-        mailbox.poison()
-        transport.tainted = True
-        raise AdapterError(
-            'restart_required', 'hades.error.restartRequired',
-            diagnostic=f'Native mailbox install status={status}: {message}',
-        )
-    raise AdapterError(
-        'incompatible', 'hades.error.unsupportedBuild',
-        diagnostic=f'Native mailbox install status={status}: {message}',
-    )
+    check_install_status(status, message, mailbox, transport,
+                         restart_required_key='hades.error.restartRequired',
+                         refused_key='hades.error.unsupportedBuild')
 
 
 def _raise_install_unreturned(error, mailbox, transport, *, phase_bytes, phase_read_failed):
@@ -79,47 +67,19 @@ class CommandMailboxLibrary:
     main_update: int
 
 
-def _resolve_unique_symbol(target, module, lldb, name):
-    addresses = set()
-    for candidate in (name, '_' + name):
-        matches = module.FindSymbols(candidate, lldb.eSymbolTypeCode)
-        for index in range(matches.GetSize()):
-            symbol = matches.GetContextAtIndex(index).GetSymbol()
-            if symbol.IsValid():
-                address = symbol.GetStartAddress().GetLoadAddress(target)
-                if address not in (0, lldb.LLDB_INVALID_ADDRESS):
-                    addresses.add(address)
-    if len(addresses) != 1:
-        raise ValueError('Native library export is missing or ambiguous: ' + name)
-    return addresses.pop()
-
-
 def prepare_command_mailbox(transport, lldb):
     """Load the universal mailbox dylib into the verified stopped Hades x86_64 target."""
     path = (Path(__file__).with_name('native') / 'libMGTHadesCommandMailbox.dylib').resolve(strict=True)
     try:
-        game_module = transport.target.GetModuleAtIndex(0)
-        expected_game_uuid = transport.supported_build['uuid']
-        if not game_module.IsValid() or game_module.GetUUIDString() != expected_game_uuid:
-            raise ValueError('Native mailbox requires the verified Hades build')
-        base = game_module.GetObjectFileHeaderAddress().GetLoadAddress(transport.target)
-        if base in (0, lldb.LLDB_INVALID_ADDRESS):
-            raise ValueError('Cannot locate the verified Hades image header')
-        expected_uuid = slice_uuid(path, target_cputype=CPU_TYPE_X86_64)
-        spec = lldb.SBFileSpec(str(path))
-        module = transport.target.FindModule(spec)
-        if not module.IsValid():
-            error = lldb.SBError()
-            token = transport.process.LoadImage(spec, error)
-            if error.Fail() or token == lldb.LLDB_INVALID_IMAGE_TOKEN:
-                raise ValueError('Cannot load Hades command mailbox library: ' + str(error))
-            module = transport.target.FindModule(spec)
-        if not module.IsValid() or (module.GetUUIDString() or '').replace('-', '').upper() != expected_uuid:
-            raise ValueError('Loaded Hades command mailbox differs from packaged image; restart Hades')
-        _resolve_unique_symbol(transport.target, module, lldb, 'MGTMailboxABI')
-        installer = _resolve_unique_symbol(transport.target, module, lldb, 'MGTCommandMailboxInstall')
+        image = load_native_image(
+            transport.target, transport.process, lldb, path,
+            game_uuid=transport.supported_build['uuid'], cputype=CPU_TYPE_X86_64, allow_fat=True,
+            abi_symbol='MGTMailboxABI', exports=('MGTCommandMailboxInstall',),
+        )
         update_entry = transport.addresses['_ZN3sgg8HadesApp6UpdateEf'] + HADES_APP_UPDATE_RENDEZVOUS_OFFSET
-        return CommandMailboxLibrary(path, base, installer, update_entry)
+        return CommandMailboxLibrary(
+            path, image.target_header_base, image.addresses['MGTCommandMailboxInstall'], update_entry,
+        )
     except (OSError, ValueError, KeyError) as error:
         raise AdapterError(
             'incompatible', 'hades.error.unsupportedBuild', diagnostic=str(error),

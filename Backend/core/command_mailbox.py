@@ -25,12 +25,27 @@ import secrets
 import tempfile
 import time
 
+from core.adapter import AdapterError
 from core.operation_profile import record
 
 
 OK, EMPTY, BUSY, STALE, INVALID, CLOSED, POISONED, DUPLICATE, CAPACITY = range(9)
 SUCCESS, ERROR, CANCELLED, UNKNOWN = range(4)
 ABI_VERSION = 2
+# MGTMailboxInstallStatus, returned by a module's MGTCommandMailboxInstall.
+INSTALL_SUCCESS, INSTALL_FAILURE, INSTALL_RESTART_REQUIRED = 0, -1, -2
+
+
+def check_install_status(status, message, mailbox, transport, *, restart_required_key, refused_key):
+    """Raise for a failed install. Restart-required poisons the lease and taints the attachment."""
+    if status == INSTALL_SUCCESS:
+        return
+    diagnostic = f"Native mailbox install status={status}: {message}"
+    if status == INSTALL_RESTART_REQUIRED:
+        mailbox.poison()
+        transport.tainted = True
+        raise AdapterError("restart_required", restart_required_key, diagnostic=diagnostic)
+    raise AdapterError("incompatible", refused_key, diagnostic=diagnostic)
 
 
 @dataclass(frozen=True)

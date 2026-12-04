@@ -4,26 +4,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.adapter import AdapterError
+from core.command_mailbox import (  # noqa: F401 - re-exported install status values
+    INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, check_install_status,
+)
 from .native_library import load_native_library
 from .operation_budgets import LUA_CLEANUP_TIMEOUT_SECONDS, LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
-# These values mirror MGTMailboxInstallStatus in Native/CommandMailbox/MailboxProtocol.h.
-INSTALL_SUCCESS = 0
-INSTALL_FAILURE = -1
-INSTALL_RESTART_REQUIRED = -2
-
-
 def _check_install_status(status, message, mailbox, transport):
-    if status == INSTALL_SUCCESS:
-        return
-    if status == INSTALL_RESTART_REQUIRED:
-        mailbox.poison()
-        transport.tainted = True
-        raise AdapterError("restart_required", "hades2.error.restartRequired",
-                           diagnostic=f"Native mailbox install status={status}: {message}")
-    raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable",
-                       diagnostic=f"Native mailbox install status={status}: {message}")
+    check_install_status(status, message, mailbox, transport,
+                         restart_required_key="hades2.error.restartRequired",
+                         refused_key="hades2.error.commandConnectionUnavailable")
 
 
 def _raise_install_unreturned(error, mailbox, transport):
