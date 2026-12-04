@@ -748,6 +748,9 @@ struct Hades2TrainerView: View {
                 }
             }
         )
+        // A slider drag is an unfinished draft too: replace the row so that
+        // releasing the old drag cannot apply it.
+        .id(model.editGeneration)
     }
 
     private var presentedContent: some View {
@@ -853,7 +856,9 @@ struct Hades2TrainerView: View {
 
     private var editorGenerationObservedContent: some View {
         catalogObservedContent
-            .id(model.editGeneration)
+            // A new edit generation drops unfinished drafts field by field.
+            // Replacing the whole page for that stalls the app.
+            .environment(\.trainerDraftGeneration, model.editGeneration)
             .onChange(of: model.editGeneration) { _, _ in
                 rebuildEditorDraftsFromModel()
             }
@@ -958,6 +963,7 @@ struct Hades2TrainerView: View {
         syncConnectionSnapshot(connectionSnapshot)
         syncStatSnapshot(statSnapshot)
         syncConfigSnapshot(configSnapshot)
+        syncManagedTraitRemainingUsesInput(force: true)
         if model.connected { drafts[.material] = material.map { number($0.count) } ?? "" }
     }
 

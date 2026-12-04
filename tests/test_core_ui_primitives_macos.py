@@ -1420,6 +1420,66 @@ private func exerciseSidebarAndPages(localization: TrainerLocalizationStore) {
     print("scenario7_sidebar_pages_ok")
 }
 
+private final class DraftGenerationState: ObservableObject {
+    @Published var generation: UInt64 = 0
+    var source = "12"
+    var events: [String] = []
+}
+
+private struct DraftGenerationFixture: View {
+    @ObservedObject var state: DraftGenerationState
+    var body: some View {
+        TrainerTextField(title: "Draft",
+            text: Binding(get: { state.source },
+                          set: { state.source = $0; state.events.append("write " + $0) }),
+            onEditingChanged: { state.events.append($0 ? "begin" : "end") },
+            onCommit: { state.events.append("commit"); return $0.text })
+            .environment(\.trainerDraftGeneration, state.generation)
+    }
+}
+
+@MainActor
+private func exerciseDraftGeneration() {
+    let state = DraftGenerationState()
+    let (window, host) = makeWindow(width: 240, height: 80, root: DraftGenerationFixture(state: state))
+    waitWindow(host, "draft generation field mounted") { textFields(in: host).first?.stringValue == "12" }
+    let field = textFields(in: host)[0]
+    for composing in [false, true] {
+        check(window.makeFirstResponder(field) && field.currentEditor() != nil, "draft field refused focus")
+        let editor = field.currentEditor() as! NSTextView
+        let all = NSRange(location: 0, length: editor.string.utf16.count)
+        if composing {
+            editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: all)
+            check(editor.hasMarkedText(), "draft field did not start a composition")
+        } else {
+            editor.insertText("99", replacementRange: all)
+            check(state.source == "99", "draft field did not publish the typed text")
+        }
+        pump(0.05)
+        // The owner replaces the source in the same step as the generation.
+        state.events = []
+        state.source = "12"
+        state.generation += 1
+        waitWindow(host, "a new draft generation drops the unfinished text; composing=\(composing)") {
+            field.currentEditor() == nil && field.stringValue == "12" && state.events.last == "end"
+        }
+        pump(0.05)
+        check(state.events == ["end"] && state.source == "12",
+              "a discarded draft was completed or written back; composing=\(composing) events=\(state.events)")
+        check(textFields(in: host).first === field, "a new draft generation replaced the native field")
+    }
+    state.events = []
+    check(window.makeFirstResponder(field) && field.currentEditor() != nil, "kept field refused focus")
+    let editor = field.currentEditor() as! NSTextView
+    editor.insertText("7", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    window.makeFirstResponder(nil)
+    waitWindow(host, "the kept field completes its next edit") { state.events.last == "end" }
+    check(state.events.filter { $0 == "commit" }.count == 1 && state.source == "7",
+          "the kept field lost its commit after a discarded draft: \(state.events)")
+    window.close()
+    print("scenario8_draft_generation_ok")
+}
+
 @main
 struct Main {
     @MainActor
@@ -1447,6 +1507,7 @@ struct Main {
         exerciseResourceControls(localization: localization)
         exerciseDisclosureProfilePickerPopover(localization: localization)
         exerciseSidebarAndPages(localization: localization)
+        exerciseDraftGeneration()
         print("core_ui_primitives_macos_ok")
     }
 }
