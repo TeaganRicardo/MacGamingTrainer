@@ -20,12 +20,29 @@ if not SWIFTC or not PYTHON:
 harness = r'''
 import Darwin
 import Foundation
-import Combine
+import Observation
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
         fputs("FAIL: \(message)\n", stderr)
         exit(1)
+    }
+}
+
+@MainActor
+final class CollectionChanges {
+    enum Field: Hashable, Sendable {
+        case resources, traits, boons, elements
+    }
+
+    private(set) var changed: Set<Field> = []
+
+    func track(_ field: Field, read: () -> Void) {
+        withObservationTracking(read) { [weak self] in
+            MainActor.assumeIsolated {
+                _ = self?.changed.insert(field)
+            }
+        }
     }
 }
 
@@ -98,32 +115,33 @@ struct Main {
         check(warningArguments() == [], "explicit argument removal retained stale values")
         model.applyBackendPayload(["warnings": []])
 
-        // Full snapshots publish their collections. An unrelated scalar
-        // mutation patch must preserve them without another publication or
-        // typed collection decode; a changed resource domain publishes once.
-        var resourcePublications = 0
-        var traitPublications = 0
-        var boonPublications = 0
-        var elementPublications = 0
-        let publications = [
-            model.$resources.dropFirst().sink { _ in resourcePublications += 1 },
-            model.$currentRunTraits.dropFirst().sink { _ in traitPublications += 1 },
-            model.$boons.dropFirst().sink { _ in boonPublications += 1 },
-            model.$elements.dropFirst().sink { _ in elementPublications += 1 },
+        // Full snapshots invalidate changed collections. Repeating the same
+        // snapshot or applying a scalar patch leaves those observers alone.
+        func changedCollections(_ payload: [String: Any]) -> Set<CollectionChanges.Field> {
+            let changes = CollectionChanges()
+            changes.track(.resources) { _ = model.resources }
+            changes.track(.traits) { _ = model.currentRunTraits }
+            changes.track(.boons) { _ = model.boons }
+            changes.track(.elements) { _ = model.elements }
+            model.applyBackendPayload(payload)
+            return changes.changed
+        }
+        let fullSnapshot: [String: Any] = [
+            "resources": [["id": "MetaCurrency", "name": "Synthetic Resource", "count": 41]],
+            "currentRunTraits": [[
+                "generationId": "generation", "runId": "run", "instanceId": "observed-1", "name": "Test Trait",
+            ]],
+            "boons": [["id": "TestBoon", "name": "Test Boon"]],
+            "elements": [["id": "Fire", "name": "Fire", "count": 1]],
         ]
-        model.applyBackendPayload(["resources": [], "currentRunTraits": [], "boons": [], "elements": []])
-        check(resourcePublications == 1 && traitPublications == 1
-                && boonPublications == 1 && elementPublications == 1,
-              "full snapshot omitted a collection publication")
-        model.applyBackendPayload(["health": 88.0])
-        check(model.health == 88 && resourcePublications == 1 && traitPublications == 1
-                && boonPublications == 1 && elementPublications == 1,
-              "scalar mutation patch rebuilt an unchanged collection")
-        model.applyBackendPayload(["resources": [["id": "MetaCurrency", "name": "Synthetic Resource", "count": 42]]])
-        check(resourcePublications == 2 && traitPublications == 1
-                && boonPublications == 1 && elementPublications == 1,
-              "resource patch published an unrelated collection")
-        withExtendedLifetime(publications) {}
+        check(changedCollections(fullSnapshot) == [.resources, .traits, .boons, .elements],
+              "full snapshot omitted a changed collection")
+        check(changedCollections(fullSnapshot).isEmpty, "identical snapshot invalidated a collection")
+        check(changedCollections(["health": 88.0]).isEmpty && model.health == 88,
+              "scalar mutation patch invalidated an unrelated collection")
+        check(changedCollections(["resources": [
+            ["id": "MetaCurrency", "name": "Synthetic Resource", "count": 42],
+        ]]) == [.resources], "resource patch invalidated an unrelated collection")
 
         model.applyBackendPayload(["elements": [
             ["id": "Fire", "name": "Fire", "count": 4, "locked": true],

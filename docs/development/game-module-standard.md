@@ -43,9 +43,9 @@ Rules are tagged by how they are enforced:
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 3. **`@Observable` Model Read by Section Views (`#1112`)** `[Regression-tested]` `[Hard review rule]`
-   - Declare the module model `@Observable`. Don't use `@Published` or `objectWillChange` in it. Hades I and II still publish through `ObservableObject`, so every change redraws their whole page (§12).
+   - Declare the module model `@Observable`. Don't use `@Published` or `objectWillChange` in it. Hades II uses this pattern (`#1104`). Hades I still redraws its whole page on each model publish (§12).
    - Core tracks only the `TrainerHostModel` requirements of an `@Observable` model. State that only the page shows never reaches the Host.
-   - `TrainerModuleServices.backendStatus` is not tracked by Observation. Keep a copy in the model, set from `services.session.observeStatus`. Then only the views that show busy state or errors redraw when the status changes.
+   - `TrainerModuleServices.backendStatus` is not tracked by Observation. Keep observable status in the model and update it from the session or the services status transitions. Track backend access independently of busy state when offline controls stay available during requests.
    - In `workbenchSearch` and `makeManagementCatalog`, read the model inside the closures you return, not while building the catalog. A read while building makes the Host redraw for that state.
    - Mark stored properties that no view shows `@ObservationIgnored`, such as observer tokens, counters and `lazy` services.
    - [`tests/test_reference_module_section_observation.py`](../../tests/test_reference_module_section_observation.py) counts each template section's redraws.
@@ -255,4 +255,4 @@ Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with ev
 | **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Older flat `Picker` dropdowns in `Hades` / `Hades2` do not yet uniformly gray out levels, rarities, counts, caveats, or disabled reasons |
 | **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
 | **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
-| **Model observation & page shape** | `@Observable` model read by one view per workbench section ([§2.3](#2-architecture-module-boundaries--core-purity), `#1112`) | `ObservableObject` models observed by one page view, so every publish redraws the whole page (Hades II: `#1104`) |
+| **Model observation & page shape** | `@Observable` model read by one view per workbench section ([§2.3](#2-architecture-module-boundaries--core-purity), `#1112`) | Hades I observes its `ObservableObject` model at the page level, so each publish redraws the whole page |

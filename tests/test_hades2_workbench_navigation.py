@@ -227,6 +227,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-workbench-navigation-') as temporar
     )
     subprocess.run([str(binary)], check=True)
 
-workbench_view = (ROOT / "Sources/Hades2/Hades2View.swift").read_text()
+workbench_view = (ROOT / "Sources/Hades2/Views/Hades2RoomsSection.swift").read_text()
 assert "specialSearch" not in workbench_view
 assert "inline: true" in workbench_view

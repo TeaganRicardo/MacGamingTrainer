@@ -1,8 +1,6 @@
 import Foundation
 
-// Small Equatable snapshots keep SwiftUI observation shallow.  The main Hades
-// view observes a handful of value objects instead of building a 50+ modifier
-// generic chain, which is substantially easier for Swift's constraint solver.
+// Track live values separately from editable drafts in the Run Values section.
 struct Hades2ViewConnectionSnapshot: Equatable {
     let connected: Bool
     let money: Double?
@@ -30,23 +28,4 @@ struct Hades2ViewStatSnapshot: Equatable {
     let enemyDamage: Double?
     let enemyHealth: Double?
     let boonValues: [Hades2BoonStat: Double]
-}
-
-struct Hades2ViewConfigSnapshot: Equatable {
-    let elements: [ElementCount]
-    let damageMultiplier: Double
-    let moneyMultiplier: Double
-    let resourceMultiplier: Double
-    let gameSpeed: Double
-}
-
-struct Hades2ViewCatalogSnapshot: Equatable {
-    let materialID: String?
-    let materialCount: Double?
-    let occurrenceTargetIDs: [String]
-    let olympianIDs: [String]
-    let pickupIDs: [String]
-    let specialIDs: [String]
-    let exactIDs: [String]
-    let filteredResourceIDs: [String]
 }

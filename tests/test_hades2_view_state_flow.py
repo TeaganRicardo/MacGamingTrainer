@@ -303,7 +303,7 @@ struct Main {
             model.health = 75
             model.maxHealth = 100
             struct Hades2SearchFixture: View {
-                @ObservedObject var model: Hades2TrainerModel
+                let model: Hades2TrainerModel
                 var body: some View {
                     if let catalog = Hades2GameModule.workbenchSearch(model: model) {
                         TrainerHostWorkbenchSearch(catalog: catalog)

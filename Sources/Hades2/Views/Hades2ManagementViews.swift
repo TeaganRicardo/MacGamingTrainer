@@ -3,7 +3,7 @@ import AppKit
 import TrainerCore
 
 struct Hades2ProfileManagerView: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Binding var isPresented: Bool
 
@@ -32,7 +32,7 @@ struct Hades2ProfileManagerView: View {
 }
 
 struct Hades2DiagnosticsView: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Binding var isPresented: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -60,7 +60,7 @@ struct Hades2DiagnosticsView: View {
 }
 
 struct Hades2ShortcutSettingsView: View {
-    @ObservedObject var model: Hades2TrainerModel
+    @Bindable var model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
@@ -86,6 +86,17 @@ struct Hades2ShortcutSettingsView: View {
                 return model.setShortcut(action: action, chord: chord)
             }
         )
+    }
+}
+
+struct Hades2ManagementSection: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        TrainerSection(title: localization.string("hades2.section.management"), icon: Hades2WorkbenchSection.management.icon) {
+            Hades2ManagementUtilities()
+        }
+        .trainerSectionTarget(Hades2WorkbenchSection.management.id)
     }
 }
 

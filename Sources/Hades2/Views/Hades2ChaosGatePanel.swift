@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2ChaosGatePanel: View {
-    @ObservedObject var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var editing = false
     @State private var percentage = ""
@@ -46,6 +46,7 @@ struct Hades2ChaosGatePanel: View {
             onGenerate: { _ = model.generateChaosGate() }
         )
         .trainerGroupedRows()
+        .environment(\.trainerDraftGeneration, generation)
         .onAppear { synchronize() }
         .onChange(of: model.chaosGateProbability) { _, _ in synchronize() }
         .onChange(of: model.editGeneration) { _, _ in

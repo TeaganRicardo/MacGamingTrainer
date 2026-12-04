@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Observation
 import AppKit
 import TrainerCore
 
@@ -14,7 +15,8 @@ enum Hades2RuntimeTextEdit {
     case gathering(Hades2GatheringFamily), chaosGate
 }
 
-final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
+@Observable
+final class Hades2TrainerModel: TrainerHostModel {
     private static let expectedHostProtocolVersion = Hades2GameModule.descriptor.expectedHostProtocolVersion
     private static let expectedModuleProtocolVersion = Hades2GameModule.descriptor.expectedModuleProtocolVersion
     private struct StatRule {
@@ -43,35 +45,54 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         "enemyDamage": .init(min: 0, max: 1000, integer: false),
         "enemyHealth": .init(min: 10, max: 1000, integer: false),
     ]
-    @Published var connected = false
-    @Published private(set) var editGeneration: UInt64 = 0
-    @Published private var activeEditRequest: UUID?
-    @Published private var pendingBlockingRequests = 0
-    @Published private var pendingRepeatableSpawns = 0
-    private struct PendingFeatureIntent {
+    var connected = false
+    private(set) var editGeneration: UInt64 = 0
+    private var activeEditRequest: UUID?
+    private var pendingBlockingRequests = 0
+    private var pendingRepeatableSpawns = 0
+    private struct PendingFeatureIntent: Equatable {
         let requestID: UUID
         let enabled: Bool
     }
-    @Published private var pendingFeatureIntents: [Hades2FeatureKey: PendingFeatureIntent] = [:]
-    private var pendingBoonRarityRequestID: UUID?
-    private var pendingGameSpeedRequestID: UUID?
+    private var pendingFeatureIntents: [Hades2FeatureKey: PendingFeatureIntent] = [:]
+    @ObservationIgnored private var pendingBoonRarityRequestID: UUID?
+    @ObservationIgnored private var pendingGameSpeedRequestID: UUID?
     private let services: TrainerModuleServices
-    private var subscriptions: Set<AnyCancellable> = []
+    @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     private let runLogDirectoryURL: URL?
     private var backendSession: TrainerBackendSession { services.session }
     private var logSink: TrainerLogSink { services.logSink }
-    private lazy var api = Hades2API(session: backendSession)
-    var backendStatus: TrainerBackendStatus { services.backendStatus }
-    var backendAvailable: Bool { backendStatus.backendAvailable }
+    @ObservationIgnored private lazy var api = Hades2API(session: backendSession)
+    // Offline controls need backend access, while the Host shows transport activity.
+    // A request changing busy, operation or feedback must leave offline controls alone.
+    private struct BackendAccess: Equatable {
+        let available: Bool
+        let protocolCompatible: Bool
+        let requiresTargetRestart: Bool
+        let isStartFailure: Bool
+        let hasTargetOwnership: Bool
+
+        init(_ status: TrainerBackendStatus, hasTargetOwnership: Bool) {
+            available = status.backendAvailable
+            protocolCompatible = status.protocolCompatible
+            requiresTargetRestart = status.requiresTargetRestart
+            isStartFailure = status.isStartFailure
+            self.hasTargetOwnership = hasTargetOwnership
+        }
+    }
+
+    private var backendAccess: BackendAccess
+    private(set) var backendStatus: TrainerBackendStatus
+    private(set) var busy: Bool
+    var backendAvailable: Bool { backendAccess.available }
     var backendProtocolVersion: Int? { backendStatus.backendProtocolVersion }
     var backendModuleProtocolVersion: Int? { backendStatus.backendModuleProtocolVersion }
-    var protocolCompatible: Bool { backendStatus.protocolCompatible }
-    var busy: Bool { backendStatus.busy }
+    var protocolCompatible: Bool { backendAccess.protocolCompatible }
     // Completed edits retain FIFO order and may be followed by an explicit
     // action. A queued lifecycle/action request closes admission immediately;
     // backend busy remains the Host's truthful transport/lifecycle observation.
     var canAcceptRuntimeAction: Bool {
-        !backendStatus.requiresTargetRestart && !terminationRequestedFromHost &&
+        !backendAccess.requiresTargetRestart && !terminationRequestedFromHost &&
             pendingBlockingRequests == 0 && (!busy || activeEditRequest != nil)
     }
     var operation: TrainerTextToken { backendStatus.operation }
@@ -87,7 +108,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return Hades2Presentation.token("hades2.status.detailWithPID", arguments: [version, String(pid)])
     }
     var hostActionsEnabled: Bool { canAcceptRuntimeAction && !exiting && protocolCompatible }
-    @Published private(set) var runtimeImageRequired = false
+    private(set) var runtimeImageRequired = false
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         guard runtimeImageRequired, !connected, services.targetObservation.isRunning else { return nil }
         return .unavailable(title: TrainerTextToken(key: "host.connectGame"), reason: runtimeImageRequirement)
@@ -96,7 +117,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         TrainerTextToken(key: "hades2.status.runtimeImageRequired")
     }
     var canRefreshFromHost: Bool {
-        if backendStatus.requiresTargetRestart || status == "restart_required" {
+        if backendAccess.requiresTargetRestart || status == "restart_required" {
             return !busy && pendingBlockingRequests == 0 && !terminationRequestedFromHost && !exiting && protocolCompatible
         }
         return hostActionsEnabled
@@ -104,8 +125,8 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     var canAcceptManagementActionsFromHost: Bool { !exiting }
     var canUseLocalManagement: Bool { backendAvailable && protocolCompatible && !exiting }
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
-    @Published var workbenchSearch = ""
-    @Published var numericControlsExpanded = false
+    var workbenchSearch = ""
+    var numericControlsExpanded = false
 
     func showWorkbenchSection(_ section: Hades2WorkbenchSection) {
         if section == .values { numericControlsExpanded = true }
@@ -114,10 +135,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     // Hades-owned notice/error are language-neutral tokens. Core-owned failures
     // still arrive as backendStatus strings, which the Host resolves; anything
     // Hades produces itself is a token so it can be re-resolved live.
-    @Published private var noticeToken: TrainerTextToken? {
+    private var noticeToken: TrainerTextToken? {
         didSet { if let noticeToken { presentFeedback(noticeToken, tone: .success) } }
     }
-    @Published private var errorToken: TrainerTextToken? {
+    private var errorToken: TrainerTextToken? {
         didSet { if let errorToken { presentFeedback(errorToken, tone: .warning) } }
     }
     /// Host-owned feedback and diagnostics state forwarded from `TrainerModuleServices`.
@@ -127,17 +148,17 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     var feedbackDetailsPresented: Bool { services.feedback.detailsPresented }
     var feedbackDetailsNoticeID: UUID? { services.feedback.detailsNoticeID }
     var currentIssues: [TrainerCurrentIssue] { services.feedback.currentIssues }
-    private var receiptPresentedDuringReply = false
-    private var presentedDataMigrationWarning = false
-    @Published private(set) var receivedActionResultText: TrainerTextToken?
-    @Published private(set) var recoveryText: TrainerTextToken?
-    private var recoveryTargetPID: Int?
-    @Published private(set) var runtimeIssuePresentations: [Hades2RuntimeIssuePresentation] = []
-    private var runtimeFeatureErrors: [String: String] = [:]
-    private var runtimeFeaturePresentationTokens: [String: TrainerTextToken] = [:]
+    @ObservationIgnored private var receiptPresentedDuringReply = false
+    @ObservationIgnored private var presentedDataMigrationWarning = false
+    private(set) var receivedActionResultText: TrainerTextToken?
+    private(set) var recoveryText: TrainerTextToken?
+    @ObservationIgnored private var recoveryTargetPID: Int?
+    private(set) var runtimeIssuePresentations: [Hades2RuntimeIssuePresentation] = []
+    @ObservationIgnored private var runtimeFeatureErrors: [String: String] = [:]
+    @ObservationIgnored private var runtimeFeaturePresentationTokens: [String: TrainerTextToken] = [:]
 
-    @Published private var localError: String?
-    @Published private var localNotice: String?
+    private var localError: String?
+    private var localNotice: String?
     var localErrorToken: TrainerTextToken? {
         guard let localError, !localError.isEmpty else { return nil }
         return TrainerTextToken(key: localError)
@@ -179,149 +200,149 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     var noticeText: TrainerTextToken { noticeToken ?? TrainerTextToken(key: "") }
     /// Latest user-facing error, resolved by the module's presentation layer.
     var errorText: TrainerTextToken { errorToken ?? TrainerTextToken(key: "") }
-    @Published var pid: Int?
-    @Published var version = ""
-    @Published var status = "disconnected"
-    @Published var scene = "unknown"
-    @Published var capabilities: [String: Bool] = [:]
-    @Published var activeFeatures: [String: Bool] = [:]
-    @Published var dormantFeatures: [String: Bool] = [:]
-    @Published var featureSupport: [String: Bool] = [:]
-    @Published var invincibility = false
-    @Published var infiniteHealth = false
-    @Published var infiniteMana = false
-    @Published var infiniteMoney = false
-    @Published var infiniteRerolls = false
-    @Published var instantCastCooldown = false
-    @Published var hexAlwaysReady = false
-    @Published var infiniteAmmo = false
-    @Published var autoMiniGames = false
-    @Published private(set) var gardenScopeToken: String?
-    @Published var boonRarityEnabled = false
-    @Published var forceEnableRerolls = false
-    @Published var damageMultiplier = Hades2MultiplierKey.damageMultiplier.defaultValue
-    @Published var gameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
+    var pid: Int?
+    var version = ""
+    var status = "disconnected"
+    var scene = "unknown"
+    var capabilities: [String: Bool] = [:]
+    var activeFeatures: [String: Bool] = [:]
+    var dormantFeatures: [String: Bool] = [:]
+    var featureSupport: [String: Bool] = [:]
+    var invincibility = false
+    var infiniteHealth = false
+    var infiniteMana = false
+    var infiniteMoney = false
+    var infiniteRerolls = false
+    var instantCastCooldown = false
+    var hexAlwaysReady = false
+    var infiniteAmmo = false
+    var autoMiniGames = false
+    private(set) var gardenScopeToken: String?
+    var boonRarityEnabled = false
+    var forceEnableRerolls = false
+    var damageMultiplier = Hades2MultiplierKey.damageMultiplier.defaultValue
+    var gameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
     /// Verified Process Time Warp observation; nil is unknown, not 1×.
-    @Published private(set) var appliedGameSpeed: Double?
-    @Published var boonRarityTarget = "Heroic"
+    private(set) var appliedGameSpeed: Double?
+    var boonRarityTarget = "Heroic"
     // These wire keys now mean force one currently eligible special boon
     // into the native three-choice pool.
-    @Published var boonForceLegendary = false
-    @Published var boonForceDuo = false
-    @Published var occurrenceTargets: [Hades2OccurrenceTarget] = []
-    @Published private(set) var worldActionExits: [Hades2WorldExit] = []
-    @Published private(set) var worldOccurrence: Hades2WorldOccurrenceLease?
-    @Published var selectedWorldExitToken = ""
-    @Published var selectedWorldExitTarget = ""
-    @Published var health: Double?
-    @Published var maxHealth: Double?
-    @Published var healthLocked = false
-    @Published var mana: Double?
-    @Published var maxMana: Double?
-    @Published var manaLocked = false
-    @Published var armor: Double?
-    @Published var armorLocked = false
-    @Published var spellCharge: Double?
-    @Published var biomeTime: Double?
-    @Published var biomeTimeLocked = false
-    @Published var spellChargeCost: Double?
-    @Published var money: Double?
-    @Published var runCount: Int?
-    @Published var warning = ""
-    @Published private(set) var warningArguments: [String: [String]] = [:]
-    @Published var runtimeIssue = ""
-    @Published var moneyLocked = false
-    @Published var moneyMultiplier = Hades2MultiplierKey.moneyMultiplier.defaultValue
-    @Published var moneyMultiplierEnabled = false
-    @Published var resourceMultiplier = Hades2MultiplierKey.resourceMultiplier.defaultValue
-    @Published var resourceMultiplierEnabled = false
-    @Published var rerolls: Double?
-    @Published var rerollsLocked = false
-    @Published private(set) var chaosGateProbability: Double?
-    @Published private(set) var gatheringProbabilities: [Hades2GatheringFamily: Double] = [:]
-    @Published private(set) var gatheringTargets: [Hades2GatheringFamily: Hades2GatheringTarget] = [:]
-    @Published private(set) var chaosGateTarget: Hades2GatheringTarget?
-    @Published private(set) var facilityOptions: [Hades2ChamberFacility] = []
-    @Published private(set) var facilityReason: String?
-    @Published var selectedFacilityID = ""
-    @Published var boons: [BoonOption] = []
-    @Published var selectedOlympianReward = ""
-    @Published var selectedPickupReward = ""
-    @Published var selectedSpecialReward = ""
-    @Published var selectedExactBoon = ""
-    @Published var exactBoonSearch = ""
-    @Published var selectedChaosBlessing = ""
-    @Published var selectedChaosCurse = ""
+    var boonForceLegendary = false
+    var boonForceDuo = false
+    var occurrenceTargets: [Hades2OccurrenceTarget] = []
+    private(set) var worldActionExits: [Hades2WorldExit] = []
+    private(set) var worldOccurrence: Hades2WorldOccurrenceLease?
+    var selectedWorldExitToken = ""
+    var selectedWorldExitTarget = ""
+    var health: Double?
+    var maxHealth: Double?
+    var healthLocked = false
+    var mana: Double?
+    var maxMana: Double?
+    var manaLocked = false
+    var armor: Double?
+    var armorLocked = false
+    var spellCharge: Double?
+    var biomeTime: Double?
+    var biomeTimeLocked = false
+    var spellChargeCost: Double?
+    var money: Double?
+    @ObservationIgnored var runCount: Int?
+    var warning = ""
+    private(set) var warningArguments: [String: [String]] = [:]
+    var runtimeIssue = ""
+    var moneyLocked = false
+    var moneyMultiplier = Hades2MultiplierKey.moneyMultiplier.defaultValue
+    var moneyMultiplierEnabled = false
+    var resourceMultiplier = Hades2MultiplierKey.resourceMultiplier.defaultValue
+    var resourceMultiplierEnabled = false
+    var rerolls: Double?
+    var rerollsLocked = false
+    private(set) var chaosGateProbability: Double?
+    private(set) var gatheringProbabilities: [Hades2GatheringFamily: Double] = [:]
+    private(set) var gatheringTargets: [Hades2GatheringFamily: Hades2GatheringTarget] = [:]
+    private(set) var chaosGateTarget: Hades2GatheringTarget?
+    private(set) var facilityOptions: [Hades2ChamberFacility] = []
+    private(set) var facilityReason: String?
+    var selectedFacilityID = ""
+    var boons: [BoonOption] = []
+    var selectedOlympianReward = ""
+    var selectedPickupReward = ""
+    var selectedSpecialReward = ""
+    var selectedExactBoon = ""
+    var exactBoonSearch = ""
+    var selectedChaosBlessing = ""
+    var selectedChaosCurse = ""
     /// Session-held exact-acquisition settings; never persisted with desired
     /// natural-offer boon rarity, Preferences or Profiles.
-    @Published var acquisitionRarity = "Heroic"
-    @Published var acquisitionLevel = "1"
-    @Published var chaosEncounters = "3"
-    @Published private(set) var acquisitionTarget: Hades2AcquisitionTarget = .exact
-    @Published private(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
-    @Published private(set) var acquisitionReviewAction: AcquisitionAction?
-    @Published private(set) var nativeRarityOrder: [String] = []
-    private var resolvedAcquisitionSignature: String?
-    private var acquisitionLevelIdentity: String?
-    @Published var selectedNextOccurrenceTarget = ""
-    @Published var statSupport: [String: Bool] = [:]
-    @Published var statAvailable: [String: Bool] = [:]
-    @Published private(set) var desiredLocks = Hades2DesiredLocksSnapshot()
-    @Published private(set) var observedStatTargets: [String: Double] = [:]
-    @Published var graspValue: Double?
-    @Published var dodgeValue: Double?
-    @Published var critValue: Double?
-    @Published var chargeSpeedValue: Double?
-    @Published var moveSpeedValue: Double?
-    @Published var sprintSpeedValue: Double?
-    @Published var dashSpeedValue: Double?
-    @Published var attackSpeedValue: Double?
-    @Published private(set) var boonStats: [Hades2BoonStat: Hades2StatSnapshot] = [:]
-    @Published var manaRegenValue: Double?
-    @Published var enemyDamageValue: Double?
-    @Published var enemyHealthValue: Double?
-    @Published var graspLocked = false
-    @Published var dodgeLocked = false
-    @Published var critLocked = false
-    @Published var chargeSpeedLocked = false
-    @Published var moveSpeedLocked = false
-    @Published var sprintSpeedLocked = false
-    @Published var dashSpeedLocked = false
-    @Published var attackSpeedLocked = false
-    @Published var manaRegenLocked = false
-    @Published var enemyDamageLocked = false
-    @Published var enemyHealthLocked = false
+    var acquisitionRarity = "Heroic"
+    var acquisitionLevel = "1"
+    var chaosEncounters = "3"
+    private(set) var acquisitionTarget: Hades2AcquisitionTarget = .exact
+    private(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
+    private(set) var acquisitionReviewAction: AcquisitionAction?
+    private(set) var nativeRarityOrder: [String] = []
+    @ObservationIgnored private var resolvedAcquisitionSignature: String?
+    @ObservationIgnored private var acquisitionLevelIdentity: String?
+    var selectedNextOccurrenceTarget = ""
+    var statSupport: [String: Bool] = [:]
+    var statAvailable: [String: Bool] = [:]
+    private(set) var desiredLocks = Hades2DesiredLocksSnapshot()
+    private(set) var observedStatTargets: [String: Double] = [:]
+    var graspValue: Double?
+    var dodgeValue: Double?
+    var critValue: Double?
+    var chargeSpeedValue: Double?
+    var moveSpeedValue: Double?
+    var sprintSpeedValue: Double?
+    var dashSpeedValue: Double?
+    var attackSpeedValue: Double?
+    private(set) var boonStats: [Hades2BoonStat: Hades2StatSnapshot] = [:]
+    var manaRegenValue: Double?
+    var enemyDamageValue: Double?
+    var enemyHealthValue: Double?
+    var graspLocked = false
+    var dodgeLocked = false
+    var critLocked = false
+    var chargeSpeedLocked = false
+    var moveSpeedLocked = false
+    var sprintSpeedLocked = false
+    var dashSpeedLocked = false
+    var attackSpeedLocked = false
+    var manaRegenLocked = false
+    var enemyDamageLocked = false
+    var enemyHealthLocked = false
     /// Current-run trait/buff inventory, projected from live runtime state.
-    @Published var currentRunTraits: [CurrentRunTrait] = []
-    @Published var selectedManagedTraitID = ""
+    var currentRunTraits: [CurrentRunTrait] = []
+    var selectedManagedTraitID = ""
     var selectedManagedTrait: CurrentRunTrait? {
         currentRunTraits.first { $0.id == selectedManagedTraitID }
     }
     /// The identity scope the runtime reported, so the UI never implies a
     /// durable identifier the runtime has not proven.
-    @Published var currentRunTraitScope: CurrentRunTraitScope = .currentRun
-    @Published private(set) var elements = ElementCount.inDisplayOrder([])
-    @Published var profiles: [TrainerProfileEntry] = []
-    @Published var diagnostics: [TrainerDiagnosticCheck] = []
-    @Published var diagnosticsPassed = 0
-    @Published var diagnosticsTotal = 0
-    private var diagnosticsReport: [String: Any]?
-    @Published var resources: [MaterialResource] = []
-    @Published private var shortcutStore: Hades2ShortcutStore
-    @Published private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    @Published private(set) var profileShortcutWarning: TrainerTextToken?
-    @Published var exiting = false
-    @Published var shortcutSettingsPresented = false
-    @Published var profilesPresented = false
-    @Published var diagnosticsPresented = false
+    var currentRunTraitScope: CurrentRunTraitScope = .currentRun
+    private(set) var elements = ElementCount.inDisplayOrder([])
+    var profiles: [TrainerProfileEntry] = []
+    var diagnostics: [TrainerDiagnosticCheck] = []
+    @ObservationIgnored var diagnosticsPassed = 0
+    @ObservationIgnored var diagnosticsTotal = 0
+    @ObservationIgnored private var diagnosticsReport: [String: Any]?
+    var resources: [MaterialResource] = []
+    private var shortcutStore: Hades2ShortcutStore
+    private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
+    private(set) var profileShortcutWarning: TrainerTextToken?
+    var exiting = false
+    var shortcutSettingsPresented = false
+    var profilesPresented = false
+    var diagnosticsPresented = false
 
-    private lazy var runLogWatcher = Hades2RunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
+    @ObservationIgnored private lazy var runLogWatcher = Hades2RunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
         self?.handleRunLogEvent(event)
     }
-    private var pendingRunReadySignal = false
-    private var launchAttachGate = Hades2LaunchAttachGate()
-    private var hotkeys: GlobalHotkeys?
-    private var presentedActionReceipt: Hades2ActionReceipt?
+    @ObservationIgnored private var pendingRunReadySignal = false
+    @ObservationIgnored private var launchAttachGate = Hades2LaunchAttachGate()
+    @ObservationIgnored private var hotkeys: GlobalHotkeys?
+    @ObservationIgnored private var presentedActionReceipt: Hades2ActionReceipt?
     var canSetFeature: Bool { connected && capabilities["setFeature"] == true && !exiting }
     private var worldActionsSupported: Bool {
         connected && capabilities["worldActions"] == true && !exiting && protocolCompatible
@@ -367,8 +388,8 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         return occurrenceTargets.contains { $0.id == selectedNextOccurrenceTarget }
     }
     var canEditDesired: Bool {
-        backendAvailable && backendSession.hasTargetOwnership && !exiting
-            && (!backendStatus.requiresTargetRestart
+        backendAvailable && backendAccess.hasTargetOwnership && !exiting
+            && (!backendAccess.requiresTargetRestart
                 || !Hades2Command.setDesired.requiresTrustedTarget(connected: connected))
     }
     func canSetVital(_ vital: String) -> Bool {
@@ -547,7 +568,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     /// updates the connection card without a backend round trip.
     var statusTitle: Hades2Presentation.Text {
         if exiting { return Hades2Presentation.token("hades2.manage.exiting") }
-        if backendStatus.isStartFailure {
+        if backendAccess.isStartFailure {
             return Hades2Presentation.token("hades2.status.backendStopped")
         }
         switch status {
@@ -576,10 +597,13 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         self.services = services
         self.runLogDirectoryURL = runLogDirectoryURL
         self.shortcutStore = Hades2ShortcutStore(defaults: shortcutDefaults)
+        self.backendStatus = services.backendStatus
+        self.busy = services.backendStatus.busy
+        self.backendAccess = BackendAccess(services.backendStatus, hasTargetOwnership: services.session.hasTargetOwnership)
         services.backendStatusTransitions
-            .sink { [weak self] previous, current in
+            .sink { [weak self] _, current in
                 guard let self else { return }
-                self.applyBackendStatus(current, previous: previous)
+                self.applyBackendStatus(current)
                 if !current.busy {
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -645,7 +669,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func refreshFromHost() {
-        if backendStatus.requiresTargetRestart || status == "restart_required" {
+        if backendAccess.requiresTargetRestart || status == "restart_required" {
             send(.observeStatus, title: "host.refreshStatus", announceSuccess: false)
         } else {
             send(connected ? .status : .scan, title: "host.refreshStatus")
@@ -653,6 +677,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func targetOwnershipAcquiredFromHost() {
+        backendAccess = BackendAccess(backendStatus, hasTargetOwnership: backendSession.hasTargetOwnership)
         send(.reloadPreferences, title: "host.refreshStatus", announceSuccess: false)
     }
 
@@ -666,7 +691,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private var terminationRequestedFromHost = false
-    private var terminationTargetObservation: TrainerTargetObservation?
+    @ObservationIgnored private var terminationTargetObservation: TrainerTargetObservation?
 
     func beginTerminationFromHost() {
         guard !terminationRequestedFromHost else { return }
@@ -723,7 +748,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func consumeDeferredLaunchAttachIfPossible() {
-        guard !terminationRequestedFromHost, !backendStatus.requiresTargetRestart else { return }
+        guard !terminationRequestedFromHost, !backendAccess.requiresTargetRestart else { return }
         guard launchAttachGate.consumeIfEligible(
             backendAvailable: backendAvailable,
             busy: busy,
@@ -736,7 +761,7 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func consumeRunLogReadySignalIfPossible() {
-        guard !terminationRequestedFromHost, !backendStatus.requiresTargetRestart else { return }
+        guard !terminationRequestedFromHost, !backendAccess.requiresTargetRestart else { return }
         guard Hades2RunLogRefreshGate.shouldConsume(
             pending: pendingRunReadySignal,
             connected: connected,
@@ -1136,20 +1161,20 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
 
         if let stats = patch.stats {
             observedStatTargets = stats.compactMapValues(\.target)
-            applyStat(stats["grasp"], value: &graspValue, locked: &graspLocked)
-            applyStat(stats["dodge"], value: &dodgeValue, locked: &dodgeLocked)
-            applyStat(stats["crit"], value: &critValue, locked: &critLocked)
-            applyStat(stats["chargeSpeed"], value: &chargeSpeedValue, locked: &chargeSpeedLocked)
-            applyStat(stats["moveSpeed"], value: &moveSpeedValue, locked: &moveSpeedLocked)
-            applyStat(stats["sprintSpeed"], value: &sprintSpeedValue, locked: &sprintSpeedLocked)
-            applyStat(stats["dashSpeed"], value: &dashSpeedValue, locked: &dashSpeedLocked)
-            applyStat(stats["attackSpeed"], value: &attackSpeedValue, locked: &attackSpeedLocked)
+            applyStat(stats["grasp"], value: \.graspValue, locked: \.graspLocked)
+            applyStat(stats["dodge"], value: \.dodgeValue, locked: \.dodgeLocked)
+            applyStat(stats["crit"], value: \.critValue, locked: \.critLocked)
+            applyStat(stats["chargeSpeed"], value: \.chargeSpeedValue, locked: \.chargeSpeedLocked)
+            applyStat(stats["moveSpeed"], value: \.moveSpeedValue, locked: \.moveSpeedLocked)
+            applyStat(stats["sprintSpeed"], value: \.sprintSpeedValue, locked: \.sprintSpeedLocked)
+            applyStat(stats["dashSpeed"], value: \.dashSpeedValue, locked: \.dashSpeedLocked)
+            applyStat(stats["attackSpeed"], value: \.attackSpeedValue, locked: \.attackSpeedLocked)
             boonStats = Dictionary(uniqueKeysWithValues: Hades2BoonStat.allCases.compactMap { stat in
                 stats[stat.rawValue].map { (stat, $0) }
             })
-            applyStat(stats["manaRegen"], value: &manaRegenValue, locked: &manaRegenLocked)
-            applyStat(stats["enemyDamage"], value: &enemyDamageValue, locked: &enemyDamageLocked)
-            applyStat(stats["enemyHealth"], value: &enemyHealthValue, locked: &enemyHealthLocked)
+            applyStat(stats["manaRegen"], value: \.manaRegenValue, locked: \.manaRegenLocked)
+            applyStat(stats["enemyDamage"], value: \.enemyDamageValue, locked: \.enemyDamageLocked)
+            applyStat(stats["enemyHealth"], value: \.enemyHealthValue, locked: \.enemyHealthLocked)
         }
         if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
         if let observed = patch.resources { resources = observed }
@@ -1230,8 +1255,10 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         }
     }
 
-    private func applyBackendStatus(_ status: TrainerBackendStatus, previous: TrainerBackendStatus) {
-        objectWillChange.send()
+    private func applyBackendStatus(_ status: TrainerBackendStatus) {
+        backendStatus = status
+        backendAccess = BackendAccess(status, hasTargetOwnership: backendSession.hasTargetOwnership)
+        busy = status.busy
         localError = nil
         localNotice = nil
         if status.busy { receiptPresentedDuringReply = false }
@@ -1273,9 +1300,13 @@ final class Hades2TrainerModel: ObservableObject, TrainerHostModel {
         if let value = rarity.forceDuo { boonForceDuo = value }
     }
 
-    private func applyStat(_ snapshot: Hades2StatSnapshot?, value: inout Double?, locked: inout Bool) {
-        value = snapshot?.value
-        locked = snapshot?.locked ?? false
+    private func applyStat(
+        _ snapshot: Hades2StatSnapshot?,
+        value: ReferenceWritableKeyPath<Hades2TrainerModel, Double?>,
+        locked: ReferenceWritableKeyPath<Hades2TrainerModel, Bool>
+    ) {
+        self[keyPath: value] = snapshot?.value
+        self[keyPath: locked] = snapshot?.locked ?? false
     }
 
     private func send(

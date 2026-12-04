@@ -1,0 +1,548 @@
+import SwiftUI
+import TrainerCore
+
+struct Hades2RoomsSection: View {
+    @Bindable var model: Hades2TrainerModel
+    @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        let choices = rewardChoices
+        return TrainerSection(title: text("hades2.section.roomsAndRewards"), icon: Hades2WorkbenchSection.rooms.icon) {
+            worldExitPanel
+            nextOccurrencePanel
+            Hades2ChamberFacilityPanel(model: model)
+            Hades2ChaosGatePanel(model: model)
+            rewardSpawningPanel(choices)
+        }
+        .trainerSectionTarget(Hades2WorkbenchSection.rooms.id)
+        .onChange(of: model.occurrenceTargets.map(\.id), initial: true) { _, ids in
+            if !model.selectedNextOccurrenceTarget.isEmpty && !ids.contains(model.selectedNextOccurrenceTarget) {
+                model.selectedNextOccurrenceTarget = ""
+            }
+        }
+        .onChange(of: choices.ids, initial: true) { _, _ in
+            repairRewardSelection(choices)
+        }
+    }
+
+    private func text(_ key: String) -> String {
+        localization.string(key)
+    }
+
+    private func text(_ key: String, arguments: [String]) -> String {
+        localization.string(key, arguments: arguments)
+    }
+    /// Next-room reward label in the active language. Each key resolves both
+    /// languages from the same shipped table, so no name is invented here.
+    private func rewardLabel(_ rewardID: String) -> String {
+        text("hades2.reward.\(rewardID)")
+    }
+
+    private static let worldActionGodIDs: Set<String> = [
+        "AphroditeUpgrade",
+        "ApolloUpgrade",
+        "AresUpgrade",
+        "DemeterUpgrade",
+        "HephaestusUpgrade",
+        "HeraUpgrade",
+        "HermesUpgrade",
+        "HestiaUpgrade",
+        "PoseidonUpgrade",
+        "ZeusUpgrade",
+    ]
+
+    /// Every reason the resident reports on a Modify Exit item (#832): the
+    /// game's own selection rules, shown as warnings, and the few refusals
+    /// (a native probe that threw, no buildable room).
+    private static let worldActionReasonIDs: Set<String> = [
+        "biome_depth_too_high",
+        "biome_depth_too_low",
+        "door_forced_destination",
+        "door_forced_room_set",
+        "door_has_predetermined_destination",
+        "game_state_requirements",
+        "global_forced_destination",
+        "god_eligibility_requires_rng",
+        "god_eligibility_unavailable",
+        "god_limit",
+        "god_not_eligible",
+        "max_appearances_this_biome",
+        "max_creations_this_run",
+        "native_forced_room_present",
+        "native_ineligible",
+        "no_room_route",
+        "reward_eligibility_probe_error",
+        "reward_eligibility_requires_rng",
+        "reward_eligibility_unavailable",
+        "reward_not_available",
+        "reward_not_in_current_store",
+        "reward_store_name_missing",
+        "reward_store_unavailable",
+        "room_eligibility_probe_error",
+        "room_eligibility_requires_rng",
+        "room_eligibility_unavailable",
+        "room_excluded_by_exit_rules",
+        "room_has_fixed_reward_category",
+        "room_has_forced_reward",
+        "room_linked_route_required",
+        "room_max_appearances_this_run",
+        "room_max_creations_per_room",
+        "room_miniboss_wing_required",
+        "room_no_reward",
+        "room_requires_indoor",
+        "room_required_tags_missing",
+        "room_reward_deferred",
+        "room_same_as_source",
+        "room_wrong_wing_end",
+        "source_anomaly_replacement",
+        "source_forced_room_set",
+        "source_linked_destination",
+        "source_next_room_set",
+        "source_persistent_door_rooms",
+        "source_uses_previous_room_set",
+    ]
+
+    private func worldActionReason(_ id: String?) -> String? {
+        guard let id else { return nil }
+        let known = Self.worldActionReasonIDs.contains(id) ? id : "native_ineligible"
+        let key = "hades2.worldActions.unavailable.\(known)"
+        let localized = text(key)
+        return localized == key ? text("hades2.worldActions.unavailable.native_ineligible") : localized
+    }
+
+    private func worldActionRoomLabel(_ id: String, kind: String = "") -> String {
+        if id == "current" { return text("hades2.worldActions.currentRoom") }
+        let roomKey = "hades2.worldActions.room.\(id)"
+        let room = text(roomKey)
+        if room != roomKey { return room }
+
+        let routeKey = "hades2.worldActions.route.\(kind.isEmpty ? id : kind)"
+        let route = text(routeKey)
+        if route != routeKey { return route }
+
+        guard let separator = id.firstIndex(of: "_") else {
+            return text("hades2.worldActions.unknownTarget")
+        }
+        let regionID = id[..<separator]
+        let roomRole = id[id.index(after: separator)...].prefix(while: { !$0.isNumber })
+        let roleKey = "hades2.worldActions.roomRole.\(roomRole)"
+        let localizedRole = text(roleKey)
+        let role = localizedRole == roleKey ? text("hades2.worldActions.roomRole.unknown") : localizedRole
+        let regionKey = "hades2.worldActions.region.\(regionID)"
+        let region = text(regionKey)
+        return region == regionKey ? role : text("hades2.worldActions.regionalRoom", arguments: [region, role])
+    }
+
+    private func worldActionRewardLabel(_ id: String) -> String {
+        if Self.worldActionGodIDs.contains(id) {
+            let key = "hades2.worldActions.god.\(id)"
+            let localized = text(key)
+            if localized != key { return localized }
+        }
+        let localized: String?
+        switch id {
+        case "Story": localized = text("hades2.worldActions.route.story")
+        case "Shop": localized = text("hades2.worldActions.route.shop")
+        case "RoomMoneyDrop": localized = rewardLabel("RoomMoneyDrop")
+        case "MetaCardPointsCommonDrop": localized = rewardLabel("MetaCardPointsCommonDrop")
+        case "MemPointsCommonDrop": localized = rewardLabel("MemPointsCommonDrop")
+        case "MetaCurrencyDrop": localized = rewardLabel("MetaCurrencyDrop")
+        case "MaxHealthDrop": localized = rewardLabel("MaxHealthDrop")
+        case "MaxManaDrop": localized = rewardLabel("MaxManaDrop")
+        case "StackUpgrade": localized = rewardLabel("StackUpgrade")
+        case "WeaponUpgrade": localized = rewardLabel("WeaponUpgrade")
+        case "SpellDrop": localized = rewardLabel("SpellDrop")
+        default: localized = nil
+        }
+        if let localized { return localized }
+        if let option = model.boons.first(where: { $0.id == id }) { return Hades2Presentation.boonName(option, using: localization) }
+        return id
+    }
+
+    /// A refused item names why; an allowed item names the game rule it breaks.
+    private func worldActionPopupLabel(_ label: String, enabled: Bool = true,
+                                       reason: String? = nil, warning: String? = nil) -> TrainerPopupLabel {
+        if !enabled {
+            let reasonText = worldActionReason(reason ?? "native_ineligible") ?? ""
+            return TrainerPopupLabel(primary: label, mutedSuffixes: reasonText.isEmpty ? [] : [" · \(reasonText)"])
+        }
+        guard let warningText = worldActionReason(warning) else { return TrainerPopupLabel(primary: label) }
+        return TrainerPopupLabel(primary: label, mutedSuffixes: [" · ⚠︎ \(warningText)"])
+    }
+
+    /// `Exit 1 · Combat · Zeus`: what the door holds now, as the game reports it.
+    private func worldExitLabel(_ exit: Hades2WorldExit) -> String {
+        if exit.exitKind == "shipWheel" {
+            let wheelTitle: String
+            switch exit.wheelSide {
+            case "left": wheelTitle = text("hades2.worldActions.shipWheel.left")
+            case "right": wheelTitle = text("hades2.worldActions.shipWheel.right")
+            case "forward": wheelTitle = text("hades2.worldActions.shipWheel.forward")
+            default: wheelTitle = text("hades2.worldActions.shipWheel")
+            }
+            let rewardText = exit.reward.isEmpty
+                ? text("hades2.worldActions.noReward")
+                : worldActionRewardLabel(exit.reward)
+            return "\(wheelTitle) · \(rewardText)"
+        }
+        let prefix: String
+        if exit.exitKind == "cageReward", let slot = exit.slotIndex {
+            prefix = text(
+                "hades2.worldActions.exitRewardSlot",
+                arguments: [String(exit.doorOrdinal ?? exit.ordinal), String(slot)]
+            )
+        } else {
+            prefix = text(
+                "hades2.worldActions.exitNumber",
+                arguments: [String(exit.doorOrdinal ?? exit.ordinal)]
+            )
+        }
+        var parts = [prefix]
+        parts.append(worldActionRoomLabel(exit.roomName, kind: exit.roomKind))
+        if exit.reward.isEmpty {
+            parts.append(text("hades2.worldActions.noReward"))
+        } else if exit.reward != "Empty",
+                  !(exit.reward == "Story" && exit.roomKind == "story"),
+                  !(exit.reward == "Shop" && exit.roomKind == "shop") {
+            parts.append(worldActionRewardLabel(exit.reward))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func worldExitChoiceLabel(_ choice: Hades2WorldExitChoice, in exit: Hades2WorldExit) -> TrainerPopupLabel {
+        let room = worldActionRoomLabel(choice.room)
+        let label: String
+        if let reward = choice.reward {
+            label = "\(room) · \(worldActionRewardLabel(reward))"
+        } else {
+            let acceptsReward = exit.roomTargets.first { $0.id == choice.room }?.acceptsReward ?? false
+            label = acceptsReward ? "\(room) · \(text("hades2.worldActions.anyReward"))" : room
+        }
+        return worldExitChoiceItemLabel(label, choice: choice, in: exit)
+    }
+
+    private func worldExitChoiceItemLabel(_ label: String, choice: Hades2WorldExitChoice,
+                                          in exit: Hades2WorldExit, enabled: Bool = true,
+                                          reason: String? = nil) -> TrainerPopupLabel {
+        guard enabled else { return worldActionPopupLabel(label, enabled: false, reason: reason) }
+        let room = exit.roomTargets.first { $0.id == choice.room }
+        let reward = exit.rewardTargets.first { $0.id == choice.reward }
+        let warnings = [choice.reward != nil && exit.isCurrentRoom(choice.room)
+            ? exit.rewardWarning : room?.warning, reward?.warning]
+        var seen = Set<String>()
+        let suffixes = warnings
+            .compactMap { $0 }
+            .filter { seen.insert($0).inserted }
+            .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
+        return TrainerPopupLabel(primary: label, mutedSuffixes: suffixes)
+    }
+
+    /// One room type's submenu: "Any reward" (a reservation; the game picks),
+    /// then Olympians, then other rewards. A reward under the door's own room
+    /// type edits that room in place.
+    private func worldExitRewardEntries(_ exit: Hades2WorldExit, room: Hades2WorldActionTarget) -> [TrainerPopupMenuEntry] {
+        let gods = exit.rewardTargets.filter { Self.worldActionGodIDs.contains($0.id) }
+        let others = exit.rewardTargets.filter { !Self.worldActionGodIDs.contains($0.id) }
+        var entries: [TrainerPopupMenuEntry] = []
+        if exit.offersAnyReward(room) {
+            let choice = Hades2WorldExitChoice(room: room.id)
+            entries.append(.item(
+                id: choice.id,
+                label: worldExitChoiceItemLabel(text("hades2.worldActions.anyReward"), choice: choice, in: exit),
+                enabled: true,
+                selected: model.selectedWorldExitTarget == choice.id
+            ))
+        }
+        if !gods.isEmpty {
+            entries.append(.sectionHeader(text("hades2.worldActions.gods")))
+            for reward in gods {
+                let choice = Hades2WorldExitChoice(room: room.id, reward: reward.id)
+                entries.append(.item(
+                    id: choice.id,
+                    label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
+                        enabled: reward.enabled, reason: reward.reason),
+                    enabled: reward.enabled,
+                    selected: model.selectedWorldExitTarget == choice.id
+                ))
+            }
+        }
+        if !others.isEmpty {
+            entries.append(.sectionHeader(text("hades2.worldActions.rewards")))
+            for reward in others {
+                let choice = Hades2WorldExitChoice(room: room.id, reward: reward.id)
+                entries.append(.item(
+                    id: choice.id,
+                    label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
+                        enabled: reward.enabled, reason: reward.reason),
+                    enabled: reward.enabled,
+                    selected: model.selectedWorldExitTarget == choice.id
+                ))
+            }
+        }
+        return entries
+    }
+
+    /// Target: a nested popup by room type (`Combat > Zeus`, `Story`, ...).
+    /// One choice sets the room type and the reward together (#832).
+    private func worldExitTargetMenu(_ exit: Hades2WorldExit?) -> some View {
+        let title: TrainerPopupLabel
+        if let exit, let choice = model.selectedWorldExitChoice,
+           exit.isEnabled(choice) || model.selectedWorldExitWillUndo {
+            title = worldExitChoiceLabel(choice, in: exit)
+        } else {
+            title = TrainerPopupLabel(primary: text("hades2.worldActions.noTarget"))
+        }
+        let entries: [TrainerPopupMenuEntry]
+        if let exit {
+            entries = exit.roomTargets.map { room in
+                if room.acceptsReward {
+                    return .submenu(
+                        label: worldActionPopupLabel(worldActionRoomLabel(room.id), enabled: room.enabled,
+                            reason: room.reason),
+                        enabled: room.enabled,
+                        entries: worldExitRewardEntries(exit, room: room)
+                    )
+                }
+                let choice = Hades2WorldExitChoice(room: room.id)
+                return .item(
+                    id: choice.id,
+                    label: worldExitChoiceItemLabel(worldActionRoomLabel(room.id), choice: choice, in: exit,
+                        enabled: room.enabled, reason: room.reason),
+                    enabled: room.enabled,
+                    selected: model.selectedWorldExitTarget == choice.id
+                )
+            }
+        } else {
+            entries = []
+        }
+        return TrainerNestedPopupButton(
+            title: title,
+            entries: entries,
+            accessibilityLabel: text("hades2.worldActions.target"),
+            accessibilityIdentifier: "hades2.worldActions.target"
+        ) { selectedID in
+            model.selectedWorldExitTarget = selectedID
+        }
+    }
+
+    private var worldExitPanel: some View {
+        let exit = model.selectedWorldExit
+        return TrainerDualPickerActionRow(
+            title: text("hades2.worldActions.modifyExit"),
+            icon: Hades2WorkbenchIcon.doorway,
+            tint: model.canSelectWorldExit ? theme.accent : theme.inactive,
+            emphasized: model.selectedWorldExitLease != nil
+        ) {
+            Picker(
+                text("hades2.worldActions.exit"),
+                selection: Binding(
+                    get: { model.selectedWorldExitToken },
+                    set: {
+                        model.selectedWorldExitToken = $0
+                        model.repairWorldActionSelection()
+                    }
+                )
+            ) {
+                if model.worldActionExits.isEmpty {
+                    Text(text("hades2.worldActions.noExit")).tag("")
+                }
+                ForEach(model.worldActionExits) { row in
+                    Text(worldExitLabel(row)).tag(row.doorToken)
+                }
+            }
+            .labelsHidden()
+            .trainerPicker(.layoutAllocated, state: model.canSelectWorldExit ? .interactive : .unavailable)
+            .accessibilityIdentifier("hades2.worldActions.currentExit")
+        } secondPicker: {
+            worldExitTargetMenu(exit)
+                .trainerPicker(.layoutAllocated, state: model.canSelectWorldExitTarget ? .interactive : .unavailable)
+        } shortcut: {
+            TrainerShortcutBadgeSlot(text: model.shortcutText(.applyWorldExit))
+        } action: {
+            TrainerSecondaryActionButton(
+                title: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
+                enabled: model.selectedWorldExitActionAvailable,
+                latched: model.selectedWorldExitWillUndo,
+                subduedLatched: true,
+                widthRole: .compactRow,
+                helpText: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+            ) {
+                _ = model.toggleSelectedWorldExit()
+            }
+            .accessibilityIdentifier("hades2.worldActions.apply")
+        }
+        .trainerGroupedRows()
+    }
+
+    private var nextOccurrencePanel: some View {
+        let characters = model.occurrenceTargets.filter { $0.kind == "character" }
+        let shops = model.occurrenceTargets.filter { $0.kind == "shop" }
+        let pending = model.activeWorldOccurrenceTarget != nil
+        let statusKey: String
+        switch model.worldOccurrence?.reason {
+        case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
+        case "required_progression": statusKey = "hades2.occurrence.status.requiredProgression"
+        case "selected": statusKey = "hades2.occurrence.status.selected"
+        default: statusKey = "hades2.occurrence.status.waiting"
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            TrainerLabeledControlRow(
+                title: text("hades2.occurrence.title"),
+                icon: Hades2WorkbenchIcon.occurrence,
+                tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
+                emphasized: pending,
+                layout: .pickerAction
+            ) {
+                Picker(text("hades2.occurrence.title"), selection: $model.selectedNextOccurrenceTarget) {
+                    if model.occurrenceTargets.isEmpty {
+                        Text(text("hades2.occurrence.noRequest")).tag("")
+                    }
+                    if !characters.isEmpty {
+                        Section(text("hades2.occurrence.characters")) {
+                            ForEach(characters) { target in
+                                Text(text(target.titleKey)).tag(target.id)
+                            }
+                        }
+                    }
+                    if !shops.isEmpty {
+                        Section(text("hades2.occurrence.shop")) {
+                            ForEach(shops) { target in
+                                Text(text(target.titleKey)).tag(target.id)
+                            }
+                        }
+                    }
+                }
+                .labelsHidden()
+                .trainerPicker(
+                    .rowAction,
+                    state: model.canSelectWorldOccurrenceTarget
+                        ? .interactive : .unavailable
+                )
+                TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
+                TrainerSecondaryActionButton(
+                    title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
+                    enabled: model.occurrenceActionAvailable,
+                    latched: pending,
+                    subduedLatched: true,
+                    helpText: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                ) {
+                    _ = model.toggleNextOccurrence()
+                }
+            }
+            if pending {
+                Text(text(statusKey))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, theme.rowHorizontalPadding)
+                    .padding(.bottom, theme.inlineRowVerticalPadding)
+            }
+        }
+        .trainerGroupedRows()
+    }
+
+    private struct RewardChoices {
+        let olympian: [BoonOption]
+        let pickups: [BoonOption]
+        let special: [BoonOption]
+
+        var ids: [[String]] { [olympian.map(\.id), pickups.map(\.id), special.map(\.id)] }
+    }
+
+    private var rewardChoices: RewardChoices {
+        RewardChoices(
+            olympian: model.boons.filter { $0.group == "olympian" }.catalogOrdered(),
+            pickups: model.boons.filter { $0.group == "pickup" }.catalogOrdered(),
+            special: model.specialRewardOptions.catalogOrdered()
+        )
+    }
+
+    private func repairRewardSelection(_ choices: RewardChoices) {
+        if !choices.olympian.contains(where: { $0.id == model.selectedOlympianReward }) {
+            model.selectedOlympianReward = choices.olympian.first?.id ?? ""
+        }
+        if !choices.pickups.contains(where: { $0.id == model.selectedPickupReward }) {
+            model.selectedPickupReward = choices.pickups.first?.id ?? ""
+        }
+        if !choices.special.contains(where: { $0.id == model.selectedSpecialReward }) {
+            model.selectedSpecialReward = choices.special.first?.id ?? ""
+        }
+    }
+
+    private func rewardSpawningPanel(_ choices: RewardChoices) -> some View {
+        let rewards = choices.special
+        let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
+        return VStack(spacing: 1) {
+            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: TrainerSemanticIcon.Section.effects, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, enabled: model.canSpawnReward, onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: TrainerSemanticIcon.Section.inventory, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, enabled: model.canSpawnReward, onAction: model.spawnBoon)
+            spawnRow(
+                title: text("hades2.spawn.characterRewards"),
+                icon: Hades2WorkbenchIcon.specialReward,
+                options: rewards,
+                selection: $model.selectedSpecialReward,
+                shortcut: .spawnSpecial,
+                // The row stays interactive while either character-reward action
+                // family is available; the button reflects the selected option.
+                enabled: model.canSpawnReward || model.canOpenSpecialChoice,
+                actionEnabled: model.canPerformSelectedSpecialReward,
+                actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
+                onAction: model.performSpecialReward
+            )
+        }
+        .trainerShortcutBadgeLane([ShortcutAction.spawnOlympian, .spawnPickup, .spawnSpecial].map(model.shortcutText))
+        .trainerGroupedRows()
+    }
+
+    private func boonGroups(_ options: [BoonOption]) -> [TrainerPickerSection<BoonOption>] {
+        var titles: [String] = []
+        var buckets: [String: [BoonOption]] = [:]
+        for item in options {
+            // An empty sectionTitle means the backend did not label this group,
+            // so fall back to the module's table rather than showing a blank
+            // heading; the raw category is the last resort.
+            let title: String
+            let localizedSection = localization.language == .en ? item.englishSectionTitle : item.sectionTitle
+            let localizedCategory = localization.language == .en ? item.englishCategory : item.category
+            if !localizedSection.isEmpty {
+                title = localizedSection
+            } else if !localizedCategory.isEmpty {
+                title = localizedCategory
+            } else {
+                title = text("hades2.spawn.characterRewards")
+            }
+            if buckets[title] == nil { titles.append(title); buckets[title] = [] }
+            buckets[title, default: []].append(item)
+        }
+        return titles.enumerated().map { index, title in
+            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+        }
+    }
+
+    private func spawnRow(
+        title: String?,
+        icon: String?,
+        options: [BoonOption],
+        selection: Binding<String>,
+        shortcut: ShortcutAction,
+        enabled: Bool,
+        actionEnabled: Bool? = nil,
+        actionTitleKey: String = "hades2.spawn.generate",
+        onAction: @escaping (String) -> Void
+    ) -> some View {
+        TrainerGroupedOptionPicker(
+            title: title,
+            icon: icon,
+            pickerLabel: title ?? text("hades2.spawn.characterRewards"),
+            selection: selection,
+            sections: boonGroups(options),
+            enabled: enabled,
+            actionEnabled: actionEnabled,
+            inline: true,
+            emptyLabel: text("hades2.spawn.noItems"),
+            actionTitle: text(actionTitleKey),
+            shortcutText: model.shortcutText(shortcut),
+            itemLabel: { Hades2Presentation.boonName($0, using: localization) },
+            onAction: onAction
+        )
+    }
+}

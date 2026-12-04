@@ -10,13 +10,13 @@ struct Hades2FieldPatch<Value> {
     static func present(_ value: Value?) -> Hades2FieldPatch<Value> { .init(isPresent: true, value: value) }
 }
 
-struct Hades2StatSnapshot {
+struct Hades2StatSnapshot: Equatable {
     let value: Double?
     let target: Double?
     let locked: Bool
 }
 
-struct Hades2DesiredLocksSnapshot {
+struct Hades2DesiredLocksSnapshot: Equatable {
     var stats: [String: Double] = [:]
     var vitals: [String: [String: Double]] = [:]
     var resources: [String: Double] = [:]
@@ -202,7 +202,7 @@ struct Hades2WorldActionsSnapshot: Equatable {
 
 /// Typed boundary between the untyped JSON transport envelope and Hades UI
 /// state. All backend field names are centralized here instead of being spread
-/// through the ObservableObject and Views.
+/// through the model and views.
 struct Hades2StatePatch {
     let connected: Bool?
     let hasCurrentRuntimeObservations: Bool?

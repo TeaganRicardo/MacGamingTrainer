@@ -60,7 +60,7 @@ nav = (ROOT / 'Sources/Hades/HadesWorkbenchNavigation.swift').read_text()
 time_warp_row = (ROOT / 'Sources/Core/UI/Components/TrainerTimeWarpRow.swift').read_text()
 assert 'TrainerMappedSlider(' in time_warp_row
 assert 'TrainerTimeWarpRow(' in view and 'model.setFeature(.gameSpeed' in view
-hades2_view = (ROOT / 'Sources/Hades2/Hades2View.swift').read_text()
+hades2_view = (ROOT / 'Sources/Hades2/Views/Hades2CommonControlsSection.swift').read_text()
 hades2_model = (ROOT / 'Sources/Hades2/Hades2Model.swift').read_text()
 # The native Hades II view-state-flow journey covers observed/empty/omitted/invalid diagnostics.
 assert 'appliedGameSpeed = nil' in hades2_model

@@ -1,6 +1,6 @@
 import Foundation
 
-struct MaterialResource: Identifiable {
+struct MaterialResource: Identifiable, Equatable {
     let id: String
     let name: String
     let englishName: String
@@ -19,7 +19,7 @@ struct Hades2OccurrenceTarget: Identifiable, Equatable {
     var titleKey: String { "hades2.occurrence.target.\(sourceID)" }
 }
 
-struct BoonOption: Identifiable {
+struct BoonOption: Identifiable, Equatable {
     let id: String
     let name: String
     let englishName: String
