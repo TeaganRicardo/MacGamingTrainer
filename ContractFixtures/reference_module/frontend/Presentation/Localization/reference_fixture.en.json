@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "referenceFixture.saveEditor.title": "Save Editor",
+    "referenceFixture.saveEditor.negativeGold": "Gold must not be negative.",
     "referenceFixture.connected": "Fixture Connected",
     "referenceFixture.operable": "Fixture Ready",
     "referenceFixture.section.values": "Values",

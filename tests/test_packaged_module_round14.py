@@ -87,11 +87,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
         assert hello['gameID'] == 'reference_fixture'
         assert hello['moduleProtocolVersion'] == 1
         assert hello['result']['game']['displayName'] == 'Reference Fixture'
-        assert 'saveManagement' not in hello['result']['game']
+        assert 'saveManagement' in hello['result']['game']
 
-        unsupported_save = request('save-list', 'core.save.list')
-        assert unsupported_save['ok'] is False
-        assert unsupported_save['error']['code'] == 'save_unsupported'
+        save_list = request('save-list', 'core.save.list')
+        assert save_list['ok'] is True, save_list
+        assert save_list['result']['snapshots'] == []
 
         connect = request('connect', 'connect')
         assert connect['ok'] is True

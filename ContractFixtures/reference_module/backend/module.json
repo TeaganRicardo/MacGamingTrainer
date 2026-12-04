@@ -29,6 +29,18 @@
     "processName": "Reference Fixture Target",
     "bundleIdentifier": "com.example.macgamingtrainer.reference-target"
   },
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "main",
+        "path": "~/ReferenceFixture/Saves",
+        "include": ["Slot1.json"]
+      }
+    ],
+    "hotBackup": true,
+    "restorePolicy": "hotPreferred",
+    "stagedRestore": true
+  },
   "appResources": [
     {
       "source": "Sources/ReferenceFixture/Presentation/Localization/reference_fixture.zh-CN.json",
