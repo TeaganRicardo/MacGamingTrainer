@@ -521,7 +521,9 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceTitle(_ group: SourceGroup) -> String {
-        group.entries[0].source(language: localization.language.rawValue)
+        let entry = group.entries[0]
+        let source = entry.source(language: localization.language.rawValue)
+        return source.isEmpty ? entry.name(language: localization.language.rawValue) : source
     }
 
     private func selectExactSource(_ sourceID: String) {

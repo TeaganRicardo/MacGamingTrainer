@@ -87,7 +87,9 @@ struct Hades2CurrentRunEffectsPanel: View {
         if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
             return "legacy-family:\(trait.family)"
         }
-        if !trait.sourceID.isEmpty { return "source:\(trait.sourceID)" }
+        if !trait.sourceID.isEmpty && !trait.sourceName.isEmpty && !trait.sourceEnglishName.isEmpty {
+            return "source:\(trait.sourceID)"
+        }
         return "trait:\(trait.name)"
     }
 
@@ -99,9 +101,8 @@ struct Hades2CurrentRunEffectsPanel: View {
         if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
             return text(legacySystemKey)
         }
-        if !trait.sourceID.isEmpty {
-            let label = localization.language == .en ? trait.sourceEnglishName : trait.sourceName
-            if !label.isEmpty { return label }
+        if !trait.sourceID.isEmpty && !trait.sourceName.isEmpty && !trait.sourceEnglishName.isEmpty {
+            return localization.language == .en ? trait.sourceEnglishName : trait.sourceName
         }
         return currentRunTraitName(trait)
     }

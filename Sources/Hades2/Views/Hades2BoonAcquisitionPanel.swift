@@ -223,7 +223,9 @@ struct Hades2BoonAcquisitionPanel: View {
         case "hammerNative": return "native:WeaponUpgradeChoiceMenu_Title"
         default: break
         }
-        if !option.sourceId.isEmpty { return "source:\(option.sourceId)" }
+        if !option.sourceId.isEmpty && !option.sourceName.isEmpty && !option.sourceEnglishName.isEmpty {
+            return "source:\(option.sourceId)"
+        }
         return "trait:\(option.targetID)"
     }
 
@@ -243,7 +245,13 @@ struct Hades2BoonAcquisitionPanel: View {
         }
         if let legacySystemKey { return text(legacySystemKey) }
         let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
-        if !section.isEmpty && !["Temporary Effects", "临时效果"].contains(section) { return section }
+        if ["Temporary Effects", "临时效果"].contains(section) {
+            return text("hades2.traits.family.temporary")
+        }
+        let englishSection = option.englishSectionTitle
+        if !section.isEmpty && !englishSection.isEmpty { return section }
+        let source = localization.language == .en ? option.sourceEnglishName : option.sourceName
+        if !source.isEmpty && !option.sourceName.isEmpty && !option.sourceEnglishName.isEmpty { return source }
         return localization.language == .en ? option.englishName : option.name
     }
 
