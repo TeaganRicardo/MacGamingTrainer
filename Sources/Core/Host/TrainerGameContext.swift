@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Observation
 import SwiftUI
 
 @MainActor
@@ -144,6 +145,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.modelChanged()
         }.store(in: &subscriptions)
+        if model is any Observation.Observable { trackHostState() }
         let statusObserver = session.observeStatus { [weak self] previous, current in
             if previous.backendProtocolVersion == nil, current.backendProtocolVersion != nil,
                current.backendAvailable, current.protocolCompatible {
@@ -388,6 +390,26 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         }
         precondition(registered, "Invalid or overlapping module presentation prefix: \(Module.presentationKeyPrefix)")
         registeredStores.add(localization)
+    }
+
+    /// An `@Observable` model never publishes `objectWillChange`. Track only
+    /// the `TrainerHostModel` requirements, so state that only the module page
+    /// shows never reaches the Host, and a host-state change reconciles as a
+    /// legacy publish does.
+    private func trackHostState() {
+        withObservationTracking {
+            _ = (model.connected, model.statusTitle, model.connectionDetailText, model.hostActionsEnabled,
+                 model.canRefreshFromHost, model.canAcceptManagementActionsFromHost, model.connectionMode,
+                 model.primaryConnectionAction, model.hostCurrentIssues, model.launchActionFromHost)
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // Reconciliation can synchronously change more host state.
+                self.trackHostState()
+                self.feedback.syncCurrentIssues()
+                self.modelChanged()
+            }
+        }
     }
 
     private func modelChanged() {
