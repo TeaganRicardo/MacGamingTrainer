@@ -346,6 +346,7 @@ func exerciseInput(appearance: NSAppearance.Name) {
 final class DisclosureInputModel: ObservableObject {
     @Published var expanded = true
     @Published var draft = "12"
+    @Published var editing = false
     @Published var outside = "7"
     var commits: [String] = []
     var outsideCommits: [String] = []
@@ -359,7 +360,8 @@ struct DisclosureInputFixture: View {
                 expandTitle: "Expand numbers", collapseTitle: "Collapse numbers")
                 .accessibilityIdentifier("disclosure.click")
             TrainerDisclosure(isExpanded: model.expanded) {
-                TrainerTextField(title: "Disclosure number", text: $model.draft, onCommit: {
+                TrainerTextField(title: "Disclosure number", text: $model.draft,
+                                 onEditingChanged: { model.editing = $0 }, onCommit: {
                     if $0.changed { model.commits.append($0.text) }
                     return $0.text
                 }).frame(width: 120)
@@ -442,7 +444,10 @@ func exerciseDisclosureClickHandoff() {
     editor.setMarkedText("14.5", selectedRange: NSRange(location: 4, length: 0),
                          replacementRange: editor.selectedRange())
     click(buttonPoint())
-    nativePickerWait("mouse collapsed numeric disclosure") { !model.expanded && !field.isEnabled }
+    // The control publishes the retained draft, then ends the edit, on the main
+    // queue after SwiftUI's update. A slow runner can finish that update as the
+    // click's pump ends, so wait for the edit to end before reading the model.
+    nativePickerWait("mouse collapsed numeric disclosure") { !model.expanded && !field.isEnabled && !model.editing }
     check(model.commits == ["13"] && field.currentEditor() == nil && field.stringValue == "14.5"
             && model.draft == "14.5",
           "mouse disclosure collapse submitted or discarded its unfinished numeric draft: commits=\(model.commits) hasEditor=\(field.currentEditor() != nil) native=\(field.stringValue.debugDescription) model=\(model.draft.debugDescription)")
