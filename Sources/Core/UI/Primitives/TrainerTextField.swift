@@ -6,10 +6,21 @@ private struct TrainerDisclosureExpandedKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct TrainerDraftGenerationKey: EnvironmentKey {
+    static let defaultValue: UInt64 = 0
+}
+
 extension EnvironmentValues {
     var trainerDisclosureExpanded: Bool {
         get { self[TrainerDisclosureExpandedKey.self] }
         set { self[TrainerDisclosureExpandedKey.self] = newValue }
+    }
+
+    /// A new value means the sources behind the fields were replaced: each field
+    /// drops its unfinished draft without completing it.
+    package var trainerDraftGeneration: UInt64 {
+        get { self[TrainerDraftGenerationKey.self] }
+        set { self[TrainerDraftGenerationKey.self] = newValue }
     }
 }
 
@@ -41,6 +52,7 @@ package struct TrainerTextField: NSViewRepresentable {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trainerDisclosureExpanded) private var disclosureExpanded
+    @Environment(\.trainerDraftGeneration) private var draftGeneration
     let title: String
     @Binding var text: String
     var accessibilityLabel: String? = nil
@@ -94,6 +106,7 @@ package struct TrainerTextField: NSViewRepresentable {
         private var suspensionGeneration: UInt = 0
         private var suspendedDraft: SuspendedDraft?
         private var scheduledEditorLoss: UUID?
+        private var draftGeneration: UInt64?
         private static var pendingCancellations: [() -> Void] = []
         init(_ parent: TrainerTextField) { self.parent = parent }
 
@@ -233,16 +246,30 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         func cancel(_ field: NSTextField) {
             nativeLifetime = .retired
+            field.delegate = nil
+            discardDraft(field)
+        }
+
+        func adoptDraftGeneration(_ generation: UInt64, in field: NSTextField) {
+            let previous = draftGeneration
+            draftGeneration = generation
+            if let previous, previous != generation { discardDraft(field) }
+        }
+
+        private func discardDraft(_ field: NSTextField) {
+            // Resigning during an input-method composition calls begin again.
+            // A draft being discarded cannot start a new edit.
+            if case .live = nativeLifetime { nativeLifetime = .suspending }
+            defer { if case .suspending = nativeLifetime { nativeLifetime = .live } }
             suspensionGeneration &+= 1
             suspendedDraft = nil
             let cancelled = edit
             edit = nil
-            field.delegate = nil
             (field as? Field)?.finishEditing(validationMessage: nil)
             if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
             if let notify = cancelled?.onEditingChanged {
-                // Dismantling runs inside a SwiftUI update. Its owner may mutate
-                // State or a published model when this edit ends.
+                // Dismantling and updating run inside a SwiftUI update. Its owner may
+                // mutate State or a published model when this edit ends.
                 Self.pendingCancellations.append { notify(false) }
                 DispatchQueue.main.async { Self.finishPendingCancellations() }
             }
@@ -443,6 +470,7 @@ package struct TrainerTextField: NSViewRepresentable {
     }
     package func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.adoptDraftGeneration(draftGeneration, in: field)
         if !disclosureExpanded {
             _ = context.coordinator.suspendForDisclosure(field)
         }
