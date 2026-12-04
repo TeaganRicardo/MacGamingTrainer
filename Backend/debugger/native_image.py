@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.macho import MH_DYLIB, macho_slice_uuid
+from debugger.expression import expression_options
 
 
 @dataclass(frozen=True)
@@ -65,17 +66,10 @@ def load_native_image(
         raise ValueError("Loaded native library differs from the packaged image; restart the game")
     addresses = {name: _unique_code_address(target, module, lldb, name) for name in (abi_symbol, *exports)}
     if abi_version is not None:
-        options = lldb.SBExpressionOptions()
-        options.SetLanguage(lldb.eLanguageTypeC_plus_plus)
-        options.SetStopOthers(True)
-        options.SetTryAllThreads(False)
-        options.SetTimeoutInMicroSeconds(2_000_000)
-        options.SetIgnoreBreakpoints(True)
-        options.SetUnwindOnError(True)
         result = (
             process.GetSelectedThread()
             .GetFrameAtIndex(0)
-            .EvaluateExpression(f"((unsigned int(*)()){addresses[abi_symbol]})()", options)
+            .EvaluateExpression(f"((unsigned int(*)()){addresses[abi_symbol]})()", expression_options(lldb, 2_000_000))
         )
         if result.GetError().Fail() or result.GetValueAsUnsigned() != abi_version:
             raise ValueError("Native library ABI is incompatible: " + str(result.GetError()))

@@ -17,6 +17,7 @@ from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module
     MH_MAGIC_64,
     macho_slice_uuid,
 )
+from debugger.expression import expression_options
 from debugger.native_image import load_native_image
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,
@@ -120,14 +121,9 @@ def install_command_mailbox(transport, lldb, mailbox, library):
             f'{mailbox.generation_hi}ULL,{mailbox.generation_lo}ULL,'
             f'(volatile unsigned char*){phase_addr},(char*){out_addr},{capacity})'
         )
-        options = lldb.SBExpressionOptions()
-        options.SetLanguage(lldb.eLanguageTypeC_plus_plus)
-        options.SetTimeoutInMicroSeconds(EXPRESSION_TIMEOUT_MICROSECONDS)
-        options.SetIgnoreBreakpoints(True)
-        options.SetUnwindOnError(True)
-        options.SetStopOthers(True)
-        options.SetTryAllThreads(False)
-        result = thread.GetFrameAtIndex(0).EvaluateExpression(expression, options)
+        result = thread.GetFrameAtIndex(0).EvaluateExpression(
+            expression, expression_options(lldb, EXPRESSION_TIMEOUT_MICROSECONDS),
+        )
         if result.GetError().Fail():
             phase_error = lldb.SBError()
             observed_phase = transport.process.ReadMemory(phase_addr, 1, phase_error)
