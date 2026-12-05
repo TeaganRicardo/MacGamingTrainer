@@ -106,6 +106,30 @@ def check_scenarios(root: Path) -> None:
     run = compare_test_run(local_full, local_scope, {path: "pass" for path in local_scope}, local_scope)
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
 
+    conflicting = "Modules/alpha/tests/test_conflicting_owner.py"
+    malformed = "Modules/alpha/tests/test_malformed_owner.py"
+    undeclared = "Modules/unknown/tests/test_undeclared_module.py"
+    write(conflicting, "MGT_TEST_OWNER = 'beta'\n")
+    write(malformed, "MGT_TEST_OWNER = guest\n")
+    write(undeclared, "MGT_TEST_OWNER = 'alpha'\n")
+    ambiguous_base = commit()
+    expanded = [*local_full, conflicting, malformed, undeclared]
+    write(beta_local, "assert True\n")
+    assert_beta = commit()
+    assert proposed_tests(ambiguous_base, expanded, root)[0] == [
+        beta_local, BETA, SHARED, UNKNOWN, conflicting, malformed, undeclared,
+    ]
+
+    for path, marker in (
+        (conflicting, "MGT_TEST_OWNER = 'beta'"),
+        (malformed, "MGT_TEST_OWNER = guest"),
+        (undeclared, "MGT_TEST_OWNER = 'alpha'"),
+    ):
+        write(path, marker + "\npass\n")
+        previous = assert_beta
+        assert_beta = commit()
+        assert proposed_tests(previous, expanded, root)[0] == expanded
+
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))

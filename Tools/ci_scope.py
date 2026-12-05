@@ -15,6 +15,7 @@ from module_inventory import ModuleInventoryError, discover_module_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_TEST = re.compile(r"tests/test_[^/]+\.py")
+LOCAL_TEST = re.compile(r"Modules/([^/]+)/tests/test_[^/]+\.py")
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -22,6 +23,7 @@ def git(root: Path, *arguments: str) -> str:
 
 
 def declared_owner(source: str) -> str | None:
+    """An absent declaration returns None. An invalid declaration returns an empty string."""
     owners = []
     for statement in ast.parse(source).body:
         if isinstance(statement, ast.Assign) and any(
@@ -33,6 +35,18 @@ def declared_owner(source: str) -> str | None:
             owners.append(statement.value)
     if len(owners) == 1 and isinstance(owners[0], ast.Constant) and isinstance(owners[0].value, str):
         return owners[0].value
+    return "" if owners else None
+
+
+def test_owner(path: str, source: str, modules: set[str]) -> str | None:
+    declared = declared_owner(source)
+    local = LOCAL_TEST.fullmatch(path)
+    if local:
+        owner = local[1]
+        if owner in modules and declared in (None, owner):
+            return owner
+    elif ROOT_TEST.fullmatch(path) and declared in modules:
+        return declared
     return None
 
 
@@ -46,13 +60,10 @@ def path_owner(path: str, modules: set[str]) -> str | None:
 def changed_owner(path: str, status: str, base: str, modules: set[str], root: Path) -> str | None:
     if status not in {"A", "D", "M"}:
         return None
-    owner = path_owner(path, modules)
-    if owner is not None:
-        return owner
-    if not ROOT_TEST.fullmatch(path):
-        return None
-    before = declared_owner(git(root, "show", f"{base}:{path}")) if status != "A" else None
-    after = declared_owner((root / path).read_text(encoding="utf-8")) if status != "D" else None
+    if not (ROOT_TEST.fullmatch(path) or LOCAL_TEST.fullmatch(path)):
+        return path_owner(path, modules)
+    before = test_owner(path, git(root, "show", f"{base}:{path}"), modules) if status != "A" else None
+    after = test_owner(path, (root / path).read_text(encoding="utf-8"), modules) if status != "D" else None
     if status == "M" and before != after:
         return None
     return before if status == "D" else after
@@ -80,8 +91,8 @@ def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[
         owner = owners.pop()
         proposed = []
         for test in full:
-            test_owner = path_owner(test, modules) or declared_owner((root / test).read_text(encoding="utf-8"))
-            if test_owner == owner or test_owner not in modules:
+            owner_of_test = test_owner(test, (root / test).read_text(encoding="utf-8"), modules)
+            if owner_of_test in (owner, None):
                 proposed.append(test)
     except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError, ModuleInventoryError) as error:
         return full, f"full suite because scope could not be determined ({error})"
