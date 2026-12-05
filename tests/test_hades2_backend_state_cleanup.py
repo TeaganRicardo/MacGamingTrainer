@@ -603,7 +603,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-state-cleanup-") as td:
     binary = td / "state_cleanup"
     main_path.write_text(harness, encoding="utf-8")
 
-    model_source = (ROOT / "Sources/Hades2/Hades2Model.swift").read_text(encoding="utf-8")
+    model_source = (ROOT / "Modules/hades2/frontend/Hades2Model.swift").read_text(encoding="utf-8")
     # Same-file helpers can clear private tokens without rewriting their
     # declarations or property observers in the production model.
     model_source += """
@@ -618,7 +618,7 @@ extension Hades2TrainerModel {
 
     compile_swift_test(
         games=("hades2",),
-        patched={ROOT / "Sources/Hades2/Hades2Model.swift": testable_model},
+        patched={ROOT / "Modules/hades2/frontend/Hades2Model.swift": testable_model},
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",

@@ -109,7 +109,7 @@ assert not error_presentation._unreachable(error_presentation.REGISTRY)
 
 # Every player-facing raise site in Hades II carries a valid key whose
 # placeholder count matches its arguments, and zero raw CJK prose raises exist.
-EN = json.loads((ROOT / "Sources/Hades2/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8"))["entries"]
+EN = json.loads((ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8"))["entries"]
 HOST_EN = {
     match.group(1): match.group(2)
     for raw in (ROOT / "Resources/Localization/en.lproj/Host.strings").read_text(encoding="utf-8").splitlines()

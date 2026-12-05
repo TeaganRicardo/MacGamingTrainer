@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-diagnostics-contract-") as t
     home = Path(td) / "home"
     adapter = FakeAdapter(hades2_adapter_context(home))
     en_entries = json.loads(
-        (ROOT / "Sources/Hades2/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8")
+        (ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8")
     )["entries"]
     zh_entries = json.loads(
-        (ROOT / "Sources/Hades2/Presentation/Localization/hades2.zh-CN.json").read_text(encoding="utf-8")
+        (ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.zh-CN.json").read_text(encoding="utf-8")
     )["entries"]
 
     with (
