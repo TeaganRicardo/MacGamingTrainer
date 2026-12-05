@@ -7,7 +7,7 @@ from pathlib import Path
 from core.save_editor import CoreSaveWorkspace, paginate_owner_groups
 from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveEligibility
 
-from .catalog import trait_names, resource_catalog
+from .catalog import resource_catalog, trait_description, trait_names
 from .save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, AmbiguousKeyError
 from .save_owners import NATIVE_OWNERS, ENTITY_DEPTHS, ordinary_purpose
 from .save_provider import editor_files, active_profile_bytes, profile_file_identity
@@ -381,7 +381,8 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
                     selected = 1
                 except ValueError: continue
                 choices = [{'name': label(item['trait'], language) or str(item['index']),
-                            'value': values.typed(item['index'])} for item in aspects]
+                            'value': values.typed(item['index']),
+                            'descriptions': trait_description(item['trait'])} for item in aspects]
                 base = {'group': label(weapon, language), 'owner': label('LastWeaponUpgradeData', language),
                         'editable': True, 'hasChildren': False, 'operations': ['set'], 'valueType': 'number',
                         'warning': ('修改下次装备使用的形态记录；当前挑战角色的兵器和效果可在下方单独编辑。' if language == 'zh-CN' else

@@ -14,10 +14,10 @@ from core.target_probe import (
     process_executable_path as process_executable_path,
 )
 from . import config
-from .catalog import catalog, get_entry, resource_catalog, trait_names
+from .catalog import catalog, get_entry, resource_catalog, trait_names, extra_trait_descriptions
 from .preferences import HadesPreferenceStore
 from .recovery import HadesRecoveryJournal
-from .world import WORLD_COMMANDS, mutation_params as world_mutation_params, reward_catalog, world_terms
+from .world import WORLD_COMMANDS, mutation_params as world_mutation_params, reward_catalog, world_terms, world_descriptions
 from .cheats import from_runtime_feature_map, to_runtime_feature, to_runtime_features
 from .profiles import HadesProfileStore
 from .diagnostics import build_diagnostics
@@ -170,7 +170,8 @@ class HadesAdapter(GameAdapter):
                 language = params.get('language', 'zh-CN')
                 return {'catalog': catalog(language, params.get('query', ''), params.get('kind', 'all')),
                         'resourceCatalog': resource_catalog(language), 'traitNames': trait_names(),
-                        'worldRewards': reward_catalog(), 'worldTerms': world_terms()}
+                        'worldRewards': reward_catalog(), 'worldTerms': world_terms(),
+                        'worldDescriptions': world_descriptions(), 'traitDescriptions': extra_trait_descriptions()}
             except ValueError as error:
                 raise invalid_value() from error
         if command == 'launch':

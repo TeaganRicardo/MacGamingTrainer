@@ -1,5 +1,6 @@
 {
   "entries": {
+    "hades.description.variableValues": "… marks values that depend on the current game context or are not shown here.",
     "hades.saveEditor.title": "Save Editor",
     "hades.saveEditor.source": "Read Source",
     "hades.saveEditor.selectSource": "Choose a source file",
