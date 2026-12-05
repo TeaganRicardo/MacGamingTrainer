@@ -34,7 +34,6 @@ class FakeTransport:
 
     def execute(self, source):
         self.sources.append(source)
-        include_catalogs = '["includeCatalogs"]=true' in source
         payload = {
             'status': 'ready',
             'scene': 'run',
@@ -50,9 +49,6 @@ class FakeTransport:
             },
             'resources': [], 'elements': [], 'stats': {},
         }
-        if include_catalogs:
-            payload['boons'] = [{'id': 'ZeusUpgrade', 'name': 'Zeus'}]
-            payload['rewards'] = [{'id': 'RoomMoneyDrop', 'name': 'Gold'}]
         return json.dumps(payload)
 
 
@@ -62,7 +58,7 @@ session = Hades2ResidentSession(transport, bootstrap=runtime_source)
 
 first_reply = session.status()
 assert session.allows_process_time_warp() is True
-assert first_reply.payload['rewards'][0]['id'] == 'RoomMoneyDrop'
+assert 'rewards' not in first_reply.payload and 'boons' not in first_reply.payload
 assert len(transport.sources) == 1
 first_source_bytes = len(transport.sources[0].encode('utf-8'))
 assert first_source_bytes > 100_000
@@ -72,7 +68,7 @@ assert first_source_bytes <= LUA_TRANSPORT_SOURCE_LIMIT_BYTES, (
 assert LUA_TRANSPORT_RESULT_LIMIT_BYTES == 262_144
 revision = hashlib.sha256(runtime_source.encode("utf-8")).hexdigest()
 assert revision in transport.sources[0]
-assert '["includeCatalogs"]=true' in transport.sources[0]
+assert '["includeCatalogs"]=false' in transport.sources[0]
 
 second_reply = session.status()
 assert len(transport.sources) == 2
@@ -82,8 +78,7 @@ assert '["includeCatalogs"]=false' in transport.sources[1]
 assert 'rewards' not in second_reply.payload and 'boons' not in second_reply.payload
 
 
-# The Adapter owns merged Host state. Sparse later resident status must not erase
-# the static catalogs materialized by the first generation response.
+# Independent catalog replies must not populate or reserialize the status state.
 status_payloads = [
     {
         'status': 'ready', 'scene': 'run', 'capabilities': {},
@@ -91,8 +86,6 @@ status_payloads = [
         'featureSupport': {}, 'featureErrors': {}, 'boonRarity': {},
         'gatheringProbabilities': {}, 'chaosGateProbability': None,
         'resources': [], 'elements': [], 'stats': {},
-        'boons': [{'id': 'ZeusUpgrade', 'name': 'Zeus'}],
-        'rewards': [{'id': 'RoomMoneyDrop', 'name': 'Gold'}],
     },
     {
         'status': 'ready', 'scene': 'run', 'capabilities': {},
@@ -115,13 +108,19 @@ adapter = Hades2Adapter(
     resident_session=adapter_session,
     time_warp_controller=FakeTimeWarpController(),
 )
+adapter_session.catalog_payload = {
+    'boons': [{'id': 'ZeusUpgrade', 'name': 'Zeus'}],
+    'rewards': [{'id': 'RoomMoneyDrop', 'name': 'Gold'}],
+    'catalogGeneration': adapter_session.catalog_generation,
+}
 adapter.preference_initialized = True
 adapter.preference_dirty = False
 first = adapter.execute('status', {})
+catalog = adapter.catalog(first['catalogGeneration'])
+assert catalog['rewards'][0]['id'] == 'RoomMoneyDrop'
 second = adapter.execute('status', {})
-assert first['rewards'][0]['id'] == 'RoomMoneyDrop'
-assert second['rewards'][0]['id'] == 'RoomMoneyDrop'
-assert second['boons'][0]['id'] == 'ZeusUpgrade'
+assert 'rewards' not in first and 'rewards' not in second
+assert adapter.catalog(second['catalogGeneration'])['boons'][0]['id'] == 'ZeusUpgrade'
 
 
 print('runtime_boundary_efficiency_dev8_ok')

@@ -5,6 +5,7 @@ enum Hades2Command: String {
     case scan = "scan"
     case status = "status"
     case observeStatus = "observe_status"
+    case catalog = "catalog"
     case reloadPreferences = "reload_preferences"
     case connect = "connect"
     case disconnect = "disconnect"
@@ -70,6 +71,7 @@ enum Hades2Command: String {
         case .scan: return 40.0
         case .status: return 30.0
         case .observeStatus: return 13.0
+        case .catalog: return 10.0
         case .connect: return 90.0
         case .disconnect: return 12.0
         case .launch: return 50.0

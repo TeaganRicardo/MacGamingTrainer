@@ -26,12 +26,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
         boonRarity=copy.deepcopy(adapter.preferences["boonRarity"]),
         **{key: adapter.preferences[key] for key in MULTIPLIERS},
         health=100, money=10, spellChargeCost=20,
-        boons=[{"id": "ZeusUpgrade", "name": "Synthetic Zeus"}],
-        rewards=[{"id": "MetaCurrencyDrop", "name": "Synthetic Reward"}],
         resources=[{"id": "MetaCurrency", "name": "Synthetic Resource", "count": 10, "locked": False}],
         currentRunTraits=[{"instanceId": "1", "name": "Synthetic Boon", "level": 1}],
         lastAction=None,
     )
+    resident.catalog_payload = {
+        "boons": [{"id": "ZeusUpgrade", "name": "Synthetic Zeus"}],
+        "rewards": [{"id": "MetaCurrencyDrop", "name": "Synthetic Reward"}],
+        "catalogGeneration": resident.catalog_generation,
+    }
     adapter.preference_initialized = True
     adapter.preference_dirty = False
     router = JsonlRequestRouter(adapter, save_data_root=Path(temporary) / "saves")
@@ -67,11 +70,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
 
     resident.handler = mutation
     first = send("status")["result"]
-    assert {"boons", "rewards", "resources", "currentRunTraits", "connected"} <= first.keys()
+    assert {"resources", "currentRunTraits", "connected", "catalogGeneration"} <= first.keys()
+    assert not {"boons", "rewards"} & first.keys()
+    assert send("catalog", {"generation": "stale"})["result"] == {}
+    catalog = send("catalog", {"generation": first["catalogGeneration"]})["result"]
+    assert catalog == {**resident.catalog_payload, "pid": resident.pid}, catalog
+    assert host["health"] == 100 and host["connected"] is True
     resource = send("set_resource", {"resource": "MetaCurrency", "amount": 50})["result"]
     assert not {"boons", "rewards", "currentRunTraits"} & resource.keys(), resource.keys()
     assert resource["spellChargeCost"] is None and resource["capabilities"]["traitMutation"]
-    assert host["resources"][0]["count"] == 50 and host["boons"] == first["boons"]
+    assert host["resources"][0]["count"] == 50 and host["boons"] == catalog["boons"]
     vital = send("set_vital", {"vital": "health", "field": "current", "value": 75})["result"]
     assert vital == {"health": 75}, vital
     feature = send("set_desired", {"feature": "invincibility", "value": True})["result"]
@@ -92,8 +100,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
     # authoritative status, including receipts and explicit-null observations.
     reconstructed = copy.deepcopy(host)
     complete = send("status")["result"]
-    assert reconstructed == complete
-    assert {"boons", "rewards", "resources", "currentRunTraits"} <= complete.keys()
+    assert {k: v for k, v in reconstructed.items() if k not in {"boons", "rewards"}} == complete
+    assert {"resources", "currentRunTraits"} <= complete.keys()
+    assert host["boons"] == catalog["boons"] and host["rewards"] == catalog["rewards"]
 
     # An error exposes Core's complete error-state projection. The next reply
     # must establish a fresh snapshot, even when a value returns to its older
@@ -106,13 +115,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
     assert not failed["ok"] and host["money"] == 999
     resident.handler = mutation
     recovered = send("set_vital", {"vital": "health", "field": "current", "value": 80})["result"]
-    assert recovered["money"] == 10 and "boons" in recovered
+    assert recovered["money"] == 10 and "resources" in recovered
 
     # A profile/diagnostic/Save reply is an independent projection. It cannot
     # silently become the baseline for later ordinary runtime patches.
     send("list_profiles")
     after_independent = send("set_vital", {"vital": "health", "field": "current", "value": 81})["result"]
-    assert "boons" in after_independent and after_independent["health"] == 81
+    assert "resources" in after_independent and after_independent["health"] == 81
 
     # A cached historical reply is delivered without dispatching the action.
     # After it changes the Host's observation, the next live reply must restore
@@ -130,6 +139,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
     assert host["health"] == 90 and adapter.state["health"] == 80
     repaired = send("set_resource", {"resource": "MetaCurrency", "amount": 60})["result"]
     assert repaired["health"] == 80 and host["health"] == adapter.state["health"]
-    assert "boons" in repaired
+    assert "resources" in repaired
 
 print("hades2_public_mutation_patches_ok")

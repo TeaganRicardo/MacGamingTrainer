@@ -135,6 +135,12 @@ Rules are tagged by how they are enforced:
    - Declare standard toggles, value multipliers, locks, and one-shot triggers once using Core's declarative schema: [`CheatCatalog`](../../Backend/core/cheats.py), `CheatDefinition`, `CheatKind`, `CheatLabel`, and `CheatBackendAction` on Python side paired 1:1 with [`TrainerCheatCatalog`](../../Sources/Core/Cheats/TrainerCheatDefinition.swift), `TrainerCheatDefinition`, `TrainerCheatKind` (`.toggle`, `.value`, `.lock`, `.oneShot`), and `TrainerCheatLabel` in Swift, rendered through [`TrainerCheatRenderer.swift`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift).
    - **Contract Validation & ID Migration**: Validate every declared backend action against `commandContract` with `validate_commands`; track deprecated IDs via `retired_ids`; apply canonical-wins alias migration through `migrate_identity_map` and `migrate_shortcut_payload`.
 
+3. **Separate Catalogs, Live State, and Action Receipts** `[Hard review rule]`
+   - Fetch browseable definitions and display metadata independently from connect, status, and mutating commands. Use shipped build-specific data when sufficient; discover runtime-only definitions from the game when needed. Do not require a live connection for definitions the module already has.
+   - Status owns current values, capabilities, and context-dependent choices such as room exit targets. A cached definition is not evidence that its action is currently available.
+   - A catalog refresh must not decide whether the game is connected or a previous action succeeded. Keep the current valid view through sparse replies. Scope live-derived caches to the build and runtime generation they describe; do not present an incomplete or stale revision as the current snapshot.
+   - When a runtime catalog may exceed the transport's result limit, read a single consistent snapshot in byte-bounded pages. Exercise initial connection, generation replacement, and an interrupted oversized catalog read independently from action receipts.
+
 ---
 
 ## 6. Target Identity, Connection Modes, Stale Replies & Unknown Outcomes

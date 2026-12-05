@@ -39,6 +39,9 @@ class ProbeAdapter:
     def connect(self, probe_runtime=True, recover_lost_attach=False):
         return self._record("connect", probe_runtime, recover_lost_attach)
 
+    def catalog(self, generation):
+        return self._record("catalog", generation)
+
     def disconnect(self):
         return self._record("disconnect")
 
@@ -122,7 +125,7 @@ for invalid_token in (None, "", "x" * 129):
 metadata = command_metadata()
 names = [row["name"] for row in metadata]
 assert names == [
-    "scan", "status", "observe_status", "reload_preferences", "connect", "disconnect", "launch",
+    "scan", "status", "observe_status", "catalog", "reload_preferences", "connect", "disconnect", "launch",
     "disable_all", "runtime_reset", "reset_desired", "set_desired",
     "set_vital", "set_counter", "lock_vital", "lock_biome_time",
     "set_resource", "lock_resource", "set_rerolls", "lock_rerolls",
@@ -142,6 +145,7 @@ assert {name: value for name, value in timeouts.items() if value != budgets.DEFA
     "scan": budgets.POST_PREPARATION_SCAN_BUDGET_SECONDS + 5.0,
     "status": budgets.STATUS_COMMAND_BUDGET_SECONDS + 3.0,
     "observe_status": 2 * budgets.PROCESS_QUERY_TIMEOUT_SECONDS + 3.0,
+    "catalog": budgets.CATALOG_OPERATION_BUDGET_SECONDS + 4.0,
     "connect": float(budgets.CONNECT_OPERATION_BUDGET_SECONDS + budgets.CONNECT_ATTACH_HEADROOM_SECONDS),
     "disconnect": float(budgets.DISCONNECT_OPERATION_BUDGET_SECONDS + 4.0),
     "launch": float(budgets.LAUNCH_OPERATION_BUDGET_SECONDS + 5.0),
@@ -162,6 +166,10 @@ assert {name: value for name, value in timeouts.items() if value != budgets.DEFA
 probe.calls.clear()
 assert contract.dispatch("scan", {}, "scan-request")["route"] == "scan"
 assert probe.calls == [("scan",)]
+probe.calls.clear()
+assert contract.dispatch("catalog", {"generation": "catalog-generation"}, "catalog-request")["route"] == "catalog"
+assert probe.calls == [("catalog", "catalog-generation")]
+assert contract.reply_kind("catalog") == "catalog"
 probe.calls.clear()
 contract.dispatch("connect", {}, "connect-default")
 assert probe.calls == [("connect", True, False)]

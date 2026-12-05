@@ -432,6 +432,7 @@
     "hades2.op.lockVital": "Locking Run Values",
     "hades2.op.probeScene": "Checking For An Operable Scene",
     "hades2.op.recordRuntimeReset": "Recording Runtime Reset",
+    "hades2.op.refreshCatalog": "Refresh Catalog",
     "hades2.op.runDiagnostics": "Running Diagnostics",
     "hades2.op.saveProfile": "Saving Custom Configuration",
     "hades2.op.spawnReward": "Spawning Drop",

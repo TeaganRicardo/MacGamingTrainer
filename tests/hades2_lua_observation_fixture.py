@@ -73,6 +73,9 @@ end
             raise AssertionError(self.process.stderr.read())
         return result
 
+    def acknowledge_result(self):
+        pass
+
     def evaluate(self, source):
         return self.execute(source + '\nreturn "ok"')
 

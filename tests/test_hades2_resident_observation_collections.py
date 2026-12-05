@@ -203,7 +203,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-observation-") as temporary, patch.
             text_generation(2)
             replacement = session.status()
             assert replacement.generation_reset
-            assert "boons" in replacement.payload and "rewards" in replacement.payload
+            assert "boons" not in replacement.payload and "rewards" not in replacement.payload
+            assert session.catalog(old_generation) is None
+            catalog = session.catalog(session.catalog_generation)
+            assert "boons" in catalog and "rewards" in catalog
+            assert catalog["catalogGeneration"] != old_generation
             assert replacement.payload["currentRunTraits"][0]["displayName"].endswith("v2")
             session.invalidate_generation()
             fresh = session.status().payload

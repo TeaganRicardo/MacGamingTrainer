@@ -18,6 +18,10 @@ class Hades2ReplyProjection:
 
     def publish(self, reply, kind):
         started = time.perf_counter()
+        if kind == "catalog":
+            # Catalog is PID-scoped at the Host, but is not a runtime state
+            # snapshot. Do not omit its generation or diff it against status.
+            return reply
         if kind == "independent":
             # Profile, Save and diagnostics replies have independent shapes;
             # none can establish the ordinary runtime's complete baseline.

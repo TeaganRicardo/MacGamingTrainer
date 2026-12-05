@@ -23,6 +23,7 @@ from . import preparation, save_advanced, save_container
 from .diagnostics import build_diagnostics
 from .error_presentation import Hades2ValueError
 from .operation_budgets import (
+    CATALOG_OPERATION_BUDGET_SECONDS,
     CONNECT_ATTACH_HEADROOM_SECONDS,
     CONNECT_OPERATION_BUDGET_SECONDS,
     DEFAULT_COMMAND_TIMEOUT_SECONDS,
@@ -735,6 +736,13 @@ _COMMAND_SPECS = (
         inner=2 * PROCESS_QUERY_TIMEOUT_SECONDS,
         invoke=_direct("observe_status"),
         trusted=False,
+    ),
+    _spec(
+        "catalog",
+        timeout=CATALOG_OPERATION_BUDGET_SECONDS + 4.0,
+        inner=CATALOG_OPERATION_BUDGET_SECONDS,
+        invoke=lambda adapter, params: adapter.catalog(params.get("generation")),
+        reply_kind="catalog",
     ),
     _spec("reload_preferences", invoke=_direct("reload_preferences"), reply_kind="snapshot", trusted=False),
     _spec(
