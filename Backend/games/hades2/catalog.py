@@ -308,6 +308,18 @@ def _source_group(item, zh, en, reference_terms):
     return None
 
 
+# HelpText identities of the exact native placement strategies in
+# runtimeState.roomGeneration.facilityDefinitions, never a source-name guess.
+_FACILITY_DESCRIPTION_IDS = {
+    'well': 'WellShop',
+    'shrine': 'SurfaceShop',
+    'purging': 'SellTraitShop',
+    'trove': 'ChallengeSwitch',
+    'sigil': 'PerfectClearChallengeSwitch',
+    'monument': 'EliteChallengeSwitch',
+}
+
+
 def _official_description_ids(item, identifier):
     # Arcana card ownership, native alternate display IDs and the established
     # reward aliases are authoritative joins. A generic menu or character
@@ -370,14 +382,19 @@ def localize_catalog(decoded, game_path=None):
         if isinstance(linked_trait,str) and linked_trait:lookup.append(linked_trait)
         if isinstance(source_id,str) and source_id:
             lookup.append(_SPECIAL_SOURCE_LOCALIZATION_IDS.get(source_id,source_id))
-    if not lookup:return decoded
+    facilities = [
+        row for key in ('facilityChoices', 'facilityOptions')
+        for row in (decoded.get(key) if isinstance(decoded.get(key), list) else [])
+        if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'] in _FACILITY_DESCRIPTION_IDS
+    ]
+    if not lookup and not facilities:return decoded
     unique=set(lookup)
     linked_ids=set(_LINKED_OFFICIAL_NAME_IDS.values())
     linked_ids.update(base_id for base_id,_,_ in _LINKED_PROVISIONAL_RULES.values())
     localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
-    description_ids = set()
+    description_ids = {_FACILITY_DESCRIPTION_IDS[row['id']] for row in facilities}
     for rows, mounted in ((entries, False), (current_run_traits, True)):
         for item in rows:
             if not isinstance(item, dict):
@@ -389,6 +406,8 @@ def localize_catalog(decoded, game_path=None):
         language: localization.official_descriptions(description_ids, language, game_path=game_path)
         for language in ('en', 'zh-CN')
     } if description_ids else {}
+    for item in facilities:
+        _project_official_description(item, _FACILITY_DESCRIPTION_IDS[item['id']], descriptions)
     reference_terms = {
         term.localization_id: term
         for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)

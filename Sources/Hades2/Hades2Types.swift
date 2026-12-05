@@ -343,6 +343,7 @@ struct Hades2GatheringTarget {
 
 /// The resident reports either a current-room placement token or the reason it cannot place this facility.
 struct Hades2ChamberFacility: Identifiable, Equatable {
+    var officialDescription: [String: Hades2OfficialDescription] = [:]
     let id: String
     let labelKey: String
     let scopeToken: String?

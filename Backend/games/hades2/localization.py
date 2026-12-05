@@ -84,21 +84,26 @@ _LITERAL_ICONS = {
 }
 
 
-def _render_official_description(raw, names):
+def _render_official_description(raw, names, language):
+    # Keyword terms can carry semantic glyphs that the compact title lexer
+    # intentionally strips. Preserve Omega here rather than calling it Moves.
+    def keyword(identifier):
+        return names.get(identifier)
+
     unavailable = False
 
     def substitute(match):
         nonlocal unavailable
         token = match.group(1)
-        if token.startswith('#'):
+        if token.startswith('#') or token in {'RU', 'CF'}:
             return ''
         if token.startswith('$Keywords.'):
             identifier = token[len('$Keywords.'):].split(':', 1)[0]
-            name = names.get(identifier)
+            name = keyword(identifier)
             if name:
                 return name
         if token.startswith('!Icons.'):
-            icon = token[len('!Icons.'):]
+            icon = token[len('!Icons.'):].removesuffix('_NoTooltip')
             if icon in _LITERAL_ICONS:
                 return _LITERAL_ICONS[icon]
             name = names.get(_DESCRIPTION_ICONS.get(icon, icon))
@@ -107,7 +112,8 @@ def _render_official_description(raw, names):
         # Values depend on native tooltip context (rarity, level, run state).
         # Never evaluate game expressions or borrow a value from another row.
         unavailable = True
-        return '…'
+        implicit_percent = token.endswith(':P') and raw[match.end():match.end() + 1] != '%'
+        return '…%' if implicit_percent else '…'
 
     rendered = raw
     while (updated := _DESCRIPTION_TOKEN.sub(substitute, rendered)) != rendered:
@@ -116,6 +122,8 @@ def _render_official_description(raw, names):
     lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in rendered.split('\n')]
     text = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
     text = re.sub(r' +([,，。.!！?？:：;；])', r'\1', text)
+    if language == 'en':
+        text = re.sub(r'(…%?)(?=[A-Za-z])', r'\1 ', text)
     if not any(character.isalnum() for character in text):
         return None
     if '{' in text or '}' in text:
@@ -125,10 +133,20 @@ def _render_official_description(raw, names):
 
 
 class _DescriptionIndex:
-    def __init__(self, descriptions, inherited_from, names):
+    def __init__(self, descriptions, inherited_from, names, raw_names, language):
         self.descriptions = descriptions
         self.inherited_from = inherited_from
-        self.names = names
+        self.names = {
+            **names,
+            **{
+                identifier: _clean_display_name(
+                    re.sub(r'\{!Icons\.Omega(?:_NoTooltip)?\}', 'Ω', value)
+                )
+                for identifier, value in raw_names.items()
+                if '{!Icons.Omega' in value
+            },
+        }
+        self.language = language
         self.rendered = {}
 
     def get(self, identifier):
@@ -140,7 +158,7 @@ class _DescriptionIndex:
         while current and current not in seen:
             seen.add(current)
             if current in self.descriptions:
-                description = _render_official_description(self.descriptions[current], self.names)
+                description = _render_official_description(self.descriptions[current], self.names, self.language)
                 if description is not None:
                     description['textId'] = current
                 break
@@ -179,6 +197,7 @@ def _load_official_display_names(language, game):
     inherited_from = {}
     descriptions = {}
     objectives = {}
+    raw_names = {}
     for path in files:
         try:
             text = path.read_text(encoding='utf-8-sig', errors='replace')
@@ -194,6 +213,7 @@ def _load_official_display_names(language, game):
             display = display_pattern.search(text, match.end(), end)
             if display and identifier not in names:
                 display_name = _sjson_unescape(display.group(1))
+                raw_names[identifier] = display_name
                 names[identifier] = _clean_display_name(display_name)
                 if identifier.startswith('Objective_'):
                     objectives[identifier] = display_name
@@ -239,7 +259,7 @@ def _load_official_display_names(language, game):
 
     if names or descriptions:
         _OFFICIAL_TEXT_CACHE[cache_key] = names
-        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, inherited_from, names)
+        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, inherited_from, names, raw_names, language)
     return names
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):

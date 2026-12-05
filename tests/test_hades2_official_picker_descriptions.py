@@ -25,6 +25,9 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "CardAlias" InheritFrom = "CardExample" }
 { Id = "CardOverride" InheritFrom = "CardExample" Description = "Native override: \"ready\"." }
 { Id = "NoEffect" InheritFrom = "CardExample" Description = "" }
+{ Id = "Omega" DisplayName = "{!Icons.Omega} moves" }
+{ Id = "WellShop" Description = "Purchase official stock." }
+{ Id = "FormatExample" Description = "{$Keywords.Omega} deal {$TooltipData.Value:P} more damage." }
 { Id = "CycleA" InheritFrom = "CycleB" }
 { Id = "CycleB" InheritFrom = "CycleA" }
 { Id = "SpellDrop" Description = "A character entry must not win." }
@@ -41,9 +44,10 @@ with tempfile.TemporaryDirectory() as directory:
 ''')
     write(game, "en", '{ Id = "Unrelated" Description = "Lore, not a help description." }', "CodexText")
     en = localization.official_descriptions(
-        {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated"}, "en", game,
+        {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated", "FormatExample"}, "en", game,
     )
-    assert set(en) == {"CardAlias", "CardOverride"}, en
+    assert set(en) == {"CardAlias", "CardOverride", "FormatExample"}, en
+    assert en["FormatExample"]["text"] == "Ω moves deal …% more damage."
     assert en["CardAlias"] == {
         "text": "Your Attacks deal …% more damage.\n\nΩ attacks deal 5 more damage.",
         "unavailableValues": True,
@@ -73,6 +77,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert spell["officialDescription"]["en"]["text"] == "Receive a Hex."
     assert set(variant["officialDescription"]) == {"en"}
     assert "officialDescription" not in unresolved
+    facilities = catalog.localize_catalog({"facilityChoices": [{"id": "well"}, {"id": "gift"}]}, game)
+    assert facilities["facilityChoices"][0]["officialDescription"]["en"]["text"] == "Purchase official stock."
+    assert "officialDescription" not in facilities["facilityChoices"][1]
 
     write(game, "en", '{ Id = "CardExample" DisplayName = "The Example" Description = "Updated official text." }')
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["unavailableValues"]

@@ -624,19 +624,30 @@ def rows(root, language="zh-CN", game_path=None):
             ),
             owner_state=selection_owner_state,
         ))
+    # FamiliarData.TraitNames places its player-facing tooltip trait first.
+    # The familiar owner IDs themselves provide only the pet name in HelpText.
+    familiar_description_ids = {
+        "FrogFamiliar": "HealthFamiliar",
+        "CatFamiliar": "LastStandFamiliar",
+        "RavenFamiliar": "CritFamiliar",
+        "HoundFamiliar": "DigFamiliar",
+        "PolecatFamiliar": "DodgeFamiliar",
+    }
     equipment_choices = [
         row for row in result
         if row["id"].startswith("aspectSelection:") or row["id"] == "familiarSelection"
     ]
     identities = {value for row in equipment_choices for value in row["choices"] if isinstance(value, str) and value}
+    text_ids = identities | {familiar_description_ids[value] for value in identities if value in familiar_description_ids}
     descriptions = {
-        locale: official_descriptions(identities, locale, game_path=game_path)
+        locale: official_descriptions(text_ids, locale, game_path=game_path)
         for locale in ("en", "zh-CN")
     } if identities else {}
     for row in equipment_choices:
         annotated = {}
         for value in row["choices"]:
-            translations = {locale: by_id[value] for locale, by_id in descriptions.items() if value in by_id}
+            text_id = familiar_description_ids.get(value, value)
+            translations = {locale: by_id[text_id] for locale, by_id in descriptions.items() if text_id in by_id}
             if translations:
                 annotated[value] = translations
         if annotated:
