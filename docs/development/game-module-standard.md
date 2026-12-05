@@ -57,10 +57,10 @@ Rules are tagged by how they are enforced:
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
    - What is checked automatically:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
-     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/` (single-folder layout) or legacy `Backend/games/<id>/`, with a folder name matching the manifest `id` and no duplicate IDs across roots.
-     - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`) or under legacy `Sources/<Game>/`. The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
+     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/`, with a folder name matching the manifest `id`.
+     - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`). The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
      - [`Tools/package_app.py`](../../Tools/package_app.py) (`stage-runtime`) stages the runtime backend and resources from the normalized build selection. Backend code goes into `Contents/Resources/Backend/games/<id>/`, omitting build-only `.c`/`.h` sources, entitlements plists, and `__pycache__`. Inside a module's `backend/` package, prefer relative imports (`from .foo import bar`) to keep imports within the package.
-     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
+     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Modules/*/frontend/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
 
@@ -70,19 +70,19 @@ Rules are tagged by how they are enforced:
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
 | `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `dead_cells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
-| Swift module & folder | `Modules/<id>/frontend/` (legacy: `Sources/<PascalCase>/`) | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/dead_cells/frontend/` | `Sources/dead_cells/`, monolithic single file |
+| Swift module & folder | `Modules/<id>/frontend/` | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/dead_cells/frontend/` | `Sources/dead_cells/`, monolithic single file |
 | `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadCells.`, `astralAscent.` | `dead_cells.`, shared prefixes |
 | Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `dead_cells.en.json`, `dead_cells.zh-CN.json` | Scattered ad-hoc JSON paths |
 
 2. **Canonical Directory & File Decomposition** `[Hard review rule]`
    - Never collapse an entire production module into one monolithic `<Game>Module.swift`. Decompose responsibilities cleanly across matching Swift & Python layers:
-     - **Swift frontend (`Modules/<id>/frontend/` or legacy `Sources/<PascalCase>/`)**:
+     - **Swift frontend (`Modules/<id>/frontend/`)**:
        - `Generated/` (`<Prefix>Command.generated.swift`, generated descriptors/feature specs)
        - `<Prefix>Module.swift` (`TrainerGameModule` conformance & catalog/search/management wiring), `<Prefix>Model.swift`, `<Prefix>View.swift` (or `<Prefix>TrainerView.swift`), `<Prefix>Cheats.swift`, `<Prefix>Types.swift`, `<Prefix>CurrentIssues.swift`
        - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json`
        - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
-     - **Python backend (`Modules/<id>/backend/` or legacy `Backend/games/<id>/`)**:
+     - **Python backend (`Modules/<id>/backend/`)**:
        - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
@@ -105,7 +105,7 @@ Rules are tagged by how they are enforced:
 
 ### 3.3 Single-folder checkout
 
-For a new module, copy the Reference template into `Modules/<id>/` and move its manifest to `Modules/<id>/module.json`. Set `frontend.sourceDirectory` to `frontend`, give `frontend.swiftModule` its own name, and make resource sources relative to the module. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. Hades I and Hades II have migrated to single-folder layout; remaining legacy modules must migrate before adding new module-specific source paths.
+For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`.
 
 For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
 

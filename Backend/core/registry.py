@@ -13,10 +13,16 @@ def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
     rows = {}
     root = Path(root)
     backend_root = root.parent
-    source_modules_root = root.parent.parent / 'Modules'
-    source_manifests = sorted(source_modules_root.glob('*/module.json'))
-    source_checkout = bool(source_manifests) or (source_modules_root.parent / 'app.json').is_file()
-    candidates = source_manifests if source_checkout else sorted(root.glob('*/module.json'))
+    resource_root = backend_root.parent
+    packaged = resource_root.name == 'Resources' and resource_root.parent.name == 'Contents'
+    if packaged:
+        candidates = sorted(root.glob('*/module.json'))
+        source_checkout = False
+    else:
+        candidates = sorted((resource_root / 'Modules').glob('*/module.json'))
+        source_checkout = bool(candidates) or (resource_root / 'app.json').is_file()
+        if not source_checkout:
+            candidates = sorted(root.glob('*/module.json'))
     for path in candidates:
         manifest = None
         try:

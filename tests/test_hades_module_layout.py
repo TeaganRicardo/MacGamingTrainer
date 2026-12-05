@@ -74,4 +74,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
     source_manifest.unlink()
     assert not discover_manifests(games)
 
+    resources = checkout / "Trainer.app/Contents/Resources"
+    bundle_games = resources / "Backend/games"
+    packaged_manifest = bundle_games / "hades/module.json"
+    packaged_manifest.parent.mkdir(parents=True)
+    packaged_manifest.write_bytes((ROOT / "Modules/hades/module.json").read_bytes())
+    ordinary_resource = resources / "Modules/hades/module.json"
+    ordinary_resource.parent.mkdir(parents=True)
+    ordinary_resource.write_text("{}")
+    assert discover_manifests(bundle_games)["hades"].source_path == packaged_manifest
+
 print("single_folder_game_module_layout_ok")
