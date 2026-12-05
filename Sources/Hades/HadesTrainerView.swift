@@ -421,11 +421,11 @@ struct HadesTrainerView: View {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)
                 },
-                itemLabel: { resource in
-                    let label = resourceLabel(resource)
+                itemLabel: resourceLabel,
+                popupItemLabel: { resource in
                     let countText = model.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
                     let lockText = model.resourceLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
-                    return label + countText + lockText
+                    return TrainerPopupLabel(primary: resourceLabel(resource), mutedSuffixes: [countText, lockText])
                 },
                 itemDescription: { HadesDescription.tooltip($0.descriptions, using: localization) },
                 onEditingChanged: TrainerTextField.editingTracker(

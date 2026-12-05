@@ -42,7 +42,8 @@ struct HadesGatheringPanel: View {
                         .init(id: row.id, title: row.name(language: localization.language.rawValue),
                               description: HadesDescription.tooltip(row.descriptions, using: localization))
                     })],
-                    placeholder: text("hades.resources"), width: .rowAction, enabled: model.canMutate
+                    placeholder: text("hades.resources"), width: .rowAction,
+                    enabled: !model.resourceCatalog.isEmpty || moneyDescription != nil || model.canMutate
                 )
                 TrainerNumberField(
                     text: $amount, accessibilityLabel: text("hades.gainAmount"), width: 72,
@@ -380,7 +381,8 @@ struct HadesRoomsPanel: View {
             selection: Binding(get: { model.selectedRewards[group] ?? "" },
                                set: { model.selectedRewards[group] = $0 }),
             sections: rewardSections(group),
-            enabled: model.canSpawnReward,
+            enabled: true,
+            actionEnabled: model.canSpawnReward,
             inline: true,
             emptyLabel: text("hades.spawn.noItems"),
             actionTitle: text("hades.generate"),
@@ -496,7 +498,8 @@ struct HadesRoomsPanel: View {
                 groups: [.init(options: objects.map {
                     .init(id: $0, title: termName($0), description: worldDescription($0))
                 })],
-                placeholder: text("hades.chamberObject.empty"), width: .rowAction, enabled: model.canSelectChamberObject
+                placeholder: text("hades.chamberObject.empty"), width: .rowAction,
+                enabled: model.canSelectChamberObject, fallbackHelp: help
             )
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberObject))
             TrainerSecondaryActionButton(

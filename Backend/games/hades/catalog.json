@@ -6785,8 +6785,8 @@
         "en": "Splitting Headache"
       },
       "descriptions": {
-        "zh-CN": "身负醉酒的敌人更容易被暴击。\n• 每次 …额外 暴击 概率: …%",
-        "en": "Hangover-afflicted foes are more likely to take Critical damage.\n• Bonus Critical Chance per …: …%"
+        "zh-CN": "身负醉酒的敌人更容易被暴击。\n• 每次 醉酒额外 暴击 概率: …%",
+        "en": "Hangover-afflicted foes are more likely to take Critical damage.\n• Bonus Critical Chance per Hangover: …%"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -12364,8 +12364,8 @@
       "en": "After landing … strikes, your next Special hits more times.\n• Bonus Special Hits: …\n\nThey were a natural fit; her power to bring life, their power to take it."
     },
     "GiftHealthTrait": {
-      "zh-CN": "捡起 … 时，获得 生命上限。\n• 生命上限增加： +…生命上限",
-      "en": "Gain Max Life when you pick up ….\n• Life Gain: +…Max Life"
+      "zh-CN": "捡起 蜜露 时，获得 生命上限。\n• 生命上限增加： +…生命上限",
+      "en": "Gain Max Life when you pick up Nectar.\n• Life Gain: +…Max Life"
     },
     "GodModeTrait": {
       "zh-CN": "在神力模式下，减免所受的各种伤害。\n• 减免伤害： …%",

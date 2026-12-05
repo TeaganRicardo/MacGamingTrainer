@@ -9,7 +9,9 @@ enum HadesDescription {
     static func tooltip(_ descriptions: [String: String]?, using localization: TrainerLocalizationStore) -> String? {
         guard let value = descriptions?[localization.language.rawValue],
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        guard value.contains("…") else { return value }
+        // Native prose can contain a Chinese ellipsis (……); only the
+        // single replacement marker denotes missing contextual data here.
+        guard value.replacingOccurrences(of: "……", with: "").contains("…") else { return value }
         return value + "\n\n" + localization.string("hades.description.variableValues")
     }
 }
@@ -45,6 +47,7 @@ struct HadesDescriptionPopup: View {
     let placeholder: String
     let width: TrainerPickerWidthRole
     let enabled: Bool
+    var fallbackHelp: String? = nil
 
     var body: some View {
         let selected = groups.lazy.flatMap(\.options).first { $0.id == selection }
@@ -58,7 +61,8 @@ struct HadesDescriptionPopup: View {
             title: selected?.label ?? TrainerPopupLabel(primary: placeholder),
             entries: entries,
             accessibilityLabel: label,
-            accessibilityIdentifier: accessibilityIdentifier
+            accessibilityIdentifier: accessibilityIdentifier,
+            toolTip: selected?.description ?? fallbackHelp
         ) { selection = $0 }
         .trainerPicker(width, state: enabled ? .interactive : .unavailable)
     }

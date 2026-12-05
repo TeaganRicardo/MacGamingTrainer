@@ -74,7 +74,7 @@ assert all(all(row['descriptions'].get(language) for language in ('en', 'zh-CN')
            for row in data()['entries'] + data()['resources'])
 assert 'Bloodstone' in trait_description('AmmoBoltTrait')['en']
 assert '血石' in trait_description('AmmoBoltTrait')['zh-CN']
-assert '…%' in trait_description('ZeusWeaponTrait')['en'] or 'damage' in trait_description('ZeusWeaponTrait')['en']
+assert '…%' in trait_description('PoisonCritVulnerabilityTrait')['en']
 assert not trait_description('missing_native_trait')
 aspects = json.loads((ROOT / 'Backend/games/hades/save_catalog.json').read_text())['weapons']
 assert all(all(trait_description(aspect['trait']).get(language) for language in ('en', 'zh-CN'))
