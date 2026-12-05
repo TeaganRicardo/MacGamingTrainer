@@ -247,12 +247,17 @@ class GameModuleManifest:
             raise LookupError(f'{self.id}: undeclared appResources destination {destination!r}.')
 
         module_dir = (module_dir if module_dir is not None else self.source_path.parent).resolve()
-        # Both layouts put the module under Backend/games/<id>. In an app,
-        # packaged module resources are siblings of Backend under Resources.
-        root = module_dir.parents[2]
-        packaged = root.name == 'Resources' and root.parent.name == 'Contents'
-        base = root / 'Modules' / self.id if packaged else root
-        relative = resource.destination if packaged else resource.source
+        # Source modules keep their resources beside the module in
+        # Modules/<id>. The staged App keeps the runtime package under
+        # Backend/games/<id> and places resources under Resources/Modules/<id>.
+        if module_dir.parent.name == 'Modules' and module_dir.name == self.id:
+            base = module_dir
+            relative = resource.source
+        else:
+            root = module_dir.parents[2]
+            packaged = root.name == 'Resources' and root.parent.name == 'Contents'
+            base = root / 'Modules' / self.id if packaged else root
+            relative = resource.destination if packaged else resource.source
         target = (base / relative).resolve()
         if base not in target.parents:
             raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
