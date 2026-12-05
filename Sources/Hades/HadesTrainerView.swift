@@ -522,7 +522,7 @@ private struct HadesCatalogView: View {
 
     private func sourceTitle(_ group: SourceGroup) -> String {
         let entry = group.entries[0]
-        let source = entry.source(language: localization.language.rawValue)
+        let source = entry.sourceGroup(language: localization.language.rawValue)
         return source.isEmpty ? entry.name(language: localization.language.rawValue) : source
     }
 
@@ -780,7 +780,7 @@ private struct HadesCurrentTraitsPanel: View {
         guard let entry = catalogEntry(trait) else {
             return model.traitName(trait, language: language)
         }
-        let source = entry.source(language: language.rawValue)
+        let source = entry.sourceGroup(language: language.rawValue)
         return source.isEmpty ? model.traitName(trait, language: language) : source
     }
 

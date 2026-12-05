@@ -201,16 +201,17 @@ struct Hades2BoonAcquisitionPanel: View {
         model.exactBoonOptions.filter { $0.acquisitionMode == "chaosCurse" }.catalogOrdered()
     }
 
+    private func isLegacyWellSource(_ option: BoonOption) -> Bool {
+        let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
+        return mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId)
+    }
+
     private func exactSourceGroupID(_ option: BoonOption) -> String {
         if let group = option.sourceGroup { return group.id }
         // Compatibility for older snapshots: group by native source identity,
         // never by acquisition strategy or catalog sort rank.
+        if isLegacyWellSource(option) { return "native:WellShop_Title" }
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        let legacySection = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
-        if mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId)
-            || ["Temporary Effects", "临时效果"].contains(legacySection) {
-            return "native:WellShop_Title"
-        }
         let systemTitles = [
             "arcana": "CardPlural", "keepsake": "Keepsakes", "familiar": "FamiliarPlural",
             "weaponAspect": "Aspect", "biomeState": "Biome",
@@ -234,8 +235,8 @@ struct Hades2BoonAcquisitionPanel: View {
             return localization.language == .en ? group.englishTitle : group.title
         }
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
+        if isLegacyWellSource(option) { return text("hades2.traits.family.temporary") }
         let legacySystemKey: String? = switch mode {
-        case "storeTrait": "hades2.traits.family.temporary"
         case "arcana": "hades2.traits.family.arcana"
         case "keepsake": "hades2.traits.family.keepsake"
         case "familiar": "hades2.traits.family.familiar"
@@ -245,9 +246,6 @@ struct Hades2BoonAcquisitionPanel: View {
         }
         if let legacySystemKey { return text(legacySystemKey) }
         let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
-        if ["Temporary Effects", "临时效果"].contains(section) {
-            return text("hades2.traits.family.temporary")
-        }
         let englishSection = option.englishSectionTitle
         if !section.isEmpty && !englishSection.isEmpty { return section }
         let source = localization.language == .en ? option.sourceEnglishName : option.sourceName

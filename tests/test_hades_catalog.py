@@ -46,11 +46,13 @@ assert len(bouldy_entries) == 7
 assert all(row['sourceNames'] == {'zh-CN': '巨石', 'en': 'Bouldy'} for row in bouldy_entries)
 duo_entries = [row for row in data()['entries'] if row['isDuo']]
 assert len(duo_entries) == 28
-assert all(row['sourceNames'] == {'zh-CN': '双重祝福', 'en': 'Duo'} for row in duo_entries)
+assert all(row['sourceGroupNames'] == {'zh-CN': '双重祝福', 'en': 'Duo'} for row in duo_entries)
+assert all(row['sourceNames'] != row['sourceGroupNames'] for row in duo_entries)
+assert all(' / ' in row['sourceNames']['en'] for row in duo_entries)
 keepsake_entries = [row for row in data()['entries'] if row['kind'] == 'keepsake']
 companion_entries = [row for row in data()['entries'] if row['kind'] == 'companion']
-assert all(row['sourceNames'] == {'zh-CN': '信物', 'en': 'Keepsakes'} for row in keepsake_entries)
-assert all(row['sourceNames'] == {'zh-CN': '召唤', 'en': 'Summon'} for row in companion_entries)
+assert all(row['sourceNames'] == row['sourceGroupNames'] == {'zh-CN': '信物', 'en': 'Keepsakes'} for row in keepsake_entries)
+assert all(row['sourceNames'] == row['sourceGroupNames'] == {'zh-CN': '召唤', 'en': 'Summon'} for row in companion_entries)
 patroclus_traits = {'TemporaryDoorHealTrait_Patroclus', 'TemporaryImprovedWeaponTrait_Patroclus',
                     'UpgradedTemporaryLastStandHealTrait'}
 for identifier in patroclus_traits:
@@ -102,7 +104,7 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
         names = ['NativeBoon', 'NativeDuo', 'NativeHammer', 'NativeBlessing', 'NativeGift', 'NativeCompanion',
                  'NativeBouldy', 'NativeCurse', 'ZeusUpgrade', 'WeaponUpgrade', 'TrialUpgrade',
                  'NativeRuntimeTitle', 'NativePatroclus', 'NPC_Patroclus_01', 'NPC_Bouldy_01',
-                 'NativeStoreTrait', 'Store_Title', 'Duo', 'Keepsakes', 'Assist', *RESOURCE_TEXT_IDS.values()]
+                 'NativeStoreTrait', 'Store_Title', 'Duo', 'AthenaUpgrade', 'Keepsakes', 'Assist', *RESOURCE_TEXT_IDS.values()]
         records = '\n'.join('{ Id = ' + json.dumps(name) + ' DisplayName = ' + json.dumps(language + ':' + name)
                             + ' Description = "Native {#BoldFormat}description{#PreviousFormat} {$TooltipData.Value}" }'
                             for name in names)
@@ -122,7 +124,11 @@ UnitSetData.NPCs = error("NPC actor initialization must not execute during extra
         'zh-CN': 'zh-CN:NPC_Bouldy_01', 'en': 'en:NPC_Bouldy_01'
     }
     assert entries['NativeDuo']['isDuo'] is True
-    assert entries['NativeDuo']['sourceNames'] == {'zh-CN': 'zh-CN:Duo', 'en': 'en:Duo'}
+    assert entries['NativeDuo']['sourceNames'] == {
+        'zh-CN': 'zh-CN:AthenaUpgrade / zh-CN:ZeusUpgrade',
+        'en': 'en:AthenaUpgrade / en:ZeusUpgrade'
+    }
+    assert entries['NativeDuo']['sourceGroupNames'] == {'zh-CN': 'zh-CN:Duo', 'en': 'en:Duo'}
     assert entries['NativeGift']['sourceNames'] == {'zh-CN': 'zh-CN:Keepsakes', 'en': 'en:Keepsakes'}
     assert entries['NativeCompanion']['sourceNames'] == {'zh-CN': 'zh-CN:Assist', 'en': 'en:Assist'}
     assert entries['NativeBoon']['rarities'] == ['Common', 'Heroic']

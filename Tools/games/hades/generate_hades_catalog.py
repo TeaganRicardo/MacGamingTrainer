@@ -187,6 +187,19 @@ def generate(content, lua):
         if not all(names.values()):
             raise ValueError(f'Missing native bilingual name: {identifier} / {trait["textId"]}')
         sources = sorted(trait['sources'])
+        source_names = {
+            language: ' / '.join(
+                source_title(records, source, names[language], trait) for source in sources
+            )
+            for language, records in localized.items()
+        }
+        source_group_names = {
+            language: (
+                render_text(records, 'Duo', 'DisplayName') or source_names[language]
+                if trait['isDuo'] else source_names[language]
+            )
+            for language, records in localized.items()
+        }
 
         rarities = [value for value in ('Common', 'Rare', 'Epic', 'Heroic', 'Legendary')
                     if value in trait['rarities']] or ['Common']
@@ -196,12 +209,9 @@ def generate(content, lua):
             'descriptions': {language: render_text(records, trait['textId'], 'Description')
                              for language, records in localized.items()},
             'source': sources[0], 'sources': sources,
-            'sourceNames': {language: (
-                render_text(records, 'Duo', 'DisplayName') or names[language]
-                if trait['isDuo'] else ' / '.join(
-                    source_title(records, source, names[language], trait) for source in sources
-                )
-            ) for language, records in localized.items()},
+            # Source members remain searchable aliases; the separate group title
+            # is used only for the picker heading (e.g. Duo vs Artemis / Zeus).
+            'sourceNames': source_names, 'sourceGroupNames': source_group_names,
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],
             **({'acquirable': False} if trait['kind'] == 'curse' else {}),
