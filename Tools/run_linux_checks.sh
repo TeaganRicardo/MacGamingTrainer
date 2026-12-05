@@ -22,19 +22,33 @@ run() {
 }
 
 tests="$(python3 Tools/test_platform.py linux)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
-run "Compile backend" python3 -m compileall -q Backend Modules
-run "Validate game modules" python3 Tools/validate_game_module.py --all
-while IFS= read -r test; do
-  if run "$test" python3 "$test"; then status=pass; else status=fail; fi
-  printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
-done <<< "$tests"
-
-if [ -n "${MGT_CI_SCOPE_BASE:-}" ]; then
+scope_base="${MGT_CI_SCOPE_BASE:-}"
+if [ -n "$scope_base" ]; then
   printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
-  python3 Tools/ci_scope.py --base "$MGT_CI_SCOPE_BASE" --lane linux \
-    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" ||
-    echo "Could not report test scope; the full portable suite ran." >&2
+  if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
+    tests="$scoped"
+  else
+    echo "Could not select tests; running the full linux test set." >&2
+  fi
 fi
 
+run "Compile backend" python3 -m compileall -q Backend Modules
+run "Validate game modules" python3 Tools/validate_game_module.py --all
+# An empty shard is valid after scoping; full discovery above must find tests.
+: > "$LANE_TMP/test-results"
+: > "$LANE_TMP/scheduled-tests"
+if [ -n "$tests" ]; then
+  while IFS= read -r test; do
+    printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
+    if run "$test" python3 "$test"; then status=pass; else status=fail; fi
+    printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
+  done <<< "$tests"
+fi
+if [ -n "$scope_base" ]; then
+  python3 Tools/ci_scope.py --base "$scope_base" --lane linux \
+    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
+    --scheduled "$LANE_TMP/scheduled-tests" ||
+    echo "Could not report test scope." >&2
+fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "linux_checks_ok"

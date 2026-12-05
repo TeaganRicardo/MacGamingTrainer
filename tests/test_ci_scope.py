@@ -1,13 +1,15 @@
 """CI shadow mode keeps shared coverage and accounts for both ends of a rename."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import compare_test_run, proposed_tests
+from ci_scope import compare_test_run, proposed_tests, scheduled_tests
 from test_platform import platform_for_test, tracked_tests
 
 ALPHA = "tests/test_alpha.py"
@@ -83,6 +85,27 @@ def check_scenarios(root: Path) -> None:
 
     assert proposed_tests(alpha_change, FULL, root)[0] == FULL
 
+    before_local = git("rev-parse", "HEAD")
+    alpha_local = "Modules/alpha/tests/test_local.py"
+    beta_local = "Modules/beta/tests/test_local.py"
+    write(alpha_local, "pass\n")
+    commit()
+    write(beta_local, "pass\n")
+    before_module_change = commit()
+    write(alpha_local, "assert True\n")
+    commit()
+    local_full = [alpha_local, beta_local, *after_delete]
+    assert proposed_tests(before_local, local_full, root)[0] == local_full
+    local_scope = [alpha_local, SHARED, UNKNOWN]
+    assert proposed_tests(before_module_change, local_full, root)[0] == local_scope
+    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+        assert scheduled_tests(before_module_change, local_full, root) == local_full
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert scheduled_tests(before_module_change, local_full, root) == local_scope
+
+    run = compare_test_run(local_full, local_scope, {path: "pass" for path in local_scope}, local_scope)
+    assert not run["missing_from_plan"] and not run["unexpected_in_run"]
+
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
@@ -106,8 +129,8 @@ evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",
 })
 assert evidence["full"] == FULL and evidence["proposed"] == ALPHA_ONLY
-assert evidence["missing_from_full_run"] == [UNKNOWN]
-assert evidence["unexpected_in_full_run"] == ["tests/other.py"]
+assert evidence["missing_from_plan"] == [UNKNOWN]
+assert evidence["unexpected_in_run"] == ["tests/other.py"]
 assert evidence["failed_outside_proposal"] == [BETA]
 
 print("ci_scope_shadow_ok")

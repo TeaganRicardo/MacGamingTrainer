@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare proposed single-module tests with a completed full CI test run."""
+"""Select and report CI tests for a verifiably single-module change."""
 
 from __future__ import annotations
 
@@ -36,12 +36,19 @@ def declared_owner(source: str) -> str | None:
     return None
 
 
-def changed_owner(path: str, status: str, base: str, modules: set[str], root: Path) -> str | None:
-    if status not in {"A", "D", "M"}:
-        return None
+def path_owner(path: str, modules: set[str]) -> str | None:
     parts = path.split("/")
     if len(parts) > 2 and parts[0] == "Modules" and parts[1] in modules:
         return parts[1]
+    return None
+
+
+def changed_owner(path: str, status: str, base: str, modules: set[str], root: Path) -> str | None:
+    if status not in {"A", "D", "M"}:
+        return None
+    owner = path_owner(path, modules)
+    if owner is not None:
+        return owner
     if not ROOT_TEST.fullmatch(path):
         return None
     before = declared_owner(git(root, "show", f"{base}:{path}")) if status != "A" else None
@@ -73,7 +80,7 @@ def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[
         owner = owners.pop()
         proposed = []
         for test in full:
-            test_owner = declared_owner((root / test).read_text(encoding="utf-8"))
+            test_owner = path_owner(test, modules) or declared_owner((root / test).read_text(encoding="utf-8"))
             if test_owner == owner or test_owner not in modules:
                 proposed.append(test)
     except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError, ModuleInventoryError) as error:
@@ -81,34 +88,45 @@ def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[
     return proposed, f"{owner} and shared tests"
 
 
-def compare_test_run(full: list[str], proposed: list[str], outcomes: dict[str, str]) -> dict:
+def scheduled_tests(base: str, full: list[str], root: Path = ROOT) -> list[str]:
+    if os.environ.get("MGT_CI_FULL") == "1":
+        return full
+    return proposed_tests(base, full, root)[0]
+
+
+def compare_test_run(
+    full: list[str], proposed: list[str], outcomes: dict[str, str], expected: list[str] | None = None
+) -> dict:
+    planned = full if expected is None else expected
     return {
         "full": full,
         "proposed": proposed,
-        "missing_from_full_run": sorted(set(full) - outcomes.keys()),
-        "unexpected_in_full_run": sorted(outcomes.keys() - set(full)),
+        "planned": planned,
+        "missing_from_plan": sorted(set(planned) - outcomes.keys()),
+        "unexpected_in_run": sorted(outcomes.keys() - set(planned)),
         "failed_outside_proposal": sorted(
             path for path in set(full) - set(proposed) if outcomes.get(path) == "fail"
         ),
     }
 
 
-def report(base: str, lane: str, full: list[str], outcomes: dict[str, str]) -> None:
+def report(base: str, lane: str, full: list[str], outcomes: dict[str, str], expected: list[str]) -> None:
     proposed, reason = proposed_tests(base, full)
-    evidence = compare_test_run(full, proposed, outcomes)
+    evidence = compare_test_run(full, proposed, outcomes, expected)
     print(json.dumps({"lane": lane, "reason": reason, **evidence}))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a", encoding="utf-8") as stream:
-            stream.write(f"### Test selection in shadow mode ({lane})\n\n")
-            stream.write(f"{reason}. Ran {len(outcomes)} tests from a full plan of {len(full)}. ")
-            stream.write(f"The proposed plan contains {len(proposed)} tests.\n\n")
+            stream.write(f"### Test selection ({lane})\n\n")
+            stream.write(f"Proposed scope: {reason}. ")
+            stream.write(f"Ran {len(outcomes)} of {len(expected)} scheduled tests. The full plan contains {len(full)}.\n\n")
             for key, label in (
-                ("missing_from_full_run", "Missing from the full run"),
-                ("unexpected_in_full_run", "Unexpected in the full run"),
+                ("missing_from_plan", "Scheduled tests missing from the run"),
+                ("unexpected_in_run", "Tests outside the schedule"),
                 ("failed_outside_proposal", "Failures that scoped CI would have skipped"),
                 ("full", "Full plan"),
                 ("proposed", "Proposed plan"),
+                ("planned", "Scheduled tests"),
             ):
                 paths = evidence[key]
                 stream.write(f"<details><summary>{label} ({len(paths)})</summary>\n\n")
@@ -119,18 +137,28 @@ def report(base: str, lane: str, full: list[str], outcomes: dict[str, str]) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
-    parser.add_argument("--lane", required=True)
+    parser.add_argument("--lane", default="tests")
     parser.add_argument("--full", required=True, type=Path)
-    parser.add_argument("--results", required=True, type=Path)
+    parser.add_argument("--select", action="store_true")
+    parser.add_argument("--results", type=Path)
+    parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
     full = args.full.read_text(encoding="utf-8").splitlines()
+    if args.select:
+        tests = scheduled_tests(args.base, full)
+        for test in tests:
+            print(test)
+        return
+    if args.results is None or args.scheduled is None:
+        parser.error("reporting requires both --results and --scheduled")
+    expected = args.scheduled.read_text(encoding="utf-8").splitlines()
     outcomes = {}
     for line in args.results.read_text(encoding="utf-8").splitlines():
         status, path = line.split("\t", 1)
         if status not in {"pass", "fail"} or path in outcomes:
             raise ValueError(f"Invalid or repeated test result for {path}")
         outcomes[path] = status
-    report(args.base, args.lane, full, outcomes)
+    report(args.base, args.lane, full, outcomes, expected)
 
 
 if __name__ == "__main__":

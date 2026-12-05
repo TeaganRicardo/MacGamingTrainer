@@ -42,7 +42,7 @@ python3 Tools/supported_build.py
 
 - Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
 - Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `ruff check`, `ruff format --check` and `mypy` from the repo root.
-- Set `MGT_TEST_OWNER = "<id>"` on a test that exercises one game only. Leave shared and cross-game tests unmarked. PR CI still runs the full lanes and records the proposed module test sets alongside their results.
+- Place game-local tests under `Modules/<id>/tests/` or set `MGT_TEST_OWNER = "<id>"` on a game-only test in `tests/`. Leave shared and cross-game tests unmarked. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes.
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
 - A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Every other test runs in the portable lane.
 - A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`.
