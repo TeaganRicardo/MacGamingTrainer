@@ -18,7 +18,7 @@ class RouterHarnessAdapter(GameAdapter):
             game_id="hades2",
             display_name="Hades II",
             module_protocol_version=5,
-            module_dir=ROOT / "Backend/games/hades2",
+            module_dir=ROOT / "Modules/hades2",
             public_metadata={},
         ))
         self.state = {"connected": False, "scene": "test"}

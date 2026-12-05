@@ -109,7 +109,7 @@ print('gathering_generation_ok')
 def run(code):
     with tempfile.TemporaryDirectory(prefix='mgt-gathering-generation-') as temporary:
         harness = Path(temporary) / 'generation.lua'; harness.write_text(code)
-        result = subprocess.run([LUA, str(harness), str(ROOT / 'Backend/games/hades2/runtime/hades.lua'),
+        result = subprocess.run([LUA, str(harness), str(ROOT / 'Modules/hades2/backend/runtime/hades.lua'),
                                  str(RESIDENT_DISPATCH_CONTRACT)], text=True, capture_output=True, timeout=30)
         if result.returncode:
             print(result.stdout, result.stderr)
