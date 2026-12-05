@@ -972,25 +972,29 @@ private func exerciseNativePopupDescriptions() {
 
 @MainActor
 private func exercisePopupDescriptionMenuPerformance() {
-    let (window, host) = makeWindow(
-        width: 320, height: 110,
-        root: Text("Large menu performance").frame(maxWidth: .infinity, maxHeight: .infinity)
-    )
-    defer { window.contentView = nil; window.close() }
-    window.makeKeyAndOrderFront(nil)
-    pump()
-
-    func makeMenu(withDescriptions: Bool) -> NSMenu {
-        let menu = NSMenu(title: withDescriptions ? "Large catalog with descriptions" : "Large catalog baseline")
-        for index in 0..<512 {
-            let item = NSMenuItem(title: "Choice \\(index)", action: nil, keyEquivalent: "")
-            item.isEnabled = index % 7 != 0
-            if withDescriptions {
-                item.setAccessibilityHelp("Official description for choice \\(index).")
-            }
-            menu.addItem(item)
+    func largePicker(withDescriptions: Bool, onSelect: @escaping (String) -> Void) -> AnyView {
+        let entries = (0..<512).map { index in
+            TrainerPopupMenuEntry.item(
+                id: "choice-\\(index)",
+                label: TrainerPopupLabel(primary: "Choice \\(index)"),
+                enabled: index % 7 != 0,
+                selected: false,
+                toolTip: withDescriptions ? "Official description for choice \\(index)." : nil
+            )
         }
-        return menu
+        return AnyView(TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: "Large catalog"),
+            entries: entries,
+            accessibilityLabel: "Large catalog performance"
+        ) { onSelect($0) })
+    }
+
+    func popup(in root: NSView) -> NSPopUpButton? {
+        if let button = root as? NSPopUpButton { return button }
+        for child in root.subviews {
+            if let button = popup(in: child) { return button }
+        }
+        return nil
     }
 
     func visibleRows(_ menu: NSMenu) -> [(Int, NSRect)] {
@@ -1005,7 +1009,20 @@ private func exercisePopupDescriptionMenuPerformance() {
         }
     }
 
-    func measure(_ menu: NSMenu) -> (readyMS: Double, hitP95MS: Double, samples: Int, first: Int, last: Int) {
+    func measure(withDescriptions: Bool) -> (readyMS: Double, hitP95MS: Double, samples: Int, first: Int, last: Int) {
+        var selected: [String] = []
+        let (window, host) = makeWindow(
+            width: 320, height: 110,
+            root: largePicker(withDescriptions: withDescriptions) { selected.append($0) }
+        )
+        defer { window.contentView = nil; window.close() }
+        window.makeKeyAndOrderFront(nil)
+        pump()
+        guard let button = popup(in: host), let menu = button.menu else {
+            fatalError("large native popup did not mount")
+        }
+        check(menu.items.count == 512, "large native popup lost catalog leaves")
+
         var readyMS = 0.0
         var hitP95MS = 0.0
         var samples = 0
@@ -1017,10 +1034,8 @@ private func exercisePopupDescriptionMenuPerformance() {
         let openTimer = Timer(timeInterval: 0.02, repeats: false) { _ in
             MainActor.assumeIsolated {
                 readyMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
-                let frame = menu.accessibilityFrame()
-                check(!frame.isEmpty, "512-row native menu did not expose its frame")
                 let visible = visibleRows(menu)
-                check(!visible.isEmpty, "512-row native menu exposed no visible leaves")
+                check(!visible.isEmpty, "512-row native popup exposed no visible leaves")
                 firstVisible = visible.first?.0
 
                 var durations: [TimeInterval] = []
@@ -1039,13 +1054,15 @@ private func exercisePopupDescriptionMenuPerformance() {
                 check(hitP95MS < (1000.0 / 60.0),
                       "large-menu accessibility hit-test exceeded one 60 Hz frame")
 
-                // Drive the same native menu-tracking path as keyboard browsing.
-                // Arrow navigation scrolls long menus without invoking an item action.
+                // Use native keyboard navigation while the real shared popup is
+                // tracking. This scrolls the menu viewport without activating a leaf.
                 for _ in 0..<48 {
-                    CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true)?
-                        .post(tap: .cghidEventTap)
-                    CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: false)?
-                        .post(tap: .cghidEventTap)
+                    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true),
+                          let up = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: false) else {
+                        fatalError("could not create native menu navigation events")
+                    }
+                    down.post(tap: .cghidEventTap)
+                    up.post(tap: .cghidEventTap)
                 }
 
                 let scrollTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
@@ -1053,7 +1070,8 @@ private func exercisePopupDescriptionMenuPerformance() {
                         let after = visibleRows(menu)
                         lastVisible = after.first?.0
                         check(lastVisible != nil && lastVisible != firstVisible,
-                              "native menu did not advance its visible rows after scrolling")
+                              "native menu did not advance its visible rows after keyboard scrolling")
+                        check(selected.isEmpty, "browsing the large menu invoked a selection action")
                         completed = true
                         menu.cancelTracking()
                     }
@@ -1062,13 +1080,13 @@ private func exercisePopupDescriptionMenuPerformance() {
             }
         }
         RunLoop.main.add(openTimer, forMode: .eventTracking)
-        _ = menu.popUp(positioning: nil, at: NSPoint(x: 12, y: host.bounds.height - 12), in: host)
-        check(completed, "large-menu performance fixture did not finish its native scroll")
+        button.performClick(nil)
+        check(completed, "large-menu performance fixture did not finish native scrolling")
         return (readyMS, hitP95MS, samples, firstVisible ?? -1, lastVisible ?? -1)
     }
 
-    let baseline = measure(makeMenu(withDescriptions: false))
-    let described = measure(makeMenu(withDescriptions: true))
+    let baseline = measure(withDescriptions: false)
+    let described = measure(withDescriptions: true)
     check(described.readyMS <= baseline.readyMS + 100,
           "adding official descriptions materially increased large-menu open latency")
     check(described.hitP95MS <= max(baseline.hitP95MS * 2 + 0.5, 2.0),
