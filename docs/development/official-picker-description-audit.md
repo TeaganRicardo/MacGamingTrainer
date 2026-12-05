@@ -40,14 +40,16 @@ no-description exception. No resource leaf has only one language available.
 The full ID-by-ID inventory, exact source hashes, and fixed seed growth values
 are recorded in hades2-resource-picker-coverage.json.
 
-| Selector or record family | Description identity and exceptions |
-| --- | --- |
-| Exact acquisition, including Chaos, Arcana, keepsakes, temporary and other grouped rewards | Stable catalog trait/display ID; named native aliases only; Arcana resolves the owning card and lists the title alone |
-| Mounted effects | Native trait identity; Arcana resolves the owning card; familiar-derived effects retain the existing differentiation |
-| Olympian, pickup and special reward selectors; nested current-exit rewards | Same native reward catalog identity when the leaf represents a reward; no description for a route or character label by association alone |
-| Chamber facilities | Exact native strategy IDs for Well, Shrine, Purging Pool, Trove, Sigil and Monument; no matching gift-effect record |
-| Save Editor weapon aspects and familiars | Exact aspect ID or the familiar's primary native trait; no character introduction substituted for a familiar effect |
-| Non-content rows | No description for category headers, rarity, search/filter options, save paths, profiles, placeholders or application settings |
+| Selector family | Leaf inventory in the supported source | English | Simplified Chinese | Exact identity rule |
+| --- | --- | --- | --- | --- |
+| Exact acquisition: boons, Chaos, Arcana, keepsakes, temporary and other reward choices | Runtime-dynamic RewardStoreData/catalog leaves; 25 Arcana cards are independently reconciled | Resolve each emitted leaf by its native trait/display ID; explicit fallback only when the English record is absent | Same source identity; explicit English fallback only when the Chinese record is absent | Trait/display ID; documented aliases for reward variants; Arcana uses its owning card ID |
+| Mounted current-run effects | Runtime-dynamic CurrentRunTraits leaves | Resolve each emitted mounted trait; absent official text remains absent | Same trait identity and fallback rule | Exact mounted trait ID; Arcana owner ID and familiar-derived effect mapping where the native owner supplies the actual card/pet description |
+| Nested current-exit reward choices | Runtime-dynamic reward leaves per exit | Same reward catalog lookup | Same reward catalog lookup | Exact reward leaf ID; room-route and character labels do not inherit reward text |
+| Chamber-facility selector | 6 strategies: Well, Shrine, Purging Pool, Trove, Sigil and Monument | 6 official descriptions | 6 official descriptions | Exact native placement-strategy HelpText IDs |
+| Materials, resources, plants/seeds, gifts and fish | 97 leaves: Resources 32, Garden 27, Gifts 11, Fish 27 | 96 descriptions; MysteryResource has no official description | 96 descriptions; MysteryResource has no official description | ResourceData displayId/stable ID; full per-ID list and source hashes in hades2-resource-picker-coverage.json |
+| Save Editor weapon-aspect selection | 24 aspects | 24 official descriptions | 24 official descriptions | Exact aspect ID |
+| Save Editor familiar selection | 5 familiars | 5 primary familiar descriptions | 5 primary familiar descriptions | Exact primary familiar trait ID; no NPC introduction substituted |
+| Non-content rows | Category headers, rarity, search/filter options, save paths, profiles, placeholders, route categories and application settings | Excluded by design | Excluded by design | No content identity; no tooltip invented |
 
 The installed index applies one source identity across both locales for each
 choice. A missing locale can use an explicitly marked official-language
