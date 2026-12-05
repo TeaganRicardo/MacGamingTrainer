@@ -39,6 +39,9 @@ class FakeResidentSession:
         self.invalidations = 0
         self.process_time_warp_allowed = True
         self.last_attach_profile = {}
+        self.catalog_generation = "fixture-catalog"
+        self.transport_tainted = False
+        self.catalog_payload = None
 
     def alive(self):
         return self.live
@@ -69,6 +72,9 @@ class FakeResidentSession:
 
     def status(self, params=None):
         return self._reply("status", "status", params or {}, None)
+
+    def catalog(self, generation):
+        return copy.deepcopy(self.catalog_payload) if generation == self.catalog_generation else None
 
     def observe_status(self, params=None):
         return self._reply("observe", "status", params or {}, None)

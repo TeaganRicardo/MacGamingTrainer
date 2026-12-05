@@ -99,36 +99,86 @@ class ActionObservationTests(unittest.TestCase):
     def reward(adapter, request_id="first", reward="MetaCurrencyDrop"):
         return adapter.execute("spawn_reward", {"reward": reward, "requestId": request_id})
 
-    def test_connect_receives_full_catalog_larger_than_one_mailbox_reply(self):
-        with patch.dict(os.environ, {"MGT_PROFILE_CATALOG": "768"}):
-            fixture = self.resident()
+    def test_catalog_projection_has_no_live_state_or_receipt(self):
+        fixture = self.resident()
+        projection = self.lua(
+            fixture, "return __MacGamingTrainerV1.json(__MacGamingTrainerV1.catalogProjection.snapshot())"
+        )
+        self.assertEqual(set(projection), {"boons", "rewards", "nativeRarityOrder", "occurrenceTargets"})
+        self.assertTrue(projection["rewards"])
+        self.assertEqual(self.lua(fixture, "return tostring(fixtureEffects)"), 0)
+
+        transport = MailboxTransport(fixture)
+        adapter = self.adapter(transport)
+        with patch.object(adapter, "scan", side_effect=lambda: adapter.state.update(pid=fixture.pid)):
+            status = adapter.connect()
+        self.assertTrue(status["connected"])
+        self.assertIn("worldActions", status)
+        self.assertNotIn("rewards", status)
+        catalog = adapter.catalog(status["catalogGeneration"])
+        self.assertEqual({item["id"] for item in catalog["rewards"]},
+                         {item["id"] for item in projection["rewards"]})
+        self.assertIsNone(adapter.recovery.read())
+
+    def test_separate_catalog_read_discards_bad_page_without_tainting_runtime(self):
+        fixture = self.resident()
+        transport = MailboxTransport(fixture)
+        adapter = self.adapter(transport)
+        with patch.object(adapter, "scan", side_effect=lambda: adapter.state.update(pid=fixture.pid)):
+            self.assertTrue(adapter.connect()["connected"])
+        generation = adapter.runtime.catalog_generation
+        self.assertIsInstance(generation, str)
         self.lua(fixture, r"""
             local M = __MacGamingTrainerV1
-            local observe = M.observe
-            fixtureStatusCalls = 0
-            M.observe = function(command, ...)
-              local snapshot = observe(command, ...)
-              if command == "status" then
-                fixtureStatusCalls = fixtureStatusCalls + 1
-                if snapshot.rewards then
-                  snapshot.runtimeDiagnostics.fixtureText = string.rep('祝福🌙"\n', 25000)
-                end
-              end
-              return snapshot
+            local snapshot = M.catalogProjection.snapshot
+            M.catalogProjection.snapshot = function()
+              local result = snapshot()
+              result.fixtureText = string.rep('祝福🌙"\n', 25000)
+              return result
             end
             return '{}'
         """)
+        before = transport.calls
+        self.assertIsNone(adapter.runtime.catalog("old-generation"))
+        self.assertEqual(transport.calls, before)
+        result = adapter.runtime.catalog(generation)
+        self.assertEqual(result["fixtureText"], '祝福🌙"\n' * 25_000)
+        self.assertEqual(result["catalogGeneration"], generation)
+        self.assertGreater(transport.calls, before + 1)
+
+        execute = transport.execute
+
+        def malformed_page(source, **kwargs):
+            raw = execute(source, **kwargs)
+            if not source.startswith("return __MacGamingTrainerV1.readCatalogPage("):
+                return raw
+            page = json.loads(raw)
+            page["offset"] = 0
+            return json.dumps(page)
+
+        with patch.object(transport, "execute", side_effect=malformed_page):
+            self.assertIsNone(adapter.runtime.catalog(generation))
+        self.assertIsNone(transport.mailbox._pending_sequence)
+        self.assertIsNone(adapter.recovery.read())
+        self.assertFalse(transport.tainted)
+        self.assertEqual(self.reward(adapter)["lastAction"]["outcome"], "completed")
+
+    def test_large_catalog_loads_separately_and_refresh_replaces_generation(self):
+        with patch.dict(os.environ, {"MGT_PROFILE_CATALOG": "768"}):
+            fixture = self.resident()
         transport = MailboxTransport(fixture)
         adapter = self.adapter(transport)
         with patch.object(adapter, "scan", side_effect=lambda: adapter.state.update(pid=fixture.pid)):
             state = adapter.connect()
 
         self.assertTrue(state["connected"])
-        native_rewards = [row for row in state["rewards"] if row.get("acquisitionMode") == "ordinaryNative"]
+        self.assertNotIn("rewards", state)
+        self.assertEqual(transport.calls, 1)
+        generation = state["catalogGeneration"]
+        catalog = adapter.catalog(generation)
+        native_rewards = [row for row in catalog["rewards"] if row.get("acquisitionMode") == "ordinaryNative"]
         self.assertEqual(len(native_rewards), 768)
-        self.assertEqual(state["runtimeDiagnostics"]["fixtureText"], '祝福🌙"\n' * 25_000)
-        self.assertEqual(self.lua(fixture, "return tostring(fixtureStatusCalls)"), 1)
-        self.assertGreater(transport.calls, 1)
+        self.assertGreater(transport.calls, 2)
         self.assertIsNone(transport.mailbox._pending_sequence)
         self.assertIsNone(adapter.recovery.read())
         self.assertFalse(transport.tainted)
@@ -136,11 +186,33 @@ class ActionObservationTests(unittest.TestCase):
         calls = transport.calls
         refreshed = adapter.execute("status", {})
         self.assertEqual(transport.calls, calls + 1)
-        self.assertEqual(refreshed["rewards"], state["rewards"])
+        self.assertNotIn("rewards", refreshed)
+        self.assertEqual(refreshed["catalogGeneration"], generation)
+
+        adapter.runtime_reset()
+        self.assertEqual(adapter.catalog(generation), {})
+        self.lua(fixture, "__MacGamingTrainerV1 = nil\n" + adapter.runtime._bootstrap + "\nreturn '{}'")
+        refreshed = adapter.execute("status", {})
+        self.assertNotEqual(refreshed["catalogGeneration"], generation)
+        self.assertNotIn("rewards", refreshed)
+        self.assertEqual(adapter.catalog(generation), {})
+        self.assertEqual(len(adapter.catalog(refreshed["catalogGeneration"])["rewards"]),
+                         len(catalog["rewards"]))
 
     def test_invalid_status_page_leaves_the_observation_unconfirmed(self):
-        with patch.dict(os.environ, {"MGT_PROFILE_CATALOG": "768"}):
-            fixture = self.resident()
+        fixture = self.resident()
+        self.lua(fixture, r"""
+            local M = __MacGamingTrainerV1
+            local observe = M.observe
+            M.observe = function(command, ...)
+              local snapshot = observe(command, ...)
+              if command == "status" then
+                snapshot.runtimeDiagnostics.fixtureText = string.rep('祝福🌙"\n', 25000)
+              end
+              return snapshot
+            end
+            return '{}'
+        """)
         transport = MailboxTransport(fixture)
         adapter = self.adapter(transport)
         execute = transport.execute
@@ -160,7 +232,7 @@ class ActionObservationTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.code, "outcome_unknown")
         self.assertFalse(adapter.state["connected"])
-        self.assertEqual(adapter.state["rewards"], [])
+        self.assertNotIn("rewards", adapter.state)
         self.assertEqual(transport.calls, 2, "the original status request was repeated")
         self.assertEqual(transport.mailbox._pending_sequence, 2)
         self.assertTrue(transport.tainted)

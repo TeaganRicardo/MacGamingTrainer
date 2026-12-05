@@ -432,6 +432,7 @@
     "hades2.op.lockVital": "锁定局内数值",
     "hades2.op.probeScene": "检测可操作场景",
     "hades2.op.recordRuntimeReset": "记录运行时重置",
+    "hades2.op.refreshCatalog": "刷新目录",
     "hades2.op.runDiagnostics": "运行自检",
     "hades2.op.saveProfile": "保存自定义配置",
     "hades2.op.spawnReward": "生成掉落物",
