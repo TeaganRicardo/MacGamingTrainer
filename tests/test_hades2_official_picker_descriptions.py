@@ -26,16 +26,6 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "CardOverride" InheritFrom = "CardExample" Description = "Native override: \"ready\"." }
 { Id = "NoEffect" InheritFrom = "CardExample" Description = "" }
 { Id = "Omega" DisplayName = "{!Icons.Omega} moves" }
-{ Id = "WellShop" Description = "Purchase official stock." }
-{ Id = "MetaCurrency" DisplayName = "Bones" Description = "Mostly used to trade for more-valuable resources." }
-{ Id = "GemPoints" DisplayName = "Gemstones" Description = "Mostly used to gain {!Icons.CosmeticsPointsIcon} {$ResourceData.CosmeticsPoints.Name} from the {$Keywords.Broker}." }
-{ Id = "CosmeticsPoints" DisplayName = "Kudos" Description = "Mostly used for manifesting decorations." }
-{ Id = "CosmeticsPointsIcon" InheritFrom = "CosmeticsPoints" DisplayName = "{!Icons.CosmeticsPoints} Kudos" }
-{ Id = "Broker" DisplayName = "Broker" }
-{ Id = "Grasp" DisplayName = "Grasp" }
-{ Id = "MemPointsCommon" Description = "Mostly used to raise {!Icons.ManaCrystal}{#MemFormatBold}Grasp{#Prev}, to activate more Arcana Cards." }
-{ Id = "PlantFNightshadeSeed" DisplayName = "Nightshade Seeds" Description = "In {$GardenData.Seeds.PlantFNightshadeSeed.GrowTimeMax}{!Icons.Clock}, grow into poisonous plants." }
-{ Id = "MysteryResource" DisplayName = "Mystery Resource" }
 { Id = "FormatExample" Description = "{$Keywords.Omega} deal {$TooltipData.Value:P} more damage." }
 { Id = "CycleA" InheritFrom = "CycleB" }
 { Id = "CycleB" InheritFrom = "CycleA" }
@@ -51,6 +41,18 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "CardAlias" InheritFrom = "CardExample" }
 { Id = "VariantImplementation" Description = "不使用另一个选择的说明。" }
 ''')
+    write(game, "en", r'''
+{ Id = "WellShop" Description = "Purchase official stock." }
+{ Id = "MetaCurrency" DisplayName = "Bones" Description = "Mostly used to trade for more-valuable resources." }
+{ Id = "GemPoints" DisplayName = "Gemstones" Description = "Mostly used to gain {!Icons.CosmeticsPointsIcon} {$ResourceData.CosmeticsPoints.Name} from the {$Keywords.Broker}." }
+{ Id = "CosmeticsPoints" DisplayName = "Kudos" Description = "Mostly used for manifesting decorations." }
+{ Id = "CosmeticsPointsIcon" InheritFrom = "CosmeticsPoints" DisplayName = "{!Icons.CosmeticsPoints} Kudos" }
+{ Id = "Broker" DisplayName = "Broker" }
+{ Id = "Grasp" DisplayName = "Grasp" }
+{ Id = "MemPointsCommon" Description = "Mostly used to raise {!Icons.ManaCrystal}{#MemFormatBold}Grasp{#Prev}, to activate more Arcana Cards." }
+{ Id = "PlantFNightshadeSeed" DisplayName = "Nightshade Seeds" Description = "In {$GardenData.Seeds.PlantFNightshadeSeed.GrowTimeMax}{!Icons.Clock}, grow into poisonous plants." }
+{ Id = "MysteryResource" DisplayName = "Mystery Resource" }
+''', "HelpText")
     write(game, "zh-CN", r'''
 { Id = "WellShop" Description = "购买官方库存。" }
 { Id = "MetaCurrency" DisplayName = "骨骸" Description = "主要用于换取更为珍贵的资源。" }
@@ -67,24 +69,15 @@ with tempfile.TemporaryDirectory() as directory:
           '{ Id = "UnrelatedAlias" InheritFrom = "CardExample" }', "CodexText")
     garden = game / "Contents/Resources/Content/Scripts/GardenData.lua"
     garden.parent.mkdir(parents=True, exist_ok=True)
-    garden.write_text("""
-GardenData =
-{
-    Seeds =
-    {
-        PlantFNightshadeSeed =
-        {
-            GrowTimeMin = 5,
-            GrowTimeMax = 5,
-        },
-        SeedMystery =
-        {
-            GrowTimeMin = 11,
-            GrowTimeMax = 11,
-        },
-    },
-}
-""", encoding="utf-8")
+    garden.write_text(
+        "GardenData =\\n{\\n\\tSeeds =\\n\\t{\\n"
+        "\\t\\tPlantFNightshadeSeed =\\n\\t\\t{\\n"
+        "\\t\\t\\tGrowTimeMin = 5,\\n\\t\\t\\tGrowTimeMax = 5,\\n"
+        "\\t\\t},\\n\\t\\tSeedMystery =\\n\\t\\t{\\n"
+        "\\t\\t\\tGrowTimeMin = 11,\\n\\t\\t\\tGrowTimeMax = 11,\\n"
+        "\\t\\t},\\n\\t},\\n}\\n",
+        encoding="utf-8",
+    )
     en = localization.official_descriptions(
         {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated", "UnrelatedAlias", "FormatExample"}, "en", game,
     )

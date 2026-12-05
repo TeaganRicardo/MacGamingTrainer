@@ -973,9 +973,9 @@ private func exerciseNativePopupDescriptions() {
 private func exercisePopupDescriptionMenuPerformance() {
     let menu = NSMenu(title: "Large catalog")
     for index in 0..<512 {
-        let item = NSMenuItem(title: "Choice \\(index)", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "Choice \(index)", action: nil, keyEquivalent: "")
         item.isEnabled = index % 7 != 0
-        item.setAccessibilityHelp("Official description for choice \\(index).")
+        item.setAccessibilityHelp("Official description for choice \(index).")
         menu.addItem(item)
     }
 
@@ -1018,7 +1018,7 @@ private func exercisePopupDescriptionMenuPerformance() {
                     let sampleStart = ProcessInfo.processInfo.systemUptime
                     let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
                     durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
-                    check(hit is NSMenuItem, "native hit-test missed visible leaf \\(index)")
+                    check(hit is NSMenuItem, "native hit-test missed visible leaf \(index)")
                     hitTestSamples += 1
                 }
             }
@@ -1055,9 +1055,9 @@ private func exercisePopupDescriptionMenuPerformance() {
     RunLoop.main.add(openTimer, forMode: .eventTracking)
     _ = menu.popUp(positioning: nil, at: NSPoint(x: 12, y: host.bounds.height - 12), in: host)
     check(completed, "large-menu performance fixture did not finish its native scroll")
-    print("popup_description_perf rows=512 ready_ms=\\(Int(menuReadyMilliseconds)) " +
-          "hit_samples=\\(hitTestSamples) hit_p95_ms=\\(hitTestP95Milliseconds) " +
-          "visible_from=\\(firstVisibleIndex ?? -1) visible_after=\\(lastVisibleIndex ?? -1)")
+    print("popup_description_perf rows=512 ready_ms=\(Int(menuReadyMilliseconds)) " +
+          "hit_samples=\(hitTestSamples) hit_p95_ms=\(hitTestP95Milliseconds) " +
+          "visible_from=\(firstVisibleIndex ?? -1) visible_after=\(lastVisibleIndex ?? -1)")
 }
 
 @MainActor
