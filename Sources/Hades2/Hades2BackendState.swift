@@ -687,7 +687,8 @@ struct Hades2StatePatch {
             count: number(row["count"]) ?? 0, locked: row["locked"] as? Bool ?? false,
             sectionTitle: row["sectionTitle"] as? String ?? "",
             englishSectionTitle: row["englishSectionTitle"] as? String ?? "",
-            sortOrder: row["sortOrder"] as? Int ?? Int.max
+            sortOrder: row["sortOrder"] as? Int ?? Int.max,
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 }
