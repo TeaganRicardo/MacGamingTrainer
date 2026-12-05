@@ -791,6 +791,9 @@ private struct HadesCurrentTraitsPanel: View {
             for language in TrainerPresentationLanguage.allCases {
                 searchable.append(model.traitName(trait, language: language))
                 searchable.append(sourceLabel(trait, language: language))
+                if let entry = catalogEntry(trait) {
+                    searchable.append(entry.source(language: language.rawValue))
+                }
             }
             let haystack = searchable.joined(separator: " ").lowercased()
             return words.allSatisfy { haystack.contains($0) }
