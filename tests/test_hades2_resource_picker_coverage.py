@@ -11,6 +11,14 @@ assert {key: row["count"] for key, row in selectors.items()} == {
     "InventoryScreen_GiftsTab": 11,
     "InventoryScreen_FishTab": 27,
 }
+assert {key: row["officialDescriptionBilingualCount"] for key, row in selectors.items()} == {
+    "InventoryScreen_ResourcesTab": 31,
+    "InventoryScreen_GardenTab": 27,
+    "InventoryScreen_GiftsTab": 11,
+    "InventoryScreen_FishTab": 27,
+}
+assert all(not row["missingBothLanguages"] for key, row in selectors.items()
+           if key != "InventoryScreen_ResourcesTab")
 all_ids = [item for row in report["selectors"] for item in row["items"]]
 assert len(all_ids) == 97
 assert len(set(all_ids)) == 97
