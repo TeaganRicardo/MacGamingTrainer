@@ -1732,6 +1732,43 @@ if __MacGamingTrainerV1 == nil then
     local function matches(actual, expected)
       return finite(actual) and math.abs(actual - expected) <= math.max(0.00001, math.abs(expected) * 0.000001)
     end
+    -- Native PostFire runs this event after the actual FireFx has been attached.
+    -- Only native effect names selected by the current weapon are candidates.
+    local attackFireFx = {
+      WeaponAxe = "AxeSwipe1", WeaponAxe2 = "AxeSwipe2",
+      WeaponDagger = "DaggerSwipeFast", WeaponDagger2 = "DaggerSwipeFastFlip",
+      WeaponDaggerDash = "DaggerSwipeFastFlipDash",
+      WeaponSuit = "SuitPunchFlare", WeaponSuit2 = "SuitPunchFlare",
+      WeaponSuitDouble = "SuitPunchFlare",
+    }
+    local function scaleAttackFireFx(trigger)
+      local name = type(trigger) == "table" and trigger.name
+      local family = attackFireFx[name]
+      local native = __MGTHadesNativeV1
+      if not family or type(native) ~= "table" or type(native.scaleFireFx) ~= "function" then return end
+      local hero, record = M.runtimeOwners.hero(), M.statRuntime.attackRange
+      if not hero or trigger.OwnerTable ~= hero or not ownsRecord(record, hero) or record.target == 100 then return end
+      local row = record.rows[name .. "/ProjectileScaleMultiplier/"]
+      if not row or matches(row.applied, row.natural) or not matches(read(name, row.property, nil, hero), row.applied) then
+        return
+      end
+      local function scale(property)
+        local effect = read(name, property, nil, hero)
+        if type(effect) == "string" and (effect == family or effect:sub(1, #family + 1) == family .. "_") then
+          native.scaleFireFx(hero.ObjectId, effect, record.target / 100)
+        end
+      end
+      scale("FireFx")
+      if name == "WeaponSuitDouble" then scale("FireFx2") end
+    end
+    local function installAttackFireFx()
+      if type(CheckPlayerOnFirePowers) ~= "function" then return end
+      installHook("CheckPlayerOnFirePowers", function(original, trigger, ...)
+        -- A cosmetic adjustment must not interrupt the native fire event.
+        pcall(scaleAttackFireFx, trigger)
+        return original(trigger, ...)
+      end)
+    end
     local function specs(stat)
       if stat == "dashInterval" then return { { weapon = "WeaponBlink", property = "ClipRegenInterval" } } end
       local result, seen = {}, {}
@@ -1847,6 +1884,7 @@ if __MacGamingTrainerV1 == nil then
       installHook("OrderAndApplyPropertyChanges", function(original, names, ...)
         return aroundRebuild(original, names, false, ...)
       end)
+      if stat == "attackRange" then installAttackFireFx() end
       if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
       if not ownsRecord(record, hero) or record.target ~= target then
         if ownsRecord(record, hero) then restore(record) end
@@ -1863,6 +1901,7 @@ if __MacGamingTrainerV1 == nil then
       end
     end
     local function release(stat)
+      if stat == "attackRange" then releaseHook("CheckPlayerOnFirePowers") end
       local record = M.statRuntime[stat]
       if record == nil then return end
       M.statRuntime[stat] = nil

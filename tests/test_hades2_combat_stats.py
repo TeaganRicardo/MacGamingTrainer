@@ -20,15 +20,19 @@ NATIVE_COMBAT = """
 MapState.EquippedWeapons = {
   WeaponCast = true, WeaponBlink = true, WeaponSuit = true, WeaponSuit2 = true,
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
+  WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true, WeaponDagger = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
 WeaponSets = { LinkedWeaponUpgrades = {
   WeaponSuit = { "WeaponSuit2" },
+  WeaponAxe = { "WeaponAxe2", "WeaponAxe3" },
   WeaponLobSpecial = { "WeaponSkullImpulse" },
 } }
 TraitData.ApolloWeaponBoon = { PropertyChanges = {
   { WeaponName = "WeaponSuit", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Add", ChangeValue = 0.75 },
+  { WeaponName = "WeaponAxe", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
+  { WeaponName = "WeaponDagger", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
@@ -39,8 +43,12 @@ TraitData.ApolloSpecialBoon = { PropertyChanges = {
 local weaponDefaults = {
   WeaponCast = { Projectile = "ProjectileCast" },
   WeaponBlink = { ClipRegenInterval = 0.74 },
-  WeaponSuit = { ProjectileScaleMultiplier = 0.5, FireSound = "Base" },
+  WeaponSuit = { ProjectileScaleMultiplier = 0.5, FireSound = "Base", FireFx = "SuitPunchFlare_L" },
   WeaponSuit2 = { ProjectileScaleMultiplier = 1 },
+  WeaponAxe = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe1" },
+  WeaponAxe2 = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe2_Apollo" },
+  WeaponAxe3 = { ProjectileScaleMultiplier = 1, FireFx = "AxeNova" },
+  WeaponDagger = { ProjectileScaleMultiplier = 1, FireFx = "DaggerSwipeFast_Apollo" },
   WeaponLobSpecial = { BlastRadiusMultiplier = 1, Projectile = "ProjectileThrowBlink" },
   WeaponSkullImpulse = { BlastRadiusMultiplier = 1, Projectile = "ProjectileSkullImpulse" },
 }
@@ -52,6 +60,16 @@ local projectileDefaults = {
 }
 local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
+FireFxCalls = {}
+local function nativePostFire(args) return args.name, nil, 42 end
+CheckPlayerOnFirePowers = nativePostFire
+__MGTHadesNativeV1 = { scaleFireFx = function(id, name, factor)
+  FireFxCalls[#FireFxCalls + 1] = { id, name, factor }
+end }
+function SimulatePostFire(name, owner)
+  local a, b, c = CheckPlayerOnFirePowers({ name = name, OwnerTable = owner or CurrentRun.Hero })
+  assert(a == name and b == nil and c == 42)
+end
 
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
 function GetProjectileDataValue(args) return projectiles[weapons[args.WeaponName].Projectile][args.Property] end
@@ -183,6 +201,24 @@ def test_combat_stats():
             for stat, target in targets.items():
                 assert set_stat(stat, target) == {"value": target, "target": target, "locked": True}
             assert adapter.preferences["statLocks"] == targets
+            transport.evaluate("""
+                SimulatePostFire("WeaponSuit")
+                SimulatePostFire("WeaponSuit", {})
+                SimulatePostFire("WeaponSuit2")
+                SimulatePostFire("WeaponLobSpecial")
+                SimulatePostFire("WeaponAxe")
+                SimulatePostFire("WeaponAxe2")
+                SimulatePostFire("WeaponAxe3")
+                SimulatePostFire("WeaponDagger")
+                assert(#FireFxCalls == 4 and FireFxCalls[1][1] == CurrentRun.Hero.ObjectId)
+                assert(FireFxCalls[1][2] == "SuitPunchFlare_L" and FireFxCalls[1][3] == 2)
+                assert(FireFxCalls[2][2] == "AxeSwipe1" and FireFxCalls[2][3] == 2)
+                assert(FireFxCalls[3][2] == "AxeSwipe2_Apollo" and FireFxCalls[3][3] == 2)
+                assert(FireFxCalls[4][2] == "DaggerSwipeFast_Apollo" and FireFxCalls[4][3] == 2)
+            """)
+            set_stat("attackRange", 100)
+            transport.evaluate('SimulatePostFire("WeaponAxe"); assert(#FireFxCalls == 4)')
+            set_stat("attackRange", 200)
             assert set_stat("castDuration", 5)["locked"] is True
             transport.evaluate("""
                 local attack = { Name = "WeaponSuit", ManaCost = 20, RequiredMana = 30 }

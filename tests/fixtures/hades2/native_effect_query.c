@@ -164,7 +164,7 @@ static void *allocator(void *ud, void *ptr, size_t old, size_t size) {
     return (!p && ptr && size <= old) ? ptr : p;
 }
 static void *findFixtureUnit(void *world, int32_t id) {
-    assert(world == (void *)0x1234);
+    assert(world == (void *)fixtureWorld);
     return id == 7 ? fixtureUnit : NULL;
 }
 static int readFixture(uintptr_t address, void *destination, size_t size, void *context) {
@@ -201,6 +201,77 @@ static void setup(void) {
     LUA_APIS(WIRE)
 #undef WIRE
 }
+
+#ifdef __APPLE__
+static int testScaleFireFx(lua_State *L, double factor) {
+    lua_pushcfunction(L, scaleFireFx);
+    lua_pushinteger(L, 7);
+    lua_pushliteral(L, "StasisStun");
+    lua_pushnumber(L, factor);
+    assert(lua_pcall(L, 3, 1, 0) == LUA_OK);
+    int result = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return result;
+}
+static void testNativeFireFx(lua_State *L) {
+    unsigned char world[32] = {0}, older[0x700] = {0}, root[0x700] = {0}, layer[0x700] = {0};
+    unsigned char otherOwner[0x700] = {0}, data[32] = {0};
+    uintptr_t animations[] = { (uintptr_t)older, (uintptr_t)root, (uintptr_t)otherOwner };
+    uintptr_t edges[] = { (uintptr_t)animations, (uintptr_t)(animations + 3) };
+    uintptr_t owner = (uintptr_t)fixtureUnit, authored = (uintptr_t)data, linked = (uintptr_t)layer;
+    uint32_t previous = 41, current = 42, serial = 7, other = 8;
+    float native = 2.5f, child = 0.75f, unchanged = 3.0f;
+    memcpy(fixtureUnit + UNIT_ATTACHED_ANIMATIONS, edges, sizeof(edges));
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    memcpy(older + ANIM_CREATED_FRAME, &previous, sizeof(previous));
+    memcpy(older + ANIM_SCALE, &unchanged, sizeof(unchanged));
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_ATTACHED_THING, &owner, sizeof(owner));
+    memcpy(root + ANIM_DATA, &authored, sizeof(authored));
+    memcpy(root + ANIM_NEXT_LAYER, &linked, sizeof(linked));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    memcpy(otherOwner + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(otherOwner + ANIM_SERIAL, &other, sizeof(other));
+    memcpy(otherOwner + ANIM_DATA, &authored, sizeof(authored));
+    memcpy(otherOwner + ANIM_SCALE, &unchanged, sizeof(unchanged));
+    uintptr_t savedWorld = fixtureWorld;
+    fixtureWorld = (uintptr_t)world;
+    uintptr_t fixtureOwner = 0, chosen = 0, layers[MAX_LINKED_LAYERS];
+    uint32_t selectedSerial = 0;
+    float scales[MAX_LINKED_LAYERS];
+    assert(callableThread());
+    assert(unitIdentity(&layout, readSelf, NULL, 7, &fixtureOwner) == 1 && fixtureOwner == owner);
+    assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, "StasisStun", &chosen, &selectedSerial));
+    assert(chosen == (uintptr_t)root && selectedSerial == serial);
+    assert(prepareFireFxScale(readSelf, NULL, chosen, 2, layers, scales) == 2);
+    memcpy(otherOwner + ANIM_ATTACHED_THING, &owner, sizeof(owner));
+    assert(!testScaleFireFx(L, 2)); /* Two otherwise valid instances. */
+    memset(otherOwner + ANIM_ATTACHED_THING, 0, sizeof(owner));
+    assert(testScaleFireFx(L, 2));
+    assert(!testScaleFireFx(L, 2));
+    float scaled, scaledChild, stale, anotherOwner;
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    memcpy(&stale, older + ANIM_SCALE, sizeof(stale));
+    memcpy(&anotherOwner, otherOwner + ANIM_SCALE, sizeof(anotherOwner));
+    assert(scaled == 5.0f && scaledChild == 1.5f && stale == unchanged && anotherOwner == unchanged);
+    ++current;
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    assert(!testScaleFireFx(L, 2));
+    ++serial;
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    assert(!testScaleFireFx(L, 1));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    assert(scaled == native);
+    fixtureWorld = savedWorld;
+    memset(fixtureUnit + UNIT_ATTACHED_ANIMATIONS, 0, sizeof(edges));
+}
+#endif
+
 int main(void) {
     testTargetProfile();
     testProfileValidation();
@@ -243,6 +314,9 @@ int main(void) {
 
     lua_State *L = lua_newstate(allocator, NULL); assert(L);
     assert(MGTNativeEffectQueryABI() == 3);
+#ifdef __APPLE__
+    testNativeFireFx(L);
+#endif
     uintptr_t mainBase = 0;
 #ifdef __APPLE__
     extern const struct mach_header_64 _mh_execute_header;
