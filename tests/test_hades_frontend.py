@@ -1537,6 +1537,9 @@ func pump(_ seconds: TimeInterval = 0.1) {
               "feature profile lost its game-owned command/name")
         check(model.features["invincibility"] == .boolean(true),"boolean feature was decoded as a number")
         check(model.features["damageMultiplier"] == .number(2),"numeric feature decoding failed")
+        let ammoDuo = model.catalog.first { $0.id == "AmmoBoltTrait" }!
+        check(ammoDuo.sourceGroup(language:"en") == "Duo", "Duo group heading lost its native title")
+        check(ammoDuo.matches("Zeus 闪电"), "Duo source members stopped participating in bilingual catalog search")
         check(model.catalog.contains { $0.matches("Zeus 闪电") },"catalog search did not combine bilingual fields")
         let nativeTrait=HadesCurrentTrait(instanceId:"special:1",name:"GodModeTrait",rarity:"Common",level:1,
             canEdit:false,canRemove:false,limitation:"specialOwner")

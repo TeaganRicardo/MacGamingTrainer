@@ -1,5 +1,6 @@
 from . import localization
 from .config import DISPLAY_NAME
+from .terminology import TermClass, load_hades2_terminology
 
 _SPECIAL_SOURCE_LOCALIZATION_IDS = {
     'Artemis': 'NPC_Artemis_Field_01',
@@ -22,6 +23,14 @@ _SPECIAL_SOURCE_LOCALIZATION_IDS = {
 _SELENE_TALENT_TITLE_ID = 'TalentScreenMenu_Title'
 _HAMMER_TITLE_ID = 'WeaponUpgradeChoiceMenu_Title'
 _ECHO_LAST_RUN_TITLE_ID = 'EchoChoiceMenu_LastRun'
+
+_NATIVE_SYSTEM_SOURCE_TITLE_IDS = {
+    'arcana': 'CardPlural',
+    'keepsake': 'Keepsakes',
+    'familiar': 'FamiliarPlural',
+    'weaponAspect': 'Aspect',
+    'biomeState': 'Biome',
+}
 
 _NATIVE_CHOICE_TITLE_IDS = {
     'Artemis': 'UpgradeChoiceMenu_Artemis',
@@ -69,23 +78,6 @@ _RESOURCE_SECTION_PRODUCT_LABELS = {
     'fish': ('鱼类', 'Fish'),
     'ores': ('矿物', 'Minerals'),
     'boss': ('首领素材', 'Boss Materials'),
-}
-
-_CURRENT_RUN_FAMILY_LABELS = {
-    'arcana': ('阿卡那牌', 'Arcana'),
-    'biomeState': ('环境状态', 'Biome States'),
-    'chaos': ('卡俄斯效果', 'Chaos Effect'),
-    'costume': ('服装效果', 'Costume Effect'),
-    'directSpecial': ('特殊角色效果', 'Special NPC Effect'),
-    'familiar': ('魔宠效果', 'Familiar Effect'),
-    'hammer': ('代达罗斯 / 武器效果', 'Daedalus / Weapon Effect'),
-    'hex': ('巫咒', 'Hex'),
-    'hexTalent': ('繁星之路天赋', 'Path of Stars Talent'),
-    'keepsake': ('信物效果', 'Keepsake Effect'),
-    'olympianHermes': ('奥林匹斯 / 赫尔墨斯祝福', 'Olympian / Hermes Boon'),
-    'other': ('其他效果', 'Other Effect'),
-    'temporary': ('临时效果', 'Temporary Effect'),
-    'weaponAspect': ('武器形态效果', 'Weapon Aspect Effect'),
 }
 
 # Supported-build snapshot mounted TraitData rows that do not
@@ -281,6 +273,67 @@ def _english_group_label(value, english_names):
     return _PRODUCT_LABEL_EN_BY_ZH.get(value, '')
 
 
+def _source_group(item, zh, en, reference_terms):
+    """Project a display group without changing catalog routing or eligibility."""
+    mode = item.get('acquisitionMode')
+    family = item.get('family') or 'other'
+    source = item.get('sourceId')
+    # The resident's temporary family is backed by ShopTrait inheritance
+    # (temporaryModel.isManaged == isWellOwner), not a duration counter.
+    # Consequently mounted-only snapshots retain the same native group.
+
+    def native(text_id):
+        if not text_id:
+            return None
+        term = reference_terms.get(text_id)
+        title = _clean(zh.get(text_id)) or (term.zh_cn if term else None)
+        english = _clean(en.get(text_id)) or (term.english if term else None)
+        if not title or not english:
+            return None
+        return {'id': 'native:' + text_id, 'title': title,
+                'englishTitle': english, 'nativeTitleId': text_id}
+
+    # Acquisition strategy is evidence of ownership, never part of a display
+    # key. Both the native Well consumables and its standalone traits belong
+    # under the same original screen title.
+    if mode == 'storeTrait' or source in ('WellShop', 'RoomShop') or family == 'temporary':
+        group = native('WellShop_Title')
+        if group:
+            return group
+
+    # Keep the genuinely distinct native reward screens distinct.
+    if mode == 'echoLastRunExact':
+        text_id = _ECHO_LAST_RUN_TITLE_ID
+    elif mode == 'seleneTalent' or family == 'hexTalent':
+        text_id = _SELENE_TALENT_TITLE_ID
+    elif mode == 'seleneSpell' or family == 'hex':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Selene']
+    elif mode in ('chaosBlessing', 'chaosCurse') or family == 'chaos':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Chaos']
+    elif mode == 'hammerNative' or family == 'hammer':
+        text_id = _HAMMER_TITLE_ID
+    elif source == 'Echo':
+        text_id = _NATIVE_CHOICE_TITLE_IDS['Echo']
+    elif family in _NATIVE_SYSTEM_SOURCE_TITLE_IDS:
+        # These are native system names, not owner names or acquisition modes.
+        text_id = _NATIVE_SYSTEM_SOURCE_TITLE_IDS[family]
+    else:
+        text_id = _SPECIAL_SOURCE_LOCALIZATION_IDS.get(source, source)
+    group = native(text_id)
+    if group:
+        return group
+
+    # Unknown ownership falls back to the item's own native title. If the game
+    # has no bilingual title for either the source or the item, omit the group
+    # projection; the UI keeps the item visible as its own row.
+    identifier = item.get('displayId') or item.get('trait') or item.get('name') or item.get('id')
+    item_group = native(identifier)
+    if item_group:
+        return {'id': 'item:' + str(identifier), 'title': item_group['title'],
+                'englishTitle': item_group['englishTitle'], 'nativeTitleId': identifier}
+    return None
+
+
 def localize_catalog(decoded, game_path=None):
     entries=decoded.get('rewards')
     if not isinstance(entries,list):entries=decoded.get('boons')
@@ -320,9 +373,14 @@ def localize_catalog(decoded, game_path=None):
     unique=set(lookup)
     linked_ids=set(_LINKED_OFFICIAL_NAME_IDS.values())
     linked_ids.update(base_id for base_id,_,_ in _LINKED_PROVISIONAL_RULES.values())
-    localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
+    localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
+    reference_terms = {
+        term.localization_id: term
+        for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
+        if term.localization_id
+    }
     fallback_special=[]
     for item in entries:
         if not isinstance(item,dict):continue
@@ -381,10 +439,6 @@ def localize_catalog(decoded, game_path=None):
             item['sectionTitle']=_OLYMPIAN_GROUP_TITLE
             item['englishSectionTitle']=_OLYMPIAN_GROUP_TITLE_EN
         elif group in ('special','exact'):
-            if managed_mode:
-                family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS[item['family']]
-                item['sectionTitle']=family_zh
-                item['englishSectionTitle']=family_en
             if group=='special':
                 item['category']=_CHARACTER_REWARD_CATEGORY
                 item['englishCategory']=_CHARACTER_REWARD_CATEGORY_EN
@@ -418,11 +472,6 @@ def localize_catalog(decoded, game_path=None):
                 )
                 item['sectionTitle']=_clean(zh.get(title_text_id)) or item.get('sectionTitle','')
                 item['englishSectionTitle']=_clean(en.get(title_text_id)) or item.get('englishSectionTitle','')
-            if managed_mode and item.get('family') in ('weaponAspect','familiar'):
-                if official_source:
-                    item['sectionTitle']=f"{item['sectionTitle']} · {official_source}"
-                if official_source_en:
-                    item['englishSectionTitle']=f"{item['englishSectionTitle']} · {official_source_en}"
             if derived_name and item.get('family') in ('arcana','familiar'):
                 if official_source:
                     item['name']=f'{official_source} · {derived_name[0]}'
@@ -444,6 +493,15 @@ def localize_catalog(decoded, game_path=None):
                         item['sectionTitle']=official_title
                     if isinstance(official_title_en,str) and official_title_en:
                         item['englishSectionTitle']=official_title_en
+        if group == 'exact':
+            source_group = _source_group(item, zh, en, reference_terms)
+            item['sourceGroup'] = source_group
+            if source_group:
+                item['sectionTitle'] = source_group['title']
+                item['englishSectionTitle'] = source_group['englishTitle']
+            else:
+                item['sectionTitle'] = ''
+                item['englishSectionTitle'] = ''
     for item in resources:
         if not isinstance(item,dict) or not isinstance(item.get('id'),str):continue
         identifier=item['id']
@@ -555,10 +613,6 @@ def localize_catalog(decoded, game_path=None):
 
         source_zh=item['sourceName']
         source_en=item['sourceEnglishName']
-        family_zh,family_en=_CURRENT_RUN_FAMILY_LABELS.get(
-            family, ('其他效果','Other Effect')
-        )
-
         # Arcana keeps its native card title; Familiar derived rows keep the native
         # familiar owner. Only the Trainer-owned function descriptor comes from
         # the exception registry.
@@ -570,7 +624,7 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_zh:
             display_zh=f'{source_zh} · {display_zh}'
         elif display_zh == '未命名效果' or not display_zh:
-            display_zh=f'{source_zh} · {family_zh}' if source_zh else family_zh
+            display_zh=identifier
 
         if family == 'arcana' and source_en:
             if display_en == 'Unnamed Effect' or not display_en:
@@ -580,10 +634,11 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_en:
             display_en=f'{source_en} · {display_en}'
         elif display_en == 'Unnamed Effect' or not display_en:
-            display_en=f'{source_en} · {family_en}' if source_en else family_en
+            display_en=identifier
 
         item['displayName']=display_zh
         item['englishName']=display_en
+        item['sourceGroup'] = _source_group(item, zh, en, reference_terms)
 
         linked_trait=item.get('linkedTrait')
         if isinstance(linked_trait,str) and linked_trait:

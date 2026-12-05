@@ -362,15 +362,28 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
     let names: [String: String]
     let descriptions: [String: String]
     let sourceNames: [String: String]?
+    let sourceGroupNames: [String: String]?
     let rarities: [String]
     let supportsLevel: Bool
     let acquirable: Bool?
+    var sources: [String]? = nil
+    var isDuo: Bool? = nil
+
+    var presentationSourceID: String {
+        if kind == "boon", isDuo == true { return "boon:duo" }
+        guard let sources, !sources.isEmpty else { return "\(kind):\(id)" }
+        return "\(kind):\(sources.sorted().joined(separator: "|"))"
+    }
 
     func name(language: String) -> String { names[language] ?? names["en"] ?? id }
     func description(language: String) -> String { descriptions[language] ?? descriptions["en"] ?? "" }
     func source(language: String) -> String { sourceNames?[language] ?? sourceNames?["en"] ?? "" }
+    func sourceGroup(language: String) -> String {
+        sourceGroupNames?[language] ?? sourceGroupNames?["en"] ?? source(language: language)
+    }
     func matches(_ query: String) -> Bool {
-        let values = [id] + Array(names.values) + Array(descriptions.values) + Array((sourceNames ?? [:]).values)
+        let values = [id] + Array(names.values) + Array(descriptions.values)
+            + Array((sourceNames ?? [:]).values) + Array((sourceGroupNames ?? [:]).values)
         let text = values.joined(separator: " ").lowercased()
         return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { text.contains($0) }
     }

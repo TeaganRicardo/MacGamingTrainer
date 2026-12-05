@@ -19,6 +19,13 @@ struct Hades2OccurrenceTarget: Identifiable, Equatable {
     var titleKey: String { "hades2.occurrence.target.\(sourceID)" }
 }
 
+/// A catalog presentation identity, separate from acquisition and sorting.
+struct Hades2BoonSourceGroup: Decodable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let englishTitle: String
+}
+
 struct BoonOption: Identifiable, Equatable {
     let id: String
     let name: String
@@ -52,6 +59,7 @@ struct BoonOption: Identifiable, Equatable {
     let sortSection: Int
     let sortGroup: Int
     let sortOrder: Int
+    var sourceGroup: Hades2BoonSourceGroup? = nil
 }
 
 extension Sequence where Element == BoonOption {
@@ -266,6 +274,7 @@ struct CurrentRunTrait: Identifiable, Equatable, Sendable {
     let removalReason: String
     let removalScopeAllMatching: Bool
     let deferredIssue: Int?
+    var sourceGroup: Hades2BoonSourceGroup? = nil
 
     var id: String { "\(generationID):\(runID):\(instanceID)" }
     var hasTemporaryContextualControls: Bool {

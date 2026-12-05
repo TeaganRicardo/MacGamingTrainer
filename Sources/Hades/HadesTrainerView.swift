@@ -479,9 +479,7 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceID(_ entry: HadesCatalogEntry) -> String {
-        let nativeName = entry.sourceNames?["en"] ?? entry.kind
-        if entry.kind == "boon" && nativeName.contains(" / ") { return "boon:duo" }
-        return entry.kind + ":" + nativeName
+        entry.presentationSourceID
     }
 
     private var sourceGroups: [SourceGroup] {
@@ -523,11 +521,9 @@ private struct HadesCatalogView: View {
     }
 
     private func sourceTitle(_ group: SourceGroup) -> String {
-        if group.id == "boon:duo" { return text("hades.kind.duo") }
-        if group.kind == "keepsake" || group.kind == "companion" {
-            return text("hades.kind." + group.kind)
-        }
-        return group.entries[0].source(language: localization.language.rawValue)
+        let entry = group.entries[0]
+        let source = entry.sourceGroup(language: localization.language.rawValue)
+        return source.isEmpty ? entry.name(language: localization.language.rawValue) : source
     }
 
     private func selectExactSource(_ sourceID: String) {
@@ -782,11 +778,10 @@ private struct HadesCurrentTraitsPanel: View {
 
     private func sourceLabel(_ trait: HadesCurrentTrait, language: TrainerPresentationLanguage) -> String {
         guard let entry = catalogEntry(trait) else {
-            return localization.string("hades.kind.special", language: language)
+            return model.traitName(trait, language: language)
         }
-        let source = entry.source(language: language.rawValue)
-        if !source.isEmpty { return source }
-        return localization.string("hades.kind.\(entry.kind)", language: language)
+        let source = entry.sourceGroup(language: language.rawValue)
+        return source.isEmpty ? model.traitName(trait, language: language) : source
     }
 
     private var matches: [HadesCurrentTrait] {
@@ -796,6 +791,9 @@ private struct HadesCurrentTraitsPanel: View {
             for language in TrainerPresentationLanguage.allCases {
                 searchable.append(model.traitName(trait, language: language))
                 searchable.append(sourceLabel(trait, language: language))
+                if let entry = catalogEntry(trait) {
+                    searchable.append(entry.source(language: language.rawValue))
+                }
             }
             let haystack = searchable.joined(separator: " ").lowercased()
             return words.allSatisfy { haystack.contains($0) }
@@ -813,18 +811,20 @@ private struct HadesCurrentTraitsPanel: View {
     }
 
     private var pickerSections: [TrainerPickerSection<HadesCurrentTrait>] {
-        var titles: [String] = []
+        var order: [String] = []
+        var titles: [String: String] = [:]
         var buckets: [String: [HadesCurrentTrait]] = [:]
         for trait in matches {
-            let title = sourceLabel(trait, language: localization.language)
-            if buckets[title] == nil {
-                titles.append(title)
-                buckets[title] = []
+            let groupID = catalogEntry(trait)?.presentationSourceID ?? "trait:\(trait.name)"
+            if buckets[groupID] == nil {
+                order.append(groupID)
+                titles[groupID] = sourceLabel(trait, language: localization.language)
+                buckets[groupID] = []
             }
-            buckets[title, default: []].append(trait)
+            buckets[groupID, default: []].append(trait)
         }
-        return titles.enumerated().map { index, title in
-            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+        return order.enumerated().map { index, groupID in
+            TrainerPickerSection(id: index, title: titles[groupID] ?? "", items: buckets[groupID] ?? [])
         }
     }
 

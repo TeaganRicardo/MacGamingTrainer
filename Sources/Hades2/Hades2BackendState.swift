@@ -514,6 +514,15 @@ struct Hades2StatePatch {
         return .present(number(payload[key]))
     }
 
+    private static func decodeBoonSourceGroup(_ raw: Any?) -> Hades2BoonSourceGroup? {
+        guard let row = raw as? [String: Any],
+              let id = row["id"] as? String, !id.isEmpty,
+              let title = row["title"] as? String, !title.isEmpty,
+              let englishTitle = row["englishTitle"] as? String, !englishTitle.isEmpty
+        else { return nil }
+        return Hades2BoonSourceGroup(id: id, title: title, englishTitle: englishTitle)
+    }
+
     private static func decodeBoon(_ row: [String: Any]) -> BoonOption? {
         guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
         return BoonOption(
@@ -538,7 +547,8 @@ struct Hades2StatePatch {
             supportsLevel: row["supportsLevel"] as? Bool ?? false,
             sortSection: row["sortSection"] as? Int ?? Int.max,
             sortGroup: row["sortGroup"] as? Int ?? Int.max,
-            sortOrder: row["sortOrder"] as? Int ?? Int.max
+            sortOrder: row["sortOrder"] as? Int ?? Int.max,
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
         )
     }
 
@@ -654,7 +664,8 @@ struct Hades2StatePatch {
             removalCapability: removalCapability,
             removalReason: row["removalReason"] as? String ?? "",
             removalScopeAllMatching: row["removalScopeAllMatching"] as? Bool ?? false,
-            deferredIssue: row["deferredIssue"] as? Int
+            deferredIssue: row["deferredIssue"] as? Int,
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
         )
     }
 
