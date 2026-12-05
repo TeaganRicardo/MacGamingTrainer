@@ -135,6 +135,8 @@ def _verify_backend_files(module, packaged_module_dir):
             raise ValueError(f'Unexpected runtime backend path: {item}')
         if item.is_file():
             actual.add(item.relative_to(packaged_module_dir).as_posix())
+            if stat.S_IMODE(item.stat().st_mode) != 0o644:
+                raise ValueError(f'{module.id}: packaged backend file mode must be 0644: {item}')
     if actual != expected:
         raise ValueError(
             f'{module.id}: backend files differ from the runtime plan '
@@ -159,8 +161,6 @@ def _verify_backend_files(module, packaged_module_dir):
             or source.read_bytes() != packaged.read_bytes()
         ):
             raise ValueError(f'{module.id}: packaged backend file differs from source: {packaged}')
-        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
-            raise ValueError(f'{module.id}: packaged backend file mode differs from source: {packaged}')
 
     source_directories = {Path('.')}
     for relative in module.backend_files:
