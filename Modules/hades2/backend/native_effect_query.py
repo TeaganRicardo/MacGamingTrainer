@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.adapter import AdapterError
 from .native_library import image_uuid as _image_uuid, load_native_library
+from .config import MODULE_NATIVE_DIR
 
 
 @dataclass(frozen=True)
@@ -16,7 +17,7 @@ def prepare_native_query(transport, lldb):
     # Transport's symbol-based compatibility fallback cannot authorize offsets.
     if transport.runtime_uuid != transport.known_uuid:
         return None
-    path = Path(__file__).with_name('native') / 'libMGTNativeEffectQuery.dylib'
+    path = MODULE_NATIVE_DIR / 'libMGTNativeEffectQuery.dylib'
     try:
         loaded = load_native_library(
             transport, lldb, path,
