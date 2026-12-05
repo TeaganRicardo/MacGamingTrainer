@@ -34,78 +34,54 @@ struct Hades2BoonAcquisitionPanel: View {
                     }
                     .accessibilityIdentifier("hades2.acquisition.review")
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    TrainerDualInlinePickerLayout(
-                        minimumPickerWidth: 144,
-                        maximumPickerWidth: theme.pickerActionMaxWidth,
-                        minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
-                        minimumActionWidth: theme.compactActionWidth
-                    ) {
-                        exactBoonCaption("hades2.spawn.chaosBlessing")
-                        Picker(text("hades2.spawn.chaosBlessing"), selection: $model.selectedChaosBlessing) {
-                            if chaosBlessingOptions.isEmpty {
-                                Text(text("hades2.spawn.noItems")).tag("")
-                            }
-                            ForEach(chaosBlessingOptions) { option in
-                                Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
-                            }
+                TrainerDualInlinePickerLayout(
+                    minimumPickerWidth: 144,
+                    maximumPickerWidth: theme.pickerActionMaxWidth,
+                    minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
+                    minimumActionWidth: theme.compactActionWidth
+                ) {
+                    exactBoonCaption("hades2.spawn.chaosBlessing")
+                    Picker(text("hades2.spawn.chaosBlessing"), selection: $model.selectedChaosBlessing) {
+                        if chaosBlessingOptions.isEmpty {
+                            Text(text("hades2.spawn.noItems")).tag("")
                         }
-                        .labelsHidden()
-                        .trainerPicker(.layoutAllocated, state: !chaosBlessingOptions.isEmpty ? .interactive : .unavailable)
-
-                        exactBoonCaption("hades2.spawn.chaosCurse")
-                        Picker(text("hades2.spawn.chaosCurse"), selection: $model.selectedChaosCurse) {
-                            if chaosCurseOptions.isEmpty {
-                                Text(text("hades2.spawn.noItems")).tag("")
-                            }
-                            ForEach(chaosCurseOptions) { option in
-                                Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
-                            }
-                        }
-                        .labelsHidden()
-                        .trainerPicker(.layoutAllocated, state: !chaosCurseOptions.isEmpty ? .interactive : .unavailable)
-
-                        exactBoonShortcut(.acquireChaosPair)
-                        TrainerSecondaryActionButton(
-                            title: text(review == .chaos
-                                ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                            enabled: model.canAcquireChaosPair
-                                && chaosBlessingOptions.contains(where: { $0.id == blessing })
-                                && chaosCurseOptions.contains(where: { $0.id == curse }),
-                            widthRole: .compactRow
-                        ) {
-                            _ = model.acquireChaosPair(
-                                blessingReward: blessing,
-                                curseReward: curse,
-                                invocation: review == .chaos ? .confirmation : .button
-                            )
+                        ForEach(chaosBlessingOptions) { option in
+                            Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
                         }
                     }
-                    .onAppear { repairChaosPairSelections() }
-                    .onChange(of: model.exactBoonOptions.map(\.id)) { _, _ in repairChaosPairSelections() }
+                    .labelsHidden()
+                    .trainerPicker(.layoutAllocated, state: !chaosBlessingOptions.isEmpty ? .interactive : .unavailable)
 
-                    HStack(spacing: 6) {
-                        Text(text("hades2.spawn.chaosEncounters"))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: true, vertical: false)
-                        TrainerNumberField(
-                            text: $model.chaosEncounters,
-                            accessibilityLabel: text("hades2.spawn.chaosEncounters"),
-                            accessibilityIdentifier: "hades2.spawn.chaosEncounters",
-                            width: theme.inlineFieldWidth,
-                            enabled: !chaosBlessingOptions.isEmpty && !chaosCurseOptions.isEmpty,
-                            onCommit: { completion in
-                                guard completion.changed else { return completion.text }
-                                guard let count = Int(completion.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                                      (1...100).contains(count) else {
-                                    return completion.rejected(message: text("hades2.error.chaosEncountersRange"))
-                                }
-                                return String(count)
-                            }
+                    exactBoonCaption("hades2.spawn.chaosCurse")
+                    Picker(text("hades2.spawn.chaosCurse"), selection: $model.selectedChaosCurse) {
+                        if chaosCurseOptions.isEmpty {
+                            Text(text("hades2.spawn.noItems")).tag("")
+                        }
+                        ForEach(chaosCurseOptions) { option in
+                            Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .trainerPicker(.layoutAllocated, state: !chaosCurseOptions.isEmpty ? .interactive : .unavailable)
+
+                    exactBoonShortcut(.acquireChaosPair)
+                    TrainerSecondaryActionButton(
+                        title: text(review == .chaos
+                            ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
+                        enabled: model.canAcquireChaosPair
+                            && chaosBlessingOptions.contains(where: { $0.id == blessing })
+                            && chaosCurseOptions.contains(where: { $0.id == curse }),
+                        widthRole: .compactRow
+                    ) {
+                        _ = model.acquireChaosPair(
+                            blessingReward: blessing,
+                            curseReward: curse,
+                            invocation: review == .chaos ? .confirmation : .button
                         )
-                        .modifier(Hades2DraftGeneration(model: model))
                     }
                 }
+                .onAppear { repairChaosPairSelections() }
+                .onChange(of: model.exactBoonOptions.map(\.id)) { _, _ in repairChaosPairSelections() }
 
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
