@@ -105,7 +105,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-arcana-equipment-") as temporary:
     assert saved["MetaUpgradeState"]["ManaOverTime"]["Unlocked"] is True
     assert saved["MetaUpgradeLimitLevel"] == 3, "automatic teardown revoked purchased capacity"
 
-    editor = Hades2SaveWorkspace.open(service, game_path=base / "no-game")
+    game = base / "Fixture.app"
+    help_text = game / "Contents/Resources/Content/Game/Text/en/HelpText.en.sjson"
+    help_text.parent.mkdir(parents=True)
+    help_text.write_text('{ Id = "DaggerBlockAspect" Description = "A fixture aspect description." }', encoding="utf-8")
+    editor = Hades2SaveWorkspace.open(service, game_path=game)
     equipment = {row["id"]: row for row in editor.query(domain="weapons", language="en", limit=200)["items"]}
     assert equipment["weapon:WeaponStaffSwing"]["editable"], "starter ownership is arbitrarily read-only"
     assert equipment["familiarUpgrade:FrogHealthBonus"]["editable"], "missing native owner cannot be created"
@@ -114,7 +118,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-arcana-equipment-") as temporary:
     editor.stage("familiarSelected:FrogFamiliar", "set", True)
     editor.stage("tool:ToolPickaxe", "set", 2)
     editor.stage("weapon:WeaponStaffSwing", "set", True)
-    effects = {row["id"] for row in editor.review()["changes"]}
+    equipment_review = editor.review(language="en")
+    aspect_review = next(row for row in equipment_review["actions"] if row["id"] == "aspectSelection:WeaponDagger")
+    descriptions = equipment["aspectSelection:WeaponDagger"]["choiceDescriptions"]
+    assert descriptions["DaggerBlockAspect"]["en"]["text"] == "A fixture aspect description."
+    assert aspect_review["choiceDescriptions"] == descriptions
+    effects = {row["id"] for row in equipment_review["changes"]}
     assert {"linked:weapon:WeaponDagger", "linked:aspect:DaggerBlockAspect",
             "linked:familiar:FrogFamiliar"}.issubset(effects)
     editor.apply()

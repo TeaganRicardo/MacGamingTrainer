@@ -177,6 +177,7 @@ struct Hades2ResourcesSection: View {
                 },
                 itemLabel: { resourcePopupLabel($0).plainText },
                 popupItemLabel: resourcePopupLabel,
+                itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) },
                 onEditingChanged: tracking(.material),
                 onCommit: model.textCompletion(.resource(selectedMaterial), localization: localization)
             )

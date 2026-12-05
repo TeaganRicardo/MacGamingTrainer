@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'Tools' / 'games' / 'hades'))
 
-from games.hades.catalog import catalog, get_entry, resource_catalog, data, trait_names
-from generate_hades_catalog import generate, RESOURCE_TEXT_IDS, EVIDENCE_SCRIPTS
+from games.hades.catalog import catalog, get_entry, resource_catalog, data, trait_names, trait_description
+from generate_hades_catalog import generate, render_description, RESOURCE_TEXT_IDS, EVIDENCE_SCRIPTS
 from lua_runtime_support import require_lua52
 
 zeus = get_entry('ZeusWeaponTrait')
@@ -70,6 +70,25 @@ assert 'Scripts/NPCData.lua' in data()['sourceEvidence']['files']
 assert all(len(value) == 64 for value in data()['sourceEvidence']['files'].values())
 assert all('{' not in row['name'] and '{' not in row['description'] for row in catalog())
 assert trait_names()['GodModeTrait'] == {'zh-CN': '天外飞仙', 'en': 'Deus Ex Machina'}
+assert all(all(row['descriptions'].get(language) for language in ('en', 'zh-CN'))
+           for row in data()['entries'] + data()['resources'])
+assert 'Bloodstone' in trait_description('AmmoBoltTrait')['en']
+assert '血石' in trait_description('AmmoBoltTrait')['zh-CN']
+assert '…%' in trait_description('PoisonCritVulnerabilityTrait')['en']
+assert not trait_description('missing_native_trait')
+aspects = json.loads((ROOT / 'Backend/games/hades/save_catalog.json').read_text())['weapons']
+assert all(all(trait_description(aspect['trait']).get(language) for language in ('en', 'zh-CN'))
+           for weapon_aspects in aspects.values() for aspect in weapon_aspects)
+typing_text = {
+    'Base': {'Description': '{@Style}Gain {!Icons.Ammo} at +{$TooltipData.Value:P}.\\Column 380\n\n{!Icons.Bullet}2'},
+    'Inherited': {'InheritFrom': 'Base'},
+    'Ammo': {'DisplayName': '{!Icons.Ammo} Bloodstone'},
+    'CycleOne': {'InheritFrom': 'CycleTwo'},
+    'CycleTwo': {'InheritFrom': 'CycleOne'},
+}
+assert render_description(typing_text, 'Inherited', 'en') == 'Gain Bloodstone at +…%.\n\n• 2'
+assert render_description(typing_text, 'CycleOne', 'en') == ''
+assert render_description(typing_text, 'Missing', 'zh-CN') == ''
 
 with tempfile.TemporaryDirectory(prefix='mgt-hades-catalog-') as directory:
     content = Path(directory)

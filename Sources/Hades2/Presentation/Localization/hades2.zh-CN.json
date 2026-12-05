@@ -1,5 +1,8 @@
 {
   "entries": {
+    "hades2.description.contextUnavailable": "部分数值取决于当前游戏状态。",
+    "hades2.description.officialChinese": "官方原文（中文）",
+    "hades2.description.officialEnglish": "官方原文（英文）",
     "hades2.acquisition.adjustedRarity": "已自动调整为此目标支持的稀有度：",
     "hades2.acquisition.adjustedRarityCompact": "自动 →",
     "hades2.acquisition.chooseReward": "请选择奖励",

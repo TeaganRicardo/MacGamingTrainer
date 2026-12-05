@@ -392,6 +392,7 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
 struct HadesResourceDefinition: Decodable, Identifiable, Equatable {
     let id: String
     let names: [String: String]
+    var descriptions: [String: String]? = nil
     func name(language: String) -> String { names[language] ?? names["en"] ?? id }
 }
 
@@ -401,6 +402,8 @@ struct HadesCatalogPayload: Decodable {
     let traitNames: [String: [String: String]]?
     let worldRewards: [HadesWorldReward]?
     let worldTerms: [String: [String: String]]?
+    let worldDescriptions: [String: [String: String]]?
+    let traitDescriptions: [String: [String: String]]?
 }
 
 struct HadesNumberDraft {

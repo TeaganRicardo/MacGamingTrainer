@@ -1,5 +1,6 @@
 {
   "entries": {
+    "hades.description.variableValues": "… 表示数值取决于当前游戏情境，或此处未显示。",
     "hades.saveEditor.title": "存档编辑器",
     "hades.saveEditor.source": "读取来源",
     "hades.saveEditor.selectSource": "选择来源文件",

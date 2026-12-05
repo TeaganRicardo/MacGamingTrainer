@@ -160,7 +160,11 @@ struct HadesSaveFile: Decodable, Identifiable, Equatable {
 }
 
 struct HadesSaveEditorRow: Decodable, Identifiable, Equatable {
-    struct Choice: Decodable, Equatable { let name: String; let value: HadesSaveValue }
+    struct Choice: Decodable, Equatable {
+        let name: String
+        let value: HadesSaveValue
+        let descriptions: [String: String]?
+    }
     struct Content: Decodable, Equatable { let speaker: String; let text: String }
     let baselineGeneration: String
     let content: [Content]?

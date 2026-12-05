@@ -36,7 +36,7 @@ package struct TrainerPopupLabel: Equatable {
 /// Entry in a hierarchical popup selector menu (`TrainerNestedPopupButton`).
 package enum TrainerPopupMenuEntry: Equatable {
     case sectionHeader(String)
-    case item(id: String, label: TrainerPopupLabel, enabled: Bool, selected: Bool)
+    case item(id: String, label: TrainerPopupLabel, enabled: Bool, selected: Bool, toolTip: String? = nil)
     case submenu(label: TrainerPopupLabel, enabled: Bool, entries: [TrainerPopupMenuEntry])
 }
 
@@ -49,6 +49,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     let entries: [TrainerPopupMenuEntry]
     let accessibilityLabel: String
     var accessibilityIdentifier: String? = nil
+    let toolTip: String?
     let onSelect: (String) -> Void
 
     package init(
@@ -56,19 +57,23 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         entries: [TrainerPopupMenuEntry],
         accessibilityLabel: String,
         accessibilityIdentifier: String? = nil,
+        toolTip: String? = nil,
         onSelect: @escaping (String) -> Void
     ) {
         self.title = title
         self.entries = entries
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.toolTip = toolTip
         self.onSelect = onSelect
     }
 
-    package final class Coordinator: NSObject {
+    @MainActor package final class Coordinator: NSObject {
         var parent: TrainerNestedPopupButton
         var lastEntries: [TrainerPopupMenuEntry]?
         var lastMenuEnabled: Bool?
+        var selectedToolTip: String?
+        let descriptionHover = TrainerPopupDescriptionHover()
 
         init(_ parent: TrainerNestedPopupButton) {
             self.parent = parent
@@ -85,7 +90,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     }
 
     package func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        let button = TrainerPopupDescriptionButton(frame: .zero, pullsDown: false)
+        button.descriptionHover = context.coordinator.descriptionHover
+        context.coordinator.descriptionHover.button = button
         button.controlSize = .regular
         button.font = .systemFont(ofSize: NSFont.systemFontSize)
         button.alignment = .left
@@ -109,13 +116,20 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         button.setAccessibilityValue(title.plainText)
 
         if context.coordinator.lastEntries != entries || context.coordinator.lastMenuEnabled != enabled {
+            context.coordinator.descriptionHover.reset()
             let menu = NSMenu(title: accessibilityLabel)
+            if hasDescriptions(in: entries) { menu.delegate = context.coordinator.descriptionHover }
             menu.autoenablesItems = false
             populateMenu(menu, with: entries, coordinator: context.coordinator, controlEnabled: enabled)
             button.menu = menu
             context.coordinator.lastEntries = entries
             context.coordinator.lastMenuEnabled = enabled
+            context.coordinator.selectedToolTip = selectedToolTip(in: entries)
         }
+
+        let closedToolTip = toolTip ?? context.coordinator.selectedToolTip
+        context.coordinator.descriptionHover.closedText = closedToolTip
+        button.setAccessibilityHelp(closedToolTip)
 
         let titleFont = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
         let titleItem = NSMenuItem(title: title.plainText, action: nil, keyEquivalent: "")
@@ -131,13 +145,42 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             cell.setAccessibilityLabel(accessibilityLabel)
             cell.setAccessibilityIdentifier(accessibilityIdentifier)
             cell.setAccessibilityValue(title.plainText)
+            cell.setAccessibilityHelp(closedToolTip)
         }
+    }
+
+    package static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
+        coordinator.descriptionHover.reset()
     }
 
     package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         let height = nsView.intrinsicContentSize.height
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? nsView.intrinsicContentSize.width
         return CGSize(width: width, height: height)
+    }
+
+    private func hasDescriptions(in entries: [TrainerPopupMenuEntry]) -> Bool {
+        entries.contains {
+            switch $0 {
+            case let .item(_, _, _, _, text): return text?.isEmpty == false
+            case let .submenu(_, _, children): return hasDescriptions(in: children)
+            case .sectionHeader: return false
+            }
+        }
+    }
+
+    private func selectedToolTip(in entries: [TrainerPopupMenuEntry]) -> String? {
+        for entry in entries {
+            switch entry {
+            case let .item(_, _, _, true, toolTip):
+                if let toolTip { return toolTip }
+            case let .submenu(_, _, children):
+                if let toolTip = selectedToolTip(in: children) { return toolTip }
+            default:
+                break
+            }
+        }
+        return nil
     }
 
     private func populateMenu(
@@ -157,7 +200,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                     item.isEnabled = false
                     menu.addItem(item)
                 }
-            case let .item(id, label, itemEnabled, selected):
+            case let .item(id, label, itemEnabled, selected, toolTip):
                 let effectiveEnabled = controlEnabled && itemEnabled
                 let item = NSMenuItem(
                     title: label.plainText,
@@ -168,6 +211,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                 item.representedObject = id
                 item.isEnabled = effectiveEnabled
                 item.state = selected ? .on : .off
+                item.setAccessibilityHelp(toolTip)
                 item.attributedTitle = label.attributed(
                     font: menuFont,
                     primaryColor: nil,
@@ -184,6 +228,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                     mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
                 )
                 let child = NSMenu(title: label.plainText)
+                if menu.delegate != nil { child.delegate = coordinator.descriptionHover }
                 child.autoenablesItems = false
                 populateMenu(child, with: subEntries, coordinator: coordinator, controlEnabled: effectiveEnabled)
                 item.submenu = child

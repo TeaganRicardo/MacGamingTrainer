@@ -11,16 +11,22 @@ from games.hades2 import catalog, localization, preparation
 
 def localized(payload, zh, en):
     original = localization.official_display_names
+    original_descriptions = localization.official_descriptions
 
     def fake_names(identifiers, language="zh-CN", game_path=None):
         source = zh if language == "zh-CN" else en if language == "en" else {}
         return {key: source[key] for key in identifiers if key in source}
 
+    def fake_descriptions(identifiers, language="zh-CN", game_path=None):
+        return {}
+
     localization.official_display_names = fake_names
+    localization.official_descriptions = fake_descriptions
     try:
         return catalog.localize_catalog(payload)
     finally:
         localization.official_display_names = original
+        localization.official_descriptions = original_descriptions
 
 
 # The resident/runtime side owns stable resource identity and live values only.
@@ -183,6 +189,7 @@ assert "sectionKind =" in lua
 view = (ROOT / "Sources/Hades2/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
 assert "localization.language == .en ? item.englishSectionTitle : item.sectionTitle" in view
 assert "popupItemLabel: resourcePopupLabel" in view
+assert "itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) }" in view
 assert 'TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)' in view
 
 print("hades2_resource_presentation_authority_ok")

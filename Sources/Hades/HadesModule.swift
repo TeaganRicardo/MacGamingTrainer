@@ -53,6 +53,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// The shown selection of each Generate row; its shortcut generates it.
     @Published var selectedRewards: [HadesRewardGroup: String] = [:]
     @Published private(set) var worldTerms: [String: [String: String]] = [:]
+    @Published private(set) var worldDescriptions: [String: [String: String]] = [:]
+    @Published private(set) var traitDescriptions: [String: [String: String]] = [:]
     @Published private(set) var catalog: [HadesCatalogEntry] = []
     @Published private(set) var resourceCatalog: [HadesResourceDefinition] = []
     /// Exactly one session-scoped row controls acquisition rarity/level.
@@ -1264,6 +1266,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             traitNames = decoded.traitNames ?? [:]
             worldRewards = decoded.worldRewards ?? []
             worldTerms = decoded.worldTerms ?? [:]
+            worldDescriptions = decoded.worldDescriptions ?? [:]
+            traitDescriptions = decoded.traitDescriptions ?? [:]
             // Each Generate row shows a reward the catalog still offers it.
             for group in HadesRewardGroup.allCases {
                 let offered = rewards(in: group)

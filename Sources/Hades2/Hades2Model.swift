@@ -222,7 +222,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     var forceEnableRerolls = false
     var damageMultiplier = Hades2MultiplierKey.damageMultiplier.defaultValue
     var gameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
-    /// Verified Process Time Warp observation; nil is unknown, not 1×.
     var boonRarityTarget = "Heroic"
     // These wire keys now mean force one currently eligible special boon
     // into the native three-choice pool.

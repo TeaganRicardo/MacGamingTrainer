@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'Tools' / 'games' / 'hades'))
 
-from games.hades.world import reward_catalog
+from games.hades.world import reward_catalog, runtime_definitions, world_descriptions
 import generate_hades_world_catalog as generator
 
 rows = reward_catalog()
@@ -54,13 +54,14 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-world-groups-') as directory:
     (content / 'Scripts').mkdir()
     for name in generator.SCRIPTS:
         (content / 'Scripts' / name).write_text('-- provenance-only native source\n')
-    identifiers = [*generator.LOOT, *generator.CONSUMABLES, *generator.TERMS.values(),
-                   *generator.SECTION_TEXT_IDS.values()]
+    identifiers = list(dict.fromkeys([*generator.LOOT, *generator.CONSUMABLES, *generator.TERMS.values(),
+                                      *generator.SECTION_TEXT_IDS.values(), *generator.REWARD_DESCRIPTION_IDS.values()]))
     for language in ('zh-CN', 'en'):
         text = content / 'Game/Text' / language
         text.mkdir(parents=True)
         (text / f'HelpText.{language}.sjson').write_text('\n'.join(
-            '{ Id = ' + json.dumps(name) + ' DisplayName = ' + json.dumps(f'{language}:{name}') + ' }'
+            '{ Id = ' + json.dumps(name) + ' DisplayName = ' + json.dumps(f'{language}:{name}') + (' Description = ' + json.dumps(f'{language} native resource help') if name in ('Gem', 'Currency') else '')
+            + ' }'
             for name in identifiers))
         (text / f'MiscText.{language}.sjson').write_text('{ Texts = [] }')
     generated = generator.generate(content)
@@ -74,5 +75,11 @@ committed = json.loads((ROOT / 'Backend/games/hades/world_catalog.json').read_te
 assert grouping(generated['rewards'].values()) == grouping(committed['rewards'].values())
 assert generated['rewards']['TrialUpgrade']['sectionNames'] == {
     'zh-CN': 'zh-CN:NPC_Chaos_01', 'en': 'en:NPC_Chaos_01'}
+
+assert generated['descriptions']['GemDrop'] == {'en': 'en native resource help', 'zh-CN': 'zh-CN native resource help'}
+assert generated['descriptions']['Money'] == generated['descriptions']['RoomRewardMoneyDrop']
+assert 'StackUpgrade' not in world_descriptions() and 'WeaponUpgrade' not in world_descriptions()
+assert world_descriptions()['RoomRewardMoneyDrop'] == world_descriptions()['Money']
+assert all('descriptions' not in definition for definition in runtime_definitions().values())
 
 print('hades_world_reward_groups_ok')

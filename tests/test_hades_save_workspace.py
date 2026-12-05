@@ -79,6 +79,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
         assert all('set' in row['operations'] for row in page['rows'])
     global_ids = {row['id'] for row in workspace.query(domain='all', language='en', limit=200)['rows']}
     assert {'resource:MetaPoints', 'mirror:1', 'aspectSelection:SwordWeapon'} <= global_ids
+    sword = next(row for row in workspace.query(domain='equipment', language='en', limit=200)['rows']
+                 if row['id'] == 'aspectSelection:SwordWeapon')
+    assert len(sword['choices']) == 4
+    assert all(set(choice['descriptions']) == {'en', 'zh-CN'} and all(choice['descriptions'].values())
+               for choice in sword['choices'])
     assert any(row['id'] == 'mirror:1' for row in workspace.query(domain='all', language='en', query='影子袭击')['rows'])
     assert any(row['id'] == 'mirror:1' for row in workspace.query(domain='progression', language='en', query='影子袭击')['rows'])
     # Every returned owner is complete, even with a one-row request.

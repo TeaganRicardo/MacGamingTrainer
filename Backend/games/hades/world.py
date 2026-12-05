@@ -26,6 +26,10 @@ def world_terms():
     return _DATA['terms']
 
 
+def world_descriptions():
+    return _DATA['descriptions']
+
+
 def runtime_definitions():
     return {identifier: {key: value for key, value in row.items() if key not in _PRESENTATION_FIELDS}
             for identifier, row in REWARDS.items()}

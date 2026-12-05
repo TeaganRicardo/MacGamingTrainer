@@ -42,7 +42,8 @@ struct Hades2ChamberFacilityPanel: View {
                 title: model.selectedFacility.map(facilityLabel) ?? TrainerPopupLabel(primary: emptyFacilityTitle),
                 entries: model.facilityOptions.map { facility in
                     .item(id: facility.id, label: facilityLabel(facility),
-                          enabled: facility.scopeToken != nil, selected: facility.id == model.selectedFacilityID)
+                          enabled: facility.scopeToken != nil, selected: facility.id == model.selectedFacilityID,
+                          toolTip: Hades2Presentation.description(facility.officialDescription, using: localization))
                 },
                 accessibilityLabel: text("hades2.facility.title"),
                 accessibilityIdentifier: "hades2.facility.selection"
@@ -51,7 +52,9 @@ struct Hades2ChamberFacilityPanel: View {
                 .rowAction,
                 state: model.connected && !model.facilityOptions.isEmpty ? .interactive : .unavailable
             )
-            .help(help)
+            .help(model.selectedFacility.flatMap {
+                Hades2Presentation.description($0.officialDescription, using: localization)
+            } ?? help)
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),

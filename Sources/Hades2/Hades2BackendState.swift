@@ -353,10 +353,12 @@ struct Hades2StatePatch {
                       let label = row["labelKey"] as? String,
                       !label.isEmpty, label.count <= 100 else { return nil }
                 if let token = row["scopeToken"] as? String, !token.isEmpty, token.count <= 128 {
-                    return .init(id: id, labelKey: label, scopeToken: token, reason: nil)
+                    return .init(officialDescription: Hades2OfficialDescription.decode(row["officialDescription"]),
+                                 id: id, labelKey: label, scopeToken: token, reason: nil)
                 }
                 if let reason = row["reason"] as? String, !reason.isEmpty {
-                    return .init(id: id, labelKey: label, scopeToken: nil, reason: reason)
+                    return .init(officialDescription: Hades2OfficialDescription.decode(row["officialDescription"]),
+                                 id: id, labelKey: label, scopeToken: nil, reason: reason)
                 }
                 return nil
             }
@@ -548,7 +550,8 @@ struct Hades2StatePatch {
             sortSection: row["sortSection"] as? Int ?? Int.max,
             sortGroup: row["sortGroup"] as? Int ?? Int.max,
             sortOrder: row["sortOrder"] as? Int ?? Int.max,
-            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"]),
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 
@@ -665,7 +668,8 @@ struct Hades2StatePatch {
             removalReason: row["removalReason"] as? String ?? "",
             removalScopeAllMatching: row["removalScopeAllMatching"] as? Bool ?? false,
             deferredIssue: row["deferredIssue"] as? Int,
-            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"]),
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 
@@ -683,7 +687,8 @@ struct Hades2StatePatch {
             count: number(row["count"]) ?? 0, locked: row["locked"] as? Bool ?? false,
             sectionTitle: row["sectionTitle"] as? String ?? "",
             englishSectionTitle: row["englishSectionTitle"] as? String ?? "",
-            sortOrder: row["sortOrder"] as? Int ?? Int.max
+            sortOrder: row["sortOrder"] as? Int ?? Int.max,
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 }

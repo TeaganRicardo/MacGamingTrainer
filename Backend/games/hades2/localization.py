@@ -10,6 +10,7 @@ from .config import GAME_APP
 
 _DEFAULT_GAME_APP = GAME_APP
 _OFFICIAL_TEXT_CACHE = {}
+_OFFICIAL_DESCRIPTION_CACHE = {}
 _RESOLVED_GAME_APP = None
 
 
@@ -18,6 +19,7 @@ def invalidate_display_names():
     global _RESOLVED_GAME_APP
     _RESOLVED_GAME_APP = None
     _OFFICIAL_TEXT_CACHE.clear()
+    _OFFICIAL_DESCRIPTION_CACHE.clear()
 
 
 def _resolve_game_app(game_path=None):
@@ -34,6 +36,8 @@ def _resolve_game_app(game_path=None):
             return _RESOLVED_GAME_APP
         invalidate_display_names()
     from .preparation import resolve_paths
+    # Unpinned live lookups prefer the active game bundle. Offline Save Editor
+    # callers resolve their install without a process probe and pass it explicitly.
     game = resolve_paths()[0]
     if game.exists():
         _RESOLVED_GAME_APP = game
@@ -62,10 +66,195 @@ def _clean_display_name(value):
     value = re.sub(r'\s*·\s*', ' · ', value)
     return value.strip(' \t\r\n·')
 
-def _load_official_display_names(language, game_path=None):
-    language = str(language)
-    game = _resolve_game_app(game_path)
+# The approved text families describe game content. Dialogue/Codex prose and
+# patch notes are not substitute effect descriptions, even on an ID collision.
+_DESCRIPTION_FILES = ('HelpText', 'TraitText', 'ScreenText', 'MiscText')
+_DESCRIPTION_TOKEN = re.compile(r'\{([^{}]*)\}')
+_DESCRIPTION_ICONS = {
+    'Currency': 'Money',
+    'Health': 'Health',
+    'HealthUp': 'HealthUp',
+    'Mana': 'Mana',
+    'ManaUp': 'ManaUp',
+    'ManaCrystal': 'Grasp',
+    'Armor': 'Armor',
+}
+_LITERAL_ICONS = {
+    'Omega': 'Ω', 'Omega_NoTooltip': 'Ω', 'Slash': '/',
+    'DivLong': '\n', 'DivShort': '\n',
+}
+
+
+def _render_official_description(raw, names, language, garden_seed_grow_times=None):
+    # Keyword terms can carry semantic glyphs that the compact title lexer
+    # intentionally strips. Preserve Omega here rather than calling it Moves.
+    def keyword(identifier):
+        return names.get(identifier)
+
+    garden_seed_grow_times = garden_seed_grow_times or {}
+    unavailable = False
+
+    def substitute(match):
+        nonlocal unavailable
+        token = match.group(1)
+        if token.startswith('#') or token in {'RU', 'CF'}:
+            return ''
+        if token.startswith('$Keywords.'):
+            identifier = token[len('$Keywords.'):].split(':', 1)[0]
+            name = keyword(identifier)
+            if name:
+                return name
+        if token.startswith('$ResourceData.') and token.endswith('.Name'):
+            identifier = token[len('$ResourceData.'):-len('.Name')]
+            name = names.get(identifier)
+            if name:
+                return name
+        if token.startswith('$GardenData.Seeds.') and token.endswith('.GrowTimeMax'):
+            identifier = token[len('$GardenData.Seeds.'):-len('.GrowTimeMax')]
+            value = garden_seed_grow_times.get(identifier)
+            if value is not None:
+                return str(int(value)) if float(value).is_integer() else str(value)
+        if token.startswith('!Icons.'):
+            icon = token[len('!Icons.'):].removesuffix('_NoTooltip')
+            if icon in _LITERAL_ICONS:
+                return _LITERAL_ICONS[icon]
+            # GrowTimeMax is measured in native TimeTicks, not seconds. Preserve
+            # the clock symbol instead of inventing a human time unit.
+            if icon == 'Clock':
+                return '◷'
+            name = names.get(_DESCRIPTION_ICONS.get(icon, icon))
+            if name:
+                # Avoid spelling an icon's label twice when the native text
+                # immediately repeats it as a word or ResourceData name.
+                tail = match.string[match.end():].lstrip()
+                while tail.startswith('{#') and '}' in tail:
+                    tail = tail[tail.index('}') + 1:].lstrip()
+                resource_name = re.match(r'\{\$ResourceData\.([A-Za-z0-9_]+)\.Name\}', tail)
+                if resource_name and names.get(resource_name.group(1)) == name:
+                    return ''
+                if tail.startswith(name):
+                    next_character = tail[len(name):len(name) + 1]
+                    if not next_character or not next_character.isalnum():
+                        return ''
+                return ' ' + name + ' '
+        # Values depend on native tooltip context (rarity, level, run state).
+        # Never evaluate game expressions or borrow a value from another row.
+        unavailable = True
+        implicit_percent = token.endswith(':P') and match.string[match.end():match.end() + 1] != '%'
+        return '…%' if implicit_percent else '…'
+
+    rendered = raw
+    while (updated := _DESCRIPTION_TOKEN.sub(substitute, rendered)) != rendered:
+        rendered = updated
+    rendered = rendered.replace('\r\n', '\n').replace('\r', '\n')
+    lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in rendered.split('\n')]
+    text = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+    text = re.sub(r' +([,，。.!！?？:：;；])', r'\1', text)
+    if language == 'zh-CN':
+        # Native Chinese records sometimes retain spaces around icon/resource
+        # tokens. Once both sides resolve to CJK text, keep Chinese typography
+        # compact instead of exposing an artificial gap between characters.
+        text = re.sub(r'(?<=[\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])', '', text)
+    if language == 'en':
+        text = re.sub(r'(…%?)(?=[A-Za-z])', r'\1 ', text)
+    if not any(character.isalnum() for character in text):
+        return None
+    if '{' in text or '}' in text:
+        # Malformed source: do not leak a partial template as official text.
+        return None
+    return {'text': text, 'unavailableValues': unavailable}
+
+
+def _garden_data_paths(game):
+    return (
+        game / 'Contents/Resources/Content/Scripts/GardenData.lua',
+        game / 'Contents/Resources/Scripts/GardenData.lua',
+    )
+
+
+def _load_garden_seed_grow_times(paths):
+    path = next((candidate for candidate in paths if candidate.is_file()), None)
+    if path is None:
+        return {}
+    try:
+        source = path.read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return {}
+    seeds = re.search(r'(?m)^\tSeeds\s*=\s*\{([\s\S]*?)^\t\}', source)
+    if not seeds:
+        return {}
+    result = {}
+    entries = re.finditer(
+        r'(?m)^\t\t([A-Za-z0-9_]+)\s*=\s*\{([\s\S]*?)(?=^\t\t[A-Za-z0-9_]+\s*=\s*\{|\Z)',
+        seeds.group(1),
+    )
+    for entry in entries:
+        growth = re.search(r'(?m)^\t\t\tGrowTimeMax\s*=\s*(\d+(?:\.\d+)?)\s*,?', entry.group(2))
+        if growth:
+            value = float(growth.group(1))
+            if value >= 0 and value.is_integer():
+                result[entry.group(1)] = int(value)
+    return result
+
+
+def _source_signature(paths):
+    signature = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            signature.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            signature.append(None)
+    return tuple(signature)
+
+
+class _DescriptionIndex:
+    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths,
+                 garden_seed_grow_times):
+        self.source_paths = source_paths
+        self.source_signature = _source_signature(source_paths)
+        self.descriptions = descriptions
+        self.inherited_from = inherited_from
+        self.names = {
+            **names,
+            **{
+                identifier: _clean_display_name(
+                    re.sub(r'\{!Icons\.Omega(?:_NoTooltip)?\}', 'Ω', value)
+                )
+                for identifier, value in raw_names.items()
+                if '{!Icons.Omega' in value
+            },
+        }
+        self.language = language
+        self.garden_seed_grow_times = garden_seed_grow_times
+        self.rendered = {}
+
+    def get(self, identifier):
+        if identifier in self.rendered:
+            return self.rendered[identifier]
+        current = identifier
+        seen = set()
+        description = None
+        while current and current not in seen:
+            seen.add(current)
+            if current in self.descriptions:
+                description = _render_official_description(
+                    self.descriptions[current], self.names, self.language, self.garden_seed_grow_times
+                )
+                if description is not None:
+                    description['textId'] = current
+                break
+            current = self.inherited_from.get(current)
+        self.rendered[identifier] = description
+        return description
+
+
+def _load_official_display_names(language, game):
     cache_key = (str(game), language)
+    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    if index is not None and index.source_signature != _source_signature(index.source_paths):
+        _OFFICIAL_DESCRIPTION_CACHE.pop(cache_key, None)
+        _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
     cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -77,6 +266,9 @@ def _load_official_display_names(language, game_path=None):
         game / 'Contents/Resources/Game/Text',
         game / 'Contents/Resources/Content/Text',
     ]
+    garden_data_paths = _garden_data_paths(game)
+    source_paths = {game, *(root / language for root in roots), *garden_data_paths}
+    garden_seed_grow_times = _load_garden_seed_grow_times(garden_data_paths)
     roots = [root for root in roots if root.exists()] or [game]
     candidates = set()
     try:
@@ -90,13 +282,22 @@ def _load_official_display_names(language, game_path=None):
     id_pattern = re.compile(r'\bId\s*=\s*"((?:\\.|[^"\\])*)"')
     display_pattern = re.compile(r'\bDisplayName\s*=\s*"((?:\\.|[^"\\])*)"')
     inherit_pattern = re.compile(r'\bInheritFrom\s*=\s*(?:\{\s*)?"((?:\\.|[^"\\])*)"')
+    description_pattern = re.compile(r'\bDescription\s*=\s*"((?:\\.|[^"\\])*)"')
     inherited_from = {}
+    descriptions = {}
+    description_parents = {}
     objectives = {}
+    raw_names = {}
     for path in files:
         try:
             text = path.read_text(encoding='utf-8-sig', errors='replace')
         except OSError:
             continue
+        allow_descriptions = any(
+            path.name in (f'{family}.{language}.sjson', f'{family}.sjson') for family in _DESCRIPTION_FILES
+        )
+        if allow_descriptions:
+            source_paths.add(path)
         ids = list(id_pattern.finditer(text))
         for index, match in enumerate(ids):
             identifier = _sjson_unescape(match.group(1))
@@ -104,12 +305,20 @@ def _load_official_display_names(language, game_path=None):
             display = display_pattern.search(text, match.end(), end)
             if display and identifier not in names:
                 display_name = _sjson_unescape(display.group(1))
+                raw_names[identifier] = display_name
                 names[identifier] = _clean_display_name(display_name)
                 if identifier.startswith('Objective_'):
                     objectives[identifier] = display_name
+            if allow_descriptions and identifier not in descriptions:
+                description = description_pattern.search(text, match.end(), end)
+                if description:
+                    descriptions[identifier] = _sjson_unescape(description.group(1))
             inherit = inherit_pattern.search(text, match.end(), end)
-            if inherit and identifier not in inherited_from:
-                inherited_from[identifier] = _sjson_unescape(inherit.group(1))
+            if inherit:
+                parent = _sjson_unescape(inherit.group(1))
+                inherited_from.setdefault(identifier, parent)
+                if allow_descriptions:
+                    description_parents.setdefault(identifier, parent)
 
     # Hades text records use SJSON inheritance for presentation identity. Many
     # mounted runtime traits (notably Arcana, Well and persistent Keepsake
@@ -143,9 +352,25 @@ def _load_official_display_names(language, game_path=None):
                        lambda match: names.get(match.group(1), ''), title)
         names[identifier] = _clean_display_name(title.replace('{!Icons.Omega}', 'Ω'))
 
-    _OFFICIAL_TEXT_CACHE[cache_key] = names
+    if names or descriptions:
+        _OFFICIAL_TEXT_CACHE[cache_key] = names
+        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
+            descriptions, description_parents, names, raw_names, language, tuple(sorted(source_paths)),
+            garden_seed_grow_times,
+        )
     return names
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):
-    mapping = _load_official_display_names(language, game_path=game_path)
+    mapping = _load_official_display_names(str(language), _resolve_game_app(game_path))
     return {identifier: mapping[identifier] for identifier in identifiers if identifier in mapping}
+
+
+def official_descriptions(identifiers, language='zh-CN', game_path=None):
+    language = str(language)
+    game = _resolve_game_app(game_path)
+    cache_key = (str(game), language)
+    _load_official_display_names(language, game)
+    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    if index is None or cache_key not in _OFFICIAL_TEXT_CACHE:
+        return {}
+    return {identifier: value for identifier in identifiers if (value := index.get(identifier)) is not None}

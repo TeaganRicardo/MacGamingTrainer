@@ -20,6 +20,17 @@ def trait_names():
     return _DATA['traitNames']
 
 
+def trait_description(identifier):
+    entry = get_entry(identifier)
+    if entry is not None:
+        return entry['descriptions']
+    return _DATA['traitDescriptions'].get(identifier, {})
+
+
+def extra_trait_descriptions():
+    return _DATA['traitDescriptions']
+
+
 def _localized(row, language):
     result = {**row, 'name': row['names'][language], 'description': row['descriptions'][language]}
     if 'sourceNames' in row:

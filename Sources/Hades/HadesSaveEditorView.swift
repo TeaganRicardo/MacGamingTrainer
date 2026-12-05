@@ -518,14 +518,22 @@ private struct HadesSaveEditorControlRow: View {
 
     var body: some View {
         if let choices = row.choices, !choices.isEmpty {
-            Picker(row.name, selection: Binding(get: { choices.firstIndex(where: { $0.value == value }) ?? -1 }, set: { index in
-                if choices.indices.contains(index) {
-                    model.stage(row.id, operation: "set", value: choices[index].value.object, workspace: workspace, baseline: row.baselineGeneration)
-                }
-            })) {
-                Text(displayValue).tag(-1)
-                ForEach(choices.indices, id: \.self) { Text(choices[$0].name).tag($0) }
-            }.labelsHidden().trainerPicker(.rowValue, state: model.canEdit(row) ? .interactive : .unavailable)
+            HadesDescriptionPopup(
+                label: row.name,
+                selection: Binding(
+                    get: { choices.firstIndex(where: { $0.value == value }).map(String.init) ?? "" },
+                    set: { selected in
+                        guard let index = Int(selected), choices.indices.contains(index) else { return }
+                        model.stage(row.id, operation: "set", value: choices[index].value.object,
+                                    workspace: workspace, baseline: row.baselineGeneration)
+                    }
+                ),
+                groups: [.init(options: choices.enumerated().map { index, choice in
+                    .init(id: String(index), title: choice.name,
+                          description: HadesDescription.tooltip(choice.descriptions, using: localization))
+                })],
+                placeholder: displayValue, width: .rowValue, enabled: model.canEdit(row)
+            )
         } else if case .some(.boolean(let enabled)) = value {
             TrainerToggleControl(
                 title: row.name,
