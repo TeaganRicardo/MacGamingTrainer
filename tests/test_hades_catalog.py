@@ -76,7 +76,7 @@ assert 'Bloodstone' in trait_description('AmmoBoltTrait')['en']
 assert '血石' in trait_description('AmmoBoltTrait')['zh-CN']
 assert '…%' in trait_description('PoisonCritVulnerabilityTrait')['en']
 assert not trait_description('missing_native_trait')
-aspects = json.loads((ROOT / 'Backend/games/hades/save_catalog.json').read_text())['weapons']
+aspects = json.loads((ROOT / 'Modules/hades/backend/save_catalog.json').read_text())['weapons']
 assert all(all(trait_description(aspect['trait']).get(language) for language in ('en', 'zh-CN'))
            for weapon_aspects in aspects.values() for aspect in weapon_aspects)
 typing_text = {

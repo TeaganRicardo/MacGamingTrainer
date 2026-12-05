@@ -143,7 +143,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
 
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-pkg-") as temporary:
         project = Path(temporary)
-        for rel in ("Backend", "Sources", "Resources", "Tools", "docs/reference/hades", SUPPORTED_BUILD["referenceDirectory"]):
+        for rel in ("Backend", "Modules/hades", "Sources", "Resources", "Tools", SUPPORTED_BUILD["referenceDirectory"]):
             shutil.copytree(ROOT / rel, project / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for rel in ("Info.plist", "app.json"):
             shutil.copy2(ROOT / rel, project / rel)
@@ -220,7 +220,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             # cctools consumes every argument after -verify_arch as an arch;
             # LLVM's parser consumes one arch and treats the rest as inputs.
             # Exercise both contracts, including a missing slice.
-            selected_manifest = project / 'Backend/games/hades/module.json'
+            selected_manifest = project / 'Modules/hades/module.json'
             selected_original = selected_manifest.read_text()
             selected = json.loads(selected_original)
             selected['buildRequirements']['processTimeWarp'] = True
