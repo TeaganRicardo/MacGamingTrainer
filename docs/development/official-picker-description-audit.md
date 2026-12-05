@@ -32,7 +32,8 @@ recorded in hades2-resource-picker-coverage.json.
 
 Verified both languages for all 25 native Arcana cards, 24 weapon aspects,
 five primary familiar traits, and six chamber facilities with a matching
-HelpText record. The inventory is reconciled against the four native
+approved official text record (TraitText or HelpText, according to the
+native content family). The inventory is reconciled against the four native
 InventoryScreen.ItemCategories arrays (defined in the captured ResourceData.lua source): 97 distinct resource leaves across
 Resources (32), Garden (27), Gifts (11), and Fish (27). 96/97 have official
 descriptions in both languages; MysteryResource is the sole confirmed
