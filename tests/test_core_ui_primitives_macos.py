@@ -911,6 +911,10 @@ private func exerciseNativePopupDescriptions() {
     check(layout.view.string == paragraphs && withTrailingLines.view.string == paragraphs &&
           withTrailingLines.size == layout.size && layout.size.height > withoutBlankParagraph.size.height,
           "tooltip left a trailing line or collapsed an internal paragraph")
+    let long = Array(repeating: "A long native paragraph.", count: 10).joined(separator: "\n\n")
+    let capped = TrainerPopupDescriptionText.make(long, maxWidth: 120, maxHeight: 65)!
+    check(capped.size.height <= 65 && capped.view.string.hasSuffix("…") && capped.view.string != long,
+          "screen-limited tooltip silently clipped content")
 
     var activated: [String] = []
     let multiline = "Official description.\nSecond line."

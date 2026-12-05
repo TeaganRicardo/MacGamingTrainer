@@ -60,7 +60,7 @@ enum TrainerPopupDescriptionText {
         let width = min(maxWidth, max(1, ceil(naturalWidth) + 1))
         let storage = NSTextStorage(string: text, attributes: attributes)
         let layout = NSLayoutManager()
-        let container = NSTextContainer(containerSize: NSSize(width: width, height: maxHeight))
+        let container = NSTextContainer(containerSize: NSSize(width: width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
@@ -73,8 +73,30 @@ enum TrainerPopupDescriptionText {
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
         view.setAccessibilityElement(false)
-        layout.ensureLayout(for: container)
-        let height = min(maxHeight, ceil(layout.usedRect(for: container).maxY))
+        func contentHeight() -> CGFloat {
+            layout.ensureLayout(for: container)
+            return ceil(layout.usedRect(for: container).maxY)
+        }
+        var height = contentHeight()
+        if height > maxHeight {
+            var visibleEnd = 0
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, range, stop in
+                guard ceil(rect.maxY) <= maxHeight else { stop.pointee = true; return }
+                visibleEnd = NSMaxRange(layout.characterRange(forGlyphRange: range, actualGlyphRange: nil))
+            }
+            guard visibleEnd > 0 else { return nil }
+            // The complete string remains on the item's accessibility help.
+            // Explicitly mark clipping even when it occurs between paragraphs.
+            let utf16Prefix = (text as NSString).substring(to: visibleEnd)
+            var visibleText = utf16Prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            repeat {
+                storage.setAttributedString(NSAttributedString(string: visibleText + "…", attributes: attributes))
+                height = contentHeight()
+                if height <= maxHeight { break }
+                guard !visibleText.isEmpty else { return nil }
+                visibleText.removeLast()
+            } while true
+        }
         return (view, NSSize(width: width, height: height))
     }
 }
@@ -101,7 +123,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
                 panel?.orderOut(nil)
                 dwell = TrainerPopupDescriptionDwell()
                 presented = nil
-                if closedHovered && closedText != nil { startTracking() }
+                if closedHovered && closedText != nil { startTracking() } else { stopTrackingIfIdle() }
             }
         }
     }
@@ -197,14 +219,14 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         let below = max(0, target.frame.minY - visible.minY - 2 * gap)
         let beside = target.opened && max(left, right) >= 190
         let useRight = right >= min(420, left)
-        let useBelow = below >= min(200, above)
         let maxWidth = min(420, beside ? (useRight ? right : left) : visible.width - 4 * horizontalPad)
-        let maxHeight = beside ? visible.height - 4 * verticalPad : (useBelow ? below : above)
+        let maxHeight = beside ? visible.height - 4 * verticalPad : max(below, above)
         guard maxWidth > 2 * horizontalPad, maxHeight > 2 * verticalPad,
               let text = TrainerPopupDescriptionText.make(target.text, maxWidth: maxWidth - 2 * horizontalPad,
                                                            maxHeight: maxHeight - 2 * verticalPad) else { return }
         let width = text.size.width + 2 * horizontalPad
         let height = text.size.height + 2 * verticalPad
+        let useBelow = height <= below || height > above
         let x = beside ? (useRight ? target.anchor.maxX + gap : target.anchor.minX - width - gap) : target.frame.minX
         let y = beside ? target.frame.midY - height / 2
             : (useBelow ? target.frame.minY - height - gap : target.frame.maxY + gap)
