@@ -1,17 +1,20 @@
 """Open the reference module's real Save Editor action and Apply one native edit."""
 
+import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 
 from fixture_budgets.core_save import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from reference_module_project import MODULE_ID, create_project, stage_project
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
-from test_reference_module_save_editor import FIXTURE, ORIGINAL, ROOT, UPDATED
+from test_reference_module_save_editor import ORIGINAL, UPDATED
 
 MGT_PLATFORM = "macos"
+
+ROOT = Path(__file__).resolve().parents[1]
 
 JOURNEY = r"""
 func wait(_ message: String, for predicate: () -> Bool) {
@@ -82,23 +85,27 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-reference-native-save-") as td:
         temp = Path(td).resolve()
         checkout = temp / "project"
-        (checkout / "Backend/games").mkdir(parents=True)
-        shutil.copytree(ROOT / "Backend/core", checkout / "Backend/core")
-        shutil.copytree(FIXTURE / "backend", checkout / "Backend/games/reference_fixture")
-        shutil.copytree(ROOT / "Sources/Core", checkout / "Sources/Core")
-        shutil.copytree(FIXTURE / "frontend", checkout / "Sources/ReferenceFixture")
-        shutil.copytree(ROOT / "Tools", checkout / "Tools")
-        shutil.copy2(ROOT / "Info.plist", checkout / "Info.plist")
+        module = create_project(checkout)
+
         home = temp / "home"
         slot = home / "ReferenceFixture/Saves/Slot1.json"
         slot.parent.mkdir(parents=True)
         slot.write_bytes(ORIGINAL)
-        worker = checkout / "Backend/core/server.py"
+        manifest_path = module / "module.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["saveManagement"]["roots"][0]["path"] = str(slot.parent)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        resources = temp / "Reference.app/Contents/Resources"
+        backend = stage_project(checkout, resources)
+        worker = backend / "core/server.py"
+        assert worker.is_file()
+
         harness = temp / "main.swift"
         harness.write_text("import AppKit\nimport SwiftUI\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "reference-save"
         compile_swift_test(
-            games=("reference_fixture",),
+            games=(MODULE_ID,),
             checkout=checkout,
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
