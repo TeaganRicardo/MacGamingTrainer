@@ -97,7 +97,11 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     source_directory_mode = stat.S_IMODE((module / "backend").stat().st_mode)
     source_file_mode = stat.S_IMODE((module / "backend/adapter.py").stat().st_mode)
     if sys.platform == "darwin":
-        for original in (module / "backend", module / "backend/adapter.py"):
+        for original in (
+            module / "backend",
+            module / "backend/adapter.py",
+            module / "evidence/fixture/sample.json",
+        ):
             subprocess.run(["/usr/bin/xattr", "-w", "org.mgt.fixture", "preserved", original], check=True)
     resources = base / "Fixture.app/Contents/Resources"
     backend = stage_project(checkout, resources)
@@ -113,6 +117,9 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
             assert value.strip() == b"preserved"
     sample = resources / "Modules" / MODULE_ID / "sample.json"
     assert sample.read_text(encoding="utf-8") == '{"fixture":true}'
+    if sys.platform == "darwin":
+        value = subprocess.check_output(["/usr/bin/xattr", "-p", "org.mgt.fixture", sample])
+        assert value.strip() == b"preserved"
     tool(checkout, "generate_module_commands.py", "--check")
 
     outside_swift = checkout / "SourcePlaceholder.swift"
