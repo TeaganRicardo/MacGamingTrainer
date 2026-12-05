@@ -781,7 +781,7 @@ struct CheatDefinitionHarness {
             ),
             SwiftModule(
                 "Hades2CheatsFixture",
-                [ROOT / "Sources/Hades2/Hades2Cheats.swift"],
+                [ROOT / "Modules/hades2/frontend/Hades2Cheats.swift"],
                 (SWIFT_CORE_MODULE,),
             ),
         ],
