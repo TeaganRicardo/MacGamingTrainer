@@ -70,12 +70,12 @@ with tempfile.TemporaryDirectory() as directory:
     garden = game / "Contents/Resources/Content/Scripts/GardenData.lua"
     garden.parent.mkdir(parents=True, exist_ok=True)
     garden.write_text(
-        "GardenData =\\n{\\n\\tSeeds =\\n\\t{\\n"
-        "\\t\\tPlantFNightshadeSeed =\\n\\t\\t{\\n"
-        "\\t\\t\\tGrowTimeMin = 5,\\n\\t\\t\\tGrowTimeMax = 5,\\n"
-        "\\t\\t},\\n\\t\\tSeedMystery =\\n\\t\\t{\\n"
-        "\\t\\t\\tGrowTimeMin = 11,\\n\\t\\t\\tGrowTimeMax = 11,\\n"
-        "\\t\\t},\\n\\t},\\n}\\n",
+        "GardenData =\n{\n\tSeeds =\n\t{\n"
+        "\t\tPlantFNightshadeSeed =\n\t\t{\n"
+        "\t\t\tGrowTimeMin = 5,\n\t\t\tGrowTimeMax = 5,\n"
+        "\t\t},\n\t\tSeedMystery =\n\t\t{\n"
+        "\t\t\tGrowTimeMin = 11,\n\t\t\tGrowTimeMax = 11,\n"
+        "\t\t},\n\t},\n}\n",
         encoding="utf-8",
     )
     en = localization.official_descriptions(
