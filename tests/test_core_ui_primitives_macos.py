@@ -22,6 +22,7 @@ if not SWIFTC:
 
 HARNESS = r'''
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -897,11 +898,11 @@ private func exerciseNativePopupDescriptions() {
     let first = NSObject(), second = NSObject()
     var dwell = TrainerPopupDescriptionDwell()
     check(!dwell.isReady(for: ObjectIdentifier(first), at: 0), "hover showed without dwelling")
-    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.199), "hover showed before 200 ms")
-    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.200), "hover did not show at 200 ms")
-    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.24), "new leaf inherited previous dwell")
-    check(!dwell.isReady(for: nil, at: 0.45), "hover remained on pointer exit")
-    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.46), "re-entry inherited previous dwell")
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.349), "hover showed before 350 ms")
+    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.350), "hover did not show at 350 ms")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.39), "new leaf inherited previous dwell")
+    check(!dwell.isReady(for: nil, at: 0.60), "hover remained on pointer exit")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.61), "re-entry inherited previous dwell")
 
     let paragraphs = "First line.\n\nSecond paragraph."
     let layout = TrainerPopupDescriptionText.make(paragraphs, maxWidth: 140, maxHeight: 500)!
@@ -966,6 +967,97 @@ private func exerciseNativePopupDescriptions() {
             updated.menu?.items.last?.submenu?.items.first?.accessibilityHelp() == nil
     }
     check(activated.isEmpty, "refreshing descriptions invoked a picker action")
+}
+
+@MainActor
+private func exercisePopupDescriptionMenuPerformance() {
+    let menu = NSMenu(title: "Large catalog")
+    for index in 0..<512 {
+        let item = NSMenuItem(title: "Choice \\(index)", action: nil, keyEquivalent: "")
+        item.isEnabled = index % 7 != 0
+        item.setAccessibilityHelp("Official description for choice \\(index).")
+        menu.addItem(item)
+    }
+
+    let (window, host) = makeWindow(
+        width: 320, height: 110,
+        root: Text("Large menu performance").frame(maxWidth: .infinity, maxHeight: .infinity)
+    )
+    defer { window.contentView = nil; window.close() }
+    window.makeKeyAndOrderFront(nil)
+    pump()
+
+    var menuReadyMilliseconds = 0.0
+    var hitTestP95Milliseconds = 0.0
+    var hitTestSamples = 0
+    var firstVisibleIndex: Int?
+    var lastVisibleIndex: Int?
+    var completed = false
+    let started = ProcessInfo.processInfo.systemUptime
+
+    func visibleRows() -> [(Int, NSRect)] {
+        let frame = menu.accessibilityFrame()
+        return menu.items.enumerated().compactMap { index, item in
+            let rect = item.accessibilityFrame()
+            return rect.isEmpty || !rect.intersects(frame) ? nil : (index, rect)
+        }
+    }
+
+    let openTimer = Timer(timeInterval: 0.02, repeats: false) { _ in
+        MainActor.assumeIsolated {
+            menuReadyMilliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            let frame = menu.accessibilityFrame()
+            check(!frame.isEmpty, "512-row native menu did not expose its frame")
+            let visible = visibleRows()
+            check(!visible.isEmpty, "512-row native menu exposed no visible leaves")
+            firstVisibleIndex = visible.first?.0
+
+            var durations: [TimeInterval] = []
+            for (index, rect) in visible {
+                for _ in 0..<8 {
+                    let sampleStart = ProcessInfo.processInfo.systemUptime
+                    let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
+                    durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
+                    check(hit is NSMenuItem, "native hit-test missed visible leaf \\(index)")
+                    hitTestSamples += 1
+                }
+            }
+            let ordered = durations.sorted()
+            if let p95 = ordered.dropFirst(max(0, Int(Double(ordered.count) * 0.95) - 1)).first {
+                hitTestP95Milliseconds = p95 * 1000
+            }
+            check(hitTestP95Milliseconds < (1000.0 / 60.0),
+                  "large-menu accessibility hit-test exceeded one 60 Hz frame")
+
+            if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
+                let cursor = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
+                _ = CGWarpMouseCursorPosition(cursor)
+                if let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line,
+                                        wheelCount: 1, wheel1: -18, wheel2: 0, wheel3: 0) {
+                    scroll.location = cursor
+                    scroll.post(tap: .cghidEventTap)
+                }
+            }
+
+            let scrollTimer = Timer(timeInterval: 0.18, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    let after = visibleRows()
+                    lastVisibleIndex = after.first?.0
+                    check(lastVisibleIndex != nil && lastVisibleIndex != firstVisibleIndex,
+                          "native menu did not advance its visible rows after scrolling")
+                    completed = true
+                    menu.cancelTracking()
+                }
+            }
+            RunLoop.main.add(scrollTimer, forMode: .eventTracking)
+        }
+    }
+    RunLoop.main.add(openTimer, forMode: .eventTracking)
+    _ = menu.popUp(positioning: nil, at: NSPoint(x: 12, y: host.bounds.height - 12), in: host)
+    check(completed, "large-menu performance fixture did not finish its native scroll")
+    print("popup_description_perf rows=512 ready_ms=\\(Int(menuReadyMilliseconds)) " +
+          "hit_samples=\\(hitTestSamples) hit_p95_ms=\\(hitTestP95Milliseconds) " +
+          "visible_from=\\(firstVisibleIndex ?? -1) visible_after=\\(lastVisibleIndex ?? -1)")
 }
 
 @MainActor
@@ -1618,6 +1710,7 @@ struct Main {
         exerciseButtonsBadgesSections(localization: localization)
         exerciseResourceControls(localization: localization)
         exerciseNativePopupDescriptions()
+        exercisePopupDescriptionMenuPerformance()
         exerciseDisclosureProfilePickerPopover(localization: localization)
         exerciseSidebarAndPages(localization: localization)
         exerciseDraftGeneration()

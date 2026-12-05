@@ -27,6 +27,15 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "NoEffect" InheritFrom = "CardExample" Description = "" }
 { Id = "Omega" DisplayName = "{!Icons.Omega} moves" }
 { Id = "WellShop" Description = "Purchase official stock." }
+{ Id = "MetaCurrency" DisplayName = "Bones" Description = "Mostly used to trade for more-valuable resources." }
+{ Id = "GemPoints" DisplayName = "Gemstones" Description = "Mostly used to gain {!Icons.CosmeticsPointsIcon} {$ResourceData.CosmeticsPoints.Name} from the {$Keywords.Broker}." }
+{ Id = "CosmeticsPoints" DisplayName = "Kudos" Description = "Mostly used for manifesting decorations." }
+{ Id = "CosmeticsPointsIcon" InheritFrom = "CosmeticsPoints" DisplayName = "{!Icons.CosmeticsPoints} Kudos" }
+{ Id = "Broker" DisplayName = "Broker" }
+{ Id = "Grasp" DisplayName = "Grasp" }
+{ Id = "MemPointsCommon" Description = "Mostly used to raise {!Icons.ManaCrystal}{#MemFormatBold}Grasp{#Prev}, to activate more Arcana Cards." }
+{ Id = "PlantFNightshadeSeed" DisplayName = "Nightshade Seeds" Description = "In {$GardenData.Seeds.PlantFNightshadeSeed.GrowTimeMax}{!Icons.Clock}, grow into poisonous plants." }
+{ Id = "MysteryResource" DisplayName = "Mystery Resource" }
 { Id = "FormatExample" Description = "{$Keywords.Omega} deal {$TooltipData.Value:P} more damage." }
 { Id = "CycleA" InheritFrom = "CycleB" }
 { Id = "CycleB" InheritFrom = "CycleA" }
@@ -42,8 +51,40 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "CardAlias" InheritFrom = "CardExample" }
 { Id = "VariantImplementation" Description = "不使用另一个选择的说明。" }
 ''')
+    write(game, "zh-CN", r'''
+{ Id = "WellShop" Description = "购买官方库存。" }
+{ Id = "MetaCurrency" DisplayName = "骨骸" Description = "主要用于换取更为珍贵的资源。" }
+{ Id = "GemPoints" DisplayName = "宝石" Description = "主要用于在{$Keywords.Broker}处换取 {!Icons.CosmeticsPointsIcon} {$ResourceData.CosmeticsPoints.Name}。" }
+{ Id = "CosmeticsPoints" DisplayName = "声望" Description = "主要用于召现装饰品。" }
+{ Id = "CosmeticsPointsIcon" InheritFrom = "CosmeticsPoints" DisplayName = "{!Icons.CosmeticsPoints} 声望" }
+{ Id = "Broker" DisplayName = "商人" }
+{ Id = "Grasp" DisplayName = "阿卡那悟性" }
+{ Id = "MemPointsCommon" Description = "主要用于提升{!Icons.ManaCrystal}{#MemFormatBold}阿卡那悟性{#Prev}，令你可以激活更多阿卡那牌。" }
+{ Id = "PlantFNightshadeSeed" DisplayName = "颠茄种子" Description = "在 {$GardenData.Seeds.PlantFNightshadeSeed.GrowTimeMax}{!Icons.Clock} 后长成剧毒的花卉。" }
+{ Id = "MysteryResource" DisplayName = "神秘资源" }
+''', "HelpText")
     write(game, "en", '{ Id = "Unrelated" Description = "Lore, not a help description." }'
           '{ Id = "UnrelatedAlias" InheritFrom = "CardExample" }', "CodexText")
+    garden = game / "Contents/Resources/Content/Scripts/GardenData.lua"
+    garden.parent.mkdir(parents=True, exist_ok=True)
+    garden.write_text("""
+GardenData =
+{
+    Seeds =
+    {
+        PlantFNightshadeSeed =
+        {
+            GrowTimeMin = 5,
+            GrowTimeMax = 5,
+        },
+        SeedMystery =
+        {
+            GrowTimeMin = 11,
+            GrowTimeMax = 11,
+        },
+    },
+}
+""", encoding="utf-8")
     en = localization.official_descriptions(
         {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated", "UnrelatedAlias", "FormatExample"}, "en", game,
     )
@@ -59,6 +100,27 @@ with tempfile.TemporaryDirectory() as directory:
         "unavailableValues": False,
         "textId": "CardOverride",
     }, en
+
+    resource_payload = catalog.localize_catalog({
+        "resources": [
+            {"id": "MetaCurrency", "displayId": "MetaCurrency"},
+            {"id": "GemPoints", "displayId": "GemPoints"},
+            {"id": "MemPointsCommon", "displayId": "MemPointsCommon"},
+            {"id": "PlantFNightshadeSeed", "displayId": "PlantFNightshadeSeed"},
+            {"id": "MysteryResource", "displayId": "MysteryResource"},
+        ]
+    }, game)
+    resources = {row["id"]: row for row in resource_payload["resources"]}
+    assert resources["MetaCurrency"]["officialDescription"]["en"]["text"] == "Mostly used to trade for more-valuable resources."
+    assert resources["MetaCurrency"]["officialDescription"]["zh-CN"]["text"] == "主要用于换取更为珍贵的资源。"
+    assert resources["GemPoints"]["officialDescription"]["en"]["text"] == "Mostly used to gain Kudos from the Broker."
+    assert resources["GemPoints"]["officialDescription"]["zh-CN"]["text"] == "主要用于在商人处换取声望。"
+    assert resources["GemPoints"]["officialDescription"]["en"]["unavailableValues"] is False
+    assert resources["MemPointsCommon"]["officialDescription"]["en"]["text"] == "Mostly used to raise Grasp, to activate more Arcana Cards."
+    assert resources["PlantFNightshadeSeed"]["officialDescription"]["en"]["text"] == "In 5s, grow into poisonous plants."
+    assert resources["PlantFNightshadeSeed"]["officialDescription"]["zh-CN"]["text"] == "在 5秒 后长成剧毒的花卉。"
+    assert resources["PlantFNightshadeSeed"]["officialDescription"]["en"]["unavailableValues"] is False
+    assert "officialDescription" not in resources["MysteryResource"]
 
     payload = catalog.localize_catalog({
         "rewards": [
@@ -84,6 +146,8 @@ with tempfile.TemporaryDirectory() as directory:
 
     write(game, "en", '{ Id = "CardExample" DisplayName = "The Example" Description = "Updated official text." }')
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["text"] == "Updated official text."
+    garden.write_text(garden.read_text(encoding="utf-8").replace("GrowTimeMax = 5", "GrowTimeMax = 6"), encoding="utf-8")
+    assert localization.official_descriptions({"PlantFNightshadeSeed"}, "en", game)["PlantFNightshadeSeed"]["text"] == "In 6s, grow into poisonous plants."
     relocated = game.with_name("Moved Hades II.app")
     game.rename(relocated)
     assert localization.official_descriptions({"CardExample"}, "en", game) == {}
