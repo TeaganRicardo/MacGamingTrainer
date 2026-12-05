@@ -903,6 +903,15 @@ private func exerciseNativePopupDescriptions() {
     check(!dwell.isReady(for: nil, at: 0.45), "hover remained on pointer exit")
     check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.46), "re-entry inherited previous dwell")
 
+    let paragraphs = "First line.\n\nSecond paragraph."
+    let layout = TrainerPopupDescriptionText.make(paragraphs, maxWidth: 140, maxHeight: 500)!
+    let withTrailingLines = TrainerPopupDescriptionText.make(paragraphs + " \n\n", maxWidth: 140, maxHeight: 500)!
+    let withoutBlankParagraph = TrainerPopupDescriptionText.make("First line.\nSecond paragraph.",
+        maxWidth: 140, maxHeight: 500)!
+    check(layout.view.string == paragraphs && withTrailingLines.view.string == paragraphs &&
+          withTrailingLines.size == layout.size && layout.size.height > withoutBlankParagraph.size.height,
+          "tooltip left a trailing line or collapsed an internal paragraph")
+
     var activated: [String] = []
     let multiline = "Official description.\nSecond line."
     func picker(_ selectedTip: String?) -> some View {

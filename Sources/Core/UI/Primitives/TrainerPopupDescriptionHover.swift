@@ -41,6 +41,44 @@ final class TrainerPopupDescriptionButton: NSPopUpButton {
     }
 }
 
+/// The same TextKit container measures and paints the tooltip. Trimming outer
+/// whitespace avoids a trailing line fragment without collapsing paragraphs.
+@MainActor
+enum TrainerPopupDescriptionText {
+    private final class TextView: NSTextView {
+        var retainedStorage: NSTextStorage?
+    }
+
+    static func make(_ raw: String, maxWidth: CGFloat, maxHeight: CGFloat) -> (view: NSTextView, size: NSSize)? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let naturalWidth = text.split(separator: "\n").map {
+            (String($0) as NSString).size(withAttributes: attributes).width
+        }.max() ?? 0
+        let width = min(maxWidth, max(1, ceil(naturalWidth) + 1))
+        let storage = NSTextStorage(string: text, attributes: attributes)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(containerSize: NSSize(width: width, height: maxHeight))
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let view = TextView(frame: .zero, textContainer: container)
+        view.retainedStorage = storage
+        view.isEditable = false
+        view.isSelectable = false
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.setAccessibilityElement(false)
+        layout.ensureLayout(for: container)
+        let height = min(maxHeight, ceil(layout.usedRect(for: container).maxY))
+        return (view, NSSize(width: width, height: height))
+    }
+}
+
 @MainActor
 final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     private struct Target {
@@ -132,9 +170,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
 
     private func update() {
         guard NSApp.isActive, button?.window?.isVisible == true else {
-            closedHovered = false
-            hide()
-            stopTrackingIfIdle()
+            reset()
             return
         }
         let target = target(at: NSEvent.mouseLocation)
@@ -152,18 +188,26 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         let visible = NSScreen.screens.first { $0.frame.intersects(target.frame) }?.visibleFrame
             ?? NSScreen.main?.visibleFrame ?? .zero
         guard !visible.isEmpty else { return }
-        let pad: CGFloat = 8
-        let maxWidth = max(100, min(420, visible.width - 4 * pad))
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let textSize = NSAttributedString(string: target.text, attributes: [.font: font])
-            .boundingRect(with: NSSize(width: maxWidth - 2 * pad, height: .greatestFiniteMagnitude),
-                          options: [.usesLineFragmentOrigin, .usesFontLeading]).size
-        let width = min(maxWidth, ceil(textSize.width) + 2 * pad + 4)
-        let height = min(visible.height - 2 * pad, ceil(textSize.height) + 2 * pad)
-        let toRight = target.anchor.maxX + 6
-        let toLeft = target.anchor.minX - width - 6
-        let x = target.opened ? (toRight + width <= visible.maxX ? toRight : toLeft) : target.anchor.minX
-        let y = target.opened ? target.frame.midY - height / 2 : target.anchor.minY - height - 5
+        let horizontalPad: CGFloat = 8
+        let verticalPad: CGFloat = 6
+        let gap: CGFloat = 6
+        let left = max(0, target.anchor.minX - visible.minX - 2 * gap)
+        let right = max(0, visible.maxX - target.anchor.maxX - 2 * gap)
+        let above = max(0, visible.maxY - target.frame.maxY - 2 * gap)
+        let below = max(0, target.frame.minY - visible.minY - 2 * gap)
+        let beside = target.opened && max(left, right) >= 190
+        let useRight = right >= min(420, left)
+        let useBelow = below >= min(200, above)
+        let maxWidth = min(420, beside ? (useRight ? right : left) : visible.width - 4 * horizontalPad)
+        let maxHeight = beside ? visible.height - 4 * verticalPad : (useBelow ? below : above)
+        guard maxWidth > 2 * horizontalPad, maxHeight > 2 * verticalPad,
+              let text = TrainerPopupDescriptionText.make(target.text, maxWidth: maxWidth - 2 * horizontalPad,
+                                                           maxHeight: maxHeight - 2 * verticalPad) else { return }
+        let width = text.size.width + 2 * horizontalPad
+        let height = text.size.height + 2 * verticalPad
+        let x = beside ? (useRight ? target.anchor.maxX + gap : target.anchor.minX - width - gap) : target.frame.minX
+        let y = beside ? target.frame.midY - height / 2
+            : (useBelow ? target.frame.minY - height - gap : target.frame.maxY + gap)
         let bounds = NSRect(x: min(max(x, visible.minX + 2), visible.maxX - width - 2),
                             y: min(max(y, visible.minY + 2), visible.maxY - height - 2),
                             width: width, height: height)
@@ -184,11 +228,8 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         background.wantsLayer = true
         background.layer?.cornerRadius = 6
         background.layer?.masksToBounds = true
-        let label = NSTextField(wrappingLabelWithString: target.text)
-        label.font = font
-        label.textColor = .labelColor
-        label.frame = background.bounds.insetBy(dx: pad, dy: pad)
-        background.addSubview(label)
+        text.view.frame = background.bounds.insetBy(dx: horizontalPad, dy: verticalPad)
+        background.addSubview(text.view)
         panel.contentView = background
         panel.setFrame(bounds, display: true)
         panel.orderFrontRegardless()
