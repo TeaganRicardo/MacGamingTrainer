@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ sys.path.insert(0, str(BACKEND))
 
 from core.module_manifest import ManifestError
 from build_module_native import process_time_warp_architectures
-from module_inventory import discover_module_ids
+from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest
 from package_app import verify_python_runtime_metadata
 from product_support import load_selection
 
@@ -125,10 +126,59 @@ def _verify_native_library_architectures(path, architectures):
             ) from error
 
 
+def _verify_backend_files(module, packaged_module_dir):
+    expected = {'module.json', *module.backend_files}
+    expected.update(f'native/{library.filename}' for library in module.native_libraries)
+    actual = set()
+    for item in packaged_module_dir.rglob('*'):
+        if item.is_symlink() or item.name == '__pycache__':
+            raise ValueError(f'Unexpected runtime backend path: {item}')
+        if item.is_file():
+            actual.add(item.relative_to(packaged_module_dir).as_posix())
+            if stat.S_IMODE(item.stat().st_mode) != 0o644:
+                raise ValueError(f'{module.id}: packaged backend file mode must be 0644: {item}')
+    if actual != expected:
+        raise ValueError(
+            f'{module.id}: backend files differ from the runtime plan '
+            f'(missing: {sorted(expected - actual)}, extra: {sorted(actual - expected)})'
+        )
+
+    source_root = ROOT / (module.backend_source_directory or f'Backend/games/{module.id}')
+    if source_root.is_symlink() or not source_root.is_dir():
+        raise ValueError(f'{module.id}: backend source directory is missing or unsafe: {source_root}')
+    generated_native = {Path('native') / library.filename for library in module.native_libraries}
+    for relative in module.backend_files:
+        relative_path = Path(relative)
+        if relative_path in generated_native:
+            continue
+        source = source_root / relative_path
+        packaged = packaged_module_dir / relative_path
+        if (
+            source.is_symlink()
+            or not source.is_file()
+            or packaged.is_symlink()
+            or not packaged.is_file()
+            or source.read_bytes() != packaged.read_bytes()
+        ):
+            raise ValueError(f'{module.id}: packaged backend file differs from source: {packaged}')
+
+    source_directories = {Path('.')}
+    for relative in module.backend_files:
+        source_directories.update(Path(relative).parents)
+    for relative in source_directories:
+        source = source_root if relative == Path('.') else source_root / relative
+        packaged = packaged_module_dir if relative == Path('.') else packaged_module_dir / relative
+        if source.is_symlink() or not source.is_dir() or packaged.is_symlink() or not packaged.is_dir():
+            raise ValueError(f'{module.id}: packaged backend directory is missing or unsafe: {packaged}')
+        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
+            raise ValueError(f'{module.id}: packaged backend directory mode differs from source: {packaged}')
+
+
 def _verify_shipped_runtime(module, games_dir):
     lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
     for relative in lua_scripts:
-        source = ROOT / 'Backend/games' / module.id / relative
+        backend_rel = getattr(module, 'backend_source_directory', '') or f'Backend/games/{module.id}'
+        source = ROOT / backend_rel / relative
         packaged = games_dir / module.id / relative
         if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
                 or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
@@ -214,6 +264,7 @@ def verify_module_build(game_id, dist_dir):
         raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
     for module in manifest.modules:
         _verify_shipped_runtime(module, games_dir)
+        _verify_backend_files(module, games_dir / module.id)
         supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
             native = games_dir / module.id / 'native' / library.filename
@@ -258,7 +309,7 @@ def verify_module_build(game_id, dist_dir):
         foreign_dir = resources / 'Modules' / other_id
         if foreign_dir.exists() or foreign_dir.is_symlink():
             raise ValueError(f'Non-selected module resource directory leaked into package: {foreign_dir}')
-        other_manifest = json.loads((ROOT / 'Backend/games' / other_id / 'module.json').read_text(encoding='utf-8'))
+        other_manifest = json.loads(find_module_manifest(other_id, root=ROOT).read_text(encoding='utf-8'))
         for entry in other_manifest.get('appResources', ()):
             destination = entry.get('destination', '')
             if not destination:
@@ -282,7 +333,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         app = verify_module_build(args.game_id, args.dist_dir)
-    except (ManifestError, OSError, ValueError, json.JSONDecodeError) as error:
+    except (ModuleInventoryError, ManifestError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     if args.print_app:

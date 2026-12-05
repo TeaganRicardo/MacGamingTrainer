@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from generate_game_binding import generate_module_sources
+from module_inventory import ModuleInventoryError
 from module_support import (
     ROOT, AppBuildSpec, ManifestError, load_manifest, load_product_declaration,
-    normalized_manifest, product_app_spec,
+    normalized_manifest, product_app_spec, validate_swift_module_names,
 )
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE, SWIFT_PACKAGE_NAME
 
@@ -93,15 +94,15 @@ def swift_layout(modules):
 
 
 def _validate_swift_ownership(modules, root):
-    names = set()
+    validate_swift_module_names(module['name'] for module in modules)
+    root = Path(root).resolve()
     roots = []
     for module in modules:
         name = module['name']
-        if name in names:
-            raise ManifestError(f'Duplicate Swift module name: {name}.')
-        names.add(name)
         for relative in module['sources']:
-            path = (Path(root) / relative).resolve()
+            path = (root / relative).resolve()
+            if root not in path.parents:
+                raise ManifestError(f'Swift source for {name} is outside the checkout: {relative}')
             for owner, owned in roots:
                 if owner != name and (path == owned or path in owned.parents or owned in path.parents):
                     raise ManifestError(f'Overlapping Swift source ownership: {owner} and {name}: {relative}.')
@@ -128,7 +129,11 @@ def swift_module_sources(modules, root, generated):
         for relative in module['sources']:
             path = Path(root) / relative
             if path.is_dir():
-                sources += sorted(path.rglob('*.swift'))
+                source_root = path.resolve()
+                for source in sorted(path.rglob('*.swift')):
+                    if source_root not in source.resolve().parents or not source.is_file():
+                        raise ManifestError(f'Swift source for {name} must be a file inside {relative}: {source}')
+                    sources.append(source)
             elif path.is_file() and path.suffix == '.swift':
                 sources.append(path)
             else:
@@ -173,15 +178,18 @@ def swift_harness_resources(game_ids):
     return resources
 
 
+def diagnostic_selection(module):
+    return BuildSelection(
+        (module,), module.app,
+        module.frontend.architectures or (platform.machine(),),
+        module.frontend.minimum_macos, False,
+    )
+
+
 def load_selection(selection='all'):
     product = selection in ('all', '--all') or ',' in selection
     if not product:
-        module = load_manifest(selection)
-        return BuildSelection(
-            (module,), module.app,
-            module.frontend.architectures or (platform.machine(),),
-            module.frontend.minimum_macos, False,
-        )
+        return diagnostic_selection(load_manifest(selection))
     raw = load_product_declaration()
     ids = selection.split(',') if ',' in selection else raw.get('modules')
     if (not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids)
@@ -200,10 +208,8 @@ def load_selection(selection='all'):
     app = product_app_spec(raw, modules[0].app.executable)
     types = [module.frontend.module_type for module in modules]
     directories = [module.frontend.source_directory for module in modules]
-    swift_modules = [module.frontend.swift_module for module in modules]
-    if (len(set(types)) != len(types) or len(set(directories)) != len(directories)
-            or len(set(swift_modules)) != len(swift_modules)):
-        raise ManifestError('Product modules must have distinct frontend types, directories and Swift modules.')
+    if len(set(types)) != len(types) or len(set(directories)) != len(directories):
+        raise ManifestError('Product modules must have distinct frontend types and directories.')
     result = BuildSelection(modules, app, tuple(arches), minimum, True)
     result.normalized()  # Validate collisions before compilation or copying any output.
     return result
@@ -217,7 +223,7 @@ def main():
     args = parser.parse_args()
     try:
         print(json.dumps(load_selection(args.selection).normalized(), ensure_ascii=False))
-    except (ManifestError, OSError, ValueError) as error:
+    except (ModuleInventoryError, ManifestError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0

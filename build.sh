@@ -338,18 +338,8 @@ else
 fi
 record_build_timing "swift-optimized"
 
-# Package generic backend core and the selected game module set. Preserve
-# permitted xattrs; clean only FinderInfo/ResourceFork before signing.
-cp -R "$ROOT/Backend/core" "$BACKEND/core"
-if [[ "$REQUIRES_LLDB" == "1" ]]; then
-    cp -R "$ROOT/Backend/debugger" "$BACKEND/debugger"
-fi
-mkdir -p "$BACKEND/games"
-cp "$ROOT/Backend/games/__init__.py" "$BACKEND/games/__init__.py"
-for game_id in "${GAME_IDS[@]}"; do
-    cp -R "$ROOT/Backend/games/$game_id" "$BACKEND/games/$game_id"
-done
-"$PYTHON" "$PACKAGE_APP" package-app-resources "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
+# Stage the selected backend and module resources from the same runtime plan.
+"$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
 
 # Construct the packaged adapter with the pinned application Python.
 # HOME is isolated so build verification cannot touch developer or runner state.
@@ -368,8 +358,10 @@ TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 for game_id in "${GAME_IDS[@]}"; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
     "$PYTHON" "$MODULE_VALIDATOR" "$game_id" --json > "$module_manifest"
+    module_source_rel="$("$PYTHON" "$PACKAGE_APP" manifest-field "$module_manifest" moduleDirectory)"
     "$PYTHON" "$ROOT/Tools/build_module_native.py" "$module_manifest" \
-        "$BACKEND/games/$game_id" "$GENERATED_DIR" \
+        "$ROOT/$module_source_rel" "$GENERATED_DIR" \
+        --output-dir "$BACKEND/games/$game_id/native" \
         --clean-signing-metadata "$CLEAN_SIGNING_METADATA" --app "$APP" --staging-root "$DIST" \
         --clang "$CLANG" --sdk "$SDK" \
         --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}"

@@ -14,6 +14,10 @@ if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
 
 from core.module_manifest import resolved_resource_source as resolved_resource_source
+from module_inventory import (
+    ModuleInventoryError, discover_module_manifests, find_module_manifest, is_single_folder_manifest,
+    module_backend_directory,
+)
 
 _HEADER_KEY = "nativeUUIDHeader"
 _SOURCE_HASHES = "installed_source_hashes.json"
@@ -30,8 +34,26 @@ _VERSION_KEYS = ("bundleVersion", "contentBuildInfo", "buildVersion")
 
 def supported_reference_directory(game_id: str, *, root: Path = ROOT) -> Path:
     """Directory of the reference snapshot for the game's declared supported build."""
-    declaration = json.loads((root / "Backend/games" / game_id / "module.json").read_text(encoding="utf-8"))
-    return root / declaration["supportedBuild"]["referenceDirectory"]
+    manifest_file = find_module_manifest(game_id, root=root)
+    declaration = json.loads(manifest_file.read_text(encoding="utf-8"))
+    return _reference_directory(manifest_file, root, game_id, declaration["supportedBuild"]["referenceDirectory"])
+
+
+def _reference_directory(module: Path, root: Path, game_id: str, reference: object) -> Path:
+    single_folder = is_single_folder_manifest(module, root)
+    base = module.parent if single_folder else root
+    prefix = f"docs/reference/{game_id}"
+    if not isinstance(reference, str) or not reference.strip() or (
+        not single_folder and reference != prefix and not reference.startswith(prefix + "/")
+    ):
+        raise ValueError(f"{game_id}: supportedBuild reference directory must be game-owned")
+    parts = Path(reference)
+    if parts.is_absolute() or ".." in parts.parts or "\\" in reference:
+        raise ValueError(f"{game_id}: supportedBuild reference directory escapes its source root")
+    directory = base / parts
+    if base.resolve() not in directory.resolve().parents:
+        raise ValueError(f"{game_id}: supportedBuild reference directory escapes its source root")
+    return directory
 
 
 def _build_version(build: dict) -> str:
@@ -63,7 +85,12 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
     raw = json.loads(module.read_text(encoding="utf-8"))
     game_id = raw["id"]
     build = raw.get("supportedBuild")
-    symbols_path = module.parent / "symbols.json"
+    backend = module_backend_directory(module, root, raw)
+    symbols_path = backend / "symbols.json"
+    catalog_path = backend / "catalog.json"
+    for path in (symbols_path, catalog_path):
+        if path.is_symlink():
+            raise ValueError(f"{game_id}: supportedBuild input must not use a symlink: {path.name}")
     if build is None:
         if symbols_path.exists():
             raise ValueError(f"{game_id}: native symbols require supportedBuild")
@@ -91,16 +118,8 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
             raise ValueError(f"{game_id}: supportedBuild native build version is invalid")
     elif not isinstance(version_value, str) or not _DECIMAL.fullmatch(version_value):
         raise ValueError(f"{game_id}: supportedBuild native build version is invalid")
-    reference = build["referenceDirectory"]
-    prefix = f"docs/reference/{game_id}"
-    if not isinstance(reference, str) or not (reference == prefix or reference.startswith(prefix + "/")):
-        raise ValueError(f"{game_id}: supportedBuild reference directory must be game-owned")
-    parts = Path(reference)
-    if parts.is_absolute() or ".." in parts.parts or "\\" in reference:
-        raise ValueError(f"{game_id}: supportedBuild reference directory escapes the repository")
-    resolved_root = root.resolve()
-    directory = (root / parts).resolve()
-    if not directory.is_dir() or resolved_root not in directory.parents:
+    directory = _reference_directory(module, root, game_id, build["referenceDirectory"]).resolve()
+    if not directory.is_dir():
         raise ValueError(f"{game_id}: supportedBuild reference directory is unavailable")
 
     if symbols_path.is_file():
@@ -111,7 +130,6 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
 
     # A source-backed, generated native catalog belongs to the same supported
     # build image as its module; ordinary static catalogs have no such claim.
-    catalog_path = module.parent / "catalog.json"
     if catalog_path.is_file():
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
         if isinstance(catalog, dict) and ({"sourceEvidence", "steamBuildID", "buildVersion"} & catalog.keys()):
@@ -127,7 +145,9 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
     if expected_version is not None:
         references.append(("ui_terminology.json", "terminology reference"))
     for filename, label in references:
-        snapshot = directory / filename
+        snapshot = (directory / filename).resolve()
+        if directory not in snapshot.parents:
+            raise ValueError(f"{game_id}: {label} escapes supportedBuild reference directory")
         if not snapshot.is_file():
             continue
         data = json.loads(snapshot.read_text(encoding="utf-8"))
@@ -141,8 +161,10 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
         if not isinstance(item, dict) or not isinstance(item.get("source"), str):
             raise ValueError(f"{game_id}: invalid appResource declaration")
         source = resolved_resource_source(item["source"], build)
-        if source != item["source"] and not (root / source).is_file():
-            raise ValueError(f"{game_id}: supportedBuild app resource is missing from the reference directory")
+        if source != item["source"]:
+            resource = (directory / Path(source).relative_to(build["referenceDirectory"])).resolve()
+            if directory not in resource.parents or not resource.is_file():
+                raise ValueError(f"{game_id}: supportedBuild app resource must exist inside the reference directory")
 
     header = build.get(_HEADER_KEY)
     if header is not None:
@@ -160,11 +182,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-native-header", metavar="MODULE_ID")
     args = parser.parse_args()
-    module_dir = ROOT / "Backend/games"
-    modules = sorted(module_dir.glob("*/module.json"))
+    manifests = discover_module_manifests(ROOT)
+    modules = list(manifests.values())
     if args.write_native_header:
-        module = module_dir / args.write_native_header / "module.json"
-        if module not in modules:
+        module = manifests.get(args.write_native_header)
+        if module is None:
             parser.error("module manifest not found")
         build = validate_supported_build(module, verify_generated=False)
         if not build or _HEADER_KEY not in build:
@@ -180,4 +202,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ModuleInventoryError, OSError, ValueError) as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(2) from error

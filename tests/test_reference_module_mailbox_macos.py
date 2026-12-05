@@ -6,28 +6,27 @@ main thread and pumps it, while the reference Python client publishes requests.
 No game is launched and no debugger attaches.
 """
 from contextlib import ExitStack
+import hashlib
+import json
 from pathlib import Path
 import platform
 import select
-import shutil
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 
+from reference_module_project import MODULE_ID, create_project, stage_project, tool
+
 MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
-sys.path.insert(0, str(ROOT / "Tools"))
 
-from build_module_native import build_libraries  # noqa: E402
 from core.adapter import AdapterError  # noqa: E402
 from core.command_mailbox import INSTALL_SUCCESS  # noqa: E402
 from core.macho import macho_slice_uuid  # noqa: E402
-from supported_build import native_header  # noqa: E402
 
-FIXTURE = ROOT / "ContractFixtures/reference_module"
 TARGET_SOURCE = ROOT / "tests/fixtures/reference_fixture/mailbox_target.c"
 LIBRARY = "libMGTReferenceFixtureCommandMailbox.dylib"
 
@@ -36,17 +35,43 @@ def xcrun(*arguments):
     return subprocess.check_output(["/usr/bin/xcrun", *arguments], text=True).strip()
 
 
-def build_library(module, staging, output, uuid, architecture):
-    include = staging / f"include-{output.name}"
-    include.mkdir()
-    build = {"uuid": uuid, "architecture": architecture, "buildVersion": "fixture"}
-    (include / "SupportedBuildIdentity.h").write_text(native_header(build, game_name="Reference Fixture Target"))
-    manifest = {"nativeLibraries": [{
-        "source": "native/CommandMailbox.c", "filename": LIBRARY, "includeDirectories": [str(include)],
-    }]}
-    build_libraries(manifest, module, staging, clang=xcrun("-f", "clang"), sdk=xcrun("--show-sdk-path"),
-                    architectures=[architecture], minimum_macos="14.0", output_dir=output)
-    return output / LIBRARY
+def build_library(project, uuid, architecture, target_sha256):
+    checkout = project / "checkout"
+    module = create_project(checkout)
+    (module / "evidence").mkdir()
+    (module / "native").mkdir()
+    (module / "backend/native/CommandMailbox.c").rename(module / "native/CommandMailbox.c")
+    manifest_path = module / "module.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["supportedBuild"] = {
+        "uuid": uuid,
+        "architecture": architecture,
+        "originalExecutableSHA256": target_sha256,
+        "buildVersion": "fixture",
+        "referenceDirectory": "evidence",
+        "nativeUUIDHeader": "native/SupportedBuildIdentity.h",
+    }
+    manifest["nativeLibraries"] = [{
+        "source": "native/CommandMailbox.c", "filename": LIBRARY, "architectures": [architecture],
+    }]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    tool(checkout, "supported_build.py", "--write-native-header", MODULE_ID)
+
+    resources = project / "Reference.app/Contents/Resources"
+    backend = stage_project(checkout, resources)
+    native_plan = checkout / "reference-native.json"
+    native_plan.write_text(
+        tool(checkout, "validate_game_module.py", MODULE_ID, "--json").stdout, encoding="utf-8",
+    )
+    staged_native = backend / "games" / MODULE_ID / "native"
+    staging = project / "native-build"
+    staging.mkdir()
+    tool(
+        checkout, "build_module_native.py", native_plan, module, staging,
+        "--output-dir", staged_native, "--clang", xcrun("-f", "clang"), "--sdk", xcrun("--show-sdk-path"),
+        "--minimum-macos", "14.0", "--architectures", architecture,
+    )
+    return backend, staged_native / LIBRARY
 
 
 class Target:
@@ -119,27 +144,23 @@ def main():
     architecture = platform.machine()
     with ExitStack() as cleanup:
         base = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="mgt-reference-mailbox-")))
-        module = base / "reference_fixture"
-        shutil.copytree(FIXTURE / "backend", module)
-        sys.path.insert(0, str(base))
-        from reference_fixture.mailbox import ReferenceFixtureCommandMailbox, check_install
-
         executable = base / "target"
         subprocess.run([xcrun("-f", "clang"), "-isysroot", xcrun("--show-sdk-path"), "-arch", architecture,
                         "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(executable), str(TARGET_SOURCE)],
                        check=True)
         target_uuid = macho_slice_uuid(executable, architecture=architecture)
-        staging = base / "staging"
-        staging.mkdir()
-        library = build_library(module, staging, base / "supported", target_uuid, architecture)
-        other = build_library(module, staging, base / "other", "00000000-0000-0000-0000-000000000001", architecture)
+        target_sha256 = hashlib.sha256(executable.read_bytes()).hexdigest()
+        backend, library = build_library(base / "supported", target_uuid, architecture, target_sha256)
+        _, other = build_library(base / "other", "00000000-0000-0000-0000-000000000001", architecture, target_sha256)
+        sys.path.insert(0, str(backend))
+        from games.reference_fixture.mailbox import ReferenceFixtureCommandMailbox, check_install
 
         # Hard rule 4: the consumer installs only into the exact image its identity names.
         wrong = cleanup.enter_context(Target(executable, other))
         mailbox = ReferenceFixtureCommandMailbox(other, wrong.process.pid, alive=wrong.alive)
         attachment = SimpleNamespace(tainted=False)
         error = expect_error("incompatible", lambda: check_install(*wrong.install(mailbox), mailbox, attachment))
-        assert "Mailbox requires Reference Fixture Target" in error.diagnostic, error.diagnostic
+        assert "Mailbox requires Reference Fixture" in error.diagnostic, error.diagnostic
         assert not attachment.tainted
         mailbox.close()
         wrong.stop()
