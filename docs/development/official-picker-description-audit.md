@@ -64,11 +64,16 @@ preserved as a clock symbol and is never mislabeled as seconds. Unknown or
 unavailable contextual values remain explicitly marked with a localized
 explanation.
 
-The complete selector inventory is: exact acquisition (including Chaos,
-Arcana, keepsakes, temporary and source-specific reward leaves); mounted
-current-run effects; nested current-exit reward leaves; six chamber-facility
-strategies; 97 inventory/resource leaves; and 24 weapon-aspect plus five
-familiar selections in Save Editor. Room-route kinds and character/shop
+The source-backed selector inventory includes 101 curated Hades II reward
+definitions, 10 Olympian sources, 10 special-source families and 38 distinct
+RewardStoreData Name IDs; the runtime's additional reward discovery rule is
+recorded alongside those exact IDs. Mounted current-run effects are dynamic
+active TraitData identities (37 source files in the captured build), and
+nested current-exit choices reuse the exact reward-leaf ID. The complete
+static inventories and dynamic identity rules are in
+hades2-resource-picker-coverage.json. The remaining fixed selectors are six
+chamber-facility strategies, 97 inventory/resource leaves, 24 weapon-aspect
+choices and five familiar selections in Save Editor. Room-route kinds and character/shop
 occurrence targets are route/owner labels, not individual effect leaves.
 Category headers, rarity settings, filters, search options, save paths,
 profiles, placeholders and application settings are trainer-owned controls

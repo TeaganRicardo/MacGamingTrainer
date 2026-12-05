@@ -63,7 +63,16 @@ assert set(report["dynamicSelectors"]) == {
 }
 for selector in report["dynamicSelectors"].values():
     assert selector["inventory"].startswith("runtime-dynamic")
-    assert selector["english"]
-    assert selector["simplifiedChinese"]
+    assert selector.get("english") or selector.get("resolution")
+    assert selector.get("simplifiedChinese") or selector.get("resolution")
+assert report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["curatedRewardDefinitionCount"] == 101
+assert len(report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["curatedRewardDefinitionIDs"]) == 101
+assert report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["olympianSourceCount"] == 10
+assert report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["specialSourceCount"] == 10
+assert report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["rewardStoreSourceNameCount"] == 38
+assert len(report["dynamicSelectors"]["exactAcquisition"]["staticCatalogInventory"]["rewardStoreSourceNameIDs"]) == 38
+assert report["dynamicSelectors"]["currentRunEffects"]["sourceTraitDataFiles"] == 37
+assert report["dynamicSelectors"]["currentRunEffects"]["identityFields"] == ["name", "sourceId", "displayId", "family"]
+assert len(report["sourceHashesSHA256"]) == 9
 
 print("hades2_resource_picker_coverage_ok")
