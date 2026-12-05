@@ -260,7 +260,7 @@ func wait(_ message: String = "worker/model did not reach expected state", _ pre
 with tempfile.TemporaryDirectory(prefix='mgt-gathering-frontend-') as td:
     td = Path(td)
     main, binary, worker = td / 'main.swift', td / 'reroll', td / 'worker.py'
-    main.write_text(HARNESS); worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"])))
+    main.write_text(HARNESS); worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])))
     home = td / 'home'; home.mkdir()
     compile_swift_test(
         games=('hades2',),

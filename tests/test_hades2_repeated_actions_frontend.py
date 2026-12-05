@@ -992,7 +992,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
     binary_path = root / "repeat_action_harness"
     home_path = root / "home"
     home_path.mkdir()
-    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
+    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     swift_path.write_text(textwrap.dedent(harness), encoding="utf-8")
     probe = root / "SectionObservationProbe.swift"
     probe.write_text("""
