@@ -51,7 +51,7 @@ def run(code):
         harness = Path(directory) / "chamber.lua"
         harness.write_text(PREFIX + code)
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            [LUA, str(harness), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT)],
             capture_output=True, text=True, timeout=30,
         )

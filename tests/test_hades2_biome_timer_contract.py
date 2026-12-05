@@ -88,7 +88,7 @@ assert diff._owner_available(
     {"capabilities": {"setFeature": True}},
 )
 
-source = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+source = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 assert "setBiomeTime = " in source and "biomeTimeLocked = M.biomeTimerFrozen" in source
 assert 'if command == "set_counter" then' in source
 assert 'if command == "lock_biome_time" then' in source
