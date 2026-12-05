@@ -119,9 +119,10 @@ def _render_official_description(raw, names, language, garden_seed_grow_times=No
             icon = token[len('!Icons.'):].removesuffix('_NoTooltip')
             if icon in _LITERAL_ICONS:
                 return _LITERAL_ICONS[icon]
-            # A clock icon follows a duration number; retain its time-unit meaning.
+            # GrowTimeMax is measured in native TimeTicks, not seconds. Preserve
+            # the clock symbol instead of inventing a human time unit.
             if icon == 'Clock':
-                return 's' if language == 'en' else '秒'
+                return '◷'
             name = names.get(_DESCRIPTION_ICONS.get(icon, icon))
             if name:
                 # Avoid spelling an icon's label twice when the native text

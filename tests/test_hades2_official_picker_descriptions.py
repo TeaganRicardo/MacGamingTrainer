@@ -110,8 +110,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert resources["GemPoints"]["officialDescription"]["zh-CN"]["text"] == "主要用于在商人处换取声望。"
     assert resources["GemPoints"]["officialDescription"]["en"]["unavailableValues"] is False
     assert resources["MemPointsCommon"]["officialDescription"]["en"]["text"] == "Mostly used to raise Grasp, to activate more Arcana Cards."
-    assert resources["PlantFNightshadeSeed"]["officialDescription"]["en"]["text"] == "In 5s, grow into poisonous plants."
-    assert resources["PlantFNightshadeSeed"]["officialDescription"]["zh-CN"]["text"] == "在 5秒 后长成剧毒的花卉。"
+    assert resources["PlantFNightshadeSeed"]["officialDescription"]["en"]["text"] == "In 5◷, grow into poisonous plants."
+    assert resources["PlantFNightshadeSeed"]["officialDescription"]["zh-CN"]["text"] == "在 5◷ 后长成剧毒的花卉。"
     assert resources["PlantFNightshadeSeed"]["officialDescription"]["en"]["unavailableValues"] is False
     assert "officialDescription" not in resources["MysteryResource"]
 
@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory() as directory:
     write(game, "en", '{ Id = "CardExample" DisplayName = "The Example" Description = "Updated official text." }')
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["text"] == "Updated official text."
     garden.write_text(garden.read_text(encoding="utf-8").replace("GrowTimeMax = 5", "GrowTimeMax = 6"), encoding="utf-8")
-    assert localization.official_descriptions({"PlantFNightshadeSeed"}, "en", game)["PlantFNightshadeSeed"]["text"] == "In 6s, grow into poisonous plants."
+    assert localization.official_descriptions({"PlantFNightshadeSeed"}, "en", game)["PlantFNightshadeSeed"]["text"] == "In 6◷, grow into poisonous plants."
     relocated = game.with_name("Moved Hades II.app")
     game.rename(relocated)
     assert localization.official_descriptions({"CardExample"}, "en", game) == {}
