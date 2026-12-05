@@ -196,22 +196,29 @@ static void setup(void) {
     memcpy(fixtureUnit + 0x778, &buckets, 4);
     fixtureBuckets[0] = 0; fixtureBuckets[1] = 0; fixtureBuckets[2] = UINTPTR_MAX;
     layout = (Layout){ (uintptr_t)&fixtureWorld, (uintptr_t)&fixtureStrings, fixtureStrings,
-        (uintptr_t)&fixtureStringLength, findFixtureUnit };
+        (uintptr_t)&fixtureStringLength, findFixtureUnit, NULL };
 #define WIRE(result, name, args, rva, prefix) api.name = lua_##name;
     LUA_APIS(WIRE)
 #undef WIRE
 }
 
 #ifdef __APPLE__
-static int testScaleFireFx(lua_State *L, double factor) {
-    lua_pushcfunction(L, scaleFireFx);
-    lua_pushinteger(L, 7);
-    lua_pushliteral(L, "StasisStun");
+static unsigned char fixtureProjectile[0x800];
+static void *findFixtureProjectile(int32_t id) { return id == 77 ? fixtureProjectile : NULL; }
+
+static int testScaleEffect(lua_State *L, lua_CFunction scale, int id, const char *name, double factor) {
+    lua_pushcfunction(L, scale);
+    lua_pushinteger(L, id);
+    lua_pushstring(L, name);
     lua_pushnumber(L, factor);
     assert(lua_pcall(L, 3, 1, 0) == LUA_OK);
     int result = lua_toboolean(L, -1);
     lua_pop(L, 1);
     return result;
+}
+
+static int testScaleFireFx(lua_State *L, double factor) {
+    return testScaleEffect(L, scaleFireFx, 7, "StasisStun", factor);
 }
 static void testNativeFireFx(lua_State *L) {
     unsigned char world[32] = {0}, older[0x700] = {0}, root[0x700] = {0}, layer[0x700] = {0};
@@ -221,7 +228,7 @@ static void testNativeFireFx(lua_State *L) {
     uintptr_t owner = (uintptr_t)fixtureUnit, authored = (uintptr_t)data, linked = (uintptr_t)layer;
     uint32_t previous = 41, current = 42, serial = 7, other = 8;
     float native = 2.5f, child = 0.75f, unchanged = 3.0f;
-    memcpy(fixtureUnit + UNIT_ATTACHED_ANIMATIONS, edges, sizeof(edges));
+    memcpy(fixtureUnit + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges));
     memcpy(world + WORLD_FRAME, &current, sizeof(current));
     memcpy(older + ANIM_CREATED_FRAME, &previous, sizeof(previous));
     memcpy(older + ANIM_SCALE, &unchanged, sizeof(unchanged));
@@ -243,7 +250,7 @@ static void testNativeFireFx(lua_State *L) {
     float scales[MAX_LINKED_LAYERS];
     assert(callableThread());
     assert(unitIdentity(&layout, readSelf, NULL, 7, &fixtureOwner) == 1 && fixtureOwner == owner);
-    assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, "StasisStun", &chosen, &selectedSerial));
+    assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, 0, "StasisStun", &chosen, &selectedSerial));
     assert(chosen == (uintptr_t)root && selectedSerial == serial);
     assert(prepareFireFxScale(readSelf, NULL, chosen, 2, layers, scales) == 2);
     memcpy(otherOwner + ANIM_ATTACHED_THING, &owner, sizeof(owner));
@@ -267,8 +274,34 @@ static void testNativeFireFx(lua_State *L) {
     assert(!testScaleFireFx(L, 1));
     memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
     assert(scaled == native);
+    /* The delayed effect is attached to the Projectile, not its Hero. */
+    char axeFx[] = "AxeSwipeUpper_Apollo";
+    uintptr_t savedStrings = fixtureStrings;
+    uint32_t savedLength = fixtureStringLength;
+    fixtureStrings = (uintptr_t)axeFx;
+    layout.staticStrings = fixtureStrings;
+    fixtureStringLength = sizeof(axeFx);
+    layout.findProjectile = findFixtureProjectile;
+    int32_t projectileId = 77, mismatchedId = 78;
+    uintptr_t projectile = (uintptr_t)fixtureProjectile;
+    memcpy(fixtureProjectile + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges));
+    memcpy(root + ANIM_ATTACHED_THING, &projectile, sizeof(projectile));
+    memcpy(fixtureProjectile + 0x48, &mismatchedId, sizeof(mismatchedId));
+    assert(!testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
+    memcpy(fixtureProjectile + 0x48, &projectileId, sizeof(projectileId));
+    assert(!testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, "unrelated", 2));
+    assert(testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
+    ++current;
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    assert(!testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    assert(scaled == 5.0f);
+    fixtureStrings = savedStrings;
+    layout.staticStrings = savedStrings;
+    fixtureStringLength = savedLength;
+    layout.findProjectile = NULL;
     fixtureWorld = savedWorld;
-    memset(fixtureUnit + UNIT_ATTACHED_ANIMATIONS, 0, sizeof(edges));
+    memset(fixtureUnit + THING_ATTACHED_ANIMATIONS, 0, sizeof(edges));
 }
 #endif
 

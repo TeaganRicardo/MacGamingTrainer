@@ -21,6 +21,7 @@ MapState.EquippedWeapons = {
   WeaponCast = true, WeaponBlink = true, WeaponSuit = true, WeaponSuit2 = true,
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
   WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true, WeaponDagger = true,
+  WeaponAxeSpecial = true, WeaponAxeSpecialSwing = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
@@ -36,6 +37,8 @@ TraitData.ApolloWeaponBoon = { PropertyChanges = {
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
+  { WeaponName = "WeaponAxeSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
+  { WeaponName = "WeaponAxeSpecialSwing", WeaponProperty = "BlastRadiusMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponLobSpecial", WeaponProperty = "BlastRadiusMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponLobSpecial", ProjectileName = "ProjectileThrowBlink", ProjectileProperty = "BlastStartRadius",
     ChangeType = "Multiply", ChangeValue = 1.2, ExcludeLinked = true },
@@ -48,6 +51,8 @@ local weaponDefaults = {
   WeaponAxe = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe1" },
   WeaponAxe2 = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe2_Apollo" },
   WeaponAxe3 = { ProjectileScaleMultiplier = 1, FireFx = "AxeNova" },
+  WeaponAxeSpecial = { ProjectileScaleMultiplier = 1, FireFx = "AxeSpinDouble" },
+  WeaponAxeSpecialSwing = { BlastRadiusMultiplier = 1, FireFx = "AxeSwipeUpper_Apollo" },
   WeaponDagger = { ProjectileScaleMultiplier = 1, FireFx = "DaggerSwipeFast_Apollo" },
   WeaponLobSpecial = { BlastRadiusMultiplier = 1, Projectile = "ProjectileThrowBlink" },
   WeaponSkullImpulse = { BlastRadiusMultiplier = 1, Projectile = "ProjectileSkullImpulse" },
@@ -61,18 +66,63 @@ local projectileDefaults = {
 local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
 FireFxCalls = {}
+local projectileHandlers, visualJobs, liveVisualProjectiles = {}, {}, {}
+local startFxReady, startFxAttempts = false, 0
+function OnProjectileCreation(handler)
+  projectileHandlers[#projectileHandlers + 1] = handler[1]
+end
+function ProjectileExists(args) return liveVisualProjectiles[args.Id] ~= nil end
+local originalWait = wait
+function wait(seconds, ...)
+  if seconds == 1/120 then return coroutine.yield() end
+  if originalWait then return originalWait(seconds, ...) end
+end
+function SimulateProjectileCreation(name, id, effect, owner)
+  liveVisualProjectiles[id] = effect
+  assert(#projectileHandlers == 1)
+  local enqueue = thread
+  thread = function(fn)
+    local co = coroutine.create(fn)
+    visualJobs[#visualJobs + 1] = co
+    assert(coroutine.resume(co))
+  end
+  projectileHandlers[1]({ name = name, ProjectileId = id, TriggeredByTable = owner or CurrentRun.Hero })
+  thread = enqueue
+end
+function VisualTick(ready)
+  startFxReady = ready
+  for _, co in ipairs(visualJobs) do
+    if coroutine.status(co) ~= "dead" then assert(coroutine.resume(co)) end
+  end
+end
+function VerifyStartFxAttempts(n) assert(startFxAttempts == n) end
 local function nativePostFire(args) return args.name, nil, 42 end
 CheckPlayerOnFirePowers = nativePostFire
 __MGTHadesNativeV1 = { scaleFireFx = function(id, name, factor)
   FireFxCalls[#FireFxCalls + 1] = { id, name, factor }
+end, scaleAxeSpecialStartFx = function(id, name, factor)
+  startFxAttempts = startFxAttempts + 1
+  if not startFxReady then return end
+  FireFxCalls[#FireFxCalls + 1] = { id, name, factor }
+  return true
 end }
 function SimulatePostFire(name, owner)
   local a, b, c = CheckPlayerOnFirePowers({ name = name, OwnerTable = owner or CurrentRun.Hero })
   assert(a == name and b == nil and c == 42)
 end
 
+function SetAxeSpecialFireFx(name)
+  weapons.WeaponAxeSpecial.FireFx = name
+end
+
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
-function GetProjectileDataValue(args) return projectiles[weapons[args.WeaponName].Projectile][args.Property] end
+function GetProjectileDataValue(args)
+  if args.WeaponName == nil then
+    assert(args.Property == "StartFx")
+    return liveVisualProjectiles[args.Id]
+  end
+  return projectiles[weapons[args.WeaponName].Projectile][args.Property]
+end
 function GetBaseDataValue(args) return projectileDefaults[args.Name][args.Property] end
 function GetDerivedPropertyChangeValues() return { PropertyChanges = {} } end
 local function applyProperty(row, args)
@@ -219,6 +269,58 @@ def test_combat_stats():
             set_stat("attackRange", 100)
             transport.evaluate('SimulatePostFire("WeaponAxe"); assert(#FireFxCalls == 4)')
             set_stat("attackRange", 200)
+            transport.evaluate("""
+                FireFxCalls = {}
+                SimulatePostFire("WeaponAxeSpecial", {})
+                SimulatePostFire("WeaponAxeSpecialSwing")
+                SimulatePostFire("WeaponAxeSpecial")
+                assert(#FireFxCalls == 1 and FireFxCalls[1][2] == "AxeSpinDouble"
+                  and FireFxCalls[1][3] == 1.5)
+            """)
+            set_stat("attackRange")
+            transport.evaluate("""
+                SetAxeSpecialFireFx("AxeSwipeUpper_Apollo")
+                SimulatePostFire("WeaponAxe")
+                SimulatePostFire("WeaponAxeSpecial")
+                assert(#FireFxCalls == 2 and FireFxCalls[2][2] == "AxeSwipeUpper_Apollo"
+                  and FireFxCalls[2][3] == 1.5)
+                SetAxeSpecialFireFx("null")
+                SimulatePostFire("WeaponAxeSpecial")
+                assert(#FireFxCalls == 2)
+            """)
+            set_stat("attackRange", 200)
+            set_stat("specialRange", 100)
+            transport.evaluate("""
+                SetAxeSpecialFireFx("AxeSpinDouble")
+                SimulatePostFire("WeaponAxeSpecial")
+                SimulatePostFire("WeaponAxe")
+                assert(#FireFxCalls == 3 and FireFxCalls[3][2] == "AxeSwipe1" and FireFxCalls[3][3] == 2)
+            """)
+            set_stat("specialRange", 150)
+            transport.evaluate("""
+                FireFxCalls = {}
+                SimulateProjectileCreation("ProjectileAxeBlock2", 74, "AxeSwipeUpper_Apollo")
+                SimulateProjectileCreation("ProjectileAxeSpecial", 75, "AxeSwipeUpper", {})
+                SimulateProjectileCreation("ProjectileAxeSpecial", 76, "unrelated")
+                VerifyStartFxAttempts(0)
+                SimulateProjectileCreation("ProjectileAxeSpecial", 77, "AxeSwipeUpper")
+                VerifyStartFxAttempts(1)
+                VisualTick(true)
+                VisualTick(true)
+                VerifyStartFxAttempts(2)
+                assert(#FireFxCalls == 1 and FireFxCalls[1][1] == 77
+                  and FireFxCalls[1][2] == "AxeSwipeUpper" and FireFxCalls[1][3] == 1.5)
+                VisualTick(false)
+                SimulateProjectileCreation("ProjectileAxeSpecial", 78, "AxeSwipeUpper_Apollo")
+                VerifyStartFxAttempts(3)
+            """)
+            set_stat("specialRange")
+            transport.evaluate("""
+                VisualTick(true)
+                VerifyStartFxAttempts(3)
+                assert(#FireFxCalls == 1)
+            """)
+            set_stat("specialRange", 150)
             assert set_stat("castDuration", 5)["locked"] is True
             transport.evaluate("""
                 local attack = { Name = "WeaponSuit", ManaCost = 20, RequiredMana = 30 }

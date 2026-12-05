@@ -1741,33 +1741,87 @@ if __MacGamingTrainerV1 == nil then
       WeaponSuit = "SuitPunchFlare", WeaponSuit2 = "SuitPunchFlare",
       WeaponSuitDouble = "SuitPunchFlare",
     }
-    local function scaleAttackFireFx(trigger)
-      local name = type(trigger) == "table" and trigger.name
-      local family = attackFireFx[name]
-      local native = __MGTHadesNativeV1
-      if not family or type(native) ~= "table" or type(native.scaleFireFx) ~= "function" then return end
-      local hero, record = M.runtimeOwners.hero(), M.statRuntime.attackRange
-      if not hero or trigger.OwnerTable ~= hero or not ownsRecord(record, hero) or record.target == 100 then return end
+    local axeSpecialFireFx = { AxeSpinDouble = true, AxeSpinDouble_Apollo = true,
+      AxeSwipeUpper = true, AxeSwipeUpper_Apollo = true }
+    local function fireFxScale(stat, name, hero)
+      local record = M.statRuntime[stat]
+      if not hero or not ownsRecord(record, hero) or record.target == 100 then return nil end
       local row = record.rows[name .. "/ProjectileScaleMultiplier/"]
       if not row or matches(row.applied, row.natural) or not matches(read(name, row.property, nil, hero), row.applied) then
-        return
+        return nil
       end
+      return record.target / 100
+    end
+    local function scaleWeaponFireFx(trigger)
+      local name = type(trigger) == "table" and trigger.name
+      local special = name == "WeaponAxeSpecial"
+      local family = attackFireFx[name]
+      local native = __MGTHadesNativeV1
+      if (not special and not family) or type(native) ~= "table" or type(native.scaleFireFx) ~= "function" then return end
+      local hero = M.runtimeOwners.hero()
+      if not hero or trigger.OwnerTable ~= hero then return end
+      local factor = fireFxScale(special and "specialRange" or "attackRange", name, hero)
+      if not factor then return end
       local function scale(property)
         local effect = read(name, property, nil, hero)
-        if type(effect) == "string" and (effect == family or effect:sub(1, #family + 1) == family .. "_") then
-          native.scaleFireFx(hero.ObjectId, effect, record.target / 100)
+        if type(effect) ~= "string" then return end
+        if special then
+          -- The special can also emit a delayed projectile StartFx; this path
+          -- only sees the immediate weapon-attached variant.
+          if not axeSpecialFireFx[effect] then return end
+        elseif effect ~= family and effect:sub(1, #family + 1) ~= family .. "_" then
+          return
         end
+        native.scaleFireFx(hero.ObjectId, effect, factor)
       end
       scale("FireFx")
       if name == "WeaponSuitDouble" then scale("FireFx2") end
     end
-    local function installAttackFireFx()
+    local function installWeaponFireFx()
       if type(CheckPlayerOnFirePowers) ~= "function" then return end
       installHook("CheckPlayerOnFirePowers", function(original, trigger, ...)
         -- A cosmetic adjustment must not interrupt the native fire event.
-        pcall(scaleAttackFireFx, trigger)
+        pcall(scaleWeaponFireFx, trigger)
         return original(trigger, ...)
       end)
+    end
+    local function scaleAxeSpecialProjectileFx(trigger)
+      if type(trigger) ~= "table" or trigger.name ~= "ProjectileAxeSpecial" then return end
+      local native = __MGTHadesNativeV1
+      if type(native) ~= "table" or type(native.scaleAxeSpecialStartFx) ~= "function" then return end
+      local hero, id = M.runtimeOwners.hero(), trigger.ProjectileId
+      if not hero or trigger.TriggeredByTable ~= hero or not finite(id) or id % 1 ~= 0 or id <= 0 then return end
+      local factor = fireFxScale("specialRange", "WeaponAxeSpecial", hero)
+      if not factor then return end
+      local effect = GetProjectileDataValue({ Id = id, Property = "StartFx" })
+      if type(effect) ~= "string" or not axeSpecialFireFx[effect] then return end
+      local record = M.statRuntime.specialRange
+      thread(function()
+        -- The creation event precedes the delayed ARC visual. Inspect only
+        -- this live projectile and stop after applying once or after removal.
+        for attempt = 1, 48 do
+          if M.terminalActionUnknown or M.statRuntime.specialRange ~= record or not ownsRecord(record, M.runtimeOwners.hero())
+              or not ProjectileExists({ Id = id }) then return end
+          if native.scaleAxeSpecialStartFx(id, effect, factor) then return end
+          if attempt < 48 then wait(1/120) end
+        end
+      end)
+    end
+    local function installAxeSpecialProjectileFx()
+      if type(OnProjectileCreation) ~= "function" or type(thread) ~= "function"
+          or type(wait) ~= "function" or type(ProjectileExists) ~= "function"
+          or __MGTAxeSpecialProjectileRegistration == OnProjectileCreation then return end
+      -- The handler does not retain a resident or run when those are replaced.
+      local register = OnProjectileCreation
+      local ok = pcall(register, { function(trigger)
+        local current = __MacGamingTrainerV1
+        if type(trigger) == "table" and trigger.name == "ProjectileAxeSpecial"
+            and current and current.weaponStats and not current.terminalActionUnknown then
+          local scale = current.weaponStats.scaleAxeSpecialProjectileFx
+          if scale then pcall(scale, trigger) end
+        end
+      end })
+      if ok then __MGTAxeSpecialProjectileRegistration = register end
     end
     local function specs(stat)
       if stat == "dashInterval" then return { { weapon = "WeaponBlink", property = "ClipRegenInterval" } } end
@@ -1884,8 +1938,11 @@ if __MacGamingTrainerV1 == nil then
       installHook("OrderAndApplyPropertyChanges", function(original, names, ...)
         return aroundRebuild(original, names, false, ...)
       end)
-      if stat == "attackRange" then installAttackFireFx() end
-      if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
+      if stat == "attackRange" or stat == "specialRange" then installWeaponFireFx() end
+      if stat == "specialRange" then
+        M.ensureProjectilePropertyRefresh()
+        installAxeSpecialProjectileFx()
+      end
       if not ownsRecord(record, hero) or record.target ~= target then
         if ownsRecord(record, hero) then restore(record) end
         record = { hero = hero, objectId = hero.ObjectId, map = MapState, run = CurrentRun, session = SessionState,
@@ -1901,10 +1958,10 @@ if __MacGamingTrainerV1 == nil then
       end
     end
     local function release(stat)
-      if stat == "attackRange" then releaseHook("CheckPlayerOnFirePowers") end
       local record = M.statRuntime[stat]
       if record == nil then return end
       M.statRuntime[stat] = nil
+      if not (M.statRuntime.attackRange or M.statRuntime.specialRange) then releaseHook("CheckPlayerOnFirePowers") end
       if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
       if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("OrderAndApplyPropertyChanges")
@@ -1918,7 +1975,8 @@ if __MacGamingTrainerV1 == nil then
       return active(stat, hero) and M.statRuntime[stat].target or 100
     end
     return { order = order, supported = supported, available = available, install = install, release = release,
-      active = active, value = value, aroundRebuild = aroundRebuild }
+      active = active, value = value, aroundRebuild = aroundRebuild,
+      scaleAxeSpecialProjectileFx = scaleAxeSpecialProjectileFx }
   end)()
 
   function M.ensureProjectilePropertyRefresh()
