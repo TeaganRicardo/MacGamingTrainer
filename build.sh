@@ -348,12 +348,13 @@ mkdir -p "$BACKEND_SMOKE_HOME"
 PYTHONPATH="$BACKEND" HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$REQUIRES_LLDB" "${GAME_IDS[@]}"
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
+NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
 "$PYTHON" "$ROOT/Tools/build_module_native.py" "$NORMALIZED_MANIFEST" \
     "$TIME_WARP_ROOT" "$GENERATED_DIR" --process-time-warp \
     --output-dir "$BACKEND/core/native" \
-    --clean-signing-metadata "$CLEAN_SIGNING_METADATA" --app "$APP" --staging-root "$DIST" \
+    --defer-signing \
     --clang "$CLANG" --sdk "$SDK" --minimum-macos "$MIN_MACOS" \
-    --architectures "${ARCHITECTURES[@]}"
+    --architectures "${ARCHITECTURES[@]}" > "$NATIVE_SIGN_LIST"
 
 for game_id in "${GAME_IDS[@]}"; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
@@ -362,9 +363,10 @@ for game_id in "${GAME_IDS[@]}"; do
     "$PYTHON" "$ROOT/Tools/build_module_native.py" "$module_manifest" \
         "$ROOT/$module_source_rel" "$GENERATED_DIR" \
         --output-dir "$BACKEND/games/$game_id/native" \
-        --clean-signing-metadata "$CLEAN_SIGNING_METADATA" --app "$APP" --staging-root "$DIST" \
+        --defer-signing \
         --clang "$CLANG" --sdk "$SDK" \
-        --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}"
+        --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}" \
+        >> "$NATIVE_SIGN_LIST"
 done
 "$PYTHON" "$PACKAGE_APP" write-game-modules "$NORMALIZED_MANIFEST" "${CONTENTS}/Resources/GAME_MODULES.json"
 
@@ -388,6 +390,12 @@ plutil -lint "${CONTENTS}/Info.plist" >/dev/null
 # Remove only the two attached-data classes that codesign rejects. Keep
 # com.apple.provenance and file-provider provenance/fpfs attributes untouched.
 "$PYTHON" "$CLEAN_SIGNING_METADATA" "$APP" --staging-root "$DIST"
+
+# Sign the declared native libraries after the single metadata pass.
+while IFS= read -r native_code; do
+    codesign --force --sign - --timestamp=none "$native_code"
+    codesign --verify --strict "$native_code"
+done < "$NATIVE_SIGN_LIST"
 
 # The bundled runtime contains nested Mach-O interpreters, libpython and extension
 # modules. Sign nested code before signing the outer app bundle.

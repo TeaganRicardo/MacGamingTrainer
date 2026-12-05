@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Build and sign the selected module's declared C libraries in app staging."""
+"""Build native libraries, with immediate signing unless the App will sign them together."""
 import argparse
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 # Core native headers every module library may include, such as the command
@@ -34,9 +33,7 @@ def build_libraries(
     architectures,
     minimum_macos,
     output_dir=None,
-    clean_signing_metadata=None,
-    app=None,
-    staging_root=None,
+    defer_signing=False,
 ):
     module, staging = Path(module), Path(staging)
     target_dir = Path(output_dir) if output_dir is not None else (module / 'native')
@@ -69,13 +66,11 @@ def build_libraries(
             subprocess.run(['xcrun', 'lipo', '-create', *map(str, binaries), '-output', str(destination)], check=True)
         if license_spec is not None:
             shutil.copy2(module / license_spec['source'], target_dir / license_spec['destination'])
-        if clean_signing_metadata and app and staging_root:
-            subprocess.run(
-                [sys.executable, str(clean_signing_metadata), str(app), '--staging-root', str(staging_root)],
-                check=True,
-            )
-        subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(destination)], check=True)
-        subprocess.run(['codesign', '--verify', '--strict', str(destination)], check=True)
+        if defer_signing:
+            print(destination)
+        else:
+            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(destination)], check=True)
+            subprocess.run(['codesign', '--verify', '--strict', str(destination)], check=True)
 
 
 def process_time_warp_architectures(manifest):
@@ -100,9 +95,7 @@ def build_process_time_warp(
     clang,
     sdk,
     minimum_macos,
-    clean_signing_metadata=None,
-    app=None,
-    staging_root=None,
+    defer_signing=False,
 ):
     if not manifest.get('buildRequirements', {}).get('processTimeWarp', False):
         return False
@@ -118,9 +111,7 @@ def build_process_time_warp(
         architectures=architectures,
         minimum_macos=minimum_macos,
         output_dir=output_dir,
-        clean_signing_metadata=clean_signing_metadata,
-        app=app,
-        staging_root=staging_root,
+        defer_signing=defer_signing,
     )
     return True
 
@@ -132,9 +123,7 @@ def main():
     parser.add_argument('staging', type=Path)
     parser.add_argument('--process-time-warp', action='store_true')
     parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--clean-signing-metadata', type=Path)
-    parser.add_argument('--app', type=Path)
-    parser.add_argument('--staging-root', type=Path)
+    parser.add_argument('--defer-signing', action='store_true', help='print each library path for App signing')
     parser.add_argument('--clang', required=True)
     parser.add_argument('--sdk', required=True)
     parser.add_argument('--minimum-macos', required=True)
@@ -152,9 +141,7 @@ def main():
             clang=args.clang,
             sdk=args.sdk,
             minimum_macos=args.minimum_macos,
-            clean_signing_metadata=args.clean_signing_metadata,
-            app=args.app,
-            staging_root=args.staging_root,
+            defer_signing=args.defer_signing,
         )
         return
     build_libraries(
@@ -166,9 +153,7 @@ def main():
         architectures=args.architectures,
         minimum_macos=args.minimum_macos,
         output_dir=args.output_dir,
-        clean_signing_metadata=args.clean_signing_metadata,
-        app=args.app,
-        staging_root=args.staging_root,
+        defer_signing=args.defer_signing,
     )
 
 
