@@ -22,7 +22,7 @@ MapState.EquippedWeapons = {
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
   WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true, WeaponDagger = true,
   WeaponAxeSpecial = true, WeaponAxeSpecialSwing = true, WeaponAxeDash = true, WeaponDagger5 = true,
-  WeaponSuitDash = true, WeaponSuitCharged = true, WeaponDaggerThrow = true, WeaponStaffDash = true, WeaponStaffBall = true,
+  WeaponSuitDash = true, WeaponSuitCharged = true, WeaponSuitRanged = true, WeaponDaggerThrow = true, WeaponStaffDash = true, WeaponStaffBall = true, WeaponStaffSwing5 = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
@@ -33,6 +33,7 @@ WeaponSets = { LinkedWeaponUpgrades = {
   WeaponLobSpecial = { "WeaponSkullImpulse" },
 } }
 TraitData.ApolloWeaponBoon = { PropertyChanges = {
+  { WeaponName = "WeaponStaffSwing5", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.4 },
   { WeaponName = "WeaponStaffDash", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.4 },
   { WeaponName = "WeaponSuit", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Add", ChangeValue = 0.75 },
   { WeaponName = "WeaponAxe", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
@@ -40,6 +41,7 @@ TraitData.ApolloWeaponBoon = { PropertyChanges = {
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
+  { WeaponName = "WeaponSuitRanged", WeaponProperty = "BlastRadiusMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
   { WeaponName = "WeaponStaffBall", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponDaggerThrow", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
   { WeaponName = "WeaponLobSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
@@ -62,8 +64,10 @@ local weaponDefaults = {
   WeaponDaggerThrow = { ProjectileScaleMultiplier = 1 },
   WeaponStaffDash = { ProjectileScaleMultiplier = 1 },
   WeaponStaffBall = { ProjectileScaleMultiplier = 1 },
+  WeaponStaffSwing5 = { ProjectileScaleMultiplier = 1 },
   WeaponSuitDash = { ProjectileScaleMultiplier = 1, BlastRadiusMultiplier = 1.2, Projectile = "ProjectileSuitDash" },
   WeaponSuitCharged = { ProjectileScaleMultiplier = 1 },
+  WeaponSuitRanged = { BlastRadiusMultiplier = 1 },
   WeaponAxeSpecial = { ProjectileScaleMultiplier = 1, FireFx = "AxeSpinDouble" },
   WeaponAxeSpecialSwing = { BlastRadiusMultiplier = 1, FireFx = "AxeSwipeUpper_Apollo" },
   WeaponDagger = { ProjectileScaleMultiplier = 1, FireFx = "DaggerSwipeFast_Apollo" },
@@ -118,6 +122,7 @@ function VisualTick(ready)
   end
 end
 function VerifyStartFxAttempts(n) assert(startFxAttempts == n) end
+function ReplaceProjectileVisuals(id, nextVisuals) liveVisualProjectiles[id] = nextVisuals end
 local function nativePostFire(args) return args.name, nil, 42 end
 CheckPlayerOnFirePowers = nativePostFire
 __MGTHadesNativeV1 = { scaleFireFx = function(id, name, factor)
@@ -129,6 +134,15 @@ end, scaleProjectileStartFx = function(id, name, factor)
   return true
 end, scaleProjectileBodyFx = function(id, family, factor)
   local effect = liveVisualProjectiles[id]
+  if family == "StaffTerrainCircle" then
+    -- The fixture supplies a fresh set of visual instances per tick.
+    if type(effect) ~= "table" then return end
+    local circle = table.remove(effect, 1)
+    if not circle then return end
+    FireFxCalls[#FireFxCalls + 1] = { id, circle, factor }
+    return true
+  end
+  if family == "SuitRocketExplosion" and effect ~= family then return end
   if effect ~= family and effect:sub(1, #family + 1) ~= family .. "_" then return end
   FireFxCalls[#FireFxCalls + 1] = { id, effect, factor }
   return true
@@ -401,6 +415,24 @@ def test_combat_stats():
                 VisualTick(true)
                 assert(#FireFxCalls == 3)
                 for i, call in ipairs(FireFxCalls) do assert(call[1] == 100 + i and call[3] == 1.5) end
+                FireFxCalls = {}
+                SimulateProjectileCreation("ProjectileSwing5", 104, { "StaffTerrainCircleA", "StaffTerrainCircleB" })
+                assert(#FireFxCalls == 2)
+                ReplaceProjectileVisuals(104, { "StaffTerrainCircleD_Apollo" })
+                VisualTick(true)
+                VisualTick(true)
+                assert(#FireFxCalls == 3 and FireFxCalls[3][2] == "StaffTerrainCircleD_Apollo")
+                for _, call in ipairs(FireFxCalls) do assert(call[1] == 104 and call[3] == 2) end
+                FireFxCalls = {}
+                SimulateProjectileCreation("ProjectileSuitRangedChargedSplit", 105, "SuitRocketTravel")
+                SimulateProjectileCreation("ProjectileSuitRangedGuided", 106, "SuitRocketExplosion_Apollo")
+                for _ = 1, 70 do VisualTick(true) end
+                assert(#FireFxCalls == 0)
+                ReplaceProjectileVisuals(105, "SuitRocketExplosion")
+                VisualTick(true)
+                VisualTick(true)
+                assert(#FireFxCalls == 1 and FireFxCalls[1][1] == 105 and FireFxCalls[1][3] == 1.5)
+                ReplaceProjectileVisuals(106, nil)
                 CheckWeapon("WeaponSuitDash", "BlastRadiusMultiplier", 2.4)
                 CheckProjectile("WeaponSuitDash", "BlastStartRadius", 660)
                 CheckProjectile("WeaponSuitDash", "BlastSpeed", 3000)

@@ -1752,10 +1752,10 @@ if __MacGamingTrainerV1 == nil then
       end
       return false
     end
-    local function fireFxScale(stat, name, hero)
+    local function fireFxScale(stat, name, hero, property)
       local record = M.statRuntime[stat]
       if not hero or not ownsRecord(record, hero) or record.target == 100 then return nil end
-      local row = record.rows[name .. "/ProjectileScaleMultiplier/"]
+      local row = record.rows[name .. "/" .. (property or "ProjectileScaleMultiplier") .. "/"]
       if not row or matches(row.applied, row.natural) or not matches(read(name, row.property, nil, hero), row.applied) then
         return nil
       end
@@ -1809,7 +1809,12 @@ if __MacGamingTrainerV1 == nil then
     }
     -- These effective Graphic families live on the projectile, not the weapon
     -- flash. Prefixes are delimited so separate trail emitters do not match.
+    local suitRocketBlast = { stat = "specialRange", weapon = "WeaponSuitRanged",
+      property = "BlastRadiusMultiplier", families = { "SuitRocketExplosion" }, detonation = true }
     local projectileBodyFx = {
+      ProjectileSuitRangedGuided = suitRocketBlast, ProjectileSuitRangedCharged = suitRocketBlast,
+      ProjectileSuitRangedGuidedSplit = suitRocketBlast, ProjectileSuitRangedChargedSplit = suitRocketBlast,
+      ProjectileSwing5 = { weapon = "WeaponStaffSwing5", families = { "StaffTerrainCircle" }, emitted = true },
       -- AnimationManager follows ChainTo with CopyState, including the
       -- source's scale. Target only the starting stage, never the loop again.
       ProjectileStaffBall = { stat = "specialRange", weapon = "WeaponStaffBall",
@@ -1832,7 +1837,7 @@ if __MacGamingTrainerV1 == nil then
       local hero, id = M.runtimeOwners.hero(), trigger.ProjectileId
       if not hero or trigger.TriggeredByTable ~= hero or not finite(id) or id % 1 ~= 0 or id <= 0 then return end
       local stat = route.stat or "attackRange"
-      local factor = fireFxScale(stat, route.weapon, hero)
+      local factor = fireFxScale(stat, route.weapon, hero, route.property)
       if not factor then return end
       -- With Hel equipped, DoThrowEx takes CustomThrowEx; these waves only
       -- come from the rift's native SpawnOnDetonate, not the Lua wave hook.
@@ -1855,15 +1860,22 @@ if __MacGamingTrainerV1 == nil then
       end
       local record = M.statRuntime[stat]
       thread(function()
-        -- The creation event precedes the delayed ARC visual. Inspect only
-        -- this live projectile and stop after applying once or after removal.
-        for attempt = 1, 48 do
+        -- A rocket can fly for five seconds before it detonates. The native
+        -- check is a no-op before detonation; other effects appear at launch.
+        local attempts = route.detonation and 720 or 48
+        for attempt = 1, attempts do
           if M.terminalActionUnknown or M.statRuntime[stat] ~= record or not ownsRecord(record, M.runtimeOwners.hero())
               or not ProjectileExists({ Id = id }) then return end
           for _, name in ipairs(names) do
-            if scale(id, name, factor) then return end
+            if route.emitted then
+              -- The beam can leave several footprint circles. Each newly
+              -- attached instance has its own native scale receipt.
+              for _ = 1, 8 do if not scale(id, name, factor) then break end end
+            elseif scale(id, name, factor) then
+              return
+            end
           end
-          if attempt < 48 then wait(1/120) end
+          if attempt < attempts then wait(1/120) end
         end
       end)
     end

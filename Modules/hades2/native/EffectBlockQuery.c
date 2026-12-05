@@ -198,6 +198,7 @@ static int querySnapshot(lua_State *state) {
  * Use the same instance scale field and linked-animation walk as Lua Scale. */
 enum {
     THING_ATTACHED_ANIMATIONS = 0x630,
+    PROJECTILE_HAS_DETONATED = 0x64f,
     WORLD_FRAME = 0x0c,
     ANIM_SERIAL = 0x40,
     ANIM_ATTACHED_THING = 0x98,
@@ -231,7 +232,16 @@ static int receivedFireFx(uint32_t serial) {
 static int matchesFxName(const char *actual, const char *name, int family) {
     size_t prefix = strlen(name);
     const int directStaff = family && !strcmp(name, "StaffBallProjectileCharged");
+    if (family && !strcmp(name, "StaffTerrainCircle")) {
+        /* Random rows A-D are the beam footprint, not the magic/trail
+         * children. Only an optional single boon suffix follows the letter. */
+        if (strncmp(actual, name, prefix) || !actual[prefix]
+            || actual[prefix] < 'A' || actual[prefix] > 'D') return 0;
+        const char *suffix = actual + prefix + 1;
+        return !*suffix || (*suffix == '_' && suffix[1] && !strchr(suffix + 1, '_'));
+    }
     if (!strcmp(actual, name)) return !directStaff;
+    if (!strcmp(name, "SuitRocketExplosion")) return 0; /* Apollo already uses SetRadius. */
     if (!family || strncmp(actual, name, prefix) || actual[prefix] != '_') return 0;
     /* Only suffixed Charged graphics start directly. The unsuffixed loop
      * receives the intro's scale via ChainTo; shadows are separate effects. */
@@ -268,7 +278,13 @@ static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
         if (!memchr(actual, 0, available)) continue;
         if (!matchesFxName(actual, name, family)) continue;
         if (receivedFireFx(id)) continue;
-        if (*selected) return 0; /* Two unseen candidates: do not guess. */
+        if (*selected) {
+            /* Every matching beam circle belongs to this exact projectile.
+             * The caller drains fresh circles one at a time. For singular
+             * FireFx and body roots, two unseen candidates are ambiguous. */
+            if (family && !strcmp(name, "StaffTerrainCircle")) continue;
+            return 0;
+        }
         *selected = animation;
         *serial = id;
     }
@@ -331,6 +347,7 @@ static int scaleAttachedFx(lua_State *state, int mode) {
             "StaffComboAttack1", "StaffComboAttack1Dash", "DaggerProjectileCurved",
             "DaggerThrowMorrigan", "DaggerProjectileFx", "LobSpecialFx",
             "StaffBallProjectileIn", "StaffBallProjectileChargedIn", "StaffBallProjectileCharged",
+            "StaffTerrainCircle", "SuitRocketExplosion",
         };
         if (!layout.findProjectile) return 0;
         int body = mode == FX_PROJECTILE_BODY;
@@ -342,6 +359,13 @@ static int scaleAttachedFx(lua_State *state, int mode) {
         thing = (uintptr_t)layout.findProjectile(id);
         if (!thing || thing > UINTPTR_MAX - 0x800
             || !readSelf(thing + 0x48, &storedId, sizeof(storedId), NULL) || storedId != id) return 0;
+        if (!strcmp(name, "SuitRocketExplosion")) {
+            uint8_t detonated;
+            /* BounceFx can have the same name. Wait for Detonate itself,
+             * which sets this flag before creating the damage-area visual. */
+            if (!readSelf(thing + PROJECTILE_HAS_DETONATED, &detonated, sizeof(detonated), NULL)
+                || detonated != 1) return 0;
+        }
     } else if (unitIdentity(&layout, readSelf, NULL, id, &thing) != 1) {
         return 0;
     }
