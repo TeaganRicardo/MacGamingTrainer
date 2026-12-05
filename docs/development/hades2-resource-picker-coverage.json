@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "gameVersion": "1.143476",
+  "steamBuild": "25481925",
+  "snapshotCapturedUTC": "2026-09-30T04:08:07Z",
+  "sourceHashesSHA256": {
+    "ResourceData.lua": "94b2dc9edc22c34b213ab78dea42f2dc76c80cbcfde14104cbe772b254a29b03",
+    "GardenData.lua": "d7b1789c4064ee2f0fe42852abf7c847bca34ba2084d2b7d915e19953d2fee12",
+    "HelpText.en.sjson": "955a0e05b1072d7d60eadd6240f59133191406078b153805c32ed76900f21e8b",
+    "HelpText.zh-CN.sjson": "688bb11c9abd68514e94805ee93ca05473c5b998521670e2eb32930c56415283"
+  },
+  "selectors": [
+    {
+      "id": "InventoryScreen_ResourcesTab",
+      "count": 32,
+      "officialDescriptionBilingualCount": 31,
+      "missingBothLanguages": [
+        "MysteryResource"
+      ],
+      "items": [
+        "MetaCurrency",
+        "MetaCardPointsCommon",
+        "MemPointsCommon",
+        "MetaFabric",
+        "GemPoints",
+        "OreFSilver",
+        "OreGLime",
+        "OreHGlassrock",
+        "OreIMarble",
+        "OreNBronze",
+        "OreOIron",
+        "OrePAdamant",
+        "PlantQFang",
+        "OreQScales",
+        "OreChaosProtoplasm",
+        "MixerFBoss",
+        "MixerGBoss",
+        "MixerHBoss",
+        "MixerIBoss",
+        "MixerNBoss",
+        "MixerPBoss",
+        "MixerQBoss",
+        "Mixer6Common",
+        "MixerShadow",
+        "CardUpgradePoints",
+        "Mixer5Common",
+        "WeaponPointsRare",
+        "TrashPoints",
+        "MysteryResource",
+        "HadesSpearPoints",
+        "MixerMythic",
+        "DeathAreaPoints"
+      ]
+    },
+    {
+      "id": "InventoryScreen_GardenTab",
+      "count": 27,
+      "officialDescriptionBilingualCount": 27,
+      "missingBothLanguages": [],
+      "items": [
+        "PlantFMoly",
+        "PlantFNightshadeSeed",
+        "PlantFNightshade",
+        "PlantGLotus",
+        "PlantGCattailSeed",
+        "PlantGCattail",
+        "PlantHMyrtle",
+        "PlantHWheatSeed",
+        "PlantHWheat",
+        "PlantIShaderot",
+        "PlantIPoppySeed",
+        "PlantIPoppy",
+        "PlantNMoss",
+        "PlantNGarlicSeed",
+        "PlantNGarlic",
+        "PlantODriftwood",
+        "PlantOMandrakeSeed",
+        "PlantOMandrake",
+        "MixerOBoss",
+        "PlantPIris",
+        "PlantPOliveSeed",
+        "PlantPOlive",
+        "PlantQSnakereedSeed",
+        "PlantQSnakereed",
+        "PlantChaosThalamusSeed",
+        "PlantChaosThalamus",
+        "SeedMystery"
+      ]
+    },
+    {
+      "id": "InventoryScreen_GiftsTab",
+      "count": 11,
+      "officialDescriptionBilingualCount": 11,
+      "missingBothLanguages": [],
+      "items": [
+        "GiftPoints",
+        "GiftPointsRare",
+        "GiftPointsEpic",
+        "SuperGiftPoints",
+        "FamiliarPoints",
+        "CharonPoints",
+        "MedeaPoints",
+        "IcarusPoints",
+        "HypnosPoints",
+        "DreamPoints",
+        "CosmeticsPoints"
+      ]
+    },
+    {
+      "id": "InventoryScreen_FishTab",
+      "count": 27,
+      "officialDescriptionBilingualCount": 27,
+      "missingBothLanguages": [],
+      "items": [
+        "FishFCommon",
+        "FishFRare",
+        "FishFLegendary",
+        "FishGCommon",
+        "FishGRare",
+        "FishGLegendary",
+        "FishHCommon",
+        "FishHRare",
+        "FishHLegendary",
+        "FishICommon",
+        "FishIRare",
+        "FishILegendary",
+        "FishNCommon",
+        "FishNRare",
+        "FishNLegendary",
+        "FishOCommon",
+        "FishORare",
+        "FishOLegendary",
+        "FishPCommon",
+        "FishPRare",
+        "FishPLegendary",
+        "FishQCommon",
+        "FishQRare",
+        "FishQLegendary",
+        "FishChaosCommon",
+        "FishChaosRare",
+        "FishChaosLegendary"
+      ]
+    }
+  ],
+  "totals": {
+    "selectorEntries": 97,
+    "uniqueResourceIDs": 97,
+    "officialBilingualDescriptions": 96,
+    "missingBothLanguages": [
+      "MysteryResource"
+    ],
+    "missingLocale": [],
+    "unresolvedContextValues": []
+  },
+  "tokenPolicies": {
+    "$ResourceData.<id>.Name": "Resolve from the installed official display-name index.",
+    "$GardenData.Seeds.<id>.GrowTimeMax": "Resolve from the supported-build GardenData.lua numeric value.",
+    "!Icons.Clock": "Render as the native time unit (s / 秒) in text."
+  },
+  "seedGrowTimeMax": {
+    "SeedMystery": 11,
+    "PlantFNightshadeSeed": 5,
+    "PlantGCattailSeed": 9,
+    "PlantHWheatSeed": 13,
+    "PlantIPoppySeed": 41,
+    "PlantNGarlicSeed": 5,
+    "PlantOMandrakeSeed": 19,
+    "PlantPOliveSeed": 53,
+    "PlantQSnakereedSeed": 77,
+    "PlantChaosThalamusSeed": 7
+  }
+}

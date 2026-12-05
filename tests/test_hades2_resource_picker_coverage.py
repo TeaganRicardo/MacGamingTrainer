@@ -1,0 +1,41 @@
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+report = json.loads((ROOT / "docs/development/hades2-resource-picker-coverage.json").read_text(encoding="utf-8"))
+
+selectors = {row["id"]: row for row in report["selectors"]}
+assert {key: row["count"] for key, row in selectors.items()} == {
+    "InventoryScreen_ResourcesTab": 32,
+    "InventoryScreen_GardenTab": 27,
+    "InventoryScreen_GiftsTab": 11,
+    "InventoryScreen_FishTab": 27,
+}
+all_ids = [item for row in report["selectors"] for item in row["items"]]
+assert len(all_ids) == 97
+assert len(set(all_ids)) == 97
+assert report["totals"] == {
+    "selectorEntries": 97,
+    "uniqueResourceIDs": 97,
+    "officialBilingualDescriptions": 96,
+    "missingBothLanguages": ["MysteryResource"],
+    "missingLocale": [],
+    "unresolvedContextValues": [],
+}
+assert selectors["InventoryScreen_ResourcesTab"]["missingBothLanguages"] == ["MysteryResource"]
+assert len(report["sourceHashesSHA256"]) == 4
+assert all(len(value) == 64 for value in report["sourceHashesSHA256"].values())
+assert report["seedGrowTimeMax"] == {
+    "SeedMystery": 11,
+    "PlantFNightshadeSeed": 5,
+    "PlantGCattailSeed": 9,
+    "PlantHWheatSeed": 13,
+    "PlantIPoppySeed": 41,
+    "PlantNGarlicSeed": 5,
+    "PlantOMandrakeSeed": 19,
+    "PlantPOliveSeed": 53,
+    "PlantQSnakereedSeed": 77,
+    "PlantChaosThalamusSeed": 7,
+}
+
+print("hades2_resource_picker_coverage_ok")

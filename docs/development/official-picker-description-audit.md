@@ -24,10 +24,21 @@ a management action or supply a missing current-run state.
 
 ## Hades II
 
-Audited the installed supported source (Steam build 25481925) without
-starting the game. Verified both languages for all 25 native Arcana cards,
-24 weapon aspects, five primary familiar traits, and six chamber facilities
-with a matching HelpText record.
+Audited the captured supported source (game 1.143476, Steam build 25481925;
+snapshot 2026-09-30) without starting the game. The English and Simplified
+Chinese text trees and source scripts were checked against the archive's
+SHA-256 manifest. The exact source hashes used for the resource inventory are
+recorded in hades2-resource-picker-coverage.json.
+
+Verified both languages for all 25 native Arcana cards, 24 weapon aspects,
+five primary familiar traits, and six chamber facilities with a matching
+HelpText record. The inventory is reconciled against the four native
+ResourceData.ItemCategories arrays: 97 distinct resource leaves across
+Resources (32), Garden (27), Gifts (11), and Fish (27). 96/97 have official
+descriptions in both languages; MysteryResource is the sole confirmed
+no-description exception. No resource leaf has only one language available.
+The full ID-by-ID inventory, exact source hashes, and fixed seed growth values
+are recorded in hades2-resource-picker-coverage.json.
 
 | Selector or record family | Description identity and exceptions |
 | --- | --- |
@@ -40,28 +51,43 @@ with a matching HelpText record.
 
 The installed index applies one source identity across both locales for each
 choice. A missing locale can use an explicitly marked official-language
-fallback; missing content stays usable without a tooltip. Unknown contextual
-values use an ellipsis with a separate localized explanation. The live
-reward/mounted catalogs are context-dependent; the implementation covers their
-applicable leaf adapters, not a claim that every possible live game state was
-exercised. Fixture tests cover stable identity, inheritance, two languages,
-native aliases, unknown terms, and cache invalidation; no game or real save
-was used.
+fallback; missing content stays usable without a tooltip. Resource references
+to $ResourceData.*.Name resolve through installed native display names;
+$GardenData.Seeds.*.GrowTimeMax resolves from the same build's GardenData.lua.
+The Clock glyph retains its time-unit meaning in text. Unknown or unavailable
+contextual values remain explicitly marked with a localized explanation.
+
+The complete selector inventory is: exact acquisition (including Chaos,
+Arcana, keepsakes, temporary and source-specific reward leaves); mounted
+current-run effects; nested current-exit reward leaves; six chamber-facility
+strategies; 97 inventory/resource leaves; and 24 weapon-aspect plus five
+familiar selections in Save Editor. Room-route kinds and character/shop
+occurrence targets are route/owner labels, not individual effect leaves.
+Category headers, rarity settings, filters, search options, save paths,
+profiles, placeholders and application settings are trainer-owned controls
+and are excluded. Route and character labels never inherit a reward or NPC
+description by association. Fixture tests cover stable identity, inheritance,
+both languages, resource names, static GardenData values, native aliases,
+unknown terms and cache invalidation; no live game or real save was used.
 
 ## Menu presentation and performance
 
 The app keeps the native menu, uses AppKit's hit-test for the active menu
-(including disabled or nested leaves), and starts a single 200 ms dwell. No file
+(including disabled or nested leaves), and starts a single 350 ms dwell. No file
 reads, game calls or translation run while hovering. The passive, non-activating
 hint clears on departure or dismissal. The panel uses the same text layout for
 measurement and drawing, and strips trailing whitespace without collapsing
 paragraphs. Core tests check dwell cancellation, native accessibility help,
-selection neutrality and layout measurement.
+selection neutrality and layout measurement. The macOS Core UI fixture also
+opens a 512-row native menu, exercises disabled-leaf hit-testing, sends a
+native scroll event, verifies that the visible row window advances, and
+measures p95 hit-test latency against the 16.7 ms 60 Hz frame budget. CI prints
+the menu-ready time, sample count, p95 latency and before/after visible row.
 
 On macOS 27.0.1 a synthetic menu displayed separate hints on the closed control,
 enabled and disabled leaves, and a multiline nested leaf without choosing any
 item. The two-language installed Hades II text index loaded in about 1.4 s
 cold using the existing names-loading path. When the index is warm, a call
 checks installed-source metadata and returns already-rendered text; menu
-tracking never accesses that index or any files. No menu scroll benchmark
-was performed.
+tracking never accesses that index or any files. The large-menu benchmark is
+part of the macOS Core UI test rather than a manually asserted observation.
