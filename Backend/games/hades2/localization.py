@@ -36,7 +36,9 @@ def _resolve_game_app(game_path=None):
             return _RESOLVED_GAME_APP
         invalidate_display_names()
     from .preparation import resolve_paths
-    game = resolve_paths(query_running=False)[0]
+    # Unpinned live lookups prefer the active game bundle. Offline Save Editor
+    # callers resolve their install without a process probe and pass it explicitly.
+    game = resolve_paths()[0]
     if game.exists():
         _RESOLVED_GAME_APP = game
     return game
