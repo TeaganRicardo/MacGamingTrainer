@@ -77,6 +77,14 @@ def shard_argument(value):
     return int(match[1]), int(match[2])
 
 
+def tracked_tests(root=ROOT):
+    paths = subprocess.check_output(
+        ['git', 'ls-files', '-z', '--', ':(glob)tests/test_*.py', ':(glob)Modules/*/tests/test_*.py'],
+        cwd=root, text=True,
+    )
+    return [path for path in paths.split('\0') if path]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=('linux', 'macos'))
@@ -86,10 +94,7 @@ def main():
                         help='select part K of N parts with similar hosted run time')
     args = parser.parse_args()
     try:
-        tracked = subprocess.check_output(
-            ['git', 'ls-files', '-z', 'tests/test_*.py'], cwd=ROOT, text=True,
-        ).split('\0')
-        selected = [path for path in tracked if path and platform_for_test(ROOT / path) == args.platform]
+        selected = [path for path in tracked_tests() if platform_for_test(ROOT / path) == args.platform]
     except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         print(f'Test discovery failed: {error}', file=sys.stderr)
         return 2
