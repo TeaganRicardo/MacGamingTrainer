@@ -186,7 +186,7 @@ assert "displayId =" in lua
 assert "sectionId =" in lua
 assert "sectionKind =" in lua
 
-view = (ROOT / "Sources/Hades2/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
+view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
 assert "localization.language == .en ? item.englishSectionTitle : item.sectionTitle" in view
 assert "popupItemLabel: resourcePopupLabel" in view
 assert "itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) }" in view

@@ -22,11 +22,11 @@ PYTHON = sys.executable
 if not SWIFTC:
     raise SystemExit("swiftc required")
 
-view_source = (ROOT / "Sources/Hades2/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
+view_source = (ROOT / "Modules/hades2/frontend/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
 if "coldApplyNotice" in view_source:
     raise SystemExit("Save Editor still exposes the stopped-only apply notice")
 for locale in ("hades2.en.json", "hades2.zh-CN.json"):
-    localization = (ROOT / "Sources/Hades2/Presentation/Localization" / locale).read_text(encoding="utf-8")
+    localization = (ROOT / "Modules/hades2/frontend/Presentation/Localization" / locale).read_text(encoding="utf-8")
     if '"hades2.saveEditor.applyOutcome.title"' not in localization:
         raise SystemExit(f"missing Save Editor apply outcome localization: {locale}")
 
