@@ -1,4 +1,6 @@
 """The Hades sidecar carries process speed separately from Lua feature state."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 import tempfile

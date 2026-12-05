@@ -1,4 +1,6 @@
 """Explicit garden maturity preserves native harvest and one-shot ownership."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

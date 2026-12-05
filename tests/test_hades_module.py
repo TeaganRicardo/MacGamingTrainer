@@ -1,4 +1,6 @@
 """Hades module identity, request ownership and safe feature scope."""
+MGT_TEST_OWNER = "hades"
+
 import json
 import os
 from pathlib import Path

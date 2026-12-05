@@ -5,6 +5,7 @@ synthetic locals to measure reserve at the most constrained point in the
 initializer. Additional probes inject synthetic locals into each named private
 factory so each factory's independent Lua 5.2 local budget remains governed.
 """
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

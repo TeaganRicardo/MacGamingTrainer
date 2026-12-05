@@ -1,4 +1,6 @@
 """Player history projection and typed edits share the real entity/stage seam."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 import tempfile
 from pathlib import Path

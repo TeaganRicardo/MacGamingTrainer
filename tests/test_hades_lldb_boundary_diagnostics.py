@@ -1,4 +1,5 @@
 """LLDB boundary evidence reaches stderr before protective termination."""
+MGT_TEST_OWNER = "hades"
 
 from contextlib import redirect_stderr
 import io

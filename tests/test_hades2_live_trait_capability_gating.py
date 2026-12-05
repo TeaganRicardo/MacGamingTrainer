@@ -21,6 +21,7 @@ The harness mocks the game globals, loads the shipped resident source, and
 routes every dispatch through the production JSON boundary so a payload that is
 valid Lua but invalid JSON fails here instead of in the game.
 """
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

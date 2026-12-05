@@ -1,4 +1,6 @@
 """Arcana equipment intents retain native grid, automatic cards and caches."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import struct
 import sys

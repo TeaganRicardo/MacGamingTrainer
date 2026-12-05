@@ -1,4 +1,6 @@
 """Recognizable scene ownership survives direct editing and Changes."""
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import sys
 import tempfile

@@ -1,4 +1,6 @@
 """Minimum rarity is an on/off floor; retired probability values are inert."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import sys
 import tempfile

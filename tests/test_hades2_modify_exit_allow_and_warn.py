@@ -4,6 +4,8 @@ The fixture is modeled on the owner's 2026-11-23 Summit run: Q combat rooms
 inherit NoReward, so every reward was disabled (`room_no_reward`), and a
 deterministic forced room disabled every route (`native_forced_room_present`).
 """
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

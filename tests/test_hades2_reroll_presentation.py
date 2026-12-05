@@ -4,6 +4,8 @@ Engine primitives are temporary in-memory fixtures. The yield/anchor order and
 the NPC group override follow the installed 1.143476 native UI owners; this test
 does not read an installed game, logs or user saves.
 """
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

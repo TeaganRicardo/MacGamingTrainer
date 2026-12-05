@@ -1,4 +1,6 @@
 """Direction B: Hades II world actions own one exact generated exit."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

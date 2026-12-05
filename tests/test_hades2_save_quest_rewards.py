@@ -1,4 +1,6 @@
 """Explicit offline rewards survive the complete temporary Save transaction."""
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import json
 import unittest

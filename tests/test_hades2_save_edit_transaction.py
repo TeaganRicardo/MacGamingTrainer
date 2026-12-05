@@ -1,3 +1,5 @@
+MGT_TEST_OWNER = "hades2"
+
 import os
 import struct
 import sys

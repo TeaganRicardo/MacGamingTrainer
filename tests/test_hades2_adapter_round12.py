@@ -1,3 +1,5 @@
+MGT_TEST_OWNER = "hades2"
+
 import io
 import json
 import logging

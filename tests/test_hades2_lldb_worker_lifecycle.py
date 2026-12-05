@@ -1,4 +1,6 @@
 """An LLDB fixture worker timeout must terminate its temporary native target too."""
+MGT_TEST_OWNER = "hades2"
+
 import os
 import signal
 import subprocess

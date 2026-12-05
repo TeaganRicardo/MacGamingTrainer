@@ -39,15 +39,28 @@ executed=0
 run() {
   local started=$SECONDS
   echo "==> $1"
-  if "${@:2}"; then echo "PASS: $1 ($((SECONDS - started))s)"; else failures+=("$1"); echo "FAIL: $1 ($((SECONDS - started))s)" >&2; fi
+  if "${@:2}"; then
+    echo "PASS: $1 ($((SECONDS - started))s)"
+    return 0
+  fi
+  failures+=("$1")
+  echo "FAIL: $1 ($((SECONDS - started))s)" >&2
+  return 1
 }
 
-for test in $tests; do
+while IFS= read -r test; do
   if [ "$foreground" = --foreground-only ] && [[ " $FOREGROUND " != *" $test "* ]]; then continue; fi
   ((executed+=1))
-  run "$test" python3 "$test"
-done
+  printf '%s\n' "$test" >> "$LANE_TMP/full-tests"
+  if run "$test" python3 "$test"; then status=pass; else status=fail; fi
+  printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
+done <<< "$tests"
 
 if ((executed == 0)); then echo "ERROR: no macOS tests executed" >&2; exit 2; fi
+if [ -n "${MGT_CI_SCOPE_BASE:-}" ]; then
+  python3 Tools/ci_scope.py --base "$MGT_CI_SCOPE_BASE" --lane macOS \
+    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" ||
+    echo "Could not report test scope; the full macOS test set ran." >&2
+fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "macos_checks_ok"

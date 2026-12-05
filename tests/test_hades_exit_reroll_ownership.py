@@ -1,4 +1,6 @@
 """Modify Exit cancellation preserves current native and forced reroll ownership."""
+MGT_TEST_OWNER = "hades"
+
 import ast
 from pathlib import Path
 import subprocess

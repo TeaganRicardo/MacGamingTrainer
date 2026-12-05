@@ -1,4 +1,6 @@
 """World payload validation stays outside profiles and rejects stale room intent."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 

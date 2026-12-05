@@ -1,4 +1,6 @@
 """Detached targets must resume at the OS boundary, including partial failure."""
+MGT_TEST_OWNER = "hades2"
+
 import signal
 import sys
 import types

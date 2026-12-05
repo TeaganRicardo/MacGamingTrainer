@@ -1,4 +1,6 @@
 """Named occurrence World Actions survive only as live resident leases."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import json
 import sys

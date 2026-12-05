@@ -1,4 +1,6 @@
 """Production Python/C producer ABI against a separately mapped native consumer."""
+MGT_TEST_OWNER = "hades2"
+
 import ctypes
 import multiprocessing
 import os

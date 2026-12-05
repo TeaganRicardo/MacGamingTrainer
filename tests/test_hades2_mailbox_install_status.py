@@ -1,4 +1,6 @@
 """Pin native mailbox installer status values to Python recovery semantics."""
+MGT_TEST_OWNER = "hades2"
+
 import shutil
 import subprocess
 import sys

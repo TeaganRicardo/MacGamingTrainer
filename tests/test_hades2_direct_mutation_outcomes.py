@@ -1,4 +1,6 @@
 """Direct resident mutations retain recovery when synthetic native work fails."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 from pathlib import Path
 import sys

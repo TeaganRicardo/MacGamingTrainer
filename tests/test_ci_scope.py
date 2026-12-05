@@ -1,0 +1,97 @@
+"""CI shadow mode keeps shared coverage and accounts for both ends of a rename."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from ci_scope import compare_test_run, proposed_tests
+
+ALPHA = "tests/test_alpha.py"
+BETA = "tests/test_beta.py"
+SHARED = "tests/test_shared.py"
+UNKNOWN = "tests/test_unknown.py"
+ALPHA_ONLY = [ALPHA, SHARED, UNKNOWN]
+FULL = [ALPHA, BETA, SHARED, UNKNOWN]
+
+
+def check_scenarios(root: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    def write(path: str, text: str) -> None:
+        output = root / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
+
+    def commit() -> str:
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    for module in ("alpha", "beta"):
+        write(f"Modules/{module}/module.json", json.dumps({"id": module}))
+        write(f"Modules/{module}/backend/code.py", "value = 1\n")
+    write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
+    write(BETA, "MGT_TEST_OWNER = 'beta'\n")
+    write(SHARED, "pass\n")
+    write(UNKNOWN, "MGT_TEST_OWNER = 'future_game'\n")
+    write("tests/fixtures/shared.py", "value = 1\n")
+    base = commit()
+
+    write("Modules/alpha/backend/code.py", "value = 2\n")
+    alpha_change = commit()
+    assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
+
+    write("tests/fixtures/shared.py", "value = 2\n")
+    shared_change = commit()
+    assert proposed_tests(base, FULL, root)[0] == FULL
+
+    (root / "Modules/alpha/backend/code.py").unlink()
+    module_deletion = commit()
+    assert proposed_tests(shared_change, FULL, root)[0] == ALPHA_ONLY
+
+    (root / ALPHA).rename(root / "tests/test_alpha_renamed.py")
+    renamed = commit()
+    renamed_alpha = ["tests/test_alpha_renamed.py", BETA, SHARED, UNKNOWN]
+    assert proposed_tests(module_deletion, renamed_alpha, root)[0] == [renamed_alpha[0], SHARED, UNKNOWN]
+
+    (root / "tests/test_alpha_renamed.py").rename(root / "tests/fixtures/alpha.py")
+    moved_to_fixture = commit()
+    after_delete = [BETA, SHARED, UNKNOWN]
+    assert proposed_tests(renamed, after_delete, root)[0] == after_delete
+
+    write(ALPHA, "MGT_TEST_OWNER = 'beta'\n")
+    cross_owner_add = commit()
+    assert proposed_tests(moved_to_fixture, FULL, root)[0] == FULL
+
+    write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
+    ownership_change = commit()
+    assert proposed_tests(cross_owner_add, FULL, root)[0] == FULL
+
+    (root / ALPHA).unlink()
+    test_deletion = commit()
+    assert proposed_tests(ownership_change, after_delete, root)[0] == [SHARED, UNKNOWN]
+
+    write(UNKNOWN, "MGT_TEST_OWNER = 'future_game'\npass\n")
+    commit()
+    assert proposed_tests(test_deletion, after_delete, root)[0] == after_delete
+
+    assert proposed_tests(alpha_change, FULL, root)[0] == FULL
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
+    check_scenarios(Path(temporary))
+
+evidence = compare_test_run(FULL, ALPHA_ONLY, {
+    ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",
+})
+assert evidence["full"] == FULL and evidence["proposed"] == ALPHA_ONLY
+assert evidence["missing_from_full_run"] == [UNKNOWN]
+assert evidence["unexpected_in_full_run"] == ["tests/other.py"]
+assert evidence["failed_outside_proposal"] == [BETA]
+
+print("ci_scope_shadow_ok")

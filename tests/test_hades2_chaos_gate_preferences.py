@@ -1,4 +1,6 @@
 """Chaos Gate durable intent is independent of native door transactions."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import json
 import math

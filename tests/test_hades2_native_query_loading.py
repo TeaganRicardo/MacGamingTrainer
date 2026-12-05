@@ -1,4 +1,6 @@
 """Helper identity/loading uses an isolated module, never a real game process."""
+MGT_TEST_OWNER = "hades2"
+
 import struct
 import sys
 import tempfile

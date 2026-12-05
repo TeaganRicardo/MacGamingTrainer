@@ -1,4 +1,5 @@
 """Damage has one durable intent: damageMultiplier, with retired toggle migration."""
+MGT_TEST_OWNER = "hades2"
 
 import json
 import sys

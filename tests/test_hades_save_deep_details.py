@@ -1,4 +1,6 @@
 """Supported v16 depth survives details, Swift editing and native bytes."""
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import shutil

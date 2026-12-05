@@ -5,6 +5,8 @@ the resident call then never runs (a boon menu that does not close in time
 returns `waiting`), the game still holds every feature and lock, so the next
 status must reconcile instead of presenting the reset as already applied.
 """
+MGT_TEST_OWNER = "hades2"
+
 import logging
 import sys
 import tempfile

@@ -1,4 +1,6 @@
 """Save interaction counters use native actions and recognizable object owners."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 import tempfile
 from pathlib import Path

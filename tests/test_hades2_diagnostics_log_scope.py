@@ -1,4 +1,6 @@
 """Verify Hades II diagnostics returns only key+arguments checks and state, with no Host log ZIP builder."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 import re
 import sys

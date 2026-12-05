@@ -1,4 +1,5 @@
 """Hades II named encounter one-shot commits only when the native NPC appears."""
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

@@ -1,4 +1,6 @@
 """Pin Hades I native installer statuses, Mach-O Fat slice UUID parsing, and VM interrupt handling."""
+MGT_TEST_OWNER = "hades"
+
 import shutil
 import struct
 import subprocess

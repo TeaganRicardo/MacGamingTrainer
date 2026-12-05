@@ -1,4 +1,6 @@
 """Portable stop and boundary behavior; real debugger lifecycles run on macOS."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 import sys
 import time

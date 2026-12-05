@@ -1,4 +1,6 @@
 """Ordinary native purpose boundaries retain complete typed Advanced editing."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 import tempfile

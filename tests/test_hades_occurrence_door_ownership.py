@@ -1,4 +1,6 @@
 """A named occurrence reserves only the current physical native door owner."""
+MGT_TEST_OWNER = "hades"
+
 import ast
 from pathlib import Path
 import subprocess

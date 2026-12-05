@@ -1,4 +1,6 @@
 """Native-shaped room shop generation, one-shot ownership and interactions (#729)."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

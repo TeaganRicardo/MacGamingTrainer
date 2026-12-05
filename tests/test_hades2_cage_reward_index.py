@@ -1,4 +1,5 @@
 """#916: cage previews publish shared offered rewards only on door commitment."""
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

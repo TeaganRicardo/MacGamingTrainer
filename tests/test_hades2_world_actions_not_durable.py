@@ -1,4 +1,6 @@
 """World one-shot actions are live resident state, never durable desired intent."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 from pathlib import Path
 

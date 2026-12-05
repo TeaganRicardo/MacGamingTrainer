@@ -1,4 +1,5 @@
 """Advanced save tree identity must preserve Lua key types and path boundaries."""
+MGT_TEST_OWNER = "hades2"
 
 import sys
 import tempfile

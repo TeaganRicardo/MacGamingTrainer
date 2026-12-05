@@ -1,4 +1,6 @@
 """Source-shaped combat, reroll permission and selected effect lifecycle journeys."""
+MGT_TEST_OWNER = "hades"
+
 import ast
 import json
 from pathlib import Path

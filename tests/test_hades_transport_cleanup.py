@@ -1,4 +1,6 @@
 """A leased native breakpoint is removed only after an observed stop."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import re
 import sys

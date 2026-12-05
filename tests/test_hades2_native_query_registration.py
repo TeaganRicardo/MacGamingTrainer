@@ -1,4 +1,6 @@
 """Exercise native registration results through the leased transport and worker."""
+MGT_TEST_OWNER = "hades2"
+
 import io
 import json
 import runpy

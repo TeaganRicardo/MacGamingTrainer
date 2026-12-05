@@ -1,4 +1,6 @@
 """Hades entity queries and native-owner mutations on isolated in-memory Save data."""
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import sys
 import tempfile

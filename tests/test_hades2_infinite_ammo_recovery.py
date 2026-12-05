@@ -16,6 +16,7 @@ bookkeeping and makes the fired skull unrecoverable.
 This harness models that target-build seam while exercising the real resident
 feature installation and hook ownership.
 """
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

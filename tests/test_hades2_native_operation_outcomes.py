@@ -1,4 +1,5 @@
 """Native modal actions run on a game thread, and faults cross the shipped native callbacks and asynchronous action ledger."""
+MGT_TEST_OWNER = "hades2"
 
 import ast
 import subprocess

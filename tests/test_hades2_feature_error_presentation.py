@@ -5,6 +5,8 @@ stays available for diagnostics, but the public state must carry a presentation
 token for every failed feature; the frontend otherwise used the raw runtime text
 itself as a localization key and showed it untranslated in both languages.
 """
+MGT_TEST_OWNER = "hades2"
+
 import logging
 import sys
 import tempfile

@@ -2,6 +2,8 @@
 
 Portable temporary fixtures only: no installed game, Save or source archive is read.
 """
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import json
 import re

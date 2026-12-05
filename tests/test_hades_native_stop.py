@@ -4,6 +4,8 @@ The native Apple Silicon/Rosetta comparison was performed on the supported
 Game.macOS image: SBProcess.Stop survived repeated boundaries, whereas the
 old SendAsyncInterrupt path lost its stop event and stranded the inferior.
 """
+MGT_TEST_OWNER = "hades"
+
 import sys
 import time
 import types

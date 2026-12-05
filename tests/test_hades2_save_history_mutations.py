@@ -1,4 +1,6 @@
 """Stored statistics are editable without replaying runs or unrelated totals."""
+MGT_TEST_OWNER = "hades2"
+
 from pathlib import Path
 import sys
 import tempfile

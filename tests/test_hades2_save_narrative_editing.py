@@ -1,4 +1,6 @@
 """Narrative record edits and native resets have distinct, writable owners."""
+MGT_TEST_OWNER = "hades2"
+
 import struct
 import sys
 import tempfile

@@ -1,4 +1,6 @@
 """Hades feature-profile persistence, native reconciliation and diagnostic truth."""
+MGT_TEST_OWNER = "hades"
+
 from contextlib import ExitStack
 import json
 import logging

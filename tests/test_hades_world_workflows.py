@@ -1,4 +1,6 @@
 """Native-shaped Hades resources, fishing, reward and exit ownership journeys."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import subprocess
 import sys

@@ -1,4 +1,6 @@
 """Ownerless durable replay through actual Adapter -> resident-session -> Lua 5.2."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 import tempfile
 from pathlib import Path
