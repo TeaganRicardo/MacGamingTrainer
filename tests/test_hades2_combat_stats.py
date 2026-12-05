@@ -19,16 +19,19 @@ from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter
 NATIVE_COMBAT = """
 MapState.EquippedWeapons = {
   WeaponCast = true, WeaponBlink = true, WeaponSuit = true, WeaponSuit2 = true,
+  WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true,
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
 WeaponSets = { LinkedWeaponUpgrades = {
   WeaponSuit = { "WeaponSuit2" },
+  WeaponAxe = { "WeaponAxe2", "WeaponAxe3" },
   WeaponLobSpecial = { "WeaponSkullImpulse" },
 } }
 TraitData.ApolloWeaponBoon = { PropertyChanges = {
   { WeaponName = "WeaponSuit", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Add", ChangeValue = 0.75 },
+  { WeaponName = "WeaponAxe", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
@@ -41,6 +44,9 @@ local weaponDefaults = {
   WeaponBlink = { ClipRegenInterval = 0.74 },
   WeaponSuit = { ProjectileScaleMultiplier = 0.5, FireSound = "Base" },
   WeaponSuit2 = { ProjectileScaleMultiplier = 1 },
+  WeaponAxe = { ProjectileScaleMultiplier = 1 },
+  WeaponAxe2 = { ProjectileScaleMultiplier = 1 },
+  WeaponAxe3 = { ProjectileScaleMultiplier = 1 },
   WeaponLobSpecial = { BlastRadiusMultiplier = 1, Projectile = "ProjectileThrowBlink" },
   WeaponSkullImpulse = { BlastRadiusMultiplier = 1, Projectile = "ProjectileSkullImpulse" },
 }
@@ -50,12 +56,32 @@ local projectileDefaults = {
   ProjectileSkullImpulse = { BlastStartRadius = 140 },
   Alternate = { BlastStartRadius = 180 },
 }
+local animationDefaults = {
+  AxeSwipe1 = { Scale = 2.0 },
+  AxeSwipe2 = { Scale = 2.0 },
+  AxeSwipe1_Apollo = { Scale = 2.5 },
+  AxeSwipe2_Apollo = { Scale = 2.5 },
+}
 local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
+local createdAnimations = {}
+local nativeCreateAnimation = function(args)
+  createdAnimations[#createdAnimations + 1] = DeepCopyTable(args)
+  return #createdAnimations
+end
+CreateAnimation = nativeCreateAnimation
+function LastCreatedAnimation() return createdAnimations[#createdAnimations] end
+function CreatedAnimationCount() return #createdAnimations end
+function IsNativeCreateAnimation() return CreateAnimation == nativeCreateAnimation end
 
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
 function GetProjectileDataValue(args) return projectiles[weapons[args.WeaponName].Projectile][args.Property] end
-function GetBaseDataValue(args) return projectileDefaults[args.Name][args.Property] end
+function GetBaseDataValue(args)
+  if args.Type == "Animation" then
+    return animationDefaults[args.Name] and animationDefaults[args.Name][args.Property]
+  end
+  return projectileDefaults[args.Name][args.Property]
+end
 function GetDerivedPropertyChangeValues() return { PropertyChanges = {} } end
 local function applyProperty(row, args)
   assert(args.DestinationId == CurrentRun.Hero.ObjectId)
@@ -111,12 +137,17 @@ function OrderAndApplyPropertyChanges(names)
     if not names or names.WeaponLobSpecial then
       nativeChange("WeaponLobSpecial", "BlastRadiusMultiplier", 1.2, "Multiply")
     end
+    for _, name in ipairs({ "WeaponAxe", "WeaponAxe2", "WeaponAxe3" }) do
+      if not names or names[name] then
+        nativeChange(name, "ProjectileScaleMultiplier", 1.2, "Multiply")
+      end
+    end
   end
   ApplyProjectilePropertyChanges(names)
 end
 function EquipBoons()
   apollo, hermes = true, true
-  for _, name in ipairs({ "WeaponBlink", "WeaponSuit", "WeaponSuit2", "WeaponLobSpecial" }) do
+  for _, name in ipairs({ "WeaponBlink", "WeaponSuit", "WeaponSuit2", "WeaponAxe", "WeaponAxe2", "WeaponAxe3", "WeaponLobSpecial" }) do
     ResetWeapon({ DestinationId = CurrentRun.Hero.ObjectId, Name = name })
   end
   OrderAndApplyPropertyChanges()
@@ -147,6 +178,18 @@ end
 function CheckProjectile(name, prop, expected)
   local actual = GetProjectileDataValue({ WeaponName = name, Property = prop })
   assert(math.abs(actual - expected) < 0.0001, name .. " " .. prop .. " " .. actual .. " != " .. expected)
+end
+function CheckAnimation(name, expectedScale)
+  CreateAnimation({ Name = name, DestinationId = CurrentRun.Hero.ObjectId, OffsetX = 23, PlaySpeed = 0.8 })
+  local actual = LastCreatedAnimation()
+  assert(actual.Name == name and actual.OffsetX == 23 and actual.PlaySpeed == 0.8,
+    "sweep scaling must preserve native animation identity and motion arguments")
+  if expectedScale == nil then
+    assert(actual.Scale == nil, name .. " should retain its native scale arguments")
+  else
+    assert(math.abs(actual.Scale - expectedScale) < 0.0001,
+      name .. " scale " .. tostring(actual.Scale) .. " != " .. expectedScale)
+  end
 end
 """
 
@@ -183,6 +226,31 @@ def test_combat_stats():
             for stat, target in targets.items():
                 assert set_stat(stat, target) == {"value": target, "target": target, "locked": True}
             assert adapter.preferences["statLocks"] == targets
+            transport.evaluate("""
+                CheckAnimation("AxeSwipe1", 4)
+                CheckAnimation("AxeSwipe2", 4)
+                CheckAnimation("AxeSwipe1_Apollo", 5)
+                CheckAnimation("AxeSwipe2_Apollo", 5)
+                CheckAnimation("AxeNova_Apollo", nil)
+                CheckAnimation("AxeSwipeUpper_Apollo", nil)
+                CheckAnimation("AxeSwipe2Spin_Apollo", nil)
+                assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1", Property = "Scale" }) == 2.0)
+                assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1_Apollo", Property = "Scale" }) == 2.5)
+                CreateAnimation({ Name = "AxeSwipe1", DestinationId = 999 })
+                assert(LastCreatedAnimation().Scale == nil, "another destination must not inherit the player's area setting")
+            """)
+            set_stat("attackRange", 100)
+            transport.evaluate("""
+                CheckAnimation("AxeSwipe1", 2)
+                CheckAnimation("AxeSwipe2", 2)
+                CheckAnimation("AxeSwipe1_Apollo", 2.5)
+                CheckAnimation("AxeSwipe2_Apollo", 2.5)
+            """)
+            set_stat("attackRange", 200)
+            transport.evaluate("""
+                CheckAnimation("AxeSwipe1", 4)
+                CheckAnimation("AxeSwipe1_Apollo", 5)
+            """)
             assert set_stat("castDuration", 5)["locked"] is True
             transport.evaluate("""
                 local attack = { Name = "WeaponSuit", ManaCost = 20, RequiredMana = 30 }
@@ -208,6 +276,15 @@ def test_combat_stats():
                 CheckWeapon("WeaponBlink", "ClipRegenInterval", 0.74)
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)
                 CheckWeapon("WeaponSuit2", "ProjectileScaleMultiplier", 3.5)
+                CheckWeapon("WeaponAxe", "ProjectileScaleMultiplier", 2.4)
+                CheckWeapon("WeaponAxe2", "ProjectileScaleMultiplier", 2.4)
+                CheckWeapon("WeaponAxe3", "ProjectileScaleMultiplier", 2.4)
+                CheckAnimation("AxeSwipe1", 4)
+                CheckAnimation("AxeSwipe2", 4)
+                CheckAnimation("AxeSwipe1_Apollo", 5)
+                CheckAnimation("AxeSwipe2_Apollo", 5)
+                CheckAnimation("AxeNova_Apollo", nil)
+                CheckAnimation("AxeSwipeUpper_Apollo", nil)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.8)
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
                 rebuildFault = true
@@ -225,6 +302,10 @@ def test_combat_stats():
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
             """)
             assert set_stat("attackRange") == {"value": 100, "locked": False}
+            transport.evaluate("""
+                assert(IsNativeCreateAnimation(), "unlock must release the owned CreateAnimation hook")
+                CheckAnimation("AxeSwipe1", nil)
+            """)
             assert set_stat("dashInterval") == {"value": 0.592, "locked": False}
             transport.evaluate("""
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 1.25)
@@ -250,6 +331,8 @@ def test_combat_stats():
             """)
             adapter.execute("disable_all", {})
             transport.evaluate("""
+                assert(IsNativeCreateAnimation(), "disable_all must release the owned CreateAnimation hook")
+                CheckAnimation("AxeSwipe1", nil)
                 assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 20 and ManaRefreshes == 3)
                 assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.2)
@@ -261,7 +344,14 @@ def test_combat_stats():
             # updates that saved target, and unlocking keeps the in-run value.
             state = adapter.execute("set_stat", {"stat": "attackRange", "value": 200})
             assert state["stats"]["attackRange"] == {"value": 200, "locked": False}
-            transport.evaluate('CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)')
+            transport.evaluate("""
+                CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)
+                local originalRun = CurrentRun
+                CurrentRun = ShallowCopyTable(CurrentRun)
+                CheckAnimation("AxeSwipe1", nil)
+                CurrentRun = originalRun
+                CheckAnimation("AxeSwipe1", 4)
+            """)
             assert not adapter.preferences["statLocks"]
 
             adapter.execute("set_stat", {"stat": "manaCost", "value": 80.1234})
@@ -285,6 +375,8 @@ def test_combat_stats():
                 EquipBoons()
                 UpdateTimers(0)
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 1.25)
+                CheckAnimation("AxeSwipe1", 4)
+                CheckAnimation("AxeSwipe1_Apollo", 5)
                 assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)
                 assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 8)
             """)

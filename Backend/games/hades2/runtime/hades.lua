@@ -1687,9 +1687,15 @@ if __MacGamingTrainerV1 == nil then
     local requiredFunctions = { "GetWeaponDataValue", "SetWeaponProperty", "OrderAndApplyPropertyChanges",
       "ResetWeapon", "UnequipWeapon" }
     local projectileFunctions = { "GetProjectileDataValue", "SetProjectileProperty", "ApplyProjectilePropertyChanges" }
+    local visualFunctions = { "CreateAnimation", "GetBaseDataValue" }
+    local axeSweepAnimations = {
+      AxeSwipe1 = true, AxeSwipe2 = true,
+      AxeSwipe1_Apollo = true, AxeSwipe2_Apollo = true,
+    }
     local function supported(stat)
       if not M.nativeFunctionsAvailable(requiredFunctions) then return false end
       if stat == "dashInterval" then return true end
+      if stat == "attackRange" and not M.nativeFunctionsAvailable(visualFunctions) then return false end
       local trait = type(TraitData) == "table" and TraitData[boonFor[stat]] or nil
       return type(trait) == "table" and type(trait.PropertyChanges) == "table"
         and type(WeaponSets) == "table" and type(WeaponSets.LinkedWeaponUpgrades) == "table"
@@ -1713,6 +1719,32 @@ if __MacGamingTrainerV1 == nil then
     local function ownsRecord(record, hero)
       return record ~= nil and hero == record.hero and hero.ObjectId == record.objectId
         and MapState == record.map and CurrentRun == record.run and SessionState == record.session
+    end
+    local function scaleAxeSweep(original, args, ...)
+      local record = M.statRuntime.attackRange
+      local hero = M.runtimeOwners.hero()
+      if not ownsRecord(record, hero) or not finite(record.target) or record.target == 100
+          or record.rows["WeaponAxe/ProjectileScaleMultiplier/"] == nil
+          or type(args) ~= "table" or not axeSweepAnimations[args.Name] then
+        return original(args, ...)
+      end
+      local destinationId = args.DestinationId or args.Id
+      if destinationId ~= nil and destinationId ~= hero.ObjectId then return original(args, ...) end
+      local nativeScale = args.Scale
+      if not finite(nativeScale) then
+        local ok, baseScale = pcall(GetBaseDataValue, {
+          Type = "Animation", Name = args.Name, Property = "Scale",
+        })
+        if not ok then return original(args, ...) end
+        nativeScale = baseScale
+      end
+      if not finite(nativeScale) or nativeScale < 0 then return original(args, ...) end
+      -- Override only this animation instance. The source definition and all
+      -- other attack effects remain native, including Apollo's authored art.
+      local scaledArgs = {}
+      for key, value in pairs(args) do scaledArgs[key] = value end
+      scaledArgs.Scale = nativeScale * record.target / 100
+      return original(scaledArgs, ...)
     end
     local function read(weapon, property, projectile, hero)
       if not equipped()[weapon] then return nil end
@@ -1833,6 +1865,7 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if not ownsRecord(record, hero) or not next(record.rows) or not owns("OrderAndApplyPropertyChanges")
           or not owns("ResetWeapon") or not owns("UnequipWeapon")
+          or (stat == "attackRange" and not owns("CreateAnimation"))
           or (stat == "specialRange" and not owns("ApplyProjectilePropertyChanges")) then return false end
       for _, row in pairs(record.rows) do
         if not matches(read(row.weapon, row.property, row.projectile, hero), row.applied) then return false end
@@ -1847,6 +1880,7 @@ if __MacGamingTrainerV1 == nil then
       installHook("OrderAndApplyPropertyChanges", function(original, names, ...)
         return aroundRebuild(original, names, false, ...)
       end)
+      if stat == "attackRange" then installHook("CreateAnimation", scaleAxeSweep) end
       if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
       if not ownsRecord(record, hero) or record.target ~= target then
         if ownsRecord(record, hero) then restore(record) end
@@ -1867,6 +1901,7 @@ if __MacGamingTrainerV1 == nil then
       if record == nil then return end
       M.statRuntime[stat] = nil
       if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
+      if stat == "attackRange" then releaseHook("CreateAnimation") end
       if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("OrderAndApplyPropertyChanges")
         releaseHook("ResetWeapon")
