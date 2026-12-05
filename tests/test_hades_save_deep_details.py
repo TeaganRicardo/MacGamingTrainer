@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-deep-details-') as temporary:
         (base / (str(depth) + '.json')).write_text(json.dumps({'ok': True, 'result': detail}))
         fixtures[depth] = (saves, workspace, original, node)
 
-    source = (ROOT / 'Sources/Hades/HadesSaveEditorModel.swift').read_text()
+    source = (ROOT / 'Modules/hades/frontend/HadesSaveEditorModel.swift').read_text()
     value_source = source.split('\nenum HadesSaveEditorDomain', 1)[0].replace('import Combine\n', '')
     row_source = source.split('struct HadesSaveEditorRow:', 1)[1].split('\nstruct HadesSaveEditorReview:', 1)[0]
     values_file, main, binary = base / 'HadesSaveValue.swift', base / 'main.swift', base / 'details'

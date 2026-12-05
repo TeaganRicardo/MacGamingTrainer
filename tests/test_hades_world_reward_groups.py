@@ -42,8 +42,8 @@ assert ({row['id'] for row in rows if row['group'] == 'olympian'}
 # other section has a Trainer-owned bilingual label in the frontend.
 chaos = next(row for row in rows if row['id'] == 'TrialUpgrade')
 assert chaos['section'] == 'chaos' and chaos['sectionNames'] == {'zh-CN': '卡俄斯', 'en': 'Chaos'}
-hades_zh = json.loads((ROOT / 'Sources/Hades/Presentation/Localization/hades.zh-CN.json').read_text())['entries']
-hades_en = json.loads((ROOT / 'Sources/Hades/Presentation/Localization/hades.en.json').read_text())['entries']
+hades_zh = json.loads((ROOT / 'Modules/hades/frontend/Presentation/Localization/hades.zh-CN.json').read_text())['entries']
+hades_en = json.loads((ROOT / 'Modules/hades/frontend/Presentation/Localization/hades.en.json').read_text())['entries']
 for section in {row['section'] for row in rows if 'sectionNames' not in row}:
     assert f'hades.rewardSection.{section}' in hades_zh and f'hades.rewardSection.{section}' in hades_en, section
 
@@ -71,7 +71,7 @@ def grouping(rewards):
     return [(row['id'], row['group'], row['section'], 'sectionNames' in row) for row in rewards]
 
 
-committed = json.loads((ROOT / 'Backend/games/hades/world_catalog.json').read_text())
+committed = json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())
 assert grouping(generated['rewards'].values()) == grouping(committed['rewards'].values())
 assert generated['rewards']['TrialUpgrade']['sectionNames'] == {
     'zh-CN': 'zh-CN:NPC_Chaos_01', 'en': 'en:NPC_Chaos_01'}

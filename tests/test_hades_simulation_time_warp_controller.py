@@ -18,7 +18,7 @@ from games.hades.simulation_time_warp import (
 )
 
 
-symbols = json.loads((ROOT / 'Backend/games/hades/symbols.json').read_text(encoding='utf-8'))['symbols']
+symbols = json.loads((ROOT / 'Modules/hades/backend/symbols.json').read_text(encoding='utf-8'))['symbols']
 for required in (
     APP_INSTANCE_SYMBOL,
     AUTO_RESET_SYMBOL,

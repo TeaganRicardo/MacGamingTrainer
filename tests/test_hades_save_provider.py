@@ -14,7 +14,7 @@ from core.save_service import CoreSaveService
 from games.hades.save_provider import HadesSaveProvider
 
 
-manifest = GameModuleManifest.load(ROOT / 'Backend/games/hades/module.json')
+manifest = GameModuleManifest.load(ROOT / 'Modules/hades/module.json')
 assert manifest.module_protocol_version == 9
 assert manifest.save_management.provider == 'games.hades.save_provider:HadesSaveProvider'
 assert manifest.save_management.restore_policy == 'hotPreferred'
