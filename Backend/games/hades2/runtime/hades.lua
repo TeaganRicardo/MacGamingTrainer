@@ -1686,14 +1686,20 @@ if __MacGamingTrainerV1 == nil then
     local projectileProperties = { BlastStartRadius = true, BlastSpeed = true }
     local requiredFunctions = { "GetWeaponDataValue", "SetWeaponProperty", "OrderAndApplyPropertyChanges",
       "ResetWeapon", "UnequipWeapon" }
+    local restoreFunctions = { "GetWeaponDataValue", "SetWeaponProperty" }
     local projectileFunctions = { "GetProjectileDataValue", "SetProjectileProperty", "ApplyProjectilePropertyChanges" }
+    local projectileRestoreFunctions = { "GetProjectileDataValue", "SetProjectileProperty" }
     local visualFunctions = { "CreateAnimation", "GetBaseDataValue" }
     local axeSweepAnimations = {
       AxeSwipe1 = true, AxeSwipe2 = true,
       AxeSwipe1_Apollo = true, AxeSwipe2_Apollo = true,
     }
+    local function canRestore(stat)
+      return M.nativeFunctionsAvailable(restoreFunctions)
+        and (stat ~= "specialRange" or M.nativeFunctionsAvailable(projectileRestoreFunctions))
+    end
     local function supported(stat)
-      if not M.nativeFunctionsAvailable(requiredFunctions) then return false end
+      if not canRestore(stat) or not M.nativeFunctionsAvailable(requiredFunctions) then return false end
       if stat == "dashInterval" then return true end
       if stat == "attackRange" and not M.nativeFunctionsAvailable(visualFunctions) then return false end
       local trait = type(TraitData) == "table" and TraitData[boonFor[stat]] or nil
@@ -1899,7 +1905,7 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if record == nil then return end
       M.statRuntime[stat] = nil
-      if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
+      if ownsRecord(record, M.runtimeOwners.hero()) and canRestore(stat) then restore(record) end
       if stat == "attackRange" then releaseHook("CreateAnimation") end
       if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("OrderAndApplyPropertyChanges")
