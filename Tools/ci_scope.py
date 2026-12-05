@@ -58,10 +58,12 @@ def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[
         modules = set(discover_module_ids(root))
         changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base_sha, "HEAD", "--")
         fields = changes.removesuffix("\0").split("\0") if changes else []
+        if len(fields) % 2:
+            raise ValueError("Git returned an incomplete change record")
         owners: set[str] = set()
         # Disabling rename detection gives us both the deletion and the addition,
         # so each path supplies its ownership, including a deleted test's base copy.
-        for status, path in zip(fields[::2], fields[1::2], strict=True):
+        for status, path in zip(fields[::2], fields[1::2]):
             owner = changed_owner(path, status, base_sha, modules, root)
             if owner not in modules:
                 return full, f"full suite for shared or unknown ownership in {path}"
