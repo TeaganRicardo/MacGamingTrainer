@@ -196,6 +196,7 @@ def _load_official_display_names(language, game):
     description_pattern = re.compile(r'\bDescription\s*=\s*"((?:\\.|[^"\\])*)"')
     inherited_from = {}
     descriptions = {}
+    description_parents = {}
     objectives = {}
     raw_names = {}
     for path in files:
@@ -222,8 +223,11 @@ def _load_official_display_names(language, game):
                 if description:
                     descriptions[identifier] = _sjson_unescape(description.group(1))
             inherit = inherit_pattern.search(text, match.end(), end)
-            if inherit and identifier not in inherited_from:
-                inherited_from[identifier] = _sjson_unescape(inherit.group(1))
+            if inherit:
+                parent = _sjson_unescape(inherit.group(1))
+                inherited_from.setdefault(identifier, parent)
+                if allow_descriptions:
+                    description_parents.setdefault(identifier, parent)
 
     # Hades text records use SJSON inheritance for presentation identity. Many
     # mounted runtime traits (notably Arcana, Well and persistent Keepsake
@@ -259,7 +263,7 @@ def _load_official_display_names(language, game):
 
     if names or descriptions:
         _OFFICIAL_TEXT_CACHE[cache_key] = names
-        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, inherited_from, names, raw_names, language)
+        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, description_parents, names, raw_names, language)
     return names
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):

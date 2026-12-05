@@ -146,9 +146,12 @@ struct Hades2BoonAcquisitionPanel: View {
         let selected = options.first { $0.id == selection.wrappedValue }
         let placeholder = text(options.isEmpty ? "hades2.spawn.noItems" : unselectedKey)
         let title = selected.map { Hades2Presentation.boonName($0, using: localization) } ?? placeholder
+        let emptySelection: [TrainerPopupMenuEntry] = selected == nil && !options.isEmpty &&
+            unselectedKey != "hades2.spawn.noItems"
+            ? [.item(id: "", label: TrainerPopupLabel(primary: placeholder), enabled: true, selected: true)] : []
         return TrainerNestedPopupButton(
             title: TrainerPopupLabel(primary: title),
-            entries: options.map { option in
+            entries: emptySelection + options.map { option in
                 .item(id: option.id,
                       label: TrainerPopupLabel(primary: Hades2Presentation.boonName(option, using: localization)),
                       enabled: true, selected: option.id == selection.wrappedValue,

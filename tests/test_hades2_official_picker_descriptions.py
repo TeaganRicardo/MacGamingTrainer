@@ -42,9 +42,10 @@ with tempfile.TemporaryDirectory() as directory:
 { Id = "CardAlias" InheritFrom = "CardExample" }
 { Id = "VariantImplementation" Description = "不使用另一个选择的说明。" }
 ''')
-    write(game, "en", '{ Id = "Unrelated" Description = "Lore, not a help description." }', "CodexText")
+    write(game, "en", '{ Id = "Unrelated" Description = "Lore, not a help description." }'
+          '{ Id = "UnrelatedAlias" InheritFrom = "CardExample" }', "CodexText")
     en = localization.official_descriptions(
-        {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated", "FormatExample"}, "en", game,
+        {"CardAlias", "CardOverride", "CycleA", "NoEffect", "Unrelated", "UnrelatedAlias", "FormatExample"}, "en", game,
     )
     assert set(en) == {"CardAlias", "CardOverride", "FormatExample"}, en
     assert en["FormatExample"]["text"] == "Ω moves deal …% more damage."
