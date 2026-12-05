@@ -9,6 +9,7 @@ struct MaterialResource: Identifiable, Equatable {
     let sectionTitle: String
     let englishSectionTitle: String
     let sortOrder: Int
+    var officialDescription: [String: Hades2OfficialDescription] = [:]
 }
 
 struct Hades2OccurrenceTarget: Identifiable, Equatable {

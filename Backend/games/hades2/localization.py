@@ -86,12 +86,13 @@ _LITERAL_ICONS = {
 }
 
 
-def _render_official_description(raw, names, language):
+def _render_official_description(raw, names, language, garden_seed_grow_times=None):
     # Keyword terms can carry semantic glyphs that the compact title lexer
     # intentionally strips. Preserve Omega here rather than calling it Moves.
     def keyword(identifier):
         return names.get(identifier)
 
+    garden_seed_grow_times = garden_seed_grow_times or {}
     unavailable = False
 
     def substitute(match):
@@ -104,12 +105,37 @@ def _render_official_description(raw, names, language):
             name = keyword(identifier)
             if name:
                 return name
+        if token.startswith('$ResourceData.') and token.endswith('.Name'):
+            identifier = token[len('$ResourceData.'):-len('.Name')]
+            name = names.get(identifier)
+            if name:
+                return name
+        if token.startswith('$GardenData.Seeds.') and token.endswith('.GrowTimeMax'):
+            identifier = token[len('$GardenData.Seeds.'):-len('.GrowTimeMax')]
+            value = garden_seed_grow_times.get(identifier)
+            if value is not None:
+                return str(int(value)) if float(value).is_integer() else str(value)
         if token.startswith('!Icons.'):
             icon = token[len('!Icons.'):].removesuffix('_NoTooltip')
             if icon in _LITERAL_ICONS:
                 return _LITERAL_ICONS[icon]
+            # A clock icon follows a duration number; retain its time-unit meaning.
+            if icon == 'Clock':
+                return 's' if language == 'en' else '秒'
             name = names.get(_DESCRIPTION_ICONS.get(icon, icon))
             if name:
+                # Avoid spelling an icon's label twice when the native text
+                # immediately repeats it as a word or ResourceData name.
+                tail = match.string[match.end():].lstrip()
+                while tail.startswith('{#') and '}' in tail:
+                    tail = tail[tail.index('}') + 1:].lstrip()
+                resource_name = re.match(r'\{\$ResourceData\.([A-Za-z0-9_]+)\.Name\}', tail)
+                if resource_name and names.get(resource_name.group(1)) == name:
+                    return ''
+                if tail.startswith(name):
+                    next_character = tail[len(name):len(name) + 1]
+                    if not next_character or not next_character.isalnum():
+                        return ''
                 return ' ' + name + ' '
         # Values depend on native tooltip context (rarity, level, run state).
         # Never evaluate game expressions or borrow a value from another row.
@@ -134,6 +160,38 @@ def _render_official_description(raw, names, language):
     return {'text': text, 'unavailableValues': unavailable}
 
 
+def _garden_data_paths(game):
+    return (
+        game / 'Contents/Resources/Content/Scripts/GardenData.lua',
+        game / 'Contents/Resources/Scripts/GardenData.lua',
+    )
+
+
+def _load_garden_seed_grow_times(paths):
+    path = next((candidate for candidate in paths if candidate.is_file()), None)
+    if path is None:
+        return {}
+    try:
+        source = path.read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return {}
+    seeds = re.search(r'(?m)^\tSeeds\s*=\s*\{([\s\S]*?)^\t\}', source)
+    if not seeds:
+        return {}
+    result = {}
+    entries = re.finditer(
+        r'(?m)^\t\t([A-Za-z0-9_]+)\s*=\s*\{([\s\S]*?)(?=^\t\t[A-Za-z0-9_]+\s*=\s*\{|\Z)',
+        seeds.group(1),
+    )
+    for entry in entries:
+        growth = re.search(r'(?m)^\t\t\tGrowTimeMax\s*=\s*(\d+(?:\.\d+)?)\s*,?', entry.group(2))
+        if growth:
+            value = float(growth.group(1))
+            if value >= 0 and value.is_integer():
+                result[entry.group(1)] = int(value)
+    return result
+
+
 def _source_signature(paths):
     signature = []
     for path in paths:
@@ -146,7 +204,8 @@ def _source_signature(paths):
 
 
 class _DescriptionIndex:
-    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths):
+    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths,
+                 garden_seed_grow_times):
         self.source_paths = source_paths
         self.source_signature = _source_signature(source_paths)
         self.descriptions = descriptions
@@ -162,6 +221,7 @@ class _DescriptionIndex:
             },
         }
         self.language = language
+        self.garden_seed_grow_times = garden_seed_grow_times
         self.rendered = {}
 
     def get(self, identifier):
@@ -173,7 +233,9 @@ class _DescriptionIndex:
         while current and current not in seen:
             seen.add(current)
             if current in self.descriptions:
-                description = _render_official_description(self.descriptions[current], self.names, self.language)
+                description = _render_official_description(
+                    self.descriptions[current], self.names, self.language, self.garden_seed_grow_times
+                )
                 if description is not None:
                     description['textId'] = current
                 break
@@ -199,7 +261,9 @@ def _load_official_display_names(language, game):
         game / 'Contents/Resources/Game/Text',
         game / 'Contents/Resources/Content/Text',
     ]
-    source_paths = {game, *(root / language for root in roots)}
+    garden_data_paths = _garden_data_paths(game)
+    source_paths = {game, *(root / language for root in roots), *garden_data_paths}
+    garden_seed_grow_times = _load_garden_seed_grow_times(garden_data_paths)
     roots = [root for root in roots if root.exists()] or [game]
     candidates = set()
     try:
@@ -287,6 +351,7 @@ def _load_official_display_names(language, game):
         _OFFICIAL_TEXT_CACHE[cache_key] = names
         _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
             descriptions, description_parents, names, raw_names, language, tuple(sorted(source_paths)),
+            garden_seed_grow_times,
         )
     return names
 

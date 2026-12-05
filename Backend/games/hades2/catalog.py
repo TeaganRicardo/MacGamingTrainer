@@ -395,6 +395,14 @@ def localize_catalog(decoded, game_path=None):
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
     description_ids = {_FACILITY_DESCRIPTION_IDS[row['id']] for row in facilities}
+    # ResourceData rows are real picker leaves too. Their displayId is the
+    # installed resource's native HelpText identity (or the stable resource ID).
+    for item in resources:
+        if not isinstance(item, dict):
+            continue
+        identifier = item.get('id')
+        if isinstance(identifier, str) and identifier:
+            description_ids.update(_official_description_ids(item, identifier))
     for rows, mounted in ((entries, False), (current_run_traits, True)):
         for item in rows:
             if not isinstance(item, dict):
@@ -408,6 +416,12 @@ def localize_catalog(decoded, game_path=None):
     } if description_ids else {}
     for item in facilities:
         _project_official_description(item, _FACILITY_DESCRIPTION_IDS[item['id']], descriptions)
+    for item in resources:
+        if not isinstance(item, dict):
+            continue
+        identifier = item.get('id')
+        if isinstance(identifier, str) and identifier:
+            _project_official_description(item, identifier, descriptions)
     reference_terms = {
         term.localization_id: term
         for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
