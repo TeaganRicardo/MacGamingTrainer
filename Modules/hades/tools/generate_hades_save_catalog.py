@@ -8,6 +8,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
+MODULE_ROOT = Path(__file__).resolve().parents[1]
 _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
@@ -239,6 +240,6 @@ def generate(content):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--content', type=Path, required=True)
-    parser.add_argument('--output', type=Path, default=ROOT / 'Backend/games/hades/save_catalog.json')
+    parser.add_argument('--output', type=Path, default=MODULE_ROOT / 'backend/save_catalog.json')
     args = parser.parse_args()
     args.output.write_text(json.dumps(generate(args.content), ensure_ascii=False, indent=2) + '\n')

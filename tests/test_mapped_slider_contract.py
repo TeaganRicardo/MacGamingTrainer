@@ -29,7 +29,7 @@ assert "text: gameSpeedInputBinding" in view or "input: gameSpeedInputBinding" i
 assert "gameSpeedSliderValue" in view
 assert "gameSpeedPreview" in view
 assert "onPreviewValue:" in time_warp_row and "onPreviewValue:" in view
-for path in ("Sources/Hades/HadesTrainerView.swift", "Sources/Hades2/Views/Hades2CommonControlsSection.swift"):
+for path in ("Modules/hades/frontend/HadesTrainerView.swift", "Sources/Hades2/Views/Hades2CommonControlsSection.swift"):
     adapter = (ROOT / path).read_text()
     assert "TrainerTimeWarpRow(" in adapter
     assert "onPreviewValue:" in adapter

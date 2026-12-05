@@ -9,7 +9,8 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[3]
-OUTPUT = ROOT / 'Backend/games/hades/catalog.json'
+MODULE_ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = MODULE_ROOT / 'backend/catalog.json'
 SCRIPTS = ('WeaponSets.lua', 'TraitData.lua', 'LootData.lua', 'GiftData.lua', 'StoreData.lua', 'NPCData.lua')
 RESOURCE_TEXT_IDS = {
     'MetaPoints': 'MetaPoint', 'Gems': 'Gem', 'LockKeys': 'LockKey',
@@ -298,7 +299,7 @@ def generate(content, lua):
                                 for language, records in localized.items()}
                 if any(descriptions.values()):
                     trait_descriptions[identifier] = {language: value for language, value in descriptions.items() if value}
-    return {'schemaVersion': 1, 'game': 'hades', 'steamBuildID': json.loads((ROOT / 'Backend/games/hades/module.json').read_text(encoding='utf-8'))['supportedBuild']['steamBuildID'],
+    return {'schemaVersion': 1, 'game': 'hades', 'steamBuildID': json.loads((MODULE_ROOT / 'module.json').read_text(encoding='utf-8'))['supportedBuild']['steamBuildID'],
         'sourceEvidence': {
             'files': {path.relative_to(content).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(paths)},

@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as tempora
     base = Path(temporary)
     # Compile the owning representation unchanged, without the unrelated
     # AppKit/Combine editor model on portable runners.
-    source = (ROOT / 'Sources/Hades/HadesSaveEditorModel.swift').read_text()
+    source = (ROOT / 'Modules/hades/frontend/HadesSaveEditorModel.swift').read_text()
     value_source = source.split('\nenum HadesSaveEditorDomain', 1)[0].replace('import Combine\n', '')
     values_file, main, binary = base / 'HadesSaveValue.swift', base / 'main.swift', base / 'wire'
     values_file.write_text(value_source)

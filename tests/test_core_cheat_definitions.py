@@ -332,7 +332,7 @@ class FakeRuntime:
         pass
 
 
-module_protocol = json.loads((ROOT / "Backend/games/hades/module.json").read_text(encoding="utf-8"))["protocolVersion"]
+module_protocol = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))["protocolVersion"]
 assert module_protocol == 9
 
 with tempfile.TemporaryDirectory(prefix="mgt-cheat-defs-") as td:
@@ -430,7 +430,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-cheat-defs-") as td:
 
     # Save valid migrated prefs for adapter test.
     pref_store.save(migrated_prefs)
-    context = GameAdapterContext("hades", "Hades", module_protocol, ROOT / "Backend/games/hades", {})
+    context = GameAdapterContext("hades", "Hades", module_protocol, ROOT / "Modules/hades", {})
     runtime = FakeRuntime()
     adapter = HadesAdapter(
         context,
@@ -776,7 +776,7 @@ struct CheatDefinitionHarness {
             ),
             SwiftModule(
                 "HadesCheatsFixture",
-                [ROOT / "Sources/Hades/HadesCheats.swift"],
+                [ROOT / "Modules/hades/frontend/HadesCheats.swift"],
                 (SWIFT_CORE_MODULE,),
             ),
             SwiftModule(

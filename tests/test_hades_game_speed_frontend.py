@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-types_source = (ROOT / 'Sources/Hades/HadesTypes.swift').read_text()
+types_source = (ROOT / 'Modules/hades/frontend/HadesTypes.swift').read_text()
 start = types_source.index('enum HadesFeatureValue: Decodable, Equatable {')
 end = types_source.index('\nstruct HadesHeroTarget', start)
 enum_source = types_source[start:end]
@@ -55,8 +55,8 @@ with tempfile.TemporaryDirectory(prefix='hades-speed-swift-') as temp:
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout.strip())
 
-view = (ROOT / 'Sources/Hades/HadesTrainerView.swift').read_text()
-nav = (ROOT / 'Sources/Hades/HadesWorkbenchNavigation.swift').read_text()
+view = (ROOT / 'Modules/hades/frontend/HadesTrainerView.swift').read_text()
+nav = (ROOT / 'Modules/hades/frontend/HadesWorkbenchNavigation.swift').read_text()
 time_warp_row = (ROOT / 'Sources/Core/UI/Components/TrainerTimeWarpRow.swift').read_text()
 assert 'TrainerMappedSlider(' in time_warp_row
 assert 'TrainerTimeWarpRow(' in view and 'model.setFeature(.gameSpeed' in view
@@ -67,12 +67,12 @@ assert 'host.timeWarp.pending' not in time_warp_row
 assert '(.common, ["hades.gameSpeed"])' in nav
 # Both modules title the same control identically; each owns its own pair.
 hades_titles = {
-    language: json.loads((ROOT / f'Sources/Hades/Presentation/Localization/hades.{language}.json').read_text())['entries']['hades.gameSpeed']
+    language: json.loads((ROOT / f'Modules/hades/frontend/Presentation/Localization/hades.{language}.json').read_text())['entries']['hades.gameSpeed']
     for language in ('zh-CN', 'en')
 }
 hades2_title = {language: json.loads((ROOT / f'Sources/Hades2/Presentation/Localization/hades2.{language}.json')
                                      .read_text())['entries']['hades2.gameSpeed.title'] for language in ('zh-CN', 'en')}
 assert hades_titles == hades2_title, (hades_titles, hades2_title)
-assert 'gameSpeed' not in (ROOT / 'Backend/games/hades/runtime.lua').read_text().split('local resourceNames', 1)[0].split('local defaults = {', 1)[1], \
+assert 'gameSpeed' not in (ROOT / 'Modules/hades/backend/runtime.lua').read_text().split('local resourceNames', 1)[0].split('local defaults = {', 1)[1], \
     'process-owned game speed leaked into resident Lua defaults'
 print('hades_game_speed_control_discovery_and_ownership_ok')

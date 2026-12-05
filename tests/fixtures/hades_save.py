@@ -1,7 +1,7 @@
 """Synthetic native-shaped Hades I saves; no captured user/game save data.
 
 Independent literal-only LZ4 and luabins writer follows the exact supported
-native writer layout documented in docs/reference/hades/save_editor.md.
+native writer layout documented in Modules/hades/evidence/save_editor.md.
 """
 from pathlib import Path
 import struct

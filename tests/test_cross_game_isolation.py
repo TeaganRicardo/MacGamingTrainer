@@ -60,47 +60,55 @@ def _discover_manifests(root: Path) -> list[ModuleSpec]:
     app_data = json.loads((root / 'app.json').read_text(encoding='utf-8'))
     declared_ids = list(app_data.get('modules', ()))
     seen_ids: set[str] = set()
-    manifest_paths: list[tuple[Path, Path, bool]] = []
+    specs: list[ModuleSpec] = []
 
-    for game_id in declared_ids:
-        mpath = root / 'Backend' / 'games' / game_id / 'module.json'
-        manifest_paths.append((mpath, mpath.parent, False))
+    def add_manifest(mpath: Path, *, is_fixture: bool = False) -> None:
+        raw = json.loads(mpath.read_text(encoding='utf-8'))
+        game_id = raw['id']
+        if game_id in seen_ids:
+            raise AssertionError(f'duplicate module manifest for {game_id}: {mpath}')
+        frontend = raw.get('frontend', {})
+        if is_fixture:
+            backend_dir = mpath.parent
+            frontend_dir = root / 'ContractFixtures' / 'reference_module' / 'frontend'
+        elif mpath.parent.parent == root / 'Modules':
+            module_root = mpath.parent
+            backend_dir = module_root / raw.get('backend', {}).get('sourceDirectory', 'backend')
+            frontend_dir = module_root / frontend.get('sourceDirectory', 'frontend')
+        else:
+            backend_dir = mpath.parent
+            frontend_dir = root / frontend.get('sourceDirectory', '')
+        specs.append(ModuleSpec(
+            id=game_id,
+            frontend_dir=frontend_dir,
+            module_type=frontend.get('moduleType', ''),
+            backend_dir=backend_dir,
+            is_fixture=is_fixture,
+        ))
         seen_ids.add(game_id)
 
-    games_root = root / 'Backend' / 'games'
-    if games_root.is_dir():
-        for mpath in sorted(games_root.glob('*/module.json')):
-            if mpath.parent.name not in seen_ids:
-                manifest_paths.append((mpath, mpath.parent, False))
-                seen_ids.add(mpath.parent.name)
+    for game_id in declared_ids:
+        candidates = (
+            root / 'Modules' / game_id / 'module.json',
+            root / 'Backend' / 'games' / game_id / 'module.json',
+        )
+        manifest = next((path for path in candidates if path.is_file()), None)
+        if manifest is None:
+            raise FileNotFoundError(f'No module manifest for app.json module {game_id!r}')
+        add_manifest(manifest)
+
+    for modules_root in (root / 'Modules', root / 'Backend' / 'games'):
+        if modules_root.is_dir():
+            for manifest in sorted(modules_root.glob('*/module.json')):
+                if manifest.parent.name not in seen_ids:
+                    add_manifest(manifest)
 
     fixture_manifest = root / 'ContractFixtures' / 'reference_module' / 'backend' / 'module.json'
     if fixture_manifest.is_file():
         raw_fixture = json.loads(fixture_manifest.read_text(encoding='utf-8'))
         if raw_fixture.get('id') not in seen_ids:
-            manifest_paths.append((fixture_manifest, fixture_manifest.parent, True))
-
-    specs: list[ModuleSpec] = []
-    for mpath, backend_dir, is_fixture in manifest_paths:
-        raw = json.loads(mpath.read_text(encoding='utf-8'))
-        frontend = raw.get('frontend', {})
-        frontend_rel = frontend.get('sourceDirectory', '')
-        if is_fixture:
-            fixture_frontend = root / 'ContractFixtures' / 'reference_module' / 'frontend'
-            frontend_dir = fixture_frontend if fixture_frontend.is_dir() else (root / frontend_rel)
-        else:
-            frontend_dir = root / frontend_rel
-        specs.append(
-            ModuleSpec(
-                id=raw['id'],
-                frontend_dir=frontend_dir,
-                module_type=frontend.get('moduleType', ''),
-                backend_dir=backend_dir,
-                is_fixture=is_fixture,
-            )
-        )
+            add_manifest(fixture_manifest, is_fixture=True)
     return specs
-
 
 def _iter_python_files(directory: Path, root: Path, tracked: Optional[frozenset[str]]) -> list[Path]:
     if not directory.is_dir():
@@ -115,16 +123,21 @@ def _iter_swift_files(directory: Path, root: Path, tracked: Optional[frozenset[s
 
 
 def _is_game_owned_tool(path: Path, game_ids: Iterable[str], root: Path) -> bool:
-    return any(path.is_relative_to(root / 'Tools' / 'games' / gid) for gid in game_ids)
+    return any(
+        path.is_relative_to(root / 'Tools' / 'games' / gid)
+        or path.is_relative_to(root / 'Modules' / gid / 'tools')
+        for gid in game_ids
+    )
 
 
-def _resolved_python_imports(py_path: Path, package_root: Optional[Path]) -> set[str]:
+def _resolved_python_imports(
+    py_path: Path, package_root: Optional[Path], *, package_prefix: Optional[str] = None
+) -> set[str]:
     """Return dotted module names imported by `py_path`, including dynamic constant imports."""
     tree = ast.parse(py_path.read_text(encoding='utf-8'), filename=str(py_path))
+    pkg_parts = package_prefix.split('.') if package_prefix else []
     if package_root is not None and py_path.is_relative_to(package_root):
-        pkg_parts = list(py_path.relative_to(package_root).parts[:-1])
-    else:
-        pkg_parts = []
+        pkg_parts.extend(py_path.relative_to(package_root).parts[:-1])
 
     targets: set[str] = set()
     for node in ast.walk(tree):
@@ -270,15 +283,21 @@ def check_python_import_boundaries(root: Path) -> list[str]:
 
     for spec in specs:
         other_ids = all_ids - {spec.id}
-        game_tool_dir = root / 'Tools' / 'games' / spec.id
+        game_tool_dir = root / 'Modules' / spec.id / 'tools'
+        if not game_tool_dir.is_dir():
+            game_tool_dir = root / 'Tools' / 'games' / spec.id
+        legacy_backend = spec.backend_dir.is_relative_to(backend_root)
+        backend_pkg_root = backend_root if legacy_backend else spec.backend_dir
+        backend_pkg_prefix = None if legacy_backend else f'games.{spec.id}'
+        tool_pkg_root = root / 'Tools' if game_tool_dir.is_relative_to(root / 'Tools') else game_tool_dir
         owned_files = [
-            (spec.backend_dir, backend_root if spec.backend_dir.is_relative_to(backend_root) else spec.backend_dir.parent),
-            (game_tool_dir, root / 'Tools'),
+            (spec.backend_dir, backend_pkg_root, backend_pkg_prefix),
+            (game_tool_dir, tool_pkg_root, None),
         ]
-        for directory, pkg_root in owned_files:
+        for directory, pkg_root, pkg_prefix in owned_files:
             for path in _iter_python_files(directory, root, tracked):
                 rel = path.relative_to(root).as_posix()
-                for target in sorted(_resolved_python_imports(path, pkg_root)):
+                for target in sorted(_resolved_python_imports(path, pkg_root, package_prefix=pkg_prefix)):
                     imported_game = _target_matches_any_games_pkg(target)
                     if imported_game is not None and imported_game not in ('games', spec.id):
                         errors.append(f'{rel}: module {spec.id!r} imports foreign game package {target!r}')

@@ -232,7 +232,7 @@ print("profile_selection_workflow_ok")
 # Both modules bind the same workflow. Contents, transport and shortcut
 # compatibility remain at the game boundary; Core never decodes a profile.
 for path, start, end in (
-    ("Sources/Hades/HadesManagement.swift", "struct HadesProfileManagerView", "struct HadesDiagnosticsView"),
+    ("Modules/hades/frontend/HadesManagement.swift", "struct HadesProfileManagerView", "struct HadesDiagnosticsView"),
     ("Sources/Hades2/Views/Hades2ManagementViews.swift", "struct Hades2ProfileManagerView", "struct Hades2DiagnosticsView"),
 ):
     source = (ROOT / path).read_text()

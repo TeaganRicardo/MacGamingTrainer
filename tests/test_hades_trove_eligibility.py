@@ -191,7 +191,7 @@ end)
 SetPlayerInvulnerable = savedInvulnerable
 print("hades_trove_eligibility_lua_ok")
 '''
-harness = harness.replace('RUNTIME', lua_literal(str(ROOT / 'Backend/games/hades/runtime.lua')))
+harness = harness.replace('RUNTIME', lua_literal(str(ROOT / 'Modules/hades/backend/runtime.lua')))
 harness = harness.replace('DEFINITIONS', lua_literal(runtime_definitions()))
 result = subprocess.run([lua, '-'], input=harness, text=True, capture_output=True)
 assert result.returncode == 0, result.stdout + result.stderr

@@ -7,12 +7,13 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
+MODULE_ROOT = Path(__file__).resolve().parents[1]
 _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 from generate_hades_catalog import render_description, render_text, text_records
-OUTPUT = ROOT / 'Backend/games/hades/world_catalog.json'
+OUTPUT = MODULE_ROOT / 'backend/world_catalog.json'
 OLYMPIANS = ('ZeusUpgrade', 'PoseidonUpgrade', 'AthenaUpgrade', 'AphroditeUpgrade',
              'AresUpgrade', 'ArtemisUpgrade', 'DionysusUpgrade', 'DemeterUpgrade')
 LOOT = (*OLYMPIANS, 'HermesUpgrade', 'WeaponUpgrade', 'StackUpgrade', 'TrialUpgrade')
@@ -108,7 +109,7 @@ def generate(content):
         'sourceEvidence': {
             'method': 'Supported-build native room/door, loot, consumable and fishing owners; '
                       'same-ID official bilingual HelpText/MiscText. Native entrypoints and '
-                      'limitations are mapped in docs/reference/hades/rooms_resources.md.',
+                      'limitations are mapped in Modules/hades/evidence/rooms_resources.md.',
             'files': {str(path.relative_to(content)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in paths},
         },

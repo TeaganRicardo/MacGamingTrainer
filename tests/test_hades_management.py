@@ -100,7 +100,7 @@ def rejected(code, action):
         raise AssertionError('Invalid profile operation succeeded')
 
 
-context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {})
+context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     root = Path(directory)
     preferences = HadesPreferenceStore(root / 'hades/preferences.json')

@@ -21,7 +21,7 @@ def _format_speed_detail(adapter):
 
 
 def build_diagnostics(adapter, state):
-    manifest = json.loads((adapter.context.module_dir / 'module.json').read_text(encoding='utf-8'))
+    manifest = json.loads(config.MODULE_MANIFEST_PATH.read_text(encoding='utf-8'))
     report = DiagnosticReportBuilder()
 
     located = None
@@ -88,7 +88,7 @@ def build_diagnostics(adapter, state):
             detail_arguments=['; '.join(install['warnings'])],
         )
     # 5. symbols
-    symbols_path = adapter.context.module_dir / 'symbols.json'
+    symbols_path = config.MODULE_DIR / 'symbols.json'
     symbol_detail = str(symbols_path)
     try:
         symbols_data = json.loads(symbols_path.read_text(encoding='utf-8'))
