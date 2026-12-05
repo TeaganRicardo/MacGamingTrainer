@@ -37,6 +37,11 @@ def fake_names(ids, language='zh-CN', game_path=None):
             'HermesUpgrade_Store': '赫尔墨斯的祝福',
             'HealDrop': '治疗',
             'ReRollAlt': '重塑命运',
+            'CardPlural': '阿卡那牌',
+            'Keepsakes': '信物',
+            'FamiliarPlural': '魔宠',
+            'Aspect': '形态',
+            'Biome': '区域',
         }
     if language == 'en':
         return {
@@ -66,6 +71,11 @@ def fake_names(ids, language='zh-CN', game_path=None):
             'HermesUpgrade_Store': 'Boon of Hermes',
             'HealDrop': 'Healing',
             'ReRollAlt': 'Change of Fate',
+            'CardPlural': 'Arcana',
+            'Keepsakes': 'Keepsakes',
+            'FamiliarPlural': 'Animal Familiars',
+            'Aspect': 'Aspect',
+            'Biome': 'Region',
         }
     return {}
 
@@ -307,9 +317,15 @@ assert (raven['sourceName'], raven['sourceEnglishName']) == ('拉奇', 'Raki')
 assert (arcana['displayName'], arcana['englishName']) == (
     '猎手 · 魔力未满时攻击/特技增伤', 'The Huntress · Attack/Special Damage Below Full Magick')
 assert (arcana['sourceName'], arcana['sourceEnglishName']) == ('猎手', 'The Huntress')
-assert (echo_owned['displayName'], echo_owned['englishName']) == ('回声 · 特殊角色效果', 'Echo · Special NPC Effect')
+assert (echo_owned['displayName'], echo_owned['englishName']) == ('InternalEchoEffect', 'InternalEchoEffect')
 assert (keepsake['displayName'], keepsake['englishName']) == ('更幸运的牙齿', 'Luckier Tooth')
 assert (keepsake['sourceName'], keepsake['sourceEnglishName']) == ('更幸运的牙齿', 'Luckier Tooth')
+unknown_temporary = localized({'currentRunTraits': [
+    {'name': 'UnknownTemporaryTrait', 'family': 'other'},
+]}, {}, {})['currentRunTraits'][0]
+assert (unknown_temporary['displayName'], unknown_temporary['englishName']) == (
+    'UnknownTemporaryTrait', 'UnknownTemporaryTrait')
+assert unknown_temporary['sourceGroup'] is None
 
 # A native display title names an otherwise internal trait; linked Chaos
 # phases resolve both halves through official text.
@@ -327,8 +343,8 @@ assert (chaos['linkedDisplayName'], chaos['linkedEnglishName']) == ('丰盛', 'A
 
 # Every known current-run trait without a native title has a curated
 # bilingual label, never a generic "Unnamed Effect" or family fallback.
-generic_zh = {'未命名效果', *[value[0] for value in catalog._CURRENT_RUN_FAMILY_LABELS.values()]}
-generic_en = {'Unnamed Effect', *[value[1] for value in catalog._CURRENT_RUN_FAMILY_LABELS.values()]}
+generic_zh = {'未命名效果'}
+generic_en = {'Unnamed Effect'}
 for trait_id, pair in catalog._CURRENT_RUN_DERIVED_NAMES.items():
     assert isinstance(pair, tuple) and len(pair) == 2 and all(isinstance(v, str) and v.strip() for v in pair), trait_id
     assert trait_id not in pair and pair[0] not in generic_zh and pair[1] not in generic_en, trait_id
@@ -366,5 +382,88 @@ parity = localized({
 exact, mounted = parity['rewards'][0], parity['currentRunTraits'][0]
 assert (exact['name'], exact['englishName']) == (mounted['displayName'], mounted['englishName'])
 assert (exact['name'], exact['englishName']) == ('原生托盘名称', 'Native Tray Title')
+
+# Source grouping is a presentation projection. Native Well ownership joins
+# different acquisition strategies and mounted rows without changing routing.
+group_fixture = {
+    'rewards': [
+        {'id': 'effect:LimitedSwapBonusTrait', 'trait': 'LimitedSwapBonusTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'sourceId': 'WellShop', 'acquisitionMode': 'standaloneEffect', 'sortGroup': 900},
+        {'id': 'effect:ManaOverTimeRefundTrait', 'trait': 'ManaOverTimeRefundTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'other',
+         'sourceId': 'WellShop', 'acquisitionMode': 'standaloneEffect', 'sortGroup': 900},
+        {'id': 'temporary:TemporaryDoorHealTrait', 'trait': 'TemporaryDoorHealTrait',
+         'kind': 'trait', 'group': 'exact', 'family': 'temporary',
+         'acquisitionMode': 'storeTrait', 'sortGroup': 12},
+        {'id': 'managed:UnclassifiedTemporary', 'trait': 'UnclassifiedTemporary',
+         'kind': 'trait', 'group': 'exact', 'family': 'other', 'remainingUses': 3,
+         'acquisitionMode': 'managedObserved', 'sortGroup': 900},
+        {'id': 'arcana:First', 'trait': 'FirstArcana', 'kind': 'trait', 'group': 'exact',
+         'family': 'arcana', 'sourceId': 'First', 'acquisitionMode': 'arcana'},
+        {'id': 'arcana:Second', 'trait': 'SecondArcana', 'kind': 'trait', 'group': 'exact',
+         'family': 'arcana', 'sourceId': 'Second', 'acquisitionMode': 'managedObserved'},
+        {'id': 'aspect:One', 'trait': 'WeaponAspectTrait', 'kind': 'trait', 'group': 'exact',
+         'family': 'weaponAspect', 'sourceId': 'WeaponAspect', 'acquisitionMode': 'weaponAspect'},
+        {'id': 'biome:One', 'trait': 'BiomeStateTrait', 'kind': 'trait', 'group': 'exact',
+         'family': 'biomeState', 'sourceId': 'BiomeState', 'acquisitionMode': 'biomeState'},
+    ],
+    'currentRunTraits': [
+        {'name': 'TemporaryDoorHealTrait', 'family': 'temporary'},
+        {'name': 'ManaOverTimeRefundTrait', 'family': 'other', 'sourceId': 'WellShop'},
+        {'name': 'UnclassifiedTemporary', 'family': 'other', 'remainingUses': 3},
+        {'name': 'WeaponAspectTrait', 'family': 'weaponAspect'},
+        {'name': 'BiomeStateTrait', 'family': 'biomeState'},
+    ],
+}
+source_groups = localized(group_fixture, {'WellShop_Title': '卡戎之井'},
+                          {'WellShop_Title': 'Well of Charon'})
+well_group = {'id': 'native:WellShop_Title', 'title': '卡戎之井',
+              'englishTitle': 'Well of Charon', 'nativeTitleId': 'WellShop_Title'}
+assert all(row['sourceGroup'] == well_group for row in source_groups['rewards'][:3])
+assert all(row['sourceGroup'] == well_group for row in source_groups['currentRunTraits'][:2])
+assert source_groups['rewards'][0]['acquisitionMode'] == 'standaloneEffect'
+assert source_groups['rewards'][2]['acquisitionMode'] == 'storeTrait'
+assert source_groups['rewards'][0]['sortGroup'] == 900
+assert source_groups['rewards'][2]['sortGroup'] == 12
+assert source_groups['rewards'][3]['sourceGroup'] is None
+assert source_groups['rewards'][3]['sectionTitle'] == ''
+assert source_groups['rewards'][3]['englishSectionTitle'] == ''
+assert source_groups['currentRunTraits'][2]['sourceGroup'] is None
+assert source_groups['rewards'][4]['sourceGroup'] == source_groups['rewards'][5]['sourceGroup']
+assert source_groups['rewards'][6]['sourceGroup']['id'] == 'native:Aspect'
+assert source_groups['rewards'][7]['sourceGroup']['id'] == 'native:Biome'
+assert source_groups['currentRunTraits'][3]['sourceGroup']['id'] == 'native:Aspect'
+assert source_groups['currentRunTraits'][4]['sourceGroup']['id'] == 'native:Biome'
+# A mounted-only status update carries the same ShopTrait ownership proof;
+# the result must not depend on whether the catalog was included in the reply.
+mounted_only = localized({'currentRunTraits': [
+    {'name': 'TemporaryDoorHealTrait', 'family': 'temporary'},
+]}, {}, {})['currentRunTraits'][0]
+assert mounted_only['sourceGroup'] == well_group
+
+assert ordinary['sourceGroup'] == {
+    'id': 'native:ZeusUpgrade', 'title': '宙斯', 'englishTitle': 'Zeus',
+    'nativeTitleId': 'ZeusUpgrade'
+}
+assert direct['sourceGroup']['id'] == 'native:NPC_Artemis_Field_01'
+assert hex_row['sourceGroup']['id'] == 'native:SpellScreenMenu_Title'
+assert talent_row['sourceGroup']['id'] == 'native:TalentScreenMenu_Title'
+assert echo_direct['sourceGroup']['id'] == 'native:EchoChoiceMenu_Title'
+assert echo_last_run['sourceGroup']['id'] == 'native:EchoChoiceMenu_LastRun'
+assert hammer_exact['sourceGroup'] == hammer_live['sourceGroup']
+assert frog['sourceGroup'] == cat['sourceGroup'] == raven['sourceGroup']
+assert frog['sourceGroup'] == {
+    'id': 'native:FamiliarPlural', 'title': '魔宠', 'englishTitle': 'Animal Familiars',
+    'nativeTitleId': 'FamiliarPlural'
+}
+assert arcana['sourceGroup'] == {
+    'id': 'native:CardPlural', 'title': '阿卡那牌', 'englishTitle': 'Arcana',
+    'nativeTitleId': 'CardPlural'
+}
+assert keepsake['sourceGroup'] == {
+    'id': 'native:Keepsakes', 'title': '信物', 'englishTitle': 'Keepsakes',
+    'nativeTitleId': 'Keepsakes'
+}
 
 print('catalog_naming_ok')

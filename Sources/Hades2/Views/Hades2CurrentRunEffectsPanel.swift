@@ -69,6 +69,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                 trait.displayName, trait.englishName,
                 trait.linkedDisplayName, trait.linkedEnglishName,
                 trait.sourceName, trait.sourceEnglishName,
+                trait.sourceGroup?.title ?? "", trait.sourceGroup?.englishTitle ?? "",
             ].contains { $0.localizedCaseInsensitiveContains(traitSearch) }
         }
         return rows.sorted {
@@ -81,37 +82,46 @@ struct Hades2CurrentRunEffectsPanel: View {
         }
     }
 
+    private func traitSourceGroupID(_ trait: CurrentRunTrait) -> String {
+        if let group = trait.sourceGroup { return group.id }
+        if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
+            return "legacy-family:\(trait.family)"
+        }
+        if !trait.sourceID.isEmpty && !trait.sourceName.isEmpty && !trait.sourceEnglishName.isEmpty {
+            return "source:\(trait.sourceID)"
+        }
+        return "trait:\(trait.name)"
+    }
+
     private func traitSourceLabel(_ trait: CurrentRunTrait) -> String {
-        let presentationKey = "hades2.traits.family.\(trait.family)"
-        let localizedFamily = text(presentationKey)
-
-        // Arcana cards are one player-facing system. The exact card owner is
-        // carried by the item label; using each card name as a section heading
-        // fragments one deck into dozens of one-item groups.
-        if trait.family == "arcana" {
-            return localizedFamily == presentationKey ? trait.family : localizedFamily
+        if let group = trait.sourceGroup {
+            return localization.language == .en ? group.englishTitle : group.title
         }
-
-        if !trait.sourceID.isEmpty {
-            let label = localization.language == .en ? trait.sourceEnglishName : trait.sourceName
-            if !label.isEmpty { return label }
+        let legacySystemKey = "hades2.traits.family.\(trait.family)"
+        if ["arcana", "keepsake", "familiar", "weaponAspect", "biomeState", "temporary", "hammer", "hex", "hexTalent", "chaos"].contains(trait.family) {
+            return text(legacySystemKey)
         }
-        return localizedFamily == presentationKey ? trait.family : localizedFamily
+        if !trait.sourceID.isEmpty && !trait.sourceName.isEmpty && !trait.sourceEnglishName.isEmpty {
+            return localization.language == .en ? trait.sourceEnglishName : trait.sourceName
+        }
+        return currentRunTraitName(trait)
     }
 
     private var currentRunTraitPickerSections: [TrainerPickerSection<CurrentRunTrait>] {
-        var titles: [String] = []
+        var order: [String] = []
+        var titles: [String: String] = [:]
         var buckets: [String: [CurrentRunTrait]] = [:]
         for trait in filteredCurrentRunTraits {
-            let title = traitSourceLabel(trait)
-            if buckets[title] == nil {
-                titles.append(title)
-                buckets[title] = []
+            let groupID = traitSourceGroupID(trait)
+            if buckets[groupID] == nil {
+                order.append(groupID)
+                titles[groupID] = traitSourceLabel(trait)
+                buckets[groupID] = []
             }
-            buckets[title, default: []].append(trait)
+            buckets[groupID, default: []].append(trait)
         }
-        return titles.enumerated().map { index, title in
-            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+        return order.enumerated().map { index, groupID in
+            TrainerPickerSection(id: index, title: titles[groupID] ?? "", items: buckets[groupID] ?? [])
         }
     }
 

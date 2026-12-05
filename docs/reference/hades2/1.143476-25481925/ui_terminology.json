@@ -17,8 +17,8 @@
     "fileManifestEntriesVerified": 1164,
     "nativeTermComparison": {
       "field": "DisplayName",
-      "nativeTermCount": 46,
-      "exactMatches": 43,
+      "nativeTermCount": 51,
+      "exactMatches": 48,
       "normalizedMatches": 3,
       "mismatches": 0
     },
@@ -438,6 +438,46 @@
       "englishValue": "Twins of Typhon",
       "englishSource": "HelpText.en.sjson",
       "verification": "RoomDataQ.lua: Q_MiniBoss05 selects MiniBossStalker."
+    },
+    "arcanaCards": {
+      "value": "阿卡那牌",
+      "source": "HelpText.zh-CN.sjson",
+      "id": "CardPlural",
+      "englishValue": "Arcana",
+      "englishSource": "HelpText.en.sjson",
+      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
+    },
+    "keepsakes": {
+      "value": "信物",
+      "source": "HelpText.zh-CN.sjson",
+      "id": "Keepsakes",
+      "englishValue": "Keepsakes",
+      "englishSource": "HelpText.en.sjson",
+      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
+    },
+    "familiars": {
+      "value": "魔宠",
+      "source": "HelpText.zh-CN.sjson",
+      "id": "FamiliarPlural",
+      "englishValue": "Animal Familiars",
+      "englishSource": "HelpText.en.sjson",
+      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
+    },
+    "weaponAspect": {
+      "value": "形态",
+      "source": "HelpText.zh-CN.sjson",
+      "id": "Aspect",
+      "englishValue": "Aspect",
+      "englishSource": "HelpText.en.sjson",
+      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
+    },
+    "biome": {
+      "value": "区域",
+      "source": "HelpText.zh-CN.sjson",
+      "id": "Biome",
+      "englishValue": "Region",
+      "englishSource": "HelpText.en.sjson",
+      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
     }
   },
   "nativeChoiceTitles": {

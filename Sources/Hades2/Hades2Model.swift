@@ -472,6 +472,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             option.name, option.englishName, option.targetID, option.id,
             option.sourceId, option.sourceName, option.sourceEnglishName,
             option.sectionTitle, option.englishSectionTitle, option.category, option.englishCategory,
+            option.sourceGroup?.title ?? "", option.sourceGroup?.englishTitle ?? "",
         ].contains { $0.localizedCaseInsensitiveContains(exactBoonSearch) }
     }
 

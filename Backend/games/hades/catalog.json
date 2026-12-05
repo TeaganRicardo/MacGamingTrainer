@@ -32,7 +32,7 @@
       "Scripts/UpgradeChoice.lua": "de82d04b14ebf13f7793e41c6c8c16448ecf030a503174a31adab65f6c4fb2c1",
       "Scripts/WeaponSets.lua": "2672ff2c4ab332b1e43645a26d9dcd95a46e385ec4367ef1511253e9986b73b7"
     },
-    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData traits, NPCData PatroclusBuff choices, BouldyBlessing inheritance and GiftOrdering; TraitData inheritance; same-ID official bilingual HelpText/MiscText.",
+    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.",
     "dataLoadContext": "Data chunks only; NPCData loads only PresetEventArgs before UnitSetData.NPCs. Unrelated Color, voice-line, GameData and ConstantsData tables are empty during extraction.",
     "descriptionValues": "Native text templates; runtime numeric substitutions are shown as ellipses."
   },
@@ -54,8 +54,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -66,7 +66,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "AmmoBoltTrait",
@@ -94,7 +98,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "AmmoReclaimTrait",
@@ -124,7 +132,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "AmmoReloadTrait",
@@ -154,7 +166,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "AphroditeDeathTrait",
@@ -184,7 +200,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeDurationTrait",
@@ -214,7 +234,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditePotencyTrait",
@@ -244,7 +268,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeRangedBonusTrait",
@@ -274,7 +302,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeRangedTrait",
@@ -304,7 +336,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeRetaliateTrait",
@@ -334,7 +370,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeRushTrait",
@@ -364,7 +404,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeSecondaryTrait",
@@ -394,7 +438,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeShoutTrait",
@@ -424,7 +472,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeWeakenTrait",
@@ -454,7 +506,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AphroditeWeaponTrait",
@@ -484,7 +540,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "AresAoETrait",
@@ -514,7 +574,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresCursedRiftTrait",
@@ -541,7 +605,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresDragTrait",
@@ -571,7 +639,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresHomingTrait",
@@ -599,7 +671,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "AresLoadCurseTrait",
@@ -629,7 +705,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresLongCurseTrait",
@@ -659,7 +739,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresRangedTrait",
@@ -689,7 +773,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresRetaliateTrait",
@@ -719,7 +807,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresRushTrait",
@@ -749,7 +841,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresSecondaryTrait",
@@ -779,7 +875,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresShoutTrait",
@@ -809,7 +909,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "AresWeaponTrait",
@@ -839,7 +943,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "ArtemisAmmoExitTrait",
@@ -869,7 +977,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisBonusProjectileTrait",
@@ -897,7 +1009,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ArtemisCriticalTrait",
@@ -927,7 +1043,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisRangedTrait",
@@ -957,7 +1077,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisReflectBuffTrait",
@@ -985,7 +1109,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ArtemisRushTrait",
@@ -1015,7 +1143,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisSecondaryTrait",
@@ -1045,7 +1177,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisShoutTrait",
@@ -1075,7 +1211,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisSupportingFireTrait",
@@ -1105,7 +1245,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ArtemisWeaponTrait",
@@ -1135,7 +1279,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "AthenaBackstabDebuffTrait",
@@ -1165,7 +1313,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaRangedTrait",
@@ -1195,7 +1347,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaRetaliateTrait",
@@ -1225,7 +1381,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaRushTrait",
@@ -1255,7 +1415,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaSecondaryTrait",
@@ -1285,7 +1449,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaShieldTrait",
@@ -1315,7 +1483,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaShoutTrait",
@@ -1345,7 +1517,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AthenaWeaponTrait",
@@ -1375,7 +1551,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "AutoRetaliateTrait",
@@ -1403,7 +1583,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "BackstabAlphaStrikeTrait",
@@ -1432,7 +1616,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "BlizzardOrbTrait",
@@ -1460,7 +1648,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "BonusCollisionTrait",
@@ -1490,7 +1682,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "BonusDashTrait",
@@ -1520,7 +1716,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "BonusMoneyTrait",
@@ -1549,7 +1749,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "BossDamageTrait",
@@ -1579,7 +1783,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "BouldyBlessing_Armor",
@@ -1593,20 +1801,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 伤害减免： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Damage Reduction: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_Attack",
@@ -1620,20 +1832,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 普通攻击 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Attack Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_Money",
@@ -1647,20 +1863,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_None",
@@ -1674,20 +1894,24 @@
         "zh-CN": "你不知道你是否相信巨石…… \n 模糊奖励： +2%",
         "en": "You do not know if you believe in Bouldy... \n Ambiguity Bonus: +2%"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_Ranged",
@@ -1701,20 +1925,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 投弹 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Cast Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_Special",
@@ -1728,20 +1956,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 特殊攻击 伤害奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Special Damage Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BouldyBlessing_Speed",
@@ -1755,20 +1987,24 @@
         "zh-CN": "你相信巨石，巨石也相信你。 \n 移动速度奖励： …",
         "en": "You believe in Bouldy, and Bouldy believes in you. \n Move Speed Bonus: …"
       },
-      "source": "NPCSpecialEffects",
+      "source": "NPC_Bouldy_01",
       "sources": [
-        "NPCSpecialEffects"
+        "NPC_Bouldy_01"
       ],
       "sourceNames": {
-        "zh-CN": "NPC 特殊效果",
-        "en": "NPC Effects"
+        "zh-CN": "巨石",
+        "en": "Bouldy"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "巨石",
+        "en": "Bouldy"
+      }
     },
     {
       "id": "BowBondBoostTrait",
@@ -1795,7 +2031,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowChainShotTrait",
@@ -1822,7 +2062,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowCloseAttackTrait",
@@ -1849,7 +2093,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowConsecutiveBarrageTrait",
@@ -1876,7 +2124,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowDoubleShotTrait",
@@ -1903,7 +2155,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowLongRangeDamageTrait",
@@ -1930,7 +2186,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowPenetrationTrait",
@@ -1957,7 +2217,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowPowerShotTrait",
@@ -1984,7 +2248,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowSecondaryBarrageTrait",
@@ -2011,7 +2279,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowSecondaryFocusedFireTrait",
@@ -2038,7 +2310,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowSlowChargeDamageTrait",
@@ -2065,7 +2341,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowTapFireTrait",
@@ -2092,7 +2372,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "BowTripleShotTrait",
@@ -2119,7 +2403,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "CastBackstabTrait",
@@ -2147,7 +2435,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "CastNovaTrait",
@@ -2177,7 +2469,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "ChamberGoldTrait",
@@ -2207,7 +2503,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "ChamberStackTrait",
@@ -2236,7 +2536,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ChaosBlessingAlphaStrikeTrait",
@@ -2265,7 +2569,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingAmmoTrait",
@@ -2294,7 +2602,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingBackstabTrait",
@@ -2323,7 +2635,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingBoonRarityTrait",
@@ -2352,7 +2668,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingDashAttackTrait",
@@ -2381,7 +2701,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingExtraChanceTrait",
@@ -2408,7 +2732,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingMaxHealthTrait",
@@ -2437,7 +2765,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingMeleeTrait",
@@ -2466,7 +2798,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingMetapointTrait",
@@ -2495,7 +2831,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingMoneyTrait",
@@ -2524,7 +2864,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingRangedTrait",
@@ -2553,7 +2897,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBlessingSecondaryTrait",
@@ -2582,7 +2930,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosBoonTrait",
@@ -2611,7 +2963,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ChaosCurseAmmoUseDelayTrait",
@@ -2639,7 +2995,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseCastAttackTrait",
@@ -2667,7 +3027,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseDamageTrait",
@@ -2695,7 +3059,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseDashRangeTrait",
@@ -2723,7 +3091,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseDeathWeaponTrait",
@@ -2751,7 +3123,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseHealthTrait",
@@ -2779,7 +3155,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseHiddenRoomReward",
@@ -2807,7 +3187,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseMoveSpeedTrait",
@@ -2835,7 +3219,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseNoMoneyTrait",
@@ -2863,7 +3251,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCursePrimaryAttackTrait",
@@ -2891,7 +3283,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseSecondaryAttackTrait",
@@ -2919,7 +3315,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseSpawnTrait",
@@ -2947,7 +3347,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "ChaosCurseTrapDamageTrait",
@@ -2975,7 +3379,11 @@
       "supportsLevel": false,
       "isDuo": false,
       "slot": "",
-      "acquirable": false
+      "acquirable": false,
+      "sourceGroupNames": {
+        "zh-CN": "卡俄斯",
+        "en": "Chaos"
+      }
     },
     {
       "id": "CharmTrait",
@@ -3002,7 +3410,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "CritBonusTrait",
@@ -3032,7 +3444,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "CritVulnerabilityTrait",
@@ -3062,7 +3478,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "CriticalBufferMultiplierTrait",
@@ -3092,7 +3512,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "CriticalSuperGenerationTrait",
@@ -3122,7 +3546,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "CurseSickTrait",
@@ -3150,7 +3578,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "DefensiveSuperGenerationTrait",
@@ -3180,7 +3612,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "DemeterRangedBonusTrait",
@@ -3210,7 +3646,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterRangedTrait",
@@ -3240,7 +3680,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterRetaliateTrait",
@@ -3270,7 +3714,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterRushTrait",
@@ -3300,7 +3748,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterSecondaryTrait",
@@ -3330,7 +3782,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterShoutTrait",
@@ -3360,7 +3816,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DemeterWeaponTrait",
@@ -3390,7 +3850,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "DionysusAphroditeStackIncreaseTrait",
@@ -3418,7 +3882,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "DionysusComboVulnerability",
@@ -3445,7 +3913,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusDefenseTrait",
@@ -3475,7 +3947,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusPoisonPowerTrait",
@@ -3505,7 +3981,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusRangedTrait",
@@ -3535,7 +4015,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusRushTrait",
@@ -3565,7 +4049,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusSecondaryTrait",
@@ -3595,7 +4083,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusShoutTrait",
@@ -3625,7 +4117,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusSlowTrait",
@@ -3655,7 +4151,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusSpreadTrait",
@@ -3685,7 +4185,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DionysusWeaponTrait",
@@ -3715,7 +4219,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DirectionalArmorTrait",
@@ -3744,7 +4252,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "DistanceDamageTrait",
@@ -3773,7 +4285,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "DodgeChanceTrait",
@@ -3803,7 +4319,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "DoorHealTrait",
@@ -3833,7 +4353,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "DoubleCollisionTrait",
@@ -3860,7 +4384,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "DusaAssistTrait",
@@ -3879,8 +4407,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -3891,7 +4419,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "EncounterStartOffenseBuffTrait",
@@ -3921,7 +4453,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "EnemyDamageTrait",
@@ -3951,7 +4487,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "FastClearDodgeBonusTrait",
@@ -3980,7 +4520,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "FishingTrait",
@@ -4007,7 +4551,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "FistAttackDefenseTrait",
@@ -4034,7 +4582,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistAttackFinisherTrait",
@@ -4061,7 +4613,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistChargeSpecialTrait",
@@ -4088,7 +4644,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistConsecutiveAttackTrait",
@@ -4115,7 +4675,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistDashAttackHealthBufferTrait",
@@ -4142,7 +4706,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistDetonateBoostTrait",
@@ -4169,7 +4737,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistDoubleDashSpecialTrait",
@@ -4196,7 +4768,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistHeavyAttackTrait",
@@ -4223,7 +4799,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistKillTrait",
@@ -4250,7 +4830,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistReachAttackTrait",
@@ -4277,7 +4861,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistSpecialFireballTrait",
@@ -4304,7 +4892,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistSpecialLandTrait",
@@ -4331,7 +4923,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "FistTeleportSpecialTrait",
@@ -4358,7 +4954,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ForceAphroditeBoonTrait",
@@ -4387,7 +4987,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceAresBoonTrait",
@@ -4416,7 +5020,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceArtemisBoonTrait",
@@ -4445,7 +5053,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceAthenaBoonTrait",
@@ -4474,7 +5086,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceDemeterBoonTrait",
@@ -4503,7 +5119,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceDionysusBoonTrait",
@@ -4532,7 +5152,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForcePoseidonBoonTrait",
@@ -4561,7 +5185,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ForceZeusBoonTrait",
@@ -4590,7 +5218,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "FountainDamageBonusTrait",
@@ -4620,7 +5252,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "FuryAssistTrait",
@@ -4639,8 +5275,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -4651,7 +5287,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "GunArmorPenerationTrait",
@@ -4678,7 +5318,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunChainShotTrait",
@@ -4705,7 +5349,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunExplodingSecondaryTrait",
@@ -4732,7 +5380,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunGrenadeClusterTrait",
@@ -4759,7 +5411,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunGrenadeDropTrait",
@@ -4786,7 +5442,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunGrenadeFastTrait",
@@ -4813,7 +5473,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunHeavyBulletTrait",
@@ -4840,7 +5504,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunHomingBulletTrait",
@@ -4867,7 +5535,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunInfiniteAmmoTrait",
@@ -4894,7 +5566,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunLoadedGrenadeBoostTrait",
@@ -4921,7 +5597,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunLoadedGrenadeInfiniteAmmoTrait",
@@ -4948,7 +5628,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunLoadedGrenadeLaserTrait",
@@ -4975,7 +5659,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunLoadedGrenadeSpeedTrait",
@@ -5002,7 +5690,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunLoadedGrenadeWideTrait",
@@ -5029,7 +5721,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunMinigunTrait",
@@ -5056,7 +5752,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunShotgunTrait",
@@ -5083,7 +5783,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "GunSlowGrenade",
@@ -5110,7 +5814,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "HadesShoutKeepsake",
@@ -5139,7 +5847,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "HealthRewardBonusTrait",
@@ -5169,7 +5881,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "HeartsickCritDamageTrait",
@@ -5197,7 +5913,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "HermesSecondaryTrait",
@@ -5227,7 +5947,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "HermesShoutDodge",
@@ -5257,7 +5981,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "HermesWeaponTrait",
@@ -5287,7 +6015,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "HomingLaserTrait",
@@ -5315,7 +6047,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "IceStrikeArrayTrait",
@@ -5343,7 +6079,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ImpactBoltTrait",
@@ -5371,7 +6111,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ImprovedPomTrait",
@@ -5399,7 +6143,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "IncreasedDamageTrait",
@@ -5429,7 +6177,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "InstantChillKill",
@@ -5456,7 +6208,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "JoltDurationTrait",
@@ -5484,7 +6240,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "LastStandDamageBonusTrait",
@@ -5514,7 +6274,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "LifeOnUrnTrait",
@@ -5543,7 +6307,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "LightningCloudTrait",
@@ -5571,7 +6339,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "LowHealthDamageTrait",
@@ -5600,7 +6372,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "LowHealthDefenseTrait",
@@ -5630,7 +6406,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "MagnetismTrait",
@@ -5657,7 +6437,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "MaxHealthKeepsakeTrait",
@@ -5686,7 +6470,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "MaximumChillBlast",
@@ -5716,7 +6504,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "MaximumChillBonusSlow",
@@ -5746,7 +6538,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "MoreAmmoTrait",
@@ -5773,7 +6569,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "MoveSpeedTrait",
@@ -5803,7 +6603,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "NoLastStandRegenerationTrait",
@@ -5831,7 +6635,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "OnEnemyDeathDamageInstanceBuffTrait",
@@ -5861,7 +6669,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "OnWrathDamageBuffTrait",
@@ -5891,7 +6703,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "PerfectClearDamageBonusTrait",
@@ -5920,7 +6736,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "PerfectDashBoltTrait",
@@ -5950,7 +6770,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "PoisonCritVulnerabilityTrait",
@@ -5978,7 +6802,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "PoisonTickRateTrait",
@@ -6006,7 +6834,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "PoseidonAresProjectileTrait",
@@ -6034,7 +6866,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "PoseidonRangedTrait",
@@ -6064,7 +6900,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PoseidonRushTrait",
@@ -6094,7 +6934,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PoseidonSecondaryTrait",
@@ -6124,7 +6968,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PoseidonShoutDurationTrait",
@@ -6154,7 +7002,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PoseidonShoutTrait",
@@ -6184,7 +7036,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PoseidonWeaponTrait",
@@ -6214,7 +7070,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "PreloadSuperGenerationTrait",
@@ -6244,7 +7104,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "ProximityArmorTrait",
@@ -6274,7 +7138,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "RapidCastTrait",
@@ -6304,7 +7172,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "RaritySuperBoost",
@@ -6332,7 +7204,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ReboundingAthenaCastTrait",
@@ -6360,7 +7236,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "RegeneratingCappedSuperTrait",
@@ -6388,7 +7268,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "RegeneratingSuperTrait",
@@ -6418,7 +7302,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "ReincarnationTrait",
@@ -6447,7 +7335,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "RetaliateWeaponTrait",
@@ -6477,7 +7369,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "RoomRewardBonusTrait",
@@ -6507,7 +7403,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "RushRallyTrait",
@@ -6537,7 +7437,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "RushSpeedBoostTrait",
@@ -6567,7 +7471,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "SelfLaserTrait",
@@ -6595,7 +7503,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "ShieldAfterHitTrait",
@@ -6624,7 +7536,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ShieldBashDamageTrait",
@@ -6651,7 +7567,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldBlockEmpowerTrait",
@@ -6678,7 +7598,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldBossTrait",
@@ -6707,7 +7631,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ShieldChargeHealthBufferTrait",
@@ -6734,7 +7662,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldChargeSpeedTrait",
@@ -6761,7 +7693,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldDashAOETrait",
@@ -6788,7 +7724,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldHitTrait",
@@ -6815,7 +7755,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "ShieldLoadAmmoBoostTrait",
@@ -6842,7 +7786,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldLoadAmmo_AphroditeRangedTrait",
@@ -6872,7 +7820,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿弗洛狄忒",
+        "en": "Aphrodite"
+      }
     },
     {
       "id": "ShieldLoadAmmo_AresRangedTrait",
@@ -6902,7 +7854,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿瑞斯",
+        "en": "Ares"
+      }
     },
     {
       "id": "ShieldLoadAmmo_ArtemisRangedTrait",
@@ -6932,7 +7888,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "阿尔忒弥斯",
+        "en": "Artemis"
+      }
     },
     {
       "id": "ShieldLoadAmmo_AthenaRangedTrait",
@@ -6962,7 +7922,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "ShieldLoadAmmo_DemeterRangedTrait",
@@ -6992,7 +7956,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "ShieldLoadAmmo_DionysusRangedTrait",
@@ -7022,7 +7990,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "迪奥尼索司",
+        "en": "Dionysus"
+      }
     },
     {
       "id": "ShieldLoadAmmo_PoseidonRangedTrait",
@@ -7052,7 +8024,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "ShieldLoadAmmo_ZeusRangedTrait",
@@ -7082,7 +8058,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ShieldPerfectRushTrait",
@@ -7109,7 +8089,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldRushProjectileTrait",
@@ -7136,7 +8120,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldThrowCatchExplode",
@@ -7163,7 +8151,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldThrowElectiveCharge",
@@ -7190,7 +8182,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldThrowEmpowerTrait",
@@ -7217,7 +8213,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldThrowFastTrait",
@@ -7244,7 +8244,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShieldThrowRushTrait",
@@ -7271,7 +8275,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "ShopDurationTrait",
@@ -7300,7 +8308,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "SisyphusAssistTrait",
@@ -7319,8 +8331,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -7331,7 +8343,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "SkellyAssistTrait",
@@ -7350,8 +8366,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -7362,7 +8378,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "SlamExplosionTrait",
@@ -7392,7 +8412,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "SlipperyTrait",
@@ -7422,7 +8446,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "波塞冬",
+        "en": "Poseidon"
+      }
     },
     {
       "id": "SlowProjectileTrait",
@@ -7450,7 +8478,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "SpearAttackPhalanxTrait",
@@ -7477,7 +8509,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearAutoAttack",
@@ -7504,7 +8540,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearDashMultiStrike",
@@ -7531,7 +8571,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearReachAttack",
@@ -7558,7 +8602,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearSpinChargeAreaDamageTrait",
@@ -7585,7 +8633,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearSpinChargeLevelTime",
@@ -7612,7 +8664,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearSpinDamageRadius",
@@ -7639,7 +8695,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearSpinTravelDurationTrait",
@@ -7666,7 +8726,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearThrowBounce",
@@ -7693,7 +8757,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearThrowCritical",
@@ -7720,7 +8788,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearThrowElectiveCharge",
@@ -7747,7 +8819,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearThrowExplode",
@@ -7774,7 +8850,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpearThrowPenetrate",
@@ -7801,7 +8881,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SpeedDamageTrait",
@@ -7831,7 +8915,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "StationaryRiftTrait",
@@ -7859,7 +8947,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "StatusImmunityTrait",
@@ -7887,7 +8979,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "SuperGenerationTrait",
@@ -7917,7 +9013,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "SwordBackstabTrait",
@@ -7944,7 +9044,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordBlinkTrait",
@@ -7971,7 +9075,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordConsecrationBoostTrait",
@@ -7998,7 +9106,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordCriticalTrait",
@@ -8025,7 +9137,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordCursedLifeStealTrait",
@@ -8052,7 +9168,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordDoubleDashAttackTrait",
@@ -8079,7 +9199,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordGoldDamageTrait",
@@ -8106,7 +9230,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordHealthBufferDamageTrait",
@@ -8133,7 +9261,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordHeavySecondStrikeTrait",
@@ -8160,7 +9292,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordSecondaryAreaDamageTrait",
@@ -8187,7 +9323,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordSecondaryDoubleAttackTrait",
@@ -8214,7 +9354,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordThrustWaveTrait",
@@ -8241,7 +9385,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "SwordTwoComboTrait",
@@ -8268,7 +9416,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "狄德勒斯之锤",
+        "en": "Daedalus Hammer"
+      }
     },
     {
       "id": "TemporaryAlphaStrikeTrait",
@@ -8282,20 +9434,24 @@
         "zh-CN": "被动道具：对未受伤敌人造成的伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage striking undamaged foes. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryArmorDamageTrait",
@@ -8309,20 +9465,24 @@
         "zh-CN": "被动道具：对护甲伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage to Armor. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryBackstabTrait",
@@ -8336,20 +9496,24 @@
         "zh-CN": "被动道具：背刺伤害提高… 。\n 持续时间： … 遭遇战",
         "en": "Passive: You deal … damage striking foes from behind. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryBlockExplodingChariotsTrait",
@@ -8363,20 +9527,24 @@
         "zh-CN": "被动道具： … 不会在遭遇战出现。\n 持续时间： … 次遭遇战",
         "en": "Passive: Prevent … foes from appearing in Encounter(s). \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryBoonRarityTrait",
@@ -8390,20 +9558,24 @@
         "zh-CN": "被动道具：你见到的下一个祝福会提升稀有度。",
         "en": "Passive: The next Boon you find has upgraded Rarity."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryDoorHealTrait",
@@ -8417,20 +9589,24 @@
         "zh-CN": "被动道具：每次进入房间时恢复 …%。 \n 持续时间： … 个房间",
         "en": "Passive: Restore …% when you enter a chamber. \n Duration: … Chamber(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryDoorHealTrait_Patroclus",
@@ -8457,7 +9633,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "普特洛克勒斯",
+        "en": "Patroclus"
+      }
     },
     {
       "id": "TemporaryForcedChallengeSwitchTrait",
@@ -8471,20 +9651,24 @@
         "zh-CN": "被动道具：确保在前方刷出地狱宝藏（若条件允许）。",
         "en": "Passive: Ensure an Infernal Trove will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryForcedFishingPointTrait",
@@ -8498,20 +9682,24 @@
         "zh-CN": "被动道具：确保在前方刷出钓鱼点（若条件允许)。",
         "en": "Passive: Ensure a Fishing Point will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryForcedSecretDoorTrait",
@@ -8525,20 +9713,24 @@
         "zh-CN": "被动道具：确保在前方刷出混沌之门（若条件允许）。",
         "en": "Passive: Ensure a Chaos Gate will spawn ahead (where possible)."
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryImprovedRangedTrait",
@@ -8552,20 +9744,24 @@
         "zh-CN": "被动道具：投弹造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Cast deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryImprovedSecondaryTrait",
@@ -8579,20 +9775,24 @@
         "zh-CN": "被动道具：特殊攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Special deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryImprovedTrapDamageTrait",
@@ -8606,20 +9806,24 @@
         "zh-CN": "被动道具：陷阱对敌人造成的伤害… 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Traps deal … damage to your foes. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryImprovedWeaponTrait",
@@ -8633,20 +9837,24 @@
         "zh-CN": "被动道具：普通攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Your Attack deals … damage. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryImprovedWeaponTrait_Patroclus",
@@ -8673,7 +9881,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "普特洛克勒斯",
+        "en": "Patroclus"
+      }
     },
     {
       "id": "TemporaryLastStandHealTrait",
@@ -8687,20 +9899,24 @@
         "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 … \n 持续时间： … 遭遇战",
         "en": "Passive: Stubborn Defiance restores … more than usual. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryMoreAmmoTrait",
@@ -8714,20 +9930,24 @@
         "zh-CN": "被动道具：数量上限 +…，供投弹使用。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Gain +… for your Cast. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryMoveSpeedTrait",
@@ -8741,20 +9961,24 @@
         "zh-CN": "被动道具：移动速度提升…%。 \n 持续时间： … 次遭遇战",
         "en": "Passive: Gain …% move speed. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryPreloadSuperGenerationTrait",
@@ -8768,20 +9992,24 @@
         "zh-CN": "被动道具：遭遇战开始时神力槽里就有…%能量。\n 持续时间： … 次遭遇战",
         "en": "Passive: You start Encounter(s) with your God Gauge …% full. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "TemporaryWeaponLifeOnKillTrait",
@@ -8795,20 +10023,24 @@
         "zh-CN": "被动道具：被杀的敌人有 …% 的几率掉落 物品。 \n 持续时间： … 遭遇战",
         "en": "Passive: Slain foes have a … chance to drop items. \n Duration: … Encounter(s)"
       },
-      "source": "TemporaryEffects",
+      "source": "RoomShop",
       "sources": [
-        "TemporaryEffects"
+        "RoomShop"
       ],
       "sourceNames": {
-        "zh-CN": "临时效果",
-        "en": "Temporary Effects"
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
       },
       "rarities": [
         "Common"
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "卡戎之井",
+        "en": "Well of Charon"
+      }
     },
     {
       "id": "ThanatosAssistTrait",
@@ -8827,8 +10059,8 @@
         "GiftOrdering"
       ],
       "sourceNames": {
-        "zh-CN": "信物",
-        "en": "Keepsakes"
+        "zh-CN": "召唤",
+        "en": "Summon"
       },
       "rarities": [
         "Common",
@@ -8839,7 +10071,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Assist"
+      "slot": "Assist",
+      "sourceGroupNames": {
+        "zh-CN": "召唤",
+        "en": "Summon"
+      }
     },
     {
       "id": "TrapDamageTrait",
@@ -8869,7 +10105,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "雅典娜",
+        "en": "Athena"
+      }
     },
     {
       "id": "TriggerCurseTrait",
@@ -8897,7 +10137,11 @@
       ],
       "supportsLevel": true,
       "isDuo": true,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "双重祝福",
+        "en": "Duo"
+      }
     },
     {
       "id": "UnstoredAmmoDamageTrait",
@@ -8924,7 +10168,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "赫尔墨斯",
+        "en": "Hermes"
+      }
     },
     {
       "id": "UpgradedTemporaryLastStandHealTrait",
@@ -8951,7 +10199,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "普特洛克勒斯",
+        "en": "Patroclus"
+      }
     },
     {
       "id": "VanillaTrait",
@@ -8980,7 +10232,11 @@
       ],
       "supportsLevel": false,
       "isDuo": false,
-      "slot": "Keepsake"
+      "slot": "Keepsake",
+      "sourceGroupNames": {
+        "zh-CN": "信物",
+        "en": "Keepsakes"
+      }
     },
     {
       "id": "ZeroAmmoBonusTrait",
@@ -9010,7 +10266,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "得墨忒尔",
+        "en": "Demeter"
+      }
     },
     {
       "id": "ZeusBoltAoETrait",
@@ -9040,7 +10300,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusBonusBoltTrait",
@@ -9070,7 +10334,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusBonusBounceTrait",
@@ -9100,7 +10368,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusChargedBoltTrait",
@@ -9127,7 +10399,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusLightningDebuff",
@@ -9157,7 +10433,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": ""
+      "slot": "",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusRangedTrait",
@@ -9187,7 +10467,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Ranged"
+      "slot": "Ranged",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusRushTrait",
@@ -9217,7 +10501,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Rush"
+      "slot": "Rush",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusSecondaryTrait",
@@ -9247,7 +10535,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Secondary"
+      "slot": "Secondary",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusShoutTrait",
@@ -9277,7 +10569,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Shout"
+      "slot": "Shout",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     },
     {
       "id": "ZeusWeaponTrait",
@@ -9307,7 +10603,11 @@
       ],
       "supportsLevel": true,
       "isDuo": false,
-      "slot": "Melee"
+      "slot": "Melee",
+      "sourceGroupNames": {
+        "zh-CN": "宙斯",
+        "en": "Zeus"
+      }
     }
   ],
   "resources": [
