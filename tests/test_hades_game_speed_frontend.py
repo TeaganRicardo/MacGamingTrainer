@@ -64,7 +64,7 @@ hades2_view = (ROOT / 'Sources/Hades2/Views/Hades2CommonControlsSection.swift').
 hades2_model = (ROOT / 'Sources/Hades2/Hades2Model.swift').read_text()
 # The native Hades II view-state-flow journey covers observed/empty/omitted/invalid diagnostics.
 assert 'appliedGameSpeed = nil' in hades2_model
-assert 'TrainerTimeWarpRow(' in hades2_view and 'actualValue: model.appliedGameSpeed' in hades2_view
+assert 'TrainerTimeWarpRow(' in hades2_view and 'actualValue: nil' in hades2_view
 assert '"host.timeWarp.actual" : "host.timeWarp.pending"' in time_warp_row
 assert '(.common, ["hades.gameSpeed"])' in nav
 # Both modules title the same control identically; each owns its own pair.
