@@ -228,8 +228,8 @@ assert not bad_typed_keys, bad_typed_keys
 hades1_en = json.loads((ROOT / "Modules/hades/frontend/Presentation/Localization/hades.en.json").read_text(encoding="utf-8"))["entries"]
 assert "hades.saveEditor.error" not in hades1_en
 for path in [
-    *sorted((ROOT / "Backend/games/hades").glob("*.py")),
-    *sorted((ROOT / "Sources/Hades").rglob("*.swift")),
+    *sorted((ROOT / "Modules/hades/backend").glob("*.py")),
+    *sorted((ROOT / "Modules/hades/frontend").rglob("*.swift")),
 ]:
     text = path.read_text(encoding="utf-8")
     assert '"hades.saveEditor.error"' not in text and "'hades.saveEditor.error'" not in text, path
