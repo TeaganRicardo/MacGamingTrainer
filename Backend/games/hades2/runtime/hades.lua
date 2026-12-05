@@ -158,7 +158,7 @@ if __MacGamingTrainerV1 == nil then
     local fingerprints = {}
     local plan, retained, candidates = nil, nil, nil
     local domainOrder = { "resources", "elements", "currentRunTraits" }
-    local catalogsReady, generation, publishedRevision = false, nil, 0
+    local generation, publishedRevision = nil, 0
 
     local function append(result, value)
       if value == nil then
@@ -226,7 +226,6 @@ if __MacGamingTrainerV1 == nil then
       for _, name in ipairs(domainOrder) do
         if retainedDomains[name] then retainedList[#retainedList + 1] = name end
       end
-      if result.boons ~= nil and result.rewards ~= nil then catalogsReady = true end
       publishedRevision = publishedRevision + 1
       result.__trainerObservation = {
         generation = generation, revision = publishedRevision, retained = retainedList,
@@ -236,9 +235,6 @@ if __MacGamingTrainerV1 == nil then
     local function run(command, params, nonce, acknowledgedRevision)
       identify(nonce)
       params = params or {}
-      -- A newly replaced resident owns a new catalog generation, even when
-      -- the Python caller last observed catalogs from its predecessor.
-      if not catalogsReady then params.includeCatalogs = true end
       begin(command == "status" or params.includeCatalogs == true, acknowledgedRevision)
       local ok, result = pcall(M.dispatch, command, params)
       if not ok then finish(false); error(result) end
@@ -252,7 +248,7 @@ if __MacGamingTrainerV1 == nil then
     local function runBatch(calls, includeCatalogs, nonce, acknowledgedRevision)
       identify(nonce)
       begin(true, acknowledgedRevision)
-      local ok, result = pcall(M.dispatchBatch, calls, includeCatalogs or not catalogsReady)
+      local ok, result = pcall(M.dispatchBatch, calls, includeCatalogs)
       if not ok then finish(false); error(result) end
       return runtimeState.protectMutation(function()
         return project(result, finish(true))
@@ -9382,6 +9378,30 @@ if __MacGamingTrainerV1 == nil then
     return result
   end
 
+  function M.catalogProjection.snapshot()
+    local boons, rewards = M.catalogProjection.boons(), M.catalogProjection.rewards()
+    local rarityOrder = M.catalogProjection.rarityOrder()
+    local occurrenceList = setmetatable({}, arrayMeta)
+    if type(occurrenceTargets) == "table" and type(occurrenceTargetOrder) == "table" then
+      for _, id in ipairs(occurrenceTargetOrder) do
+        local definition = occurrenceTargets[id]
+        if type(definition) == "table" then
+          occurrenceList[#occurrenceList + 1] = {
+            id = id,
+            kind = definition.kind,
+            sourceId = definition.sourceId,
+          }
+        end
+      end
+    end
+    return {
+      boons = boons,
+      rewards = rewards,
+      nativeRarityOrder = rarityOrder,
+      occurrenceTargets = occurrenceList,
+    }
+  end
+
   local function state(includeCatalogs)
     if runtimeState.preferenceReplayDepth > 0 then return {} end
     local hero = CurrentRun and CurrentRun.Hero or {}
@@ -9389,24 +9409,7 @@ if __MacGamingTrainerV1 == nil then
     local retainResources = M.observationRetention.retain("resources", resourceFingerprint)
     local list
     if not retainResources then list = M.catalogProjection.resources() end
-    local boonList, rewardList, occurrenceList, rarityList = nil, nil, nil, nil
-    if includeCatalogs ~= false then
-      boonList, rewardList = M.catalogProjection.boons(), M.catalogProjection.rewards()
-      rarityList = M.catalogProjection.rarityOrder()
-      occurrenceList = setmetatable({}, arrayMeta)
-      if type(occurrenceTargets) == "table" and type(occurrenceTargetOrder) == "table" then
-        for _, id in ipairs(occurrenceTargetOrder) do
-          local definition = occurrenceTargets[id]
-          if type(definition) == "table" then
-            occurrenceList[#occurrenceList + 1] = {
-              id = id,
-              kind = definition.kind,
-              sourceId = definition.sourceId,
-            }
-          end
-        end
-      end
-    end
+    local catalog = includeCatalogs ~= false and M.catalogProjection.snapshot() or {}
     local support = statSupport()
     local statAvailable = statAvailableMap(support)
     local currentScene = sceneName()
@@ -9585,9 +9588,9 @@ if __MacGamingTrainerV1 == nil then
       facilityReason = facilityReason == nil and jsonNull or facilityReason,
       runCount = runCount, elements = elementList,
       statSupport = support, statAvailable = statAvailable, stats = statsState,
-      resources = list, boons = boonList, rewards = rewardList,
-      nativeRarityOrder = rarityList,
-      occurrenceTargets = occurrenceList,
+      resources = list, boons = catalog.boons, rewards = catalog.rewards,
+      nativeRarityOrder = catalog.nativeRarityOrder,
+      occurrenceTargets = catalog.occurrenceTargets,
       lastAction = actionLedger.latestReceipt() or jsonNull,
       runtimeOutcomeUnknown = not not M.terminalActionUnknown,
       featureErrors = M.featureErrors,
@@ -13743,6 +13746,64 @@ if __MacGamingTrainerV1 == nil then
     }
   end)()
   M.encodeObservation = actionLedger.encodeObservation
+
+  do
+    local statusPayload, catalogPayload
+
+    local function snapshotPage(payload, offset, limit)
+      assert(payload and offset >= 0 and offset < #payload, "Resident snapshot page is unavailable")
+      local page = { __trainerStatusPage = "", offset = offset, totalBytes = #payload }
+      -- The fragment is already JSON text. Quoting it can at most double it.
+      local last = math.min(offset + math.floor((limit - #M.json(page)) / 2), #payload)
+      if last < #payload then
+        -- Keep each reply valid UTF-8 even if a character crosses the byte limit.
+        while true do
+          local nextByte = payload:byte(last + 1)
+          if nextByte < 128 or nextByte >= 192 then break end
+          last = last - 1
+        end
+      end
+      page.__trainerStatusPage = payload:sub(offset + 1, last)
+      return M.json(page), last == #payload
+    end
+
+    function M.readStatusPage(offset, limit)
+      local page, finished = snapshotPage(statusPayload, offset, limit)
+      if finished then statusPayload = nil end
+      return page
+    end
+
+    function M.readCatalogPage(generation, offset, limit)
+      if generation ~= M.traitInventoryGeneration or not catalogPayload then
+        return M.json({ catalogUnavailable = true })
+      end
+      local page, finished = snapshotPage(catalogPayload, offset, limit)
+      if finished then catalogPayload = nil end
+      return page
+    end
+
+    function M.encodeCatalogSnapshot(generation, limit)
+      catalogPayload = nil
+      if generation ~= M.traitInventoryGeneration then
+        return M.json({ catalogUnavailable = true })
+      end
+      local snapshot = M.catalogProjection.snapshot()
+      snapshot.catalogGeneration = generation
+      local payload = M.json(snapshot)
+      if #payload <= limit then return payload end
+      catalogPayload = payload
+      return M.readCatalogPage(generation, 0, limit)
+    end
+
+    function M.encodeStatus(result, limit)
+      local payload = M.encodeObservation(result)
+      statusPayload = nil
+      if #payload <= limit then return payload end
+      -- Subsequent reads transfer these same bytes without observing the game again.
+      statusPayload = payload
+      return M.readStatusPage(0, limit)
+    end
+  end
 
   local rewardAcquisition = (function()
     local function listContains(list, wanted)

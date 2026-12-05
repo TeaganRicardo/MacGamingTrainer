@@ -575,6 +575,23 @@ struct Main {
                   "protected defaults recorded a shortcut write while read-only")
         }
 
+        // Catalog publication must match the latest live generation even
+        // when the PID stays the same. Sparse status preserves browse data.
+        model.applyBackendPayload(["connected": true, "pid": 9701, "catalogGeneration": "one", "health": 57])
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": "one",
+            "boons": [["id": "OriginalCatalog", "name": "Original"]]])
+        check(model.connected && model.boons.map(\.id) == ["OriginalCatalog"],
+              "separate catalog did not update after connection")
+        model.applyBackendPayload(["connected": true, "pid": 9701, "catalogGeneration": "two", "health": 43])
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": "one",
+            "boons": [["id": "LateCatalog", "name": "Late"]]])
+        check(model.connected && model.boons.map(\.id) == ["OriginalCatalog"],
+              "sparse status cleared the catalog or a stale generation replaced it")
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": "two",
+            "boons": [["id": "NewCatalog", "name": "New"]]])
+        check(model.connected && model.boons.map(\.id) == ["NewCatalog"] && model.health == 43,
+              "catalog publication changed live state or ignored the current generation")
+
         print("hades2_backend_state_cleanup_ok")
     }
 }

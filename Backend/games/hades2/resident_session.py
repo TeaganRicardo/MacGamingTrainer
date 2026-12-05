@@ -19,15 +19,21 @@ from core.adapter import AdapterError
 from core.resident_source import resident_source
 
 from .catalog import localize_catalog
+from .config import LUA_TRANSPORT_RESULT_LIMIT_BYTES
 from .error_presentation import Hades2ValueError
 from .localization import invalidate_display_names
-from .operation_budgets import REPLAY_EXPRESSION_TIMEOUT_SECONDS, TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
+from .operation_budgets import (
+    LUA_EXPRESSION_TIMEOUT_SECONDS,
+    REPLAY_EXPRESSION_TIMEOUT_SECONDS,
+    TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS,
+)
 
 
 TransportError = AdapterError
 
 _TRAIT_TRAY_HANDOFF_KEY = "__trainerTraitTrayHandoff"
 _ACTION_OBSERVATION_ERROR_KEY = "__trainerActionObservationError"
+_STATUS_PAGE_KEY = "__trainerStatusPage"
 _TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS = TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
 _TRAIT_TRAY_HANDOFF_POLL_SECONDS = 0.05
 _REPLAY_EXPRESSION_TIMEOUT_SECONDS = REPLAY_EXPRESSION_TIMEOUT_SECONDS
@@ -134,7 +140,6 @@ class Hades2ResidentSession:
         self._bootstrap = resident_source(bootstrap)
         self._game_path = Path(game_path) if game_path is not None else None
         self._generation_ready = False
-        self._catalog_ready = False
         self._observation_generation = None
         self._observation_revision = None
         self._observation_collections = {}
@@ -202,7 +207,6 @@ class Hades2ResidentSession:
 
     def invalidate_generation(self):
         self._generation_ready = False
-        self._catalog_ready = False
         self._observation_generation = None
         self._observation_revision = None
         self._observation_collections = {}
@@ -291,7 +295,6 @@ class Hades2ResidentSession:
                     raise
                 recovered_generation = True
                 generation_reset = True
-                runtime_params["includeCatalogs"] = True
                 logging.info(
                     "Lua runtime generation reset detected; re-bootstrap status in same debugger attachment"
                 )
@@ -307,8 +310,7 @@ class Hades2ResidentSession:
             )
 
         runtime_params = dict(params)
-        if "includeCatalogs" not in runtime_params:
-            runtime_params["includeCatalogs"] = not self._catalog_ready
+        runtime_params["includeCatalogs"] = False
 
         trait_tray_started = None
         trait_tray_boundaries = 0
@@ -325,9 +327,13 @@ class Hades2ResidentSession:
                 )
 
             observation = self._observation_source(command, runtime_params, batch)
-            if command != "status":
+            if command == "status":
+                dispatch = (
+                    f"return __MacGamingTrainerV1.encodeStatus({observation},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
+                )
+            else:
                 observation = self._mutation_handoff_source(observation)
-            dispatch = "return __MacGamingTrainerV1.encodeObservation(" + observation + ")"
+                dispatch = "return __MacGamingTrainerV1.encodeObservation(" + observation + ")"
             code = self._bootstrap + "\n" + dispatch if not self._generation_ready else dispatch
 
             boundary_started = time.monotonic()
@@ -405,8 +411,6 @@ class Hades2ResidentSession:
             )
 
         self._generation_ready = True
-        if "boons" in reply.payload and "rewards" in reply.payload:
-            self._catalog_ready = True
 
         last_action = reply.payload.get("lastAction") if isinstance(reply.payload, dict) else None
         outcome_unknown = (
@@ -531,6 +535,80 @@ class Hades2ResidentSession:
             + 'return ' + observation + ' end)()'
         )
 
+    @property
+    def catalog_generation(self):
+        return self._observation_generation
+
+    def catalog(self, generation):
+        """Read a catalog independently of the action-recovery journal."""
+        if not isinstance(generation, str) or not generation or generation != self.catalog_generation or not self.has_attachment:
+            return None
+        encoded_generation = lua_value(generation)
+        limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
+        raw = self._transport.execute(
+            f"return __MacGamingTrainerV1.encodeCatalogSnapshot({encoded_generation},{limit})"
+        )
+        try:
+            payload = json.loads(raw)
+            if isinstance(payload, dict) and _STATUS_PAGE_KEY in payload:
+                payload = json.loads(self._read_snapshot_pages(payload, None, catalog_generation=generation))
+            if (not isinstance(payload, dict)
+                    or payload.get("catalogGeneration") != generation
+                    or generation != self.catalog_generation
+                    or any(not isinstance(payload.get(key), list) for key in
+                           ("boons", "rewards", "nativeRarityOrder", "occurrenceTargets"))):
+                return None
+            if self._game_path is not None:
+                return localize_catalog(payload, game_path=self._game_path)
+            return localize_catalog(payload)
+        except (ValueError, TimeoutError) as error:
+            logging.warning("Resident catalog read discarded: %s", error)
+            return None
+        finally:
+            # The command above is catalog-only. A malformed snapshot does not
+            # invalidate its transport receipt or any earlier action receipt.
+            self._transport.acknowledge_result()
+
+    def _read_snapshot_pages(self, page, recovery_request, *, catalog_generation=None):
+        total = page.get("totalBytes")
+        if type(total) is not int or total <= LUA_TRANSPORT_RESULT_LIMIT_BYTES:
+            raise ValueError("Invalid resident status length")
+        offset = 0
+        fragments = []
+        deadline = time.monotonic() + LUA_EXPRESSION_TIMEOUT_SECONDS
+        while True:
+            if (not isinstance(page, dict) or type(page.get("offset")) is not int
+                    or page.get("offset") != offset or type(page.get("totalBytes")) is not int
+                    or page.get("totalBytes") != total):
+                raise ValueError("Unexpected resident snapshot page")
+            fragment = page.get(_STATUS_PAGE_KEY)
+            if not isinstance(fragment, str) or not fragment:
+                raise ValueError("Missing resident status fragment")
+            offset += len(fragment.encode("utf-8"))
+            if offset > total:
+                raise ValueError("Resident status exceeds its declared length")
+            fragments.append(fragment)
+            if offset == total:
+                logging.info("Lua%s replyBytes=%d pages=%d",
+                             "Catalog" if catalog_generation is not None else "Status", total, len(fragments))
+                return "".join(fragments)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out receiving resident status")
+
+            # Acknowledge each validated fragment. Keep the last reply pending
+            # until the reassembled observation passes the normal receipt checks.
+            self._transport.acknowledge_result()
+            if catalog_generation is None:
+                continuation = f"readStatusPage({offset},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
+            else:
+                continuation = (
+                    f"readCatalogPage({lua_value(catalog_generation)},{offset},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
+                )
+            raw = self._transport.execute("return __MacGamingTrainerV1." + continuation)
+            if recovery_request is not None:
+                self._recovery.require_current(recovery_request, self.pid)
+            page = json.loads(raw)
+
     def _cross(self, command, source, *, replay, read_only, expression_timeout_seconds, request_id=None):
         recovery_request = self._recovery.begin(self.pid, command, request_id) if self._recovery is not None else None
         started = time.monotonic()
@@ -556,6 +634,11 @@ class Hades2ResidentSession:
 
             phase = time.monotonic()
             payload = json.loads(raw)
+            if command == "status" and isinstance(payload, dict) and _STATUS_PAGE_KEY in payload:
+                raw = self._read_snapshot_pages(payload, recovery_request)
+                boundary_duration = time.monotonic() - started
+                phase = time.monotonic()
+                payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise TypeError("resident observation must be a JSON object")
             json_duration = time.monotonic() - phase
@@ -574,9 +657,8 @@ class Hades2ResidentSession:
                         or payload.get("applied") is not (outcome in ("completed", "opened"))):
                     raise ValueError("Invalid action receipt without a resident observation")
                 # The action is known, but no observation revision was consumed.
-                # Request fresh state (including catalogs) on the next boundary.
+                # Request fresh live state on the next boundary.
                 self._observation_revision = None
-                self._catalog_ready = False
             else:
                 payload, generation_reset = self._localize_observation(payload)
             localize_duration = time.monotonic() - phase
