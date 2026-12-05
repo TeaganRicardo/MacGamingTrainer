@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 from ci_scope import compare_test_run, proposed_tests
+from test_platform import platform_for_test, tracked_tests
 
 ALPHA = "tests/test_alpha.py"
 BETA = "tests/test_beta.py"
@@ -85,6 +86,21 @@ def check_scenarios(root: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
+    root = Path(temporary)
+    local = "Modules/alpha/tests/test_local.py"
+    untracked = "Modules/alpha/tests/test_untracked.py"
+    shared = "tests/test_shared.py"
+    for entry in (local, untracked, shared):
+        path = root / entry
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('MGT_PLATFORM = "macos"\n' if entry == local else "pass\n")
+    subprocess.run(["git", "-C", root, "init", "-q"], check=True)
+    subprocess.run(["git", "-C", root, "add", "--", local, shared], check=True)
+    assert tracked_tests(root) == [local, shared]
+    assert platform_for_test(root / local) == "macos"
+    assert platform_for_test(root / shared) == "linux"
 
 evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",
