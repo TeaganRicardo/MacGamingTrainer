@@ -71,7 +71,10 @@ occurrence targets are route/owner labels, not individual effect leaves.
 Category headers, rarity settings, filters, search options, save paths,
 profiles, placeholders and application settings are trainer-owned controls
 and are excluded. Route and character labels never inherit a reward or NPC
-description by association. Fixture tests cover stable identity, inheritance,
+description by association. The coverage JSON also records all 24 weapon
+aspect IDs, five familiar primary-trait IDs, six facility IDs, the 25 Arcana
+mounted-trait identities, and the per-language resolution rules for the
+runtime-dynamic selectors. Fixture tests cover stable identity, inheritance,
 both languages, resource names, static GardenData values, native aliases,
 unknown terms and cache invalidation; no live game or real save was used.
 
