@@ -66,7 +66,11 @@ local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
 local createdAnimations = {}
 local nativeCreateAnimation = function(args)
-  createdAnimations[#createdAnimations + 1] = DeepCopyTable(args)
+  local animation = DeepCopyTable(args)
+  if animation.Scale == nil and animationDefaults[animation.Name] then
+    animation.Scale = animationDefaults[animation.Name].Scale
+  end
+  createdAnimations[#createdAnimations + 1] = animation
   return #createdAnimations
 end
 CreateAnimation = nativeCreateAnimation
@@ -180,8 +184,10 @@ function CheckProjectile(name, prop, expected)
   assert(math.abs(actual - expected) < 0.0001, name .. " " .. prop .. " " .. actual .. " != " .. expected)
 end
 function CheckAnimation(name, expectedScale)
-  CreateAnimation({ Name = name, DestinationId = CurrentRun.Hero.ObjectId, OffsetX = 23, PlaySpeed = 0.8 })
+  local args = { Name = name, DestinationId = CurrentRun.Hero.ObjectId, OffsetX = 23, PlaySpeed = 0.8 }
+  CreateAnimation(args)
   local actual = LastCreatedAnimation()
+  assert(args.Scale == nil, "sweep scaling must not mutate the caller's animation arguments")
   assert(actual.Name == name and actual.OffsetX == 23 and actual.PlaySpeed == 0.8,
     "sweep scaling must preserve native animation identity and motion arguments")
   if expectedScale == nil then
@@ -237,7 +243,11 @@ def test_combat_stats():
                 assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1", Property = "Scale" }) == 2.0)
                 assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1_Apollo", Property = "Scale" }) == 2.5)
                 CreateAnimation({ Name = "AxeSwipe1", DestinationId = 999 })
-                assert(LastCreatedAnimation().Scale == nil, "another destination must not inherit the player's area setting")
+                assert(LastCreatedAnimation().Scale == 2.0, "another destination must retain the stock animation scale")
+                local explicitScale = { Name = "AxeSwipe1", DestinationId = CurrentRun.Hero.ObjectId, Scale = 3.25 }
+                CreateAnimation(explicitScale)
+                assert(explicitScale.Scale == 3.25 and LastCreatedAnimation().Scale == 6.5,
+                  "the active area multiplier must apply once to an explicit native instance scale")
             """)
             set_stat("attackRange", 100)
             transport.evaluate("""
@@ -304,7 +314,7 @@ def test_combat_stats():
             assert set_stat("attackRange") == {"value": 100, "locked": False}
             transport.evaluate("""
                 assert(IsNativeCreateAnimation(), "unlock must release the owned CreateAnimation hook")
-                CheckAnimation("AxeSwipe1", nil)
+                CheckAnimation("AxeSwipe1", 2)
             """)
             assert set_stat("dashInterval") == {"value": 0.592, "locked": False}
             transport.evaluate("""
@@ -332,7 +342,7 @@ def test_combat_stats():
             adapter.execute("disable_all", {})
             transport.evaluate("""
                 assert(IsNativeCreateAnimation(), "disable_all must release the owned CreateAnimation hook")
-                CheckAnimation("AxeSwipe1", nil)
+                CheckAnimation("AxeSwipe1", 2)
                 assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 20 and ManaRefreshes == 3)
                 assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.2)
@@ -348,7 +358,7 @@ def test_combat_stats():
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 2.5)
                 local originalRun = CurrentRun
                 CurrentRun = ShallowCopyTable(CurrentRun)
-                CheckAnimation("AxeSwipe1", nil)
+                CheckAnimation("AxeSwipe1", 2)
                 CurrentRun = originalRun
                 CheckAnimation("AxeSwipe1", 4)
             """)
@@ -375,8 +385,8 @@ def test_combat_stats():
                 EquipBoons()
                 UpdateTimers(0)
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 1.25)
-                CheckAnimation("AxeSwipe1", 4)
-                CheckAnimation("AxeSwipe1_Apollo", 5)
+                CheckAnimation("AxeSwipe1", 2)
+                CheckAnimation("AxeSwipe1_Apollo", 2.5)
                 assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)
                 assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 8)
             """)

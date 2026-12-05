@@ -1728,8 +1728,7 @@ if __MacGamingTrainerV1 == nil then
           or type(args) ~= "table" or not axeSweepAnimations[args.Name] then
         return original(args, ...)
       end
-      local destinationId = args.DestinationId or args.Id
-      if destinationId ~= nil and destinationId ~= hero.ObjectId then return original(args, ...) end
+      if args.DestinationId ~= hero.ObjectId then return original(args, ...) end
       local nativeScale = args.Scale
       if not finite(nativeScale) then
         local ok, baseScale = pcall(GetBaseDataValue, {
