@@ -49,7 +49,7 @@ class HistoryMutationTests(unittest.TestCase):
         spec = SaveManagementSpec((SaveRootSpec('main', str(self.saves), ('Profile*.sav',)),), None,
                                   True, 'stoppedOnly', True)
         self.service = CoreSaveService('hades2', spec, self.folder / 'data', lambda: False)
-        self.service.provider = Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=self.game))
+        self.service.provider = Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=self.game))
         self.editor = self.open()
 
     def write(self):
