@@ -280,7 +280,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     /// natural-offer boon rarity, Preferences or Profiles.
     var acquisitionRarity = "Heroic"
     var acquisitionLevel = "1"
-    var chaosEncounters = "3"
     private(set) var acquisitionTarget: Hades2AcquisitionTarget = .exact
     private(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
     private(set) var acquisitionReviewAction: AcquisitionAction?
@@ -2194,11 +2193,6 @@ final class Hades2TrainerModel: TrainerHostModel {
                   $0.id == curseReward && $0.acquisitionMode == "chaosCurse"
               }),
               !blessing.targetID.isEmpty, !curse.targetID.isEmpty else { return .rejected }
-        guard let encounters = Int(chaosEncounters.trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1...100).contains(encounters) else {
-            presentFeedback(presentation("hades2.error.chaosEncountersRange"), tone: .warning)
-            return .rejected
-        }
         switch reviewedAcquisition(for: blessing, action: .chaos, invocation: invocation) {
         case .ready(let acquisition):
             send(
@@ -2206,8 +2200,7 @@ final class Hades2TrainerModel: TrainerHostModel {
                     blessing: blessing.targetID,
                     curse: curse.targetID,
                     rarity: acquisition.rarity,
-                    level: blessing.supportsLevel ? acquisition.level : nil,
-                    encounters: encounters
+                    level: blessing.supportsLevel ? acquisition.level : nil
                 ),
                 title: "hades2.op.acquireChaosPair",
                 completion: completion
