@@ -36,6 +36,11 @@ assert report["sourceHashesSHA256"] == {
     "GardenData.lua": "d7b1789c4064ee2f0fe42852abf7c847bca34ba2084d2b7d915e19953d2fee12",
     "HelpText.en.sjson": "955a0e05b1072d7d60eadd6240f59133191406078b153805c32ed76900f21e8b",
     "HelpText.zh-CN.sjson": "688bb11c9abd68514e94805ee93ca05473c5b998521670e2eb32930c56415283",
+    "LootData.lua": "64d50a847e193c2f6602493acb956820c7b3ee44de8d074043e03c25320000a2",
+    "TraitData.lua": "51336d163de106816eef1f8fafa1359a320638e18d5f92c5263de1ef25677dab",
+    "SpellData.lua": "a9a0e586c8dd665d8d14c39757a70dc3fca4da1a7dd852fdbaa88fdd00e41ed4",
+    "FamiliarData.lua": "5a8e079c729ddf2d4f756fd4a5f1938466265174a33968c3a9d80f7f512d37b3",
+    "WeaponData.lua": "93682cbadaa362648a5961ef3776670e48166a7af8b9d54277d46dade0ad3b72",
 }
 assert report["seedGrowTimeUnit"] == "TimeTicks"
 assert "not seconds" in report["tokenPolicies"]["!Icons.Clock"]
