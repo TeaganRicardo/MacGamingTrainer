@@ -13,7 +13,7 @@ from core.adapter import AdapterError
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades worker captured target dispatch')
-module = ROOT / 'Backend/games/hades'
+module = ROOT / 'Modules/hades/backend'
 revision = json.dumps(hashlib.sha256((module / 'runtime.lua').read_text().encode('utf-8')).hexdigest())
 fixture = r'''
 local mutations = 0

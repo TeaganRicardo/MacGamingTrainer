@@ -1,6 +1,6 @@
 """Supported native Hades I version-16 SGB1 documents.
 
-Layout evidence and native bounds are recorded in docs/reference/hades/save_editor.md.
+Layout evidence and native bounds are recorded in ../evidence/save_editor.md.
 Lua nodes preserve physical entries and original double bytes, independently of
 the semantic domains that edit them. No user path resolution happens here.
 """

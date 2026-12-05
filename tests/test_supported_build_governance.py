@@ -14,24 +14,32 @@ sys.path.insert(0, str(ROOT / "Tools"))
 from module_support import load_manifest, normalized_manifest
 from supported_build import native_header, resolved_resource_source, supported_reference_directory, validate_supported_build
 
-game_root = ROOT / "Backend/games"
-for game in ("hades", "hades2"):
-    path = game_root / game / "module.json"
+manifest_paths = {
+    "hades": ROOT / "Modules/hades/module.json",
+    "hades2": ROOT / "Backend/games/hades2/module.json",
+}
+backend_dirs = {}
+for game, path in manifest_paths.items():
     declaration = json.loads(path.read_text(encoding="utf-8"))
+    module_root = path.parent
+    backend_rel = declaration.get("backend", {}).get("sourceDirectory")
+    backend_dir = module_root / backend_rel if backend_rel else module_root
+    backend_dirs[game] = backend_dir
     supported = validate_supported_build(path)
     assert supported == declaration["supportedBuild"]
-    symbol_data = json.loads((path.parent / "symbols.json").read_text(encoding="utf-8"))
+    symbol_data = json.loads((backend_dir / "symbols.json").read_text(encoding="utf-8"))
     assert set(symbol_data).isdisjoint({"uuid", "steamBuildID", "architecture"})
     assert symbol_data["symbols"], game
     assert declaration["steamAppId"].isdigit()
     normalized = normalized_manifest(load_manifest(game))
     assert normalized["supportedBuild"] == supported
 
-hades = json.loads((game_root / "hades/module.json").read_text(encoding="utf-8"))["supportedBuild"]
-hades2 = json.loads((game_root / "hades2/module.json").read_text(encoding="utf-8"))["supportedBuild"]
+hades = json.loads(manifest_paths["hades"].read_text(encoding="utf-8"))["supportedBuild"]
+hades2 = json.loads(manifest_paths["hades2"].read_text(encoding="utf-8"))["supportedBuild"]
 assert "contentBuildInfo" in hades and "bundleVersion" not in hades
 assert "bundleVersion" in hades2 and "contentBuildInfo" not in hades2
 
+assert supported_reference_directory("hades") == ROOT / "Modules/hades/evidence"
 assert supported_reference_directory("hades2") == ROOT / hades2["referenceDirectory"]
 with tempfile.TemporaryDirectory() as temporary:
     fixture_module = Path(temporary) / "Backend/games/fixture/module.json"
@@ -43,34 +51,34 @@ terms = json.loads(reference.read_text(encoding="utf-8"))
 assert terms["target"]["gameVersion"] == "1." + hades2["bundleVersion"]
 assert terms["target"]["steamBuild"] == hades2["steamBuildID"]
 
-hades_catalog = json.loads((game_root / "hades/catalog.json").read_text(encoding="utf-8"))
+hades_catalog = json.loads((backend_dirs["hades"] / "catalog.json").read_text(encoding="utf-8"))
 assert hades_catalog["steamBuildID"] == hades["steamBuildID"]
 
-hades_header = game_root / "hades" / hades["nativeUUIDHeader"]
+hades_header = manifest_paths["hades"].parent / hades["nativeUUIDHeader"]
 assert hades_header.read_text(encoding="utf-8") == native_header(
-    hades, game_name=json.loads((game_root / "hades/module.json").read_text())["displayName"]
+    hades, game_name=json.loads(manifest_paths["hades"].read_text())["displayName"]
 )
-hades_mailbox_c = (game_root / "hades/native/CommandMailbox.c").read_text(encoding="utf-8")
+hades_mailbox_c = (manifest_paths["hades"].parent / "native/CommandMailbox.c").read_text(encoding="utf-8")
 assert '#include "SupportedBuildIdentity.h"' in hades_mailbox_c
 assert "MGT_SUPPORTED_GAME_UUID_BYTES" in hades_mailbox_c
 assert "0xba,0x8c,0xe5,0x10" not in hades_mailbox_c
 
-header = game_root / "hades2" / hades2["nativeUUIDHeader"]
+header = manifest_paths["hades2"].parent / hades2["nativeUUIDHeader"]
 assert header.read_text(encoding="utf-8") == native_header(
-    hades2, game_name=json.loads((game_root / "hades2/module.json").read_text())["displayName"]
+    hades2, game_name=json.loads((manifest_paths["hades2"]).read_text())["displayName"]
 )
 for source in ("EffectBlockQuery.c", "CommandMailbox.c"):
-    c = (game_root / "hades2/native" / source).read_text(encoding="utf-8")
+    c = (backend_dirs["hades2"] / "native" / source).read_text(encoding="utf-8")
     assert '#include "SupportedBuildIdentity.h"' in c
     assert "MGT_SUPPORTED_GAME_UUID_BYTES" in c
     assert "0x35,0xcd,0x2e,0x50" not in c
 
-preparation = (game_root / "hades2/preparation.py").read_text(encoding="utf-8")
+preparation = (backend_dirs["hades2"] / "preparation.py").read_text(encoding="utf-8")
 for symbol in ("bundleVersion", "steamBuildID", "uuid", "originalExecutableSHA256"):
     assert "SUPPORTED_BUILD[" + repr(symbol) + "]" in preparation
 assert hades2["originalExecutableSHA256"] not in preparation
 assert hades2["uuid"] not in preparation
-hades_transport = (game_root / "hades/transport.py").read_text(encoding="utf-8")
+hades_transport = (backend_dirs["hades"] / "transport.py").read_text(encoding="utf-8")
 assert "self.supported_build['uuid']" in hades_transport
 
 plist = plistlib.loads((ROOT / "Info.plist").read_bytes())

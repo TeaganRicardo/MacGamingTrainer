@@ -65,7 +65,7 @@ class Runtime:
 
 
 test_data = tempfile.TemporaryDirectory(prefix='hades-module-')
-manifest = GameModuleManifest.load(ROOT / 'Backend/games/hades/module.json')
+manifest = GameModuleManifest.load(ROOT / 'Modules/hades/module.json')
 context = GameAdapterContext.from_manifest(manifest, home=Path(test_data.name))
 preferences = HadesPreferenceStore(Path(test_data.name) / 'preferences.json')
 runtime = Runtime()
@@ -159,7 +159,7 @@ else:
 # same parsed context used by the Host; no supported game image is changed.
 with tempfile.TemporaryDirectory(prefix="mgt-hades-target-metadata-") as temporary:
     module_dir = Path(temporary)
-    declared = json.loads((ROOT / "Backend/games/hades/module.json").read_text())
+    declared = json.loads((ROOT / "Modules/hades/module.json").read_text())
     declared["targetApplication"]["processName"] = "ChangedTarget"
     declared["targetApplication"]["executablePathSuffix"] = "Fixture/ChangedTarget"
     declared["steamAppId"] = "2300"
@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-target-metadata-") as tempora
     changed.close()
 
 # Process-list command names are candidate hints only; the kernel path owns identity.
-hades_manifest = GameModuleManifest.load(ROOT / 'Backend/games/hades/module.json')
+hades_manifest = GameModuleManifest.load(ROOT / 'Modules/hades/module.json')
 expected_executable = str(Path(
     '/Users/test/Library/Application Support/Steam/steamapps/common/Hades/'
     'Game.macOS.app/Contents/MacOS/Game.macOS'
@@ -233,7 +233,7 @@ with patch(
             default_adapter.close()
 
 
-source = (ROOT / 'Backend/games/hades/runtime.lua').read_text()
+source = (ROOT / 'Modules/hades/backend/runtime.lua').read_text()
 from lua_runtime_support import require_lua52
 lua = require_lua52('Hades module feature ownership')
 harness = r'''

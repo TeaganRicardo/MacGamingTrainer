@@ -231,7 +231,7 @@ runtime.disable_all()
 near(unit.properties.Speed, 540)
 print("hades_effect_corrections_native_journeys_ok")
 '''
-source = (ROOT / 'Backend/games/hades/runtime.lua').read_text()
+source = (ROOT / 'Modules/hades/backend/runtime.lua').read_text()
 result = subprocess.run([require_lua52('Hades effect review corrections'), '-'],
                         input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
                         capture_output=True, text=True)

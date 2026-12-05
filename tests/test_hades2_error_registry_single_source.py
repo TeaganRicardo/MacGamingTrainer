@@ -225,7 +225,7 @@ assert not raw_cjk_raises, raw_cjk_raises
 assert not bad_typed_keys, bad_typed_keys
 
 # Hades I Save Editor no longer wraps raw English prose in "hades.saveEditor.error".
-hades1_en = json.loads((ROOT / "Sources/Hades/Presentation/Localization/hades.en.json").read_text(encoding="utf-8"))["entries"]
+hades1_en = json.loads((ROOT / "Modules/hades/frontend/Presentation/Localization/hades.en.json").read_text(encoding="utf-8"))["entries"]
 assert "hades.saveEditor.error" not in hades1_en
 for path in [
     *sorted((ROOT / "Backend/games/hades").glob("*.py")),

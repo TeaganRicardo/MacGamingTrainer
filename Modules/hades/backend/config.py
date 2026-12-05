@@ -23,8 +23,11 @@ from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import LLDB_MODULE_PATH_TIMEOUT_SECONDS
 
 MODULE_DIR = Path(__file__).resolve().parent
-MODULE_MANIFEST = GameModuleManifest.load(MODULE_DIR / 'module.json')
-_RAW_MODULE = json.loads((MODULE_DIR / 'module.json').read_text(encoding='utf-8'))
+MODULE_MANIFEST_PATH = MODULE_DIR / 'module.json'
+if not MODULE_MANIFEST_PATH.is_file():
+    MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
+MODULE_MANIFEST = GameModuleManifest.load(MODULE_MANIFEST_PATH)
+_RAW_MODULE = json.loads(MODULE_MANIFEST_PATH.read_text(encoding='utf-8'))
 
 STEAM_APP_ID = MODULE_MANIFEST.steam_app_id
 SUPPORTED_BUILD = dict(_RAW_MODULE['supportedBuild'])
@@ -201,7 +204,7 @@ def probe_native_mailbox() -> tuple[bool, str, str]:
     from . import native_mailbox
 
     mode = os.environ.get('MGT_HADES_TRANSPORT', DEFAULT_TRANSPORT_MODE)
-    dylib = MODULE_DIR / 'native' / 'libMGTHadesCommandMailbox.dylib'
+    dylib = native_mailbox.command_mailbox_library_path()
     if not dylib.is_file():
         return False, mode, str(dylib)
     try:

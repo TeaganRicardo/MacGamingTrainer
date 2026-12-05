@@ -38,8 +38,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
     subprocess.run([
         compiler, "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-DMGT_MAILBOX_PORTABLE_TEST=1", "-D_POSIX_C_SOURCE=200809L",
-        "-I", str(ROOT / "Backend/games/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
-        str(ROOT / "Backend/games/hades/native/CommandMailbox.c"),
+        "-I", str(ROOT / "Modules/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
+        str(ROOT / "Modules/hades/native/CommandMailbox.c"),
         "-o", str(shared_lib),
     ], check=True)
 
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
     subprocess.run([
         compiler, "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-D_POSIX_C_SOURCE=200809L",
-        "-I", str(ROOT / "Backend/games/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
+        "-I", str(ROOT / "Modules/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
         str(consumer_src), "-o", str(consumer_lib),
     ], check=True)
 

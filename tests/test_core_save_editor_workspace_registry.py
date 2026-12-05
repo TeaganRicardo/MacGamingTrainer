@@ -584,7 +584,7 @@ def main():
             game_id="hades",
             display_name="Hades",
             module_protocol_version=3,
-            module_dir=ROOT / "Backend/games/hades",
+            module_dir=ROOT / "Modules/hades",
             public_metadata={"protocolVersion": 3},
             home=root / "home",
         )

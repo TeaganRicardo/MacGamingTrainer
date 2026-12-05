@@ -12,7 +12,7 @@ from core.resident_source import resident_source
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades runtime feature journeys')
-raw_source = (ROOT / 'Backend/games/hades/runtime.lua').read_text()
+raw_source = (ROOT / 'Modules/hades/backend/runtime.lua').read_text()
 source = resident_source(raw_source)
 revision = hashlib.sha256(raw_source.encode('utf-8')).hexdigest()
 

@@ -30,7 +30,7 @@ from games.hades2.config import SUPPORTED_BUILD, resolve_game_install
 from games.hades.recovery import process_identity
 
 HADES2_MANIFEST = GameModuleManifest.load(ROOT / "Backend/games/hades2/module.json")
-HADES_MANIFEST = GameModuleManifest.load(ROOT / "Backend/games/hades/module.json")
+HADES_MANIFEST = GameModuleManifest.load(ROOT / "Modules/hades/module.json")
 
 
 def _write_hades2_install(

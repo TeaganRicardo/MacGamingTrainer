@@ -49,6 +49,12 @@ jobs:
           bash Tools/ci_prerequisites/python.sh
           bash Tools/ci_prerequisites/lua52.sh
 
+      - name: Build and verify Hades diagnostic App
+        run: |
+          ./build.sh hades
+          diagnostic="$(python3 Tools/verify_module_build.py hades --print-app)"
+          codesign --verify --deep --strict "$diagnostic"
+
       - name: Build the App
         run: |
           ./build.sh --all

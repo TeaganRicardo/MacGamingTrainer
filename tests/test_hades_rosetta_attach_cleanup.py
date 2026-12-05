@@ -295,8 +295,8 @@ with tempfile.TemporaryDirectory(prefix='hades-timeouts-') as directory:
 
 from games.hades.command_contract import command_budget_audit, command_metadata
 
-hades_module_swift = (ROOT / 'Sources/Hades/HadesModule.swift').read_text(encoding='utf-8')
-hades_command_swift = (ROOT / 'Sources/Hades/Generated/HadesCommand.generated.swift').read_text(encoding='utf-8')
+hades_module_swift = (ROOT / 'Modules/hades/frontend/HadesModule.swift').read_text(encoding='utf-8')
+hades_command_swift = (ROOT / 'Modules/hades/frontend/Generated/HadesCommand.generated.swift').read_text(encoding='utf-8')
 assert 'request.command.timeout' in hades_module_swift
 metadata = {row['name']: row for row in command_metadata()}
 assert metadata['connect']['timeoutSeconds'] == 190.0 and 190 > 90 + 4 * 22

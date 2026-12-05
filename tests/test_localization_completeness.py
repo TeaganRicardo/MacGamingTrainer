@@ -40,6 +40,7 @@ TABLES = {"host": {
     language: strings_table(ROOT / f"Resources/Localization/{language}.lproj/Host.strings") for language in LANGUAGES
 }}
 for english in [*sorted(ROOT.glob("Sources/*/Presentation/Localization/*.en.json")),
+                *sorted(ROOT.glob("Modules/*/frontend/Presentation/Localization/*.en.json")),
                 ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization/reference_fixture.en.json"]:
     tables = {
         language: json.loads(english.with_name(english.name.replace(".en.", f".{language}.")).read_text(
@@ -107,7 +108,7 @@ def literals(path):
 
 
 missing, prefixes = [], set()
-for root in ("Sources", "Backend", "ContractFixtures"):
+for root in ("Sources", "Modules", "Backend", "ContractFixtures"):
     for path in sorted((ROOT / root).rglob("*")):
         if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
             continue

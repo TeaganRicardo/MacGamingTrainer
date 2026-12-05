@@ -2927,21 +2927,21 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
         shutil.copy2(ROOT / 'Resources/Localization' / f'{language}.lproj' / 'Host.strings',
                      destination / 'Host.strings')
     worker_source = WORKER.replace('HOST_VERSION', str(HOST_PROTOCOL_VERSION)).replace(
-        'MODULE_VERSION', str(json.loads((ROOT / 'Backend/games/hades/module.json').read_text())['protocolVersion']))
+        'MODULE_VERSION', str(json.loads((ROOT / 'Modules/hades/module.json').read_text())['protocolVersion']))
     initial_state = {'connected': True, 'pid': 42, 'heroReady': True,
         'health': 50, 'maxHealth': 100, 'money': 25, 'rerolls': 3, 'target': {'heroId': 'run:hero:1'},
         'healthLocked': False, 'healthLock': None,
         'moneyLocked': False, 'moneyLock': None, 'rerollsLocked': False, 'rerollsLock': None,
         'features': {'invincibility': True, 'damageMultiplier': 2}, 'resources': {'Gems': 12}, 'traits': [],
         'world': {'roomId': 'run:room:1', 'doors': [], 'canFish': True, 'canChaos': True, 'objects': []}}
-    data = json.loads((ROOT / 'Backend/games/hades/catalog.json').read_text())
+    data = json.loads((ROOT / 'Modules/hades/backend/catalog.json').read_text())
     selected = next(row for row in data['entries'] if row['id'] == 'AmmoBoltTrait')
     picker_entries = [next(row for row in data['entries'] if row['id'] == name)
                       for name in ('ArtemisWeaponTrait', 'ArtemisSecondaryTrait')]
     catalog = {'catalog': [selected, *picker_entries], 'resourceCatalog': data['resources'],
         'traitNames': data['traitNames'], 'worldRewards': list(json.loads(
-            (ROOT / 'Backend/games/hades/world_catalog.json').read_text())['rewards'].values()),
-        'worldTerms': json.loads((ROOT / 'Backend/games/hades/world_catalog.json').read_text())['terms']}
+            (ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['rewards'].values()),
+        'worldTerms': json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['terms']}
     binary = folder / 'frontend'
     compile_swift_test(
         games=('hades',),

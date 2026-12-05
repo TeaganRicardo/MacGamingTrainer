@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'Tools' / 'games' / 'hades'))
+sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 
 from games.hades.catalog import catalog, get_entry, resource_catalog, data, trait_names, trait_description
 from generate_hades_catalog import generate, render_description, RESOURCE_TEXT_IDS, EVIDENCE_SCRIPTS
@@ -76,7 +76,7 @@ assert 'Bloodstone' in trait_description('AmmoBoltTrait')['en']
 assert '血石' in trait_description('AmmoBoltTrait')['zh-CN']
 assert '…%' in trait_description('PoisonCritVulnerabilityTrait')['en']
 assert not trait_description('missing_native_trait')
-aspects = json.loads((ROOT / 'Backend/games/hades/save_catalog.json').read_text())['weapons']
+aspects = json.loads((ROOT / 'Modules/hades/backend/save_catalog.json').read_text())['weapons']
 assert all(all(trait_description(aspect['trait']).get(language) for language in ('en', 'zh-CN'))
            for weapon_aspects in aspects.values() for aspect in weapon_aspects)
 typing_text = {

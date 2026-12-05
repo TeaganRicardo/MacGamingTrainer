@@ -46,7 +46,7 @@ class ResidentContentIdentity(unittest.TestCase):
         restarted_backend = HadesLLDBWorker(game)
         restarted_backend.dispatch('status', {})
         self.assertEqual(game.value('MacGamingTrainerHades==GameState.fixtureResident'), 'true')
-        changed_source = (ROOT / 'Backend/games/hades/runtime.lua').read_text() + '\n-- updated local build\n'
+        changed_source = (ROOT / 'Modules/hades/backend/runtime.lua').read_text() + '\n-- updated local build\n'
         with patch('games.hades.lldb_worker.Path.read_text', return_value=changed_source):
             updated_backend = HadesLLDBWorker(game)
         game.native('GameState.fixtureObserved=nil')

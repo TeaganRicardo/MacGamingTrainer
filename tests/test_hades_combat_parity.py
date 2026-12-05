@@ -253,7 +253,7 @@ assert(not runtime.status().features.fullHealth and not runtime.status().feature
   and not runtime.status().features.forceRerolls, "disable retained dormant combat intent")
 print("hades_combat_parity_journeys_ok")
 '''
-source = (ROOT / 'Backend/games/hades/runtime.lua').read_text()
+source = (ROOT / 'Modules/hades/backend/runtime.lua').read_text()
 # The whole resident Lua grows as game-owned features are integrated.
 # -e passes it through execve's bounded argv; stdin runs the same fixture
 # without conflating script length with a native contract failure.

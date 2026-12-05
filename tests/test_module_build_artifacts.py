@@ -57,7 +57,8 @@ def test_shipped_module_lua_paths_are_verified_against_source():
         try:
             for module in (hades_manifest, hades2_manifest, synthetic):
                 for relative in module.requirements.lua_scripts:
-                    source = project / "Backend/games" / module.id / relative
+                    source_root = project / getattr(module, "backend_source_directory", f"Backend/games/{module.id}")
+                    source = source_root / relative
                     packaged = project / "package/Backend/games" / module.id / relative
                     source.parent.mkdir(parents=True, exist_ok=True)
                     packaged.parent.mkdir(parents=True, exist_ok=True)

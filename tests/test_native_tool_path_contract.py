@@ -6,7 +6,7 @@ EXPECTED = {
     "Backend/games/hades2/command_contract.py": {"run": ["/usr/bin/open"]},
     "Backend/games/hades2/transport.py": {"check_output": ["/usr/bin/xcrun"]},
     "Backend/debugger/lldb_time_warp.py": {"check_output": ["/usr/bin/xcrun"]},
-    "Backend/games/hades/transport.py": {"check_output": ["/usr/bin/xcrun"]},
+    "Modules/hades/backend/transport.py": {"check_output": ["/usr/bin/xcrun"]},
 }
 
 for relative, expected_by_method in EXPECTED.items():

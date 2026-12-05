@@ -682,7 +682,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
     (base / ".fixture-owned").touch()
     home = base / "home"
     home.mkdir()
-    module_version = json.loads((ROOT / "Backend/games/hades/module.json").read_text())["protocolVersion"]
+    module_version = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
     worker_path = base / "worker.py"
     worker_path.write_text(f"MODULE_VERSION = {module_version}\n" + WORKER, encoding="utf-8")
     harness_path = base / "main.swift"
