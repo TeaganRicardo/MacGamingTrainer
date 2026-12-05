@@ -216,9 +216,32 @@ record_build_timing "product-frontend-inputs"
 compile_swift_modules() {
     local mode="$1" arch="$2" binary="${3:-}"
     local modules_root="$SWIFT_BUILD_DIR/$mode/$arch"
-    local name role dependencies dependency file module_dir
-    local archives=()
+    local name role dependencies dependency file module_dir jobs pid
+    local archives=() game_pids=()
+    local game_count=${#GAME_IDS[@]} game_jobs="$SWIFT_JOBS"
+    local parallel_games=0
+    # Keep compilers serial if a split would leave any of them with one job.
+    if ((game_count > 1 && SWIFT_JOBS >= 2 * game_count)); then
+        parallel_games=1
+        game_jobs=$((SWIFT_JOBS / game_count))
+    fi
+
     while IFS=$'\t' read -r name role dependencies; do
+        if [[ "$role" == "app" ]]; then
+            # Reap every game compiler before linking, including after a failure.
+            local failed=0
+            for pid in ${game_pids[@]+"${game_pids[@]}"}; do
+                wait "$pid" || failed=1
+            done
+            if ((failed)); then
+                echo "A game module failed Swift $mode for $arch." >&2
+                return 1
+            fi
+        fi
+        jobs="$SWIFT_JOBS"
+        if [[ "$role" == "game" ]]; then
+            jobs="$game_jobs"
+        fi
         module_dir="$modules_root/$name"
         mkdir -p "$module_dir"
         local arguments=(
@@ -227,7 +250,7 @@ compile_swift_modules() {
             -sdk "$SDK"
             -module-name "$name"
             -package-name "$SWIFT_PACKAGE_NAME"
-            -j "$SWIFT_JOBS"
+            -j "$jobs"
         )
         if [[ "$mode" == "typecheck" ]]; then
             arguments+=(-strict-concurrency=targeted -warnings-as-errors)
@@ -239,21 +262,29 @@ compile_swift_modules() {
         done
         local sources=()
         while IFS= read -r file; do sources+=("$file"); done < "$SWIFT_SOURCE_LISTS/$name.txt"
+        local command=()
         if [[ "$role" == "app" && "$mode" == "typecheck" ]]; then
-            "$SWIFTC" -typecheck "${arguments[@]}" "${sources[@]}"
+            command=("$SWIFTC" -typecheck "${arguments[@]}" "${sources[@]}")
         elif [[ "$role" == "app" ]]; then
-            "$SWIFTC" -O "${arguments[@]}" \
-                -framework SwiftUI -framework AppKit -framework Carbon \
-                "${sources[@]}" ${archives[@]+"${archives[@]}"} -o "$binary"
+            command=("$SWIFTC" -O "${arguments[@]}"
+                -framework SwiftUI -framework AppKit -framework Carbon
+                "${sources[@]}" ${archives[@]+"${archives[@]}"} -o "$binary")
         elif [[ "$mode" == "typecheck" ]]; then
-            "$SWIFTC" -emit-module -emit-module-path "$module_dir/$name.swiftmodule" \
-                "${arguments[@]}" "${sources[@]}"
+            command=("$SWIFTC" -emit-module -emit-module-path "$module_dir/$name.swiftmodule"
+                "${arguments[@]}" "${sources[@]}")
         else
-            "$SWIFTC" -O -emit-module -emit-module-path "$module_dir/$name.swiftmodule" \
-                -emit-library -static -o "$module_dir/lib$name.a" \
-                "${arguments[@]}" "${sources[@]}"
+            command=("$SWIFTC" -O -emit-module -emit-module-path "$module_dir/$name.swiftmodule"
+                -emit-library -static -o "$module_dir/lib$name.a"
+                "${arguments[@]}" "${sources[@]}")
             # Load every object so runtime conformance lookup sees the whole module.
             archives+=(-Xlinker -force_load -Xlinker "$module_dir/lib$name.a")
+        fi
+        # TrainerCore has finished by the time its independent games start.
+        if [[ "$role" == "game" && "$parallel_games" == 1 ]]; then
+            "${command[@]}" &
+            game_pids+=("$!")
+        else
+            "${command[@]}"
         fi
     done < "$SWIFT_MODULE_ORDER"
 }
