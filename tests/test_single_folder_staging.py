@@ -17,6 +17,15 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     checkout = base / "checkout"
     module = create_project(checkout)
 
+    sys.path.insert(0, str(checkout / "Backend"))
+    from core.module_manifest import GameModuleManifest
+
+    source_manifest = GameModuleManifest.load(module / "module.json")
+    for resource in source_manifest.app_resources:
+        source_path = source_manifest.module_resource_path(resource.destination)
+        assert source_path == (module / resource.source).resolve()
+        assert source_path.is_file()
+
     def discover_ids():
         return subprocess.run(
             [
