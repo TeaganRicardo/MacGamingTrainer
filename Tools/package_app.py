@@ -268,7 +268,7 @@ def _package_app_resources(manifest: dict, root: Path, resources: Path) -> None:
         if resources not in destination.parents:
             raise ValueError(f"App resource destination escapes Contents/Resources: {item['destination']}")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        _copy_runtime_file(source, destination)
         if not destination.is_file():
             raise ValueError(f"App resource was not packaged: {item['destination']}")
 
