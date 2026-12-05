@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 
 from core.module_manifest import GameModuleManifest
+from core.registry import discover_manifests
 from module_inventory import discover_module_ids, find_module_manifest
 from module_support import load_manifest
 from product_support import load_selection
@@ -25,6 +26,7 @@ assert not (ROOT / "docs/reference/hades").exists()
 
 assert {"hades", "hades2"} <= set(discover_module_ids())
 assert find_module_manifest("hades") == manifest_path
+assert discover_manifests()["hades"].source_path == manifest_path
 from games.hades import adapter as imported_hades_adapter
 assert Path(imported_hades_adapter.__file__).resolve().parent == module_root / "backend"
 assert find_module_manifest("hades2") == ROOT / "Backend/games/hades2/module.json"
