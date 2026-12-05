@@ -233,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-stores-") as temporary:
     # 3. D4 parity in Hades I adapter: profiles store and replay optional shortcuts,
     # while legacy Hades I profiles without shortcuts return an empty map.
     hades_data = root / "hades-data"
-    hades_context = GameAdapterContext("hades", "Hades", 2, ROOT / "Backend/games/hades", {})
+    hades_context = GameAdapterContext("hades", "Hades", 2, ROOT / "Modules/hades", {})
     hades_runtime = _FakeHadesRuntime()
     hades_adapter = HadesAdapter(
         hades_context,
