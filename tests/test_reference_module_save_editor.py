@@ -1,21 +1,13 @@
 """The reference module exercises the public Core Save contract on temporary files."""
 
-from dataclasses import replace
+import json
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
+from reference_module_project import MODULE_ID, create_project, stage_project
 
-from core.adapter import GameAdapterContext
-from core.module_manifest import GameModuleManifest
-from core.protocol import JsonlRequestRouter
-from core.save_restore import SaveRestoreTransaction
-
-FIXTURE = ROOT / "ContractFixtures/reference_module"
 ORIGINAL = b' { "formatVersion":1, "unknown" : { "gold":12, "raw":"\\u00e9", "n":1.20 }, "gold" : 12 }\n'
 UPDATED = ORIGINAL.replace(b'"gold" : 12', b'"gold" : 46')
 
@@ -23,11 +15,24 @@ UPDATED = ORIGINAL.replace(b'"gold" : 12', b'"gold" : 46')
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-reference-save-") as temp:
         base = Path(temp)
-        module = base / "reference_fixture"
-        shutil.copytree(FIXTURE / "backend", module)
-        sys.path.insert(0, str(base))
-        from reference_fixture.adapter import ReferenceFixtureAdapter
-        from reference_fixture.save_editor import FixtureSaveCodec
+        checkout = base / "checkout"
+        module = create_project(checkout)
+        home = base / "home"
+        saves = home / "ReferenceFixture/Saves"
+        saves.mkdir(parents=True)
+        slot = saves / "Slot1.json"
+        slot.write_bytes(ORIGINAL)
+        manifest_path = module / "module.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["saveManagement"]["roots"][0]["path"] = str(saves.resolve())
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        resources = base / "Reference.app/Contents/Resources"
+        backend = stage_project(checkout, resources)
+        sys.path.insert(0, str(backend))
+        from core.protocol import JsonlRequestRouter
+        from core.registry import create_adapter
+        from core.save_restore import SaveRestoreTransaction
+        from games.reference_fixture.save_editor import FixtureSaveCodec
 
         codec = FixtureSaveCodec()
         assert codec.encode(codec.decode(ORIGINAL)) == ORIGINAL
@@ -43,16 +48,10 @@ def main() -> None:
             else:
                 raise AssertionError(f"Accepted invalid fixture save: {invalid!r}")
 
-        saves = base / "saves"
-        saves.mkdir()
-        slot = saves / "Slot1.json"
-        slot.write_bytes(ORIGINAL)
-        manifest = GameModuleManifest.load(module / "module.json")
-        settings = manifest.save_management
-        assert settings is not None
-        manifest = replace(manifest, save_management=replace(settings, roots=(replace(settings.roots[0], path=str(saves)),)))
-        context = GameAdapterContext.from_manifest(manifest, home=base / "home")
-        router = JsonlRequestRouter(ReferenceFixtureAdapter(context), target_running_probe=lambda: True)
+        adapter = create_adapter(MODULE_ID, home=home)
+        resource = adapter.context.module_resource_path("reference_fixture.en.json")
+        assert resource.is_file() and resource.parent == resources.resolve() / "Modules" / MODULE_ID
+        router = JsonlRequestRouter(adapter, target_running_probe=lambda: True)
         request_id = 0
 
         def request(command, **params):

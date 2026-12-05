@@ -12,8 +12,11 @@ BACKEND = ROOT / 'Backend'
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core.module_manifest import GameModuleManifest, ManifestError
+from core.module_manifest import AppResource, GameModuleManifest, ManifestError
 from core.protocol import HOST_PROTOCOL_VERSION
+from module_inventory import (
+    ModuleInventoryError, find_module_manifest, is_single_folder_manifest, module_backend_directory,
+)
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -27,17 +30,27 @@ _ABSENT = object()
 _RESERVED_SWIFT_MODULES = frozenset({SWIFT_CORE_MODULE, SWIFT_APP_MODULE})
 
 
+def validate_swift_module_names(names) -> None:
+    seen = set()
+    for name in names:
+        key = name.casefold()
+        if key in seen:
+            raise ManifestError(f'Duplicate Swift module name: {name}.')
+        seen.add(key)
+
+
 @dataclass(frozen=True)
 class FrontendBuildSpec:
     source_directory: str
     module_type: str
     architectures: tuple
     minimum_macos: str
+    explicit_swift_module: Optional[str] = None
 
     @property
     def swift_module(self):
-        """The game's Swift module is named by its `Sources/<Game>` directory."""
-        return Path(self.source_directory).name
+        """Explicit `frontend.swiftModule`, or the legacy `Sources/<Game>` directory name."""
+        return self.explicit_swift_module or Path(self.source_directory).name
 
 
 @dataclass(frozen=True)
@@ -80,6 +93,10 @@ class BuildManifest:
     app_resources: tuple
     native_libraries: tuple
     raw: dict
+    module_directory: str
+    backend_source_directory: str
+    manifest_relative_path: str
+    backend_files: tuple[str, ...]
     command_contract: Optional[CommandContractSpec] = None
 
     @property
@@ -91,16 +108,38 @@ class BuildManifest:
 
 
 def manifest_path(game_id: str) -> Path:
-    return ROOT / 'Backend' / 'games' / game_id / 'module.json'
+    return find_module_manifest(game_id, root=ROOT)
 
 
 def _safe_relative_path(value, field):
     if not isinstance(value, str) or not value.strip():
         raise ManifestError(f'{field} must be a non-empty relative path.')
     path = Path(value)
-    if path.is_absolute() or '..' in path.parts:
+    if not path.parts or path.is_absolute() or '..' in path.parts or '\\' in value:
         raise ManifestError(f'{field} must stay inside the project root.')
     return value
+
+
+def _backend_files(backend_dir: Path, manifest_path: Path, entitlements: Optional[Path]) -> tuple[str, ...]:
+    """List the files allowed in the runtime backend, excluding build inputs."""
+    files = []
+    for entry in sorted(backend_dir.rglob('*')):
+        relative = entry.relative_to(backend_dir)
+        if '__pycache__' in relative.parts:
+            continue
+        if entry.is_symlink():
+            raise ManifestError(f'Backend path must not use a symlink: {relative}')
+        if entry.is_dir():
+            continue
+        if not entry.is_file():
+            raise ManifestError(f'Backend path must be a regular file: {relative}')
+        if entry == manifest_path or entry == entitlements or entry.name == '.DS_Store':
+            continue
+        if relative == Path('module.json'):
+            raise ManifestError('The backend may only contain the module manifest in the legacy layout.')
+        if entry.suffix not in {'.c', '.h', '.pyc', '.pyo'}:
+            files.append(relative.as_posix())
+    return tuple(files)
 
 
 def _default_app_name(display_name, game_id):
@@ -157,13 +196,25 @@ def product_app_spec(raw, executable):
 
 def load_manifest(game_id: str) -> BuildManifest:
     path = manifest_path(game_id)
+    resolved_root = ROOT.resolve()
+    single_folder = is_single_folder_manifest(path, root=ROOT)
     runtime = GameModuleManifest.load(path)
-    runtime.validate_backend_layout(ROOT / 'Backend')
+    if single_folder:
+        if path.parent.name != runtime.id:
+            raise ManifestError(f'Game module {runtime.id!r} must live at Modules/{runtime.id}/module.json.')
+        runtime.validate_adapter_package()
+    else:
+        runtime.validate_backend_layout(ROOT / 'Backend')
     raw = json.loads(path.read_text(encoding='utf-8'))
+    module_dir = path.parent.resolve()
+    module_directory = module_dir.relative_to(resolved_root).as_posix()
+    manifest_relative_path = path.resolve().relative_to(resolved_root).as_posix()
     try:
+        backend_dir = module_backend_directory(path, ROOT, raw)
         validate_supported_build(path, root=ROOT)
-    except (ValueError, OSError) as error:
+    except (ModuleInventoryError, ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
+    backend_source_directory = backend_dir.relative_to(resolved_root).as_posix()
 
     with (ROOT / 'Info.plist').open('rb') as stream:
         root_plist = plistlib.load(stream)
@@ -182,7 +233,20 @@ def load_manifest(game_id: str) -> BuildManifest:
     frontend = raw.get('frontend')
     if not isinstance(frontend, dict):
         raise ManifestError('frontend must be an object.')
-    source_directory = _safe_relative_path(frontend.get('sourceDirectory'), 'frontend.sourceDirectory')
+    raw_source_directory = _safe_relative_path(frontend.get('sourceDirectory'), 'frontend.sourceDirectory')
+    explicit_swift_module = frontend.get('swiftModule')
+    if explicit_swift_module is not None:
+        if not isinstance(explicit_swift_module, str) or not _SWIFT_TYPE_RE.fullmatch(explicit_swift_module):
+            raise ManifestError('frontend.swiftModule must be a Swift module identifier.')
+    elif single_folder:
+        raise ManifestError('Single-folder modules must declare frontend.swiftModule.')
+    if single_folder:
+        frontend_path = (module_dir / raw_source_directory).resolve()
+        if not frontend_path.is_dir() or module_dir not in frontend_path.parents:
+            raise ManifestError('frontend.sourceDirectory must exist inside the game module.')
+        source_directory = frontend_path.relative_to(resolved_root).as_posix()
+    else:
+        source_directory = raw_source_directory
     module_type = frontend.get('moduleType')
     if not isinstance(module_type, str) or not _SWIFT_TYPE_RE.fullmatch(module_type):
         raise ManifestError('frontend.moduleType must be a Swift type identifier.')
@@ -194,11 +258,13 @@ def load_manifest(game_id: str) -> BuildManifest:
     minimum_macos = frontend.get('minimumMacOS')
     if not isinstance(minimum_macos, str) or not _MACOS_VERSION_RE.fullmatch(minimum_macos):
         raise ManifestError('frontend.minimumMacOS must look like 14.0 or 14.4.1.')
-    frontend_spec = FrontendBuildSpec(source_directory, module_type, tuple(arches), minimum_macos)
+    frontend_spec = FrontendBuildSpec(
+        source_directory, module_type, tuple(arches), minimum_macos, explicit_swift_module=explicit_swift_module
+    )
     if (not _SWIFT_TYPE_RE.fullmatch(frontend_spec.swift_module)
-            or frontend_spec.swift_module in _RESERVED_SWIFT_MODULES):
+            or frontend_spec.swift_module.casefold() in {name.casefold() for name in _RESERVED_SWIFT_MODULES}):
         raise ManifestError(
-            'frontend.sourceDirectory must end in a Swift module name other than '
+            'frontend.swiftModule must be a Swift module name other than '
             + ' or '.join(sorted(_RESERVED_SWIFT_MODULES)) + '.'
         )
     if frontend_spec.swift_module == module_type:
@@ -242,7 +308,6 @@ def load_manifest(game_id: str) -> BuildManifest:
         raise ManifestError('buildRequirements.luaScripts must be a list of unique relative Lua script paths.')
     lua_scripts = []
     seen_lua_scripts = set()
-    module_dir = path.parent.resolve()
     for raw_lua in raw_lua_scripts:
         lua_rel = _safe_relative_path(raw_lua, 'buildRequirements.luaScripts')
         if '\\' in lua_rel or Path(lua_rel).suffix != '.lua':
@@ -250,16 +315,34 @@ def load_manifest(game_id: str) -> BuildManifest:
         if lua_rel in seen_lua_scripts:
             raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
         seen_lua_scripts.add(lua_rel)
-        lua_candidate = module_dir / lua_rel
-        cursor = module_dir
+        lua_candidate = backend_dir / lua_rel
+        cursor = backend_dir
         for part in Path(lua_rel).parts:
             cursor = cursor / part
             if cursor.is_symlink():
                 raise ManifestError(f'buildRequirements.luaScripts file must not use symlinks: {lua_rel!r}.')
         lua_path = lua_candidate.resolve()
-        if not lua_path.is_file() or module_dir not in lua_path.parents:
+        if not lua_path.is_file() or backend_dir not in lua_path.parents:
             raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
         lua_scripts.append(lua_rel)
+    resource_root = module_dir if single_folder else resolved_root
+    resolved_app_resources = []
+    for index, resource in enumerate(runtime.app_resources):
+        source_path = (resource_root / resource.source).resolve()
+        if not source_path.is_file() or resource_root not in source_path.parents:
+            raise ManifestError(f'appResources[{index}].source must exist inside its source root.')
+        resolved_app_resources.append(AppResource(source_path.relative_to(resolved_root).as_posix(), resource.destination))
+
+    if not single_folder:
+        frontend_path = (ROOT / source_directory).resolve()
+        if not frontend_path.is_dir() or (ROOT / 'Sources').resolve() not in frontend_path.parents:
+            raise ManifestError('frontend source directory must exist under Sources/.')
+    entitlement_path = None
+    if entitlements:
+        entitlement_path = (resource_root / entitlements).resolve()
+        if not entitlement_path.is_file() or module_dir not in entitlement_path.parents:
+            raise ManifestError('entitlements must exist inside the selected game module.')
+        entitlements = entitlement_path.relative_to(resolved_root).as_posix()
     requirements = BuildRequirements(
         lldb_python,
         debugger_entitlement,
@@ -269,26 +352,11 @@ def load_manifest(game_id: str) -> BuildManifest:
         lua_scripts=tuple(lua_scripts),
     )
 
-    for index, resource in enumerate(runtime.app_resources):
-        source_path = (ROOT / resource.source).resolve()
-        if not source_path.is_file() or ROOT.resolve() not in source_path.parents:
-            raise ManifestError(f'appResources[{index}].source must exist inside the project root.')
-
-    frontend_path = (ROOT / source_directory).resolve()
-    if not frontend_path.is_dir() or (ROOT / 'Sources').resolve() not in frontend_path.parents:
-        raise ManifestError('frontend source directory must exist under Sources/.')
-    if entitlements:
-        entitlement_path = (ROOT / entitlements).resolve()
-        module_dir = path.parent.resolve()
-        if not entitlement_path.is_file() or module_dir not in entitlement_path.parents:
-            raise ManifestError('entitlements must exist inside the selected game module.')
-
     native_libraries = []
     native_value = raw.get('nativeLibraries', [])
     if not isinstance(native_value, list):
         raise ManifestError('nativeLibraries must be a list.')
     filenames = set()
-    module_dir = path.parent.resolve()
     for index, item in enumerate(native_value):
         field = f'nativeLibraries[{index}]'
         if not isinstance(item, dict) or not {'source', 'filename'} <= set(item) or set(item) - {'source', 'filename', 'architectures'}:
@@ -341,10 +409,14 @@ def load_manifest(game_id: str) -> BuildManifest:
         frontend_spec,
         app_spec,
         requirements,
-        runtime.app_resources,
+        tuple(resolved_app_resources),
         tuple(native_libraries),
         raw,
         command_contract=command_contract,
+        module_directory=module_directory,
+        backend_source_directory=backend_source_directory,
+        manifest_relative_path=manifest_relative_path,
+        backend_files=_backend_files(backend_dir, path, entitlement_path),
     )
 
 
@@ -358,7 +430,13 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'enumName': manifest.command_contract.enum_name,
             'defaultTimeoutSeconds': manifest.command_contract.default_timeout_seconds,
         }} if manifest.command_contract is not None else {}),
-        'backend': {'adapter': manifest.runtime.adapter},
+        'moduleDirectory': manifest.module_directory,
+        'manifestPath': manifest.manifest_relative_path,
+        'backend': {
+            'adapter': manifest.runtime.adapter,
+            'sourceDirectory': manifest.backend_source_directory,
+            'files': list(manifest.backend_files),
+        },
         'frontend': {
             'sourceDirectory': manifest.frontend.source_directory,
             'swiftModule': manifest.frontend.swift_module,

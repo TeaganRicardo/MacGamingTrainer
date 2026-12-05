@@ -188,6 +188,7 @@ for pair in (
     [module('First', 'Sources/Core'), module('Second', 'Sources/Core/Nested')],
     [module('First', 'Sources/Core/Nested'), module('Second', 'Sources/Core')],
     [module('Duplicate', 'Sources/Core'), module('Duplicate', 'Sources/ReferenceFixture')],
+    [module('Duplicate', 'Sources/Core'), module('duplicate', 'Sources/ReferenceFixture')],
 ):
     rejected(lambda: product.swift_module_sources(pair, Path.cwd(), Path('Generated')))
 

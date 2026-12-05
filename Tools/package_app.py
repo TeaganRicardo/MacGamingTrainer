@@ -171,11 +171,95 @@ def verify_host_localization(
             raise ValueError(f"Host localization package mismatch: {packaged}")
 
 
+
+def _runtime_source(directory: Path, relative: str) -> Path:
+    source = directory / relative
+    if directory not in source.parents or source.resolve() != source:
+        raise ValueError(f"Runtime source escapes its directory or uses a symlink: {source}")
+    return source
+
+
+def _copy_runtime_file(source: Path, destination: Path) -> None:
+    if not source.is_file():
+        raise ValueError(f"Missing runtime file: {source}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        # Python copy2 does not preserve macOS extended attributes.
+        subprocess.run(("/bin/cp", "-p", source, destination), check=True)
+    else:
+        shutil.copy2(source, destination)
+
+
+def _copy_directory_metadata(source: Path, destination: Path) -> None:
+    if sys.platform == "darwin":
+        import ctypes
+
+        copyfile = ctypes.CDLL(None, use_errno=True).copyfile
+        copyfile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32)
+        copyfile.restype = ctypes.c_int
+        # copyfile.h: COPYFILE_METADATA copies stat, ACLs and xattrs without the directory's contents.
+        metadata_no_follow = 0x7 | (1 << 18) | (1 << 19)
+
+        def copy_metadata(original: Path, staged: Path) -> None:
+            if copyfile(os.fsencode(original), os.fsencode(staged), None, metadata_no_follow) != 0:
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error), str(staged))
+    else:
+        copy_metadata = shutil.copystat
+
+    directories = sorted((path for path in destination.rglob("*") if path.is_dir()), reverse=True)
+    for directory in (*directories, destination):
+        copy_metadata(source / directory.relative_to(destination), directory)
+
+
+def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
+    """Project one build selection into a fresh App-shaped runtime tree."""
+    root = Path(root).resolve()
+    resources = Path(resources_dir).resolve()
+    if resources.name != "Resources" or resources.parent.name != "Contents":
+        raise ValueError("Runtime staging requires a Contents/Resources directory.")
+    backend = resources / "Backend"
+    modules_resources = resources / "Modules"
+    if backend.is_symlink() or (backend.exists() and (not backend.is_dir() or any(backend.iterdir()))):
+        raise ValueError(f"Runtime staging requires an empty Backend directory: {backend}")
+    if modules_resources.exists() or modules_resources.is_symlink():
+        raise ValueError(f"Runtime staging requires a fresh Modules directory: {modules_resources}")
+
+    backend.mkdir(parents=True, exist_ok=True)
+    shared = ["core"]
+    if selection["buildRequirements"]["lldbPython"]:
+        shared.append("debugger")
+    for package in shared:
+        source = _runtime_source(root, f"Backend/{package}")
+        destination = backend / package
+        if sys.platform == "darwin":
+            subprocess.run(("/bin/cp", "-pR", source, destination), check=True)
+        else:
+            shutil.copytree(source, destination, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+
+    games = backend / "games"
+    _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
+    for module in selection["modules"]:
+        game = games / module["id"]
+        if game.parent != games:
+            raise ValueError(f"Invalid runtime module directory: {game}")
+        source = _runtime_source(root, module["backend"]["sourceDirectory"])
+        for relative in module["backend"]["files"]:
+            _copy_runtime_file(_runtime_source(source, relative), game / relative)
+        _copy_runtime_file(_runtime_source(root, module["manifestPath"]), game / "module.json")
+        _copy_directory_metadata(source, game)
+    _package_app_resources(selection, root, resources)
+
+
 def package_app_resources(manifest_path: Path, root: Path, resources_dir: Path) -> None:
     """Copy declared module `appResources` into `Contents/Resources/`."""
     root = Path(root).resolve()
     resources = Path(resources_dir).resolve()
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    _package_app_resources(manifest, root, resources)
+
+
+def _package_app_resources(manifest: dict, root: Path, resources: Path) -> None:
     for item in manifest.get("appResources", []):
         source = (root / item["source"]).resolve()
         destination = (resources / item["destination"]).resolve()
@@ -295,6 +379,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_loc.add_argument("source_root", type=Path)
     p_loc.add_argument("resources", type=Path)
 
+    p_stage = subparsers.add_parser("stage-runtime")
+    p_stage.add_argument("manifest", type=Path)
+    p_stage.add_argument("root", type=Path)
+    p_stage.add_argument("resources", type=Path)
+
     p_res = subparsers.add_parser("package-app-resources")
     p_res.add_argument("manifest", type=Path)
     p_res.add_argument("root", type=Path)
@@ -333,6 +422,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_python_runtime_metadata(args.source, args.output, args.architectures)
         elif args.command == "verify-host-localization":
             verify_host_localization(args.source_root, args.resources)
+        elif args.command == "stage-runtime":
+            selection = json.loads(args.manifest.read_text(encoding="utf-8"))
+            stage_runtime(selection, args.root, args.resources)
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
         elif args.command == "smoke-adapters":

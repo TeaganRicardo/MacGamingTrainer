@@ -149,12 +149,26 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
             proc.wait(timeout=5)
 
 with tempfile.TemporaryDirectory(prefix='mgt-packaged-debugger-') as temporary:
-    backend = Path(temporary) / 'Backend'
-    backend.mkdir()
+    contents = Path(temporary) / 'Contents'
+    backend = contents / 'Resources/Backend'
     source = (root / 'build.sh').read_text()
-    composition = source.split('cp -R "$ROOT/Backend/core"', 1)[1].split('\n"$PYTHON" "$PACKAGE_APP" package-app-resources', 1)[0]
-    subprocess.run(['bash', '-eu', '-c', 'GAME_IDS=(hades hades2)\ncp -R "$ROOT/Backend/core"' + composition],
-                   env={**os.environ, 'ROOT': str(root), 'BACKEND': str(backend), 'REQUIRES_LLDB': '1'}, check=True)
+    stage_line = '"$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"'
+    assert stage_line in source, 'build.sh must stage backend through Tools/package_app.py stage-runtime'
+    selection_manifest = Path(temporary) / 'selection.json'
+    selection_json = subprocess.check_output([sys.executable, str(root / 'Tools/product_support.py'), 'all'], text=True)
+    selection_manifest.write_text(selection_json, encoding='utf-8')
+    subprocess.run(
+        ['bash', '-eu', '-c', stage_line],
+        env={
+            **os.environ,
+            'PYTHON': sys.executable,
+            'PACKAGE_APP': str(root / 'Tools/package_app.py'),
+            'NORMALIZED_MANIFEST': str(selection_manifest),
+            'ROOT': str(root),
+            'CONTENTS': str(contents),
+        },
+        check=True,
+    )
     imported = subprocess.run([sys.executable, '-I', '-c', '''
 import pathlib,sys
 backend=pathlib.Path(sys.argv[1]).resolve()

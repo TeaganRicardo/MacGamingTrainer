@@ -290,6 +290,9 @@ class GameModuleManifest:
         expected_module_dir = (backend_root / 'games' / self.id).resolve()
         if self.source_path.parent.resolve() != expected_module_dir:
             raise ManifestError(f'Game module {self.id!r} must live at Backend/games/{self.id}/module.json.')
+        self.validate_adapter_package()
+
+    def validate_adapter_package(self) -> None:
         required_adapter_prefix = f'games.{self.id}.'
         if not self.adapter.startswith(required_adapter_prefix):
             raise ManifestError(f'backend.adapter must stay inside the game package ({required_adapter_prefix}...).')
