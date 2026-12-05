@@ -62,7 +62,7 @@ local weaponDefaults = {
   WeaponDaggerThrow = { ProjectileScaleMultiplier = 1 },
   WeaponStaffDash = { ProjectileScaleMultiplier = 1 },
   WeaponStaffBall = { ProjectileScaleMultiplier = 1 },
-  WeaponSuitDash = { ProjectileScaleMultiplier = 1, BlastRadiusMultiplier = 1.2 },
+  WeaponSuitDash = { ProjectileScaleMultiplier = 1, BlastRadiusMultiplier = 1.2, Projectile = "ProjectileSuitDash" },
   WeaponSuitCharged = { ProjectileScaleMultiplier = 1 },
   WeaponAxeSpecial = { ProjectileScaleMultiplier = 1, FireFx = "AxeSpinDouble" },
   WeaponAxeSpecialSwing = { BlastRadiusMultiplier = 1, FireFx = "AxeSwipeUpper_Apollo" },
@@ -71,6 +71,7 @@ local weaponDefaults = {
   WeaponSkullImpulse = { BlastRadiusMultiplier = 1, Projectile = "ProjectileSkullImpulse" },
 }
 local projectileDefaults = {
+  ProjectileSuitDash = { BlastStartRadius = 330, BlastSpeed = 3000 },
   ProjectileCast = { FuseStart = 3, Fuse = 3 },
   ProjectileThrowBlink = { BlastStartRadius = 140 },
   ProjectileSkullImpulse = { BlastStartRadius = 140 },
@@ -401,6 +402,12 @@ def test_combat_stats():
                 assert(#FireFxCalls == 3)
                 for i, call in ipairs(FireFxCalls) do assert(call[1] == 100 + i and call[3] == 1.5) end
                 CheckWeapon("WeaponSuitDash", "BlastRadiusMultiplier", 2.4)
+                CheckProjectile("WeaponSuitDash", "BlastStartRadius", 660)
+                CheckProjectile("WeaponSuitDash", "BlastSpeed", 3000)
+                ResetWeapon({ Name = "WeaponSuitDash", DestinationId = CurrentRun.Hero.ObjectId })
+                ApplyProjectilePropertyChanges({ WeaponSuitDash = true })
+                CheckProjectile("WeaponSuitDash", "BlastStartRadius", 660)
+                CheckProjectile("WeaponSuitDash", "BlastSpeed", 3000)
                 local victim = { ObjectId = 99 }
                 local pull = { Radius = 500, RadiusEx = 900, PlayerDistance = 400, ScaleY = 0.55,
                   PullVfx = "AnubisVacuumFxFront_Base", ExPullVfx = "AnubisExVacuumFxFront_Apollo" }
@@ -484,6 +491,8 @@ def test_combat_stats():
             assert set_stat("attackRange") == {"value": 100, "locked": False}
             assert set_stat("dashInterval") == {"value": 0.592, "locked": False}
             transport.evaluate("""
+                CheckProjectile("WeaponSuitDash", "BlastStartRadius", 330)
+                CheckProjectile("WeaponSuitDash", "BlastSpeed", 3000)
                 CheckWeapon("WeaponSuit", "ProjectileScaleMultiplier", 1.25)
                 CheckWeapon("WeaponSuit2", "ProjectileScaleMultiplier", 1.75)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.8)

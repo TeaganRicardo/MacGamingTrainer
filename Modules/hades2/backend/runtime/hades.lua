@@ -1698,6 +1698,10 @@ if __MacGamingTrainerV1 == nil then
     local function equipped()
       return type(MapState) == "table" and type(MapState.EquippedWeapons) == "table" and MapState.EquippedWeapons or {}
     end
+    local function usesProjectileRefresh(stat)
+      return stat == "specialRange" or (stat == "attackRange" and equipped().WeaponSuitDash == true
+        and M.nativeFunctionsAvailable(projectileFunctions))
+    end
     local function available(stat)
       if not M.runtimeOwners.heroAvailable() then return false end
       if stat == "dashInterval" then return equipped().WeaponBlink == true end
@@ -1971,6 +1975,12 @@ if __MacGamingTrainerV1 == nil then
         -- The Coat dash uses radial damage, not punch polygon geometry.
         -- This is the same native property used by the game's dash upgrade.
         append("WeaponSuitDash", "BlastRadiusMultiplier", nil)
+        -- Detonate copies the authored starting radius before applying the
+        -- multiplier to growth and the ceiling. Scale that start separately,
+        -- but leave BlastSpeed to native growth so it is not multiplied twice.
+        if usesProjectileRefresh(stat) then
+          append("WeaponSuitDash", "BlastStartRadius", "ProjectileSuitDash")
+        end
       end
       return result
     end
@@ -2049,7 +2059,7 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if not ownsRecord(record, hero) or not next(record.rows) or not owns("OrderAndApplyPropertyChanges")
           or not owns("ResetWeapon") or not owns("UnequipWeapon")
-          or (stat == "specialRange" and not owns("ApplyProjectilePropertyChanges")) then return false end
+          or (record.projectileRefresh and not owns("ApplyProjectilePropertyChanges")) then return false end
       for _, row in pairs(record.rows) do
         if not matches(read(row.weapon, row.property, row.projectile, hero), row.applied) then return false end
       end
@@ -2068,14 +2078,13 @@ if __MacGamingTrainerV1 == nil then
         installProjectileStartFx()
         installIndependentWeaponProjectiles()
       end
-      if stat == "specialRange" then
-        M.ensureProjectilePropertyRefresh()
-        installAnubisPull()
-      end
-      if not ownsRecord(record, hero) or record.target ~= target then
+      local projectileRefresh = usesProjectileRefresh(stat)
+      if projectileRefresh then M.ensureProjectilePropertyRefresh() end
+      if stat == "specialRange" then installAnubisPull() end
+      if not ownsRecord(record, hero) or record.target ~= target or record.projectileRefresh ~= projectileRefresh then
         if ownsRecord(record, hero) then restore(record) end
         record = { hero = hero, objectId = hero.ObjectId, map = MapState, run = CurrentRun, session = SessionState,
-          target = target, specs = specs(stat), rows = {} }
+          target = target, projectileRefresh = projectileRefresh, specs = specs(stat), rows = {} }
         M.statRuntime[stat] = record
         apply(stat, record)
         if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
@@ -2128,7 +2137,9 @@ if __MacGamingTrainerV1 == nil then
     end)
   end
   function M.releaseProjectilePropertyRefreshIfUnused()
-    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil then
+    local attack = M.statRuntime.attackRange
+    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil
+        and not (attack and attack.projectileRefresh) then
       releaseHook("ApplyProjectilePropertyChanges")
     end
   end
