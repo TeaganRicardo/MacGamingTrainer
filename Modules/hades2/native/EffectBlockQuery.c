@@ -206,6 +206,7 @@ enum {
     ANIM_SCALE = 0x110,
     ANIM_CREATED_FRAME = 0x6a0,
     ANIM_DATA_NAME = 0x08,
+    ANIM_DATA_SCALE_FROM_OWNER = 0x6d,
     MAX_ATTACHED_ANIMATIONS = 256,
     MAX_LINKED_LAYERS = 16,
     MAX_SCALED_PER_FRAME = 32
@@ -264,7 +265,7 @@ static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
     return read(world + WORLD_FRAME, &observed, sizeof(observed), context) && observed == frame;
 }
 
-static int prepareFireFxScale(ReadMemory read, void *context, uintptr_t root, float factor,
+static int prepareFireFxScale(ReadMemory read, void *context, uintptr_t root, float factor, int projectile,
                               uintptr_t layers[MAX_LINKED_LAYERS], float scales[MAX_LINKED_LAYERS]) {
     int count = 0;
     while (root) {
@@ -273,7 +274,19 @@ static int prepareFireFxScale(ReadMemory read, void *context, uintptr_t root, fl
         layers[count] = root;
         if (!read(root + ANIM_SCALE, &scales[count], sizeof(float), context)
             || !read(root + ANIM_NEXT_LAYER, &root, sizeof(root), context)) return 0;
-        scales[count] *= factor;
+        float layerFactor = factor;
+        if (projectile) {
+            uintptr_t data;
+            uint8_t scaleFromOwner;
+            if (!read(layers[count] + ANIM_DATA, &data, sizeof(data), context) || !data
+                || !read(data + ANIM_DATA_SCALE_FROM_OWNER, &scaleFromOwner, sizeof(scaleFromOwner), context)) return 0;
+            /* Projectile::Init applies the weapon's ProjectileScaleMultiplier
+             * to the projectile body. Animation::GetScale already includes it
+             * for layers with ScaleFromOwner=Take, including AxeSpinDouble.
+             * Apply the trainer factor only to layers that ignore their body. */
+            if (scaleFromOwner == 0) layerFactor = 1;
+        }
+        scales[count] *= layerFactor;
         if (!isfinite(scales[count])) return 0;
         ++count;
     }
@@ -315,7 +328,7 @@ static int scaleAttachedFx(lua_State *state, int projectile) {
     if (fireFxReceipt.count == MAX_SCALED_PER_FRAME
         || !freshFireFx(&layout, readSelf, NULL, thing, world, frame, projectile ? 1 : 0, name, &chosen, &serial)
         || !chosen) return 0;
-    int count = prepareFireFxScale(readSelf, NULL, chosen, (float)factor, layers, scales);
+    int count = prepareFireFxScale(readSelf, NULL, chosen, (float)factor, projectile, layers, scales);
     if (!count) return 0;
     for (int i = 0; i < count; ++i)
         memcpy((void *)(layers[i] + ANIM_SCALE), &scales[i], sizeof(float));

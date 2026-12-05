@@ -222,7 +222,7 @@ static int testScaleFireFx(lua_State *L, double factor) {
 }
 static void testNativeFireFx(lua_State *L) {
     unsigned char world[32] = {0}, older[0x700] = {0}, root[0x700] = {0}, layer[0x700] = {0};
-    unsigned char otherOwner[0x700] = {0}, data[32] = {0};
+    unsigned char otherOwner[0x700] = {0}, data[128] = {0}, childData[128] = {0};
     uintptr_t animations[] = { (uintptr_t)older, (uintptr_t)root, (uintptr_t)otherOwner };
     uintptr_t edges[] = { (uintptr_t)animations, (uintptr_t)(animations + 3) };
     uintptr_t owner = (uintptr_t)fixtureUnit, authored = (uintptr_t)data, linked = (uintptr_t)layer;
@@ -252,7 +252,7 @@ static void testNativeFireFx(lua_State *L) {
     assert(unitIdentity(&layout, readSelf, NULL, 7, &fixtureOwner) == 1 && fixtureOwner == owner);
     assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, 0, "StasisStun", &chosen, &selectedSerial));
     assert(chosen == (uintptr_t)root && selectedSerial == serial);
-    assert(prepareFireFxScale(readSelf, NULL, chosen, 2, layers, scales) == 2);
+    assert(prepareFireFxScale(readSelf, NULL, chosen, 2, 0, layers, scales) == 2);
     memcpy(otherOwner + ANIM_ATTACHED_THING, &owner, sizeof(owner));
     assert(!testScaleFireFx(L, 2)); /* Two otherwise valid instances. */
     memset(otherOwner + ANIM_ATTACHED_THING, 0, sizeof(owner));
@@ -286,6 +286,11 @@ static void testNativeFireFx(lua_State *L) {
     uintptr_t projectile = (uintptr_t)fixtureProjectile;
     memcpy(fixtureProjectile + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges));
     memcpy(root + ANIM_ATTACHED_THING, &projectile, sizeof(projectile));
+    uintptr_t childAuthored = (uintptr_t)childData;
+    memcpy(layer + ANIM_DATA, &childAuthored, sizeof(childAuthored));
+    /* AxeSpinDouble follows its body; the light layer ignores it. */
+    childData[ANIM_DATA_SCALE_FROM_OWNER] = 1;
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
     memcpy(fixtureProjectile + 0x48, &mismatchedId, sizeof(mismatchedId));
     assert(!testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
     memcpy(fixtureProjectile + 0x48, &projectileId, sizeof(projectileId));
@@ -295,7 +300,18 @@ static void testNativeFireFx(lua_State *L) {
     memcpy(world + WORLD_FRAME, &current, sizeof(current));
     assert(!testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
     memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
-    assert(scaled == 5.0f);
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    assert(scaled == native && scaledChild == 1.5f);
+    /* Upward-swipe root ignores its body too, so it needs one factor. */
+    ++serial;
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    data[ANIM_DATA_SCALE_FROM_OWNER] = 1;
+    assert(testScaleEffect(L, scaleAxeSpecialStartFx, projectileId, axeFx, 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    assert(scaled == 5.0f && scaledChild == 1.5f);
     fixtureStrings = savedStrings;
     layout.staticStrings = savedStrings;
     fixtureStringLength = savedLength;
