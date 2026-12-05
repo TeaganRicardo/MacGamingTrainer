@@ -169,5 +169,122 @@
     "PlantPOliveSeed": 53,
     "PlantQSnakereedSeed": 77,
     "PlantChaosThalamusSeed": 7
+  },
+  "dynamicSelectors": {
+    "exactAcquisition": {
+      "inventory": "runtime-dynamic RewardStoreData/catalog leaves",
+      "english": "Resolve every emitted leaf by exact native trait/display ID or an explicitly documented alias.",
+      "simplifiedChinese": "Resolve the same leaf identity independently; if absent, use only an explicitly labeled official-language fallback.",
+      "arcana": "Use the owning card sourceId for card description; never substitute mounted effect prose into the card title."
+    },
+    "currentRunEffects": {
+      "inventory": "runtime-dynamic CurrentRunTraits leaves",
+      "english": "Resolve by exact mounted trait ID; use the Arcana owner or familiar-specific mapping only where the catalog establishes that ownership.",
+      "simplifiedChinese": "Resolve the same native identity independently; no fuzzy or translated-name joins."
+    },
+    "nestedCurrentExitRewards": {
+      "inventory": "runtime-dynamic reward leaves grouped by current exit",
+      "english": "Resolve only the exact reward leaf ID.",
+      "simplifiedChinese": "Resolve the same reward leaf ID; route kinds and character/owner labels remain undescribed."
+    }
+  },
+  "otherSelectors": {
+    "arcanaCards": {
+      "count": 25,
+      "officialDescriptions": {
+        "en": 25,
+        "zh-CN": 25
+      },
+      "descriptionIdentity": "native card sourceId",
+      "mountedTraitIDs": [
+        "ChannelSlowMetaUpgrade",
+        "DoorHealMetaUpgrade",
+        "LowManaDamageMetaupgrade",
+        "CastDamageMetaUpgrade",
+        "SorceryRegenMetaUpgrade",
+        "InsideCastBuffMetaUpgrade",
+        "HealthManaBonusMetaUpgrade",
+        "DodgeBonusMetaUpgrade",
+        "ManaOverTimeMetaUpgrade",
+        "MagicCritMetaUpgrade",
+        "SprintShieldMetaUpgrade",
+        "LastStandSlowTimeMetaUpgrade",
+        "ChamberHealthMetaUpgrade",
+        "EffectVulnerabilityMetaUpgrade",
+        "BossShieldMetaUpgrade",
+        "DoorRerollMetaUpgrade",
+        "StartingGoldMetaUpgrade",
+        "MetaToRunMetaUpgrade",
+        "RarityBoostMetaUpgrade",
+        "DuoRarityBoostMetaUpgrade",
+        "RerollTradeOffMetaUpgrade",
+        "PanelRerollMetaUpgrade",
+        "LowHealthBuffMetaUpgrade",
+        "EpicRarityBoostMetaUpgrade",
+        "BossProgressionMetaUpgrade"
+      ]
+    },
+    "weaponAspects": {
+      "count": 24,
+      "officialDescriptions": {
+        "en": 24,
+        "zh-CN": 24
+      },
+      "ids": [
+        "BaseStaffAspect",
+        "StaffClearCastAspect",
+        "StaffSelfHitAspect",
+        "StaffRaiseDeadAspect",
+        "DaggerBackstabAspect",
+        "DaggerBlockAspect",
+        "DaggerHomingThrowAspect",
+        "DaggerTripleAspect",
+        "TorchSpecialDurationAspect",
+        "TorchDetonateAspect",
+        "TorchSprintRecallAspect",
+        "TorchAutofireAspect",
+        "AxeRecoveryAspect",
+        "AxeArmCastAspect",
+        "AxePerfectCriticalAspect",
+        "AxeRallyAspect",
+        "LobAmmoBoostAspect",
+        "LobCloseAttackAspect",
+        "LobImpulseAspect",
+        "LobGunAspect",
+        "BaseSuitAspect",
+        "SuitHexAspect",
+        "SuitMarkCritAspect",
+        "SuitComboAspect"
+      ]
+    },
+    "familiarPrimaryTraits": {
+      "count": 5,
+      "officialDescriptions": {
+        "en": 5,
+        "zh-CN": 5
+      },
+      "ids": [
+        "HealthFamiliar",
+        "LastStandFamiliar",
+        "CritFamiliar",
+        "DigFamiliar",
+        "DodgeFamiliar"
+      ]
+    },
+    "chamberFacilities": {
+      "count": 6,
+      "officialDescriptions": {
+        "en": 6,
+        "zh-CN": 6
+      },
+      "ids": [
+        "WellShop",
+        "SurfaceShop",
+        "SellTraitShop",
+        "ChallengeSwitch",
+        "PerfectClearChallengeSwitch",
+        "EliteChallengeSwitch"
+      ]
+    }
   }
 }

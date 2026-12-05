@@ -47,5 +47,15 @@ assert report["seedGrowTimeMax"] == {
     "PlantQSnakereedSeed": 77,
     "PlantChaosThalamusSeed": 7,
 }
+assert len(report["otherSelectors"]["arcanaCards"]["mountedTraitIDs"]) == 25
+assert len(set(report["otherSelectors"]["arcanaCards"]["mountedTraitIDs"])) == 25
+assert len(report["otherSelectors"]["weaponAspects"]["ids"]) == 24
+assert len(report["otherSelectors"]["familiarPrimaryTraits"]["ids"]) == 5
+assert len(report["otherSelectors"]["chamberFacilities"]["ids"]) == 6
+for selector in report["otherSelectors"].values():
+    assert selector["officialDescriptions"] == {"en": selector["count"], "zh-CN": selector["count"]}
+assert set(report["dynamicSelectors"]) == {
+    "exactAcquisition", "currentRunEffects", "nestedCurrentExitRewards"
+}
 
 print("hades2_resource_picker_coverage_ok")
