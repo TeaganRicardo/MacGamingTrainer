@@ -83,8 +83,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert "officialDescription" not in facilities["facilityChoices"][1]
 
     write(game, "en", '{ Id = "CardExample" DisplayName = "The Example" Description = "Updated official text." }')
-    assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["unavailableValues"]
-    localization.invalidate_display_names()
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["text"] == "Updated official text."
+    relocated = game.with_name("Moved Hades II.app")
+    game.rename(relocated)
+    assert localization.official_descriptions({"CardExample"}, "en", game) == {}
+    assert localization.official_descriptions({"CardExample"}, "en", relocated)["CardExample"]["text"] == "Updated official text."
 
 print("hades2_official_picker_descriptions_ok")

@@ -122,6 +122,7 @@ struct Hades2SaveEditorAction: Identifiable, Equatable {
     let choices: [String]
     let choiceNames: [String: String]
     let effects: [Hades2SaveEditorChange]
+    var choiceDescriptions: [String: [String: Hades2OfficialDescription]] = [:]
     var baselineGeneration = ""
     var typedBefore: Hades2SaveTypedValue? = nil
     var typedAfter: Hades2SaveTypedValue? = nil
@@ -160,7 +161,8 @@ struct Hades2SaveEditorAction: Identifiable, Equatable {
             discoveryReasonCode: nil,
             discoveryReason: nil,
             typedValue: typedAfter ?? typedBefore,
-            baselineGeneration: baselineGeneration
+            baselineGeneration: baselineGeneration,
+            choiceDescriptions: choiceDescriptions
         )
     }
 }
@@ -1442,6 +1444,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 choices: row["choices"] as? [String] ?? [],
                 choiceNames: row["choiceNames"] as? [String: String] ?? [:],
                 effects: effects,
+                choiceDescriptions: Self.decodeChoiceDescriptions(row),
                 baselineGeneration: baselineGeneration!,
                 typedBefore: row["typedBefore"].flatMap(Hades2SaveTypedValue.init),
                 typedAfter: row["typedAfter"].flatMap(Hades2SaveTypedValue.init),
@@ -1588,9 +1591,12 @@ final class Hades2SaveEditorModel: ObservableObject {
             hostID: row["hostId"] as? String,
             hostName: row["hostName"] as? String,
             baselineGeneration: baseline,
-            choiceDescriptions: (row["choiceDescriptions"] as? [String: Any] ?? [:])
-                .mapValues(Hades2OfficialDescription.decode)
+            choiceDescriptions: decodeChoiceDescriptions(row)
         )
+    }
+
+    private static func decodeChoiceDescriptions(_ row: [String: Any]) -> [String: [String: Hades2OfficialDescription]] {
+        (row["choiceDescriptions"] as? [String: Any] ?? [:]).mapValues(Hades2OfficialDescription.decode)
     }
 
     private static func hashableScalar(_ value: Any?) -> AnyHashable? {

@@ -36,7 +36,7 @@ def _resolve_game_app(game_path=None):
             return _RESOLVED_GAME_APP
         invalidate_display_names()
     from .preparation import resolve_paths
-    game = resolve_paths()[0]
+    game = resolve_paths(query_running=False)[0]
     if game.exists():
         _RESOLVED_GAME_APP = game
     return game
@@ -132,8 +132,21 @@ def _render_official_description(raw, names, language):
     return {'text': text, 'unavailableValues': unavailable}
 
 
+def _source_signature(paths):
+    signature = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            signature.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            signature.append(None)
+    return tuple(signature)
+
+
 class _DescriptionIndex:
-    def __init__(self, descriptions, inherited_from, names, raw_names, language):
+    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths):
+        self.source_paths = source_paths
+        self.source_signature = _source_signature(source_paths)
         self.descriptions = descriptions
         self.inherited_from = inherited_from
         self.names = {
@@ -169,6 +182,10 @@ class _DescriptionIndex:
 
 def _load_official_display_names(language, game):
     cache_key = (str(game), language)
+    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    if index is not None and index.source_signature != _source_signature(index.source_paths):
+        _OFFICIAL_DESCRIPTION_CACHE.pop(cache_key, None)
+        _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
     cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -180,6 +197,7 @@ def _load_official_display_names(language, game):
         game / 'Contents/Resources/Game/Text',
         game / 'Contents/Resources/Content/Text',
     ]
+    source_paths = {game, *(root / language for root in roots)}
     roots = [root for root in roots if root.exists()] or [game]
     candidates = set()
     try:
@@ -207,6 +225,8 @@ def _load_official_display_names(language, game):
         allow_descriptions = any(
             path.name in (f'{family}.{language}.sjson', f'{family}.sjson') for family in _DESCRIPTION_FILES
         )
+        if allow_descriptions:
+            source_paths.add(path)
         ids = list(id_pattern.finditer(text))
         for index, match in enumerate(ids):
             identifier = _sjson_unescape(match.group(1))
@@ -263,7 +283,9 @@ def _load_official_display_names(language, game):
 
     if names or descriptions:
         _OFFICIAL_TEXT_CACHE[cache_key] = names
-        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, description_parents, names, raw_names, language)
+        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
+            descriptions, description_parents, names, raw_names, language, tuple(sorted(source_paths)),
+        )
     return names
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):
@@ -274,8 +296,9 @@ def official_display_names(identifiers, language='zh-CN', game_path=None):
 def official_descriptions(identifiers, language='zh-CN', game_path=None):
     language = str(language)
     game = _resolve_game_app(game_path)
+    cache_key = (str(game), language)
     _load_official_display_names(language, game)
-    index = _OFFICIAL_DESCRIPTION_CACHE.get((str(game), language))
-    if index is None or (str(game), language) not in _OFFICIAL_TEXT_CACHE:
+    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    if index is None or cache_key not in _OFFICIAL_TEXT_CACHE:
         return {}
     return {identifier: value for identifier in identifiers if (value := index.get(identifier)) is not None}

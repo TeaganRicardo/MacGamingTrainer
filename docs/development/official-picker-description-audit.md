@@ -61,5 +61,7 @@ selection neutrality and layout measurement.
 On macOS 27.0.1 a synthetic menu displayed separate hints on the closed control,
 enabled and disabled leaves, and a multiline nested leaf without choosing any
 item. The two-language installed Hades II text index loaded in about 1.4 s
-cold using the existing names-loading path; a warmed sample of 60 IDs took
-about 0.04 ms. These figures are lookup measurements, not menu scroll benchmarks.
+cold using the existing names-loading path. When the index is warm, a call
+checks installed-source metadata and returns already-rendered text; menu
+tracking never accesses that index or any files. No menu scroll benchmark
+was performed.
