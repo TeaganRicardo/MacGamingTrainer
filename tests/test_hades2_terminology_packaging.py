@@ -276,7 +276,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             foreign_manifest.write_text(json.dumps(foreign))
             assert verify_module_build.verify_module_build('hades', dist) == app_path.resolve()
             foreign_manifest.write_text(foreign_original)
-            selected_manifest = project / 'Backend/games/hades/module.json'
+            selected_manifest = project / 'Modules/hades/module.json'
             selected = json.loads(selected_manifest.read_text())
             selected['appResources'].append({**selected['appResources'][0], 'destination': 'ACTIVE_GAME_ID'})
             selected_manifest.write_text(json.dumps(selected))
