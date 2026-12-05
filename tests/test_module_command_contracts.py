@@ -131,8 +131,8 @@ precondition(rarityReq.params["multiplier"] == nil)
                 SwiftModule(
                     "Hades",
                     [
-                        ROOT / "Sources/Hades/HadesAPI.swift",
-                        ROOT / "Sources/Hades/Generated/HadesCommand.generated.swift",
+                        ROOT / "Modules/hades/frontend/HadesAPI.swift",
+                        ROOT / "Modules/hades/frontend/Generated/HadesCommand.generated.swift",
                     ],
                     (SWIFT_CORE_MODULE,),
                 ),
