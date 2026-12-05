@@ -898,11 +898,11 @@ private func exerciseNativePopupDescriptions() {
     let first = NSObject(), second = NSObject()
     var dwell = TrainerPopupDescriptionDwell()
     check(!dwell.isReady(for: ObjectIdentifier(first), at: 0), "hover showed without dwelling")
-    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.349), "hover showed before 350 ms")
-    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.350), "hover did not show at 350 ms")
-    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.39), "new leaf inherited previous dwell")
-    check(!dwell.isReady(for: nil, at: 0.60), "hover remained on pointer exit")
-    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.61), "re-entry inherited previous dwell")
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.199), "hover showed before 200 ms")
+    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.200), "hover did not show at 200 ms")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.24), "new leaf inherited previous dwell")
+    check(!dwell.isReady(for: nil, at: 0.45), "hover remained on pointer exit")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.46), "re-entry inherited previous dwell")
 
     let paragraphs = "First line.\n\nSecond paragraph."
     let layout = TrainerPopupDescriptionText.make(paragraphs, maxWidth: 140, maxHeight: 500)!

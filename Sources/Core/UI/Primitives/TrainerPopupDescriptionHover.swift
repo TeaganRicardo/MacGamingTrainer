@@ -3,7 +3,7 @@ import AppKit
 /// Only one pending dwell is tracked, regardless of menu size. Selection,
 /// keyboard navigation and hit-testing stay owned by AppKit.
 struct TrainerPopupDescriptionDwell {
-    static let delay: TimeInterval = 0.350
+    static let delay: TimeInterval = 0.200
     private var target: ObjectIdentifier?
     private var since: TimeInterval = 0
 

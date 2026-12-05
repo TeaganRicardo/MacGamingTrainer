@@ -83,7 +83,7 @@ unknown terms and cache invalidation; no live game or real save was used.
 ## Menu presentation and performance
 
 The app keeps the native menu, uses AppKit's hit-test for the active menu
-(including disabled or nested leaves), and starts a single 350 ms dwell. No file
+(including disabled or nested leaves), and starts a single 200 ms dwell. No file
 reads, game calls or translation run while hovering. The passive, non-activating
 hint clears on departure or dismissal. The panel uses the same text layout for
 measurement and drawing, and strips trailing whitespace without collapsing
