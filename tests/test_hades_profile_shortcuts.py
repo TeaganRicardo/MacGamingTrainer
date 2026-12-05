@@ -236,7 +236,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 with tempfile.TemporaryDirectory(prefix="mgt-hades-profile-shortcuts-") as td:
     folder = Path(td)
     worker_path = folder / "worker.py"
-    module_ver = json.loads((ROOT / "Backend/games/hades/module.json").read_text())["protocolVersion"]
+    module_ver = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
     worker_path.write_text(WORKER.replace("MODULE_VERSION", str(module_ver)), encoding="utf-8")
     worker_path.with_suffix(".state.json").write_text(
         json.dumps(

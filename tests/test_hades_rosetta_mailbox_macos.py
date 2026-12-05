@@ -20,7 +20,7 @@ from games.hades.native_mailbox import CPU_TYPE_ARM64, CPU_TYPE_X86_64, slice_uu
 clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
 clangxx = shutil.which("clang++") or subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
 sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-manifest = json.loads((ROOT / "Backend/games/hades/module.json").read_text(encoding="utf-8"))
+manifest = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as temporary:
     tmp = Path(temporary)
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
     staging.mkdir()
     build_libraries(
         manifest,
-        ROOT / "Backend/games/hades",
+        ROOT / "Modules/hades",
         staging,
         clang=clang,
         sdk=sdk,
@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
     subprocess.run([
         clangxx, "-std=c++17", "-arch", "x86_64", "-isysroot", sdk,
         "-mmacosx-version-min=14.0", "-Wall", "-Wextra", "-Werror",
-        "-I", str(ROOT / "Backend/games/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
+        "-I", str(ROOT / "Modules/hades/backend/native"), "-I", str(ROOT / "Native/CommandMailbox"),
         str(host_cpp), "-lpthread", "-o", str(host_bin),
     ], check=True)
     subprocess.run(["xcrun", "lipo", str(host_bin), "-verify_arch", "x86_64"], check=True)
