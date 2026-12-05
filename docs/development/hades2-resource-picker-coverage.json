@@ -155,8 +155,9 @@
   "tokenPolicies": {
     "$ResourceData.<id>.Name": "Resolve from the installed official display-name index.",
     "$GardenData.Seeds.<id>.GrowTimeMax": "Resolve from the supported-build GardenData.lua numeric value.",
-    "!Icons.Clock": "Render as the native time unit (s / 秒) in text."
+    "!Icons.Clock": "Preserve the clock glyph (◷); GardenTimeTick consumes GrowTimeMax as native TimeTicks, not seconds."
   },
+  "seedGrowTimeUnit": "TimeTicks",
   "seedGrowTimeMax": {
     "SeedMystery": 11,
     "PlantFNightshadeSeed": 5,

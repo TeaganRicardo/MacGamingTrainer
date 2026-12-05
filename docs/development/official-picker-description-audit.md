@@ -54,8 +54,10 @@ choice. A missing locale can use an explicitly marked official-language
 fallback; missing content stays usable without a tooltip. Resource references
 to $ResourceData.*.Name resolve through installed native display names;
 $GardenData.Seeds.*.GrowTimeMax resolves from the same build's GardenData.lua.
-The Clock glyph retains its time-unit meaning in text. Unknown or unavailable
-contextual values remain explicitly marked with a localized explanation.
+GardenTimeTick consumes these as native TimeTicks, so the Clock glyph is
+preserved as a clock symbol and is never mislabeled as seconds. Unknown or
+unavailable contextual values remain explicitly marked with a localized
+explanation.
 
 The complete selector inventory is: exact acquisition (including Chaos,
 Arcana, keepsakes, temporary and source-specific reward leaves); mounted
