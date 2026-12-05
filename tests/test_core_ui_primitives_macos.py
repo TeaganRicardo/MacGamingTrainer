@@ -971,14 +971,6 @@ private func exerciseNativePopupDescriptions() {
 
 @MainActor
 private func exercisePopupDescriptionMenuPerformance() {
-    let menu = NSMenu(title: "Large catalog")
-    for index in 0..<512 {
-        let item = NSMenuItem(title: "Choice \(index)", action: nil, keyEquivalent: "")
-        item.isEnabled = index % 7 != 0
-        item.setAccessibilityHelp("Official description for choice \(index).")
-        menu.addItem(item)
-    }
-
     let (window, host) = makeWindow(
         width: 320, height: 110,
         root: Text("Large menu performance").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -987,15 +979,20 @@ private func exercisePopupDescriptionMenuPerformance() {
     window.makeKeyAndOrderFront(nil)
     pump()
 
-    var menuReadyMilliseconds = 0.0
-    var hitTestP95Milliseconds = 0.0
-    var hitTestSamples = 0
-    var firstVisibleIndex: Int?
-    var lastVisibleIndex: Int?
-    var completed = false
-    let started = ProcessInfo.processInfo.systemUptime
+    func makeMenu(withDescriptions: Bool) -> NSMenu {
+        let menu = NSMenu(title: withDescriptions ? "Large catalog with descriptions" : "Large catalog baseline")
+        for index in 0..<512 {
+            let item = NSMenuItem(title: "Choice \\(index)", action: nil, keyEquivalent: "")
+            item.isEnabled = index % 7 != 0
+            if withDescriptions {
+                item.setAccessibilityHelp("Official description for choice \\(index).")
+            }
+            menu.addItem(item)
+        }
+        return menu
+    }
 
-    func visibleRows() -> [(Int, NSRect)] {
+    func visibleRows(_ menu: NSMenu) -> [(Int, NSRect)] {
         let frame = menu.accessibilityFrame()
         return menu.items.enumerated().compactMap { index, item in
             let rect = item.accessibilityFrame()
@@ -1003,61 +1000,79 @@ private func exercisePopupDescriptionMenuPerformance() {
         }
     }
 
-    let openTimer = Timer(timeInterval: 0.02, repeats: false) { _ in
-        MainActor.assumeIsolated {
-            menuReadyMilliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
-            let frame = menu.accessibilityFrame()
-            check(!frame.isEmpty, "512-row native menu did not expose its frame")
-            let visible = visibleRows()
-            check(!visible.isEmpty, "512-row native menu exposed no visible leaves")
-            firstVisibleIndex = visible.first?.0
+    func measure(_ menu: NSMenu) -> (readyMS: Double, hitP95MS: Double, samples: Int, first: Int, last: Int) {
+        var readyMS = 0.0
+        var hitP95MS = 0.0
+        var samples = 0
+        var firstVisible: Int?
+        var lastVisible: Int?
+        var completed = false
+        let started = ProcessInfo.processInfo.systemUptime
 
-            var durations: [TimeInterval] = []
-            for (index, rect) in visible {
-                for _ in 0..<8 {
-                    let sampleStart = ProcessInfo.processInfo.systemUptime
-                    let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
-                    durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
-                    check(hit is NSMenuItem, "native hit-test missed visible leaf \(index)")
-                    hitTestSamples += 1
-                }
-            }
-            let ordered = durations.sorted()
-            if let p95 = ordered.dropFirst(max(0, Int(Double(ordered.count) * 0.95) - 1)).first {
-                hitTestP95Milliseconds = p95 * 1000
-            }
-            check(hitTestP95Milliseconds < (1000.0 / 60.0),
-                  "large-menu accessibility hit-test exceeded one 60 Hz frame")
+        let openTimer = Timer(timeInterval: 0.02, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                readyMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                let frame = menu.accessibilityFrame()
+                check(!frame.isEmpty, "512-row native menu did not expose its frame")
+                let visible = visibleRows(menu)
+                check(!visible.isEmpty, "512-row native menu exposed no visible leaves")
+                firstVisible = visible.first?.0
 
-            if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
-                let cursor = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
-                _ = CGWarpMouseCursorPosition(cursor)
-                if let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line,
-                                        wheelCount: 1, wheel1: -18, wheel2: 0, wheel3: 0) {
-                    scroll.location = cursor
-                    scroll.post(tap: .cghidEventTap)
+                var durations: [TimeInterval] = []
+                for (index, rect) in visible {
+                    for _ in 0..<8 {
+                        let sampleStart = ProcessInfo.processInfo.systemUptime
+                        let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
+                        durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
+                        check(hit is NSMenuItem, "native hit-test missed visible leaf \\(index)")
+                        samples += 1
+                    }
                 }
-            }
+                let ordered = durations.sorted()
+                let p95Index = min(ordered.count - 1, max(0, Int(ceil(Double(ordered.count) * 0.95)) - 1))
+                hitP95MS = ordered[p95Index] * 1000
+                check(hitP95MS < (1000.0 / 60.0),
+                      "large-menu accessibility hit-test exceeded one 60 Hz frame")
 
-            let scrollTimer = Timer(timeInterval: 0.18, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    let after = visibleRows()
-                    lastVisibleIndex = after.first?.0
-                    check(lastVisibleIndex != nil && lastVisibleIndex != firstVisibleIndex,
-                          "native menu did not advance its visible rows after scrolling")
-                    completed = true
-                    menu.cancelTracking()
+                if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
+                    let cursor = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
+                    _ = CGWarpMouseCursorPosition(cursor)
+                    if let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line,
+                                            wheelCount: 1, wheel1: -18, wheel2: 0, wheel3: 0) {
+                        scroll.location = cursor
+                        scroll.post(tap: .cghidEventTap)
+                    }
                 }
+
+                let scrollTimer = Timer(timeInterval: 0.18, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        let after = visibleRows(menu)
+                        lastVisible = after.first?.0
+                        check(lastVisible != nil && lastVisible != firstVisible,
+                              "native menu did not advance its visible rows after scrolling")
+                        completed = true
+                        menu.cancelTracking()
+                    }
+                }
+                RunLoop.main.add(scrollTimer, forMode: .eventTracking)
             }
-            RunLoop.main.add(scrollTimer, forMode: .eventTracking)
         }
+        RunLoop.main.add(openTimer, forMode: .eventTracking)
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: 12, y: host.bounds.height - 12), in: host)
+        check(completed, "large-menu performance fixture did not finish its native scroll")
+        return (readyMS, hitP95MS, samples, firstVisible ?? -1, lastVisible ?? -1)
     }
-    RunLoop.main.add(openTimer, forMode: .eventTracking)
-    _ = menu.popUp(positioning: nil, at: NSPoint(x: 12, y: host.bounds.height - 12), in: host)
-    check(completed, "large-menu performance fixture did not finish its native scroll")
-    print("popup_description_perf rows=512 ready_ms=\(Int(menuReadyMilliseconds)) " +
-          "hit_samples=\(hitTestSamples) hit_p95_ms=\(hitTestP95Milliseconds) " +
-          "visible_from=\(firstVisibleIndex ?? -1) visible_after=\(lastVisibleIndex ?? -1)")
+
+    let baseline = measure(makeMenu(withDescriptions: false))
+    let described = measure(makeMenu(withDescriptions: true))
+    check(described.readyMS <= baseline.readyMS + 100,
+          "adding official descriptions materially increased large-menu open latency")
+    check(described.hitP95MS <= max(baseline.hitP95MS * 2 + 0.5, 2.0),
+          "official descriptions materially increased large-menu hit-test latency")
+    print("popup_description_perf rows=512 " +
+          "baseline_ready_ms=\\(Int(baseline.readyMS)) described_ready_ms=\\(Int(described.readyMS)) " +
+          "baseline_hit_p95_ms=\\(baseline.hitP95MS) described_hit_p95_ms=\\(described.hitP95MS) " +
+          "scroll_from=\\(described.first) scroll_to=\\(described.last)")
 }
 
 @MainActor

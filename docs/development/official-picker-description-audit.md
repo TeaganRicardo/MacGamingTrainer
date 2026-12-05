@@ -80,11 +80,12 @@ reads, game calls or translation run while hovering. The passive, non-activating
 hint clears on departure or dismissal. The panel uses the same text layout for
 measurement and drawing, and strips trailing whitespace without collapsing
 paragraphs. Core tests check dwell cancellation, native accessibility help,
-selection neutrality and layout measurement. The macOS Core UI fixture also
-opens a 512-row native menu, exercises disabled-leaf hit-testing, sends a
-native scroll event, verifies that the visible row window advances, and
-measures p95 hit-test latency against the 16.7 ms 60 Hz frame budget. CI prints
-the menu-ready time, sample count, p95 latency and before/after visible row.
+selection neutrality and layout measurement. The macOS Core UI fixture compares a 512-row baseline native menu with the
+same menu carrying per-leaf accessibility descriptions. It exercises disabled
+leaves, measures menu-ready time and p95 hit-test latency for both, sends a
+native scroll event, verifies that the visible row window advances, and keeps
+the hit-test p95 below the 16.7 ms 60 Hz frame budget. CI prints the baseline
+and described menu timings plus the before/after visible row.
 
 On macOS 27.0.1 a synthetic menu displayed separate hints on the closed control,
 enabled and disabled leaves, and a multiline nested leaf without choosing any
