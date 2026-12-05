@@ -407,6 +407,14 @@ expectError("Chaos encounter count must be a whole number", function()
 end)
 eq(calls.add, beforePairAdd + 1, "Chaos pair reused request id mutated")
 
+-- The frontend omits duration, so the selected curse keeps its native count.
+resetTraits()
+M.dispatch("acquire_chaos_pair", {
+  blessing = "ChaosHealthBlessing", curse = "ChaosDamageCurse", rarity = "Rare",
+  requestId = "chaos-pair-native-duration", includeCatalogs = false,
+})
+eq(CurrentRun.Hero.Traits[1].RemainingUses, 4, "Chaos pair overrode native duration")
+
 -- A pair outside its blessing's options is refused before any mutation.
 resetTraits()
 local beforeRefused = calls.add

@@ -658,23 +658,17 @@ struct Main {
               "force exact confirmation did not dispatch with force=true")
 
         // Reverse transition: .exact (game-controlled rarity, no level) -> .chaos requires review,
-        // and shortcut rejects cleanly if encounters invalid or chaos capability revoked.
+        // and the shortcut rejects cleanly if the Chaos capability is revoked.
         model.selectedExactBoon = gameRarityExact.id
         check(model.activateAcquisition(.exact), "fixture could not select game-rarity exact reward")
         check(!model.acquisitionSupportsLevel && !model.acquisitionAllowsCallerRarity,
               "game-rarity reward retained level or caller rarity")
-        model.chaosEncounters = "5"
         model.performShortcut(.acquireChaosPair)
         check(model.acquisitionReviewAction == .chaos, "reverse .exact -> .chaos transition skipped review")
         check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged",
               "reverse Chaos shortcut did not present review warning")
         check(!model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id),
               "ordinary Chaos button bypassed pending review")
-        model.chaosEncounters = "0"
-        model.performShortcut(.acquireChaosPair)
-        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
-              "pending Chaos review masked invalid encounters shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
-        model.chaosEncounters = "5"
         model.capabilities["acquireChaosPair"] = false
         model.performShortcut(.acquireChaosPair)
         check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
@@ -800,8 +794,7 @@ struct Main {
             let encountersField = textFields(in: host).first { $0.accessibilityIdentifier() == "hades2.spawn.chaosEncounters" }
             check(levelField?.isEnabled == true && levelField?.isEditable == true,
                   "Owner Decision #4: acquisitionLevel disabled while catalog populated")
-            check(encountersField?.isEnabled == true && encountersField?.isEditable == true,
-                  "Owner Decision #4: chaosEncounters disabled while catalog populated")
+            check(encountersField == nil, "Chaos pair exposed a duration override field")
             let acquireTitle = localization.string("hades2.spawn.acquire")
             let acquireButtons = nativeAccessibilityControls(host).filter {
                 $0.role == "AXButton" && $0.label == acquireTitle
@@ -903,12 +896,11 @@ struct Main {
             pump(0.10)
             guard let liveLevelField = textFields(in: host).first(where: {
                 $0.accessibilityIdentifier() == "hades2.acquisition.level" && $0.isEditable
-            }),
-                  let liveEncountersField = textFields(in: host).first(where: {
-                      $0.accessibilityIdentifier() == "hades2.spawn.chaosEncounters" && $0.isEditable
-                  }) else {
-                fail("acquisitionLevel or chaosEncounters text field missing in view fixture")
+            }) else {
+                fail("acquisitionLevel text field missing in view fixture")
             }
+            check(!textFields(in: host).contains { $0.accessibilityIdentifier() == "hades2.spawn.chaosEncounters" },
+                  "connected Chaos pair exposed a duration override field")
             let invalidLevelMessage = localization.string("hades2.acquisition.invalidLevel")
             check(window.makeFirstResponder(liveLevelField), "could not focus acquisitionLevel")
             if let editor = liveLevelField.currentEditor() as? NSTextView {
@@ -934,30 +926,6 @@ struct Main {
             check(model.acquisitionLevel == "4" && liveLevelField.accessibilityHelp() == nil,
                   "acquisitionLevel did not trim whitespace or clear validation help: '\(model.acquisitionLevel)'")
 
-            let invalidEncountersMessage = localization.string("hades2.error.chaosEncountersRange")
-            check(window.makeFirstResponder(liveEncountersField), "could not focus chaosEncounters")
-            if let editor = liveEncountersField.currentEditor() as? NSTextView {
-                editor.selectAll(nil)
-                editor.insertText("0", replacementRange: editor.selectedRange())
-            }
-            window.makeFirstResponder(nil)
-            pump(0.08)
-            check(liveEncountersField.accessibilityHelp() == invalidEncountersMessage && model.chaosEncounters == "0",
-                  "invalid encounters commit did not report validation help: \(liveEncountersField.accessibilityHelp() ?? "nil")")
-            check(window.makeFirstResponder(liveEncountersField), "could not refocus chaosEncounters")
-            window.makeFirstResponder(nil)
-            pump(0.08)
-            check(liveEncountersField.accessibilityHelp() == invalidEncountersMessage && model.chaosEncounters == "0",
-                  "unchanged blur altered invalid chaosEncounters state")
-            check(window.makeFirstResponder(liveEncountersField), "could not refocus chaosEncounters for trim test")
-            if let editor = liveEncountersField.currentEditor() as? NSTextView {
-                editor.selectAll(nil)
-                editor.insertText(" 12 ", replacementRange: editor.selectedRange())
-            }
-            window.makeFirstResponder(nil)
-            pump(0.08)
-            check(model.chaosEncounters == "12" && liveEncountersField.accessibilityHelp() == nil,
-                  "chaosEncounters did not trim whitespace or clear validation help: '\(model.chaosEncounters)'")
         }
 
         // Preserve the supported idle success path as well as rejecting
