@@ -486,7 +486,7 @@
     }
   },
   "registry": {
-    "owner": "Backend/games/hades2",
+    "owner": "Modules/hades2/backend",
     "classPolicies": {
       "native_game": {
         "lifecycle": "active",
