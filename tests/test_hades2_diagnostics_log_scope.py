@@ -32,7 +32,7 @@ class FakeAdapter:
         raise AssertionError("diagnostic export must not enumerate private user Profiles")
 
 
-diagnostics_source = (ROOT / "Backend/games/hades2/diagnostics.py").read_text(encoding="utf-8")
+diagnostics_source = (ROOT / "Modules/hades2/backend/diagnostics.py").read_text(encoding="utf-8")
 assert not hasattr(diagnostics, "export_diagnostics"), "Python export_diagnostics ZIP builder must be removed"
 assert "export_diagnostics" not in command_contract.COMMAND_SPECS
 for forbidden in ("zipfile", "current-session.json", "trainer-host.log", "log_dir"):

@@ -6,7 +6,7 @@ from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
 
 ROOT = Path(__file__).resolve().parents[1]
 LUA = require_lua52("Hades II exact standalone effects")
-RUNTIME = ROOT / "Backend/games/hades2/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
 
 SCENARIO = r"""
 SessionState = {}
