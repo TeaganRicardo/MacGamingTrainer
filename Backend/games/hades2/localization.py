@@ -150,6 +150,11 @@ def _render_official_description(raw, names, language, garden_seed_grow_times=No
     lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in rendered.split('\n')]
     text = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
     text = re.sub(r' +([,，。.!！?？:：;；])', r'\1', text)
+    if language == 'zh-CN':
+        # Native Chinese records sometimes retain spaces around icon/resource
+        # tokens. Once both sides resolve to CJK text, keep Chinese typography
+        # compact instead of exposing an artificial gap between characters.
+        text = re.sub(r'(?<=[\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])', '', text)
     if language == 'en':
         text = re.sub(r'(…%?)(?=[A-Za-z])', r'\1 ', text)
     if not any(character.isalnum() for character in text):

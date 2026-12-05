@@ -897,6 +897,7 @@ private struct ResourceFixtureView: View {
 private func exerciseNativePopupDescriptions() {
     let first = NSObject(), second = NSObject()
     var dwell = TrainerPopupDescriptionDwell()
+    check(TrainerPopupDescriptionDwell.delay == 0.200, "native description dwell must remain 200 ms")
     check(!dwell.isReady(for: ObjectIdentifier(first), at: 0), "hover showed without dwelling")
     check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.199), "hover showed before 200 ms")
     check(dwell.isReady(for: ObjectIdentifier(first), at: 0.200), "hover did not show at 200 ms")
@@ -994,9 +995,13 @@ private func exercisePopupDescriptionMenuPerformance() {
 
     func visibleRows(_ menu: NSMenu) -> [(Int, NSRect)] {
         let frame = menu.accessibilityFrame()
+        guard !frame.isEmpty else { return [] }
+        let screenFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame ?? frame
+        let viewport = frame.intersection(screenFrame)
         return menu.items.enumerated().compactMap { index, item in
             let rect = item.accessibilityFrame()
-            return rect.isEmpty || !rect.intersects(frame) ? nil : (index, rect)
+            return rect.isEmpty || !rect.intersects(viewport) ? nil : (index, rect)
         }
     }
 
@@ -1034,17 +1039,16 @@ private func exercisePopupDescriptionMenuPerformance() {
                 check(hitP95MS < (1000.0 / 60.0),
                       "large-menu accessibility hit-test exceeded one 60 Hz frame")
 
-                if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
-                    let cursor = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
-                    _ = CGWarpMouseCursorPosition(cursor)
-                    if let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line,
-                                            wheelCount: 1, wheel1: -18, wheel2: 0, wheel3: 0) {
-                        scroll.location = cursor
-                        scroll.post(tap: .cghidEventTap)
-                    }
+                // Drive the same native menu-tracking path as keyboard browsing.
+                // Arrow navigation scrolls long menus without invoking an item action.
+                for _ in 0..<48 {
+                    CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true)?
+                        .post(tap: .cghidEventTap)
+                    CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: false)?
+                        .post(tap: .cghidEventTap)
                 }
 
-                let scrollTimer = Timer(timeInterval: 0.18, repeats: false) { _ in
+                let scrollTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
                     MainActor.assumeIsolated {
                         let after = visibleRows(menu)
                         lastVisible = after.first?.0
