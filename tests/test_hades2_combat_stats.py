@@ -61,6 +61,10 @@ local animationDefaults = {
   AxeSwipe2 = { Scale = 2.0 },
   AxeSwipe1_Apollo = { Scale = 2.5 },
   AxeSwipe2_Apollo = { Scale = 2.5 },
+  -- Distinct sentinel baselines keep control effects outside the sweep multiplier.
+  AxeNova_Apollo = { Scale = 1.6 },
+  AxeSwipeUpper_Apollo = { Scale = 1.4 },
+  AxeSwipe2Spin_Apollo = { Scale = 1.8 },
 }
 local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
@@ -75,7 +79,6 @@ local nativeCreateAnimation = function(args)
 end
 CreateAnimation = nativeCreateAnimation
 function LastCreatedAnimation() return createdAnimations[#createdAnimations] end
-function CreatedAnimationCount() return #createdAnimations end
 function IsNativeCreateAnimation() return CreateAnimation == nativeCreateAnimation end
 
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
@@ -237,9 +240,9 @@ def test_combat_stats():
                 CheckAnimation("AxeSwipe2", 4)
                 CheckAnimation("AxeSwipe1_Apollo", 5)
                 CheckAnimation("AxeSwipe2_Apollo", 5)
-                CheckAnimation("AxeNova_Apollo", nil)
-                CheckAnimation("AxeSwipeUpper_Apollo", nil)
-                CheckAnimation("AxeSwipe2Spin_Apollo", nil)
+                CheckAnimation("AxeNova_Apollo", 1.6)
+                CheckAnimation("AxeSwipeUpper_Apollo", 1.4)
+                CheckAnimation("AxeSwipe2Spin_Apollo", 1.8)
                 assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1", Property = "Scale" }) == 2.0)
                 assert(GetBaseDataValue({ Type = "Animation", Name = "AxeSwipe1_Apollo", Property = "Scale" }) == 2.5)
                 CreateAnimation({ Name = "AxeSwipe1", DestinationId = 999 })
@@ -248,6 +251,12 @@ def test_combat_stats():
                 CreateAnimation(explicitScale)
                 assert(explicitScale.Scale == 3.25 and LastCreatedAnimation().Scale == 6.5,
                   "the active area multiplier must apply once to an explicit native instance scale")
+                local burstScale = { Name = "AxeNova_Apollo", DestinationId = CurrentRun.Hero.ObjectId, Scale = 1.6 }
+                CreateAnimation(burstScale)
+                assert(LastCreatedAnimation().Scale == 1.6, "the third-hit burst must retain its own scale")
+                local unrelatedScale = { Name = "AxeSwipeUpper_Apollo", DestinationId = CurrentRun.Hero.ObjectId, Scale = 1.4 }
+                CreateAnimation(unrelatedScale)
+                assert(LastCreatedAnimation().Scale == 1.4, "unrelated Attack/Special effects must retain their own scale")
             """)
             set_stat("attackRange", 100)
             transport.evaluate("""
@@ -293,8 +302,8 @@ def test_combat_stats():
                 CheckAnimation("AxeSwipe2", 4)
                 CheckAnimation("AxeSwipe1_Apollo", 5)
                 CheckAnimation("AxeSwipe2_Apollo", 5)
-                CheckAnimation("AxeNova_Apollo", nil)
-                CheckAnimation("AxeSwipeUpper_Apollo", nil)
+                CheckAnimation("AxeNova_Apollo", 1.6)
+                CheckAnimation("AxeSwipeUpper_Apollo", 1.4)
                 CheckWeapon("WeaponLobSpecial", "BlastRadiusMultiplier", 1.8)
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
                 rebuildFault = true
