@@ -179,7 +179,7 @@ localization._OFFICIAL_TEXT_CACHE.clear()
 # The resident source must not remain a second resource-name catalog. It emits
 # stable presentation identities, while the Swift view selects the localized
 # section supplied by the Hades presentation boundary.
-lua = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+lua = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 assert "Resource DisplayName values from build 1.139672" not in lua
 assert "name = names[id] or id" not in lua
 assert "displayId =" in lua

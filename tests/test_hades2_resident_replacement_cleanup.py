@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from core.adapter import AdapterError
 from games.hades2.resident_session import Hades2ResidentSession
 
-lua = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+lua = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 prefix = lua[:lua.index("if __MacGamingTrainerV1 == nil then")]
 
 # Replacing a resident is a transaction over hook ownership. If old cleanup
