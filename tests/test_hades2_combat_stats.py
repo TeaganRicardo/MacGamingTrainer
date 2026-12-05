@@ -320,6 +320,14 @@ def test_combat_stats():
                 SwapSpecialProjectile("ProjectileThrowBlink")
                 CheckProjectile("WeaponLobSpecial", "BlastStartRadius", 252)
             """)
+            transport.evaluate("""
+                local savedBaseDataValue = GetBaseDataValue
+                GetBaseDataValue = nil
+                __MacGamingTrainerV1.weaponStats.release("attackRange")
+                CheckWeapon("WeaponAxe", "ProjectileScaleMultiplier", 1.2)
+                assert(IsNativeCreateAnimation(), "release must restore the owned CreateAnimation hook without animation lookup")
+                GetBaseDataValue = savedBaseDataValue
+            """)
             assert set_stat("attackRange") == {"value": 100, "locked": False}
             transport.evaluate("""
                 assert(IsNativeCreateAnimation(), "unlock must release the owned CreateAnimation hook")
