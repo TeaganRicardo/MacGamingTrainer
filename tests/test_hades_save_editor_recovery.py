@@ -1,4 +1,6 @@
 """Selected-file races, verified rollback and outcome-unknown non-replay."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import stat
 import sys

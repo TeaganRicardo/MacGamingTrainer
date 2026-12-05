@@ -1,6 +1,7 @@
 """Hades I typed payloads, native numeric drafts and captured-hero requests."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import json
 import os

@@ -1,4 +1,5 @@
 """The pinned native Save identity generator must remain executable/reproducible."""
+MGT_TEST_OWNER = "hades2"
 
 import hashlib
 import subprocess

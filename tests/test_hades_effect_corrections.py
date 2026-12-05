@@ -1,4 +1,6 @@
 """Native rank preservation and exact Patroclus effect acquisition contracts."""
+MGT_TEST_OWNER = "hades"
+
 import ast
 import json
 from pathlib import Path

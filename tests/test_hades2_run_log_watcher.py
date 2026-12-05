@@ -1,4 +1,5 @@
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades2"
 
 from macos_fixture_policy import launch_fixture
 from fixture_budgets.hades2_panels import JOURNEY_BUDGETS

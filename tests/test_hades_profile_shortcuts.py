@@ -1,6 +1,7 @@
 """Verify D4 in Hades I: Profiles save and restore shortcuts while older profiles keep bindings unchanged."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import json
 import shutil

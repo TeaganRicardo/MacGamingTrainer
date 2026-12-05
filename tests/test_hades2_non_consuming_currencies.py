@@ -3,6 +3,8 @@
 Native resource/UI entry points are in-memory fixtures of the supported build.
 This does not launch Hades II or access a real save.
 """
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

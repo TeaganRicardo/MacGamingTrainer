@@ -1,4 +1,6 @@
 """Portable Hades I mailbox client, transport fallback/routing, and worker non-replay tests."""
+MGT_TEST_OWNER = "hades"
+
 import json
 import os
 from pathlib import Path

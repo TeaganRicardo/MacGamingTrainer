@@ -11,6 +11,7 @@ disabled, and fails closed when a variant write is rejected.
 Reproduction order matters: this is the RED fixture for the defect.  Before the
 fix the variant assertions fail because only ``WeaponCast`` was gated.
 """
+MGT_TEST_OWNER = "hades2"
 
 import subprocess
 import tempfile

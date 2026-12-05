@@ -1,4 +1,6 @@
 """An attached Hades runtime refuses changed definitions before another command."""
+MGT_TEST_OWNER = "hades"
+
 import tempfile
 import unittest
 from unittest.mock import patch

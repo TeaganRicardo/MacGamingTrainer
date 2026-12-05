@@ -1,4 +1,6 @@
 """Disconnect outcomes cross the real worker, facade and adapter interfaces."""
+MGT_TEST_OWNER = "hades2"
+
 import io
 import json
 import sys

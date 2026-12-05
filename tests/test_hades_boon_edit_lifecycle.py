@@ -5,6 +5,8 @@ AddTraitData and CloseScreen call order at the ownership seam. Native rendering
 and disk persistence are represented here; actual game save/load acceptance is
 separate. No captured or real user save paths are read by this test.
 """
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import subprocess

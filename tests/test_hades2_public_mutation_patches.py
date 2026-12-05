@@ -1,4 +1,6 @@
 """Runtime wire replies preserve all changes while omitting untouched domains."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import json
 from pathlib import Path

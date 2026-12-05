@@ -1,4 +1,5 @@
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades2"
 
 import os
 import shutil

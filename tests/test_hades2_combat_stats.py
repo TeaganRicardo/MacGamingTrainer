@@ -1,4 +1,5 @@
 """Exercise observed locks through native weapon rebuilds and shared trait getters."""
+MGT_TEST_OWNER = "hades2"
 
 # ruff: noqa: E402
 

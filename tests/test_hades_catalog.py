@@ -1,4 +1,6 @@
 """Hades native reward identity, bilingual search and generated pool boundaries."""
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import sys

@@ -1,4 +1,5 @@
 """Native dialogue reset authority must not derive from a recorded boolean."""
+MGT_TEST_OWNER = "hades2"
 
 import dataclasses
 import struct

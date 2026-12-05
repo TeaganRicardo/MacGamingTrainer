@@ -1,4 +1,6 @@
 """Entity-first Save query contracts: stable groups, bilingual match and bounded pages."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 from pathlib import Path
 

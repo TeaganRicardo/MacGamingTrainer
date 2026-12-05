@@ -1,4 +1,6 @@
 """Stored gift quantities are editable without synthesizing gift events."""
+MGT_TEST_OWNER = "hades2"
+
 from pathlib import Path
 import sys
 import tempfile

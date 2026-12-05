@@ -1,3 +1,5 @@
+MGT_TEST_OWNER = "hades2"
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

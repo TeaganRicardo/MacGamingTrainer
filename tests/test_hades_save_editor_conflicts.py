@@ -1,4 +1,6 @@
 """Hades I basket conflicts include the opposite side of a parent entry."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 import tempfile

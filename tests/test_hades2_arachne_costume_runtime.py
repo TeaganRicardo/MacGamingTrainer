@@ -1,3 +1,5 @@
+MGT_TEST_OWNER = "hades2"
+
 from pathlib import Path
 import subprocess
 import tempfile

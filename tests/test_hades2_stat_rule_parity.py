@@ -1,3 +1,5 @@
+MGT_TEST_OWNER = "hades2"
+
 import ast
 import re
 from decimal import Decimal

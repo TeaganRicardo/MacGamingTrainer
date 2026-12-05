@@ -1,4 +1,6 @@
 """Hades I durable desired state against the real adapter, worker and resident Lua."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import tempfile
 

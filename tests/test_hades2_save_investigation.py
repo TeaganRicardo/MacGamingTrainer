@@ -1,4 +1,5 @@
 """Source-backed dialogue investigation across absent, duplicate and transient owners."""
+MGT_TEST_OWNER = "hades2"
 
 import hashlib
 import sys

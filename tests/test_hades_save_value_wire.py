@@ -1,4 +1,6 @@
 """Hades typed values retain native bits through actual Swift JSON wire output."""
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import shutil

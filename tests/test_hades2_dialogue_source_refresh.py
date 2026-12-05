@@ -1,4 +1,5 @@
 """Consumed-source freshness and explicit browsing at the public Save seams."""
+MGT_TEST_OWNER = "hades2"
 
 import hashlib
 import os

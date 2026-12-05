@@ -1,6 +1,7 @@
 """Hades II model/typed API/real Host-session behavior without foreground activation."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades2"
 
 import json
 import os
