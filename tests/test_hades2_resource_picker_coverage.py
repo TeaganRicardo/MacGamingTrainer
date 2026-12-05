@@ -31,8 +31,12 @@ assert report["totals"] == {
     "unresolvedContextValues": [],
 }
 assert selectors["InventoryScreen_ResourcesTab"]["missingBothLanguages"] == ["MysteryResource"]
-assert len(report["sourceHashesSHA256"]) == 4
-assert all(len(value) == 64 for value in report["sourceHashesSHA256"].values())
+assert report["sourceHashesSHA256"] == {
+    "ResourceData.lua": "94b2dc9edc22c34b213ab78dea42f2dc76c80cbcfde14104cbe772b254a29b03",
+    "GardenData.lua": "d7b1789c4064ee2f0fe42852abf7c847bca34ba2084d2b7d915e19953d2fee12",
+    "HelpText.en.sjson": "955a0e05b1072d7d60eadd6240f59133191406078b153805c32ed76900f21e8b",
+    "HelpText.zh-CN.sjson": "688bb11c9abd68514e94805ee93ca05473c5b998521670e2eb32930c56415283",
+}
 assert report["seedGrowTimeUnit"] == "TimeTicks"
 assert "not seconds" in report["tokenPolicies"]["!Icons.Clock"]
 assert report["seedGrowTimeMax"] == {
