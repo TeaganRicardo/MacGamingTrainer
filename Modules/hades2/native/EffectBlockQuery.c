@@ -230,7 +230,12 @@ static int receivedFireFx(uint32_t serial) {
 
 static int matchesFxName(const char *actual, const char *name, int family) {
     size_t prefix = strlen(name);
-    return !strcmp(actual, name) || (family && !strncmp(actual, name, prefix) && actual[prefix] == '_');
+    const int directStaff = family && !strcmp(name, "StaffBallProjectileCharged");
+    if (!strcmp(actual, name)) return !directStaff;
+    if (!family || strncmp(actual, name, prefix) || actual[prefix] != '_') return 0;
+    /* Only suffixed Charged graphics start directly. The unsuffixed loop
+     * receives the intro's scale via ChainTo; shadows are separate effects. */
+    return !directStaff || !strchr(actual + prefix + 1, '_');
 }
 
 static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
@@ -325,6 +330,7 @@ static int scaleAttachedFx(lua_State *state, int mode) {
         static const char *const families[] = {
             "StaffComboAttack1", "StaffComboAttack1Dash", "DaggerProjectileCurved",
             "DaggerThrowMorrigan", "DaggerProjectileFx", "LobSpecialFx",
+            "StaffBallProjectileIn", "StaffBallProjectileChargedIn", "StaffBallProjectileCharged",
         };
         if (!layout.findProjectile) return 0;
         int body = mode == FX_PROJECTILE_BODY;

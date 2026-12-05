@@ -79,6 +79,14 @@ local projectileDefaults = {
 local weapons = DeepCopyTable(weaponDefaults)
 local projectiles = DeepCopyTable(projectileDefaults)
 FireFxCalls = {}
+ProjectileScaleCalls = {}
+TestHelAspect = false
+local originalHeroHasTrait = HeroHasTrait
+function HeroHasTrait(name, ...)
+  if name == "LobGunAspect" then return TestHelAspect end
+  if originalHeroHasTrait then return originalHeroHasTrait(name, ...) end
+end
+function SetProjectileScale(args) ProjectileScaleCalls[#ProjectileScaleCalls + 1] = args end
 local projectileHandlers, visualJobs, liveVisualProjectiles = {}, {}, {}
 local startFxReady, startFxAttempts = false, 0
 function OnProjectileCreation(handler)
@@ -369,6 +377,29 @@ def test_combat_stats():
                 assert(#FireFxCalls == 8)
                 assert(FireFxCalls[5][1] == 85 and FireFxCalls[5][3] == 2)
                 for i = 6, 8 do assert(FireFxCalls[i][3] == 1.5) end
+                assert(#ProjectileScaleCalls == 0)
+                TestHelAspect = true
+                SimulateProjectileCreation("ProjectileLobGunRift", 94, "LobSpecialFx_Hel")
+                SimulateProjectileCreation("ProjectileThrowCharged", 95, "LobSpecialFx_Hel", { ObjectId = 909 })
+                assert(#ProjectileScaleCalls == 0)
+                SimulateProjectileCreation("ProjectileThrowCharged", 96, "LobSpecialFx_Hel")
+                SimulateProjectileCreation("ProjectileThrowCharged", 97, "LobSpecialFx_Hel")
+                VisualTick(true)
+                assert(#ProjectileScaleCalls == 2)
+                for i, args in ipairs(ProjectileScaleCalls) do
+                  assert(args.Id == 95 + i and args.Fraction == 1.5 and args.Duration == 0)
+                end
+                local helLua = { Name = "ProjectileThrowCharged", WeaponName = "WeaponLobSpecial",
+                  Id = CurrentRun.Hero.ObjectId, ScaleMultiplier = 1.2 }
+                assert(CreateProjectileFromUnit(helLua) == helLua)
+                TestHelAspect = false
+                FireFxCalls = {}
+                SimulateProjectileCreation("ProjectileStaffBall", 101, "StaffBallProjectileIn_Anubis")
+                SimulateProjectileCreation("ProjectileStaffBallCharged", 102, "StaffBallProjectileChargedIn")
+                SimulateProjectileCreation("ProjectileStaffBallCharged", 103, "StaffBallProjectileCharged_Apollo")
+                VisualTick(true)
+                assert(#FireFxCalls == 3)
+                for i, call in ipairs(FireFxCalls) do assert(call[1] == 100 + i and call[3] == 1.5) end
                 CheckWeapon("WeaponSuitDash", "BlastRadiusMultiplier", 2.4)
                 local victim = { ObjectId = 99 }
                 local pull = { Radius = 500, RadiusEx = 900, PlayerDistance = 400, ScaleY = 0.55,

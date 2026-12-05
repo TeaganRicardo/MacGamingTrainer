@@ -250,6 +250,10 @@ static void testNativeFireFx(lua_State *L) {
     float scales[MAX_LINKED_LAYERS];
     assert(callableThread());
     assert(unitIdentity(&layout, readSelf, NULL, 7, &fixtureOwner) == 1 && fixtureOwner == owner);
+    assert(matchesFxName("StaffBallProjectileCharged_Apollo", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged_Hera_Shadow", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged_Apollo", "StaffBallProjectileChargedIn", 1));
     assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, 0, 0, "StasisStun", &chosen, &selectedSerial));
     assert(chosen == (uintptr_t)root && selectedSerial == serial);
     assert(prepareFireFxScale(readSelf, NULL, chosen, 2, 0, layers, scales) == 2);

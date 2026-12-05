@@ -1806,6 +1806,12 @@ if __MacGamingTrainerV1 == nil then
     -- These effective Graphic families live on the projectile, not the weapon
     -- flash. Prefixes are delimited so separate trail emitters do not match.
     local projectileBodyFx = {
+      -- AnimationManager follows ChainTo with CopyState, including the
+      -- source's scale. Target only the starting stage, never the loop again.
+      ProjectileStaffBall = { stat = "specialRange", weapon = "WeaponStaffBall",
+        families = { "StaffBallProjectileIn" } },
+      ProjectileStaffBallCharged = { stat = "specialRange", weapon = "WeaponStaffBall",
+        families = { "StaffBallProjectileChargedIn", "StaffBallProjectileCharged" } },
       ProjectileStaffSwing1 = { weapon = "WeaponStaffSwing", families = { "StaffComboAttack1" } },
       ProjectileStaffDash = { weapon = "WeaponStaffDash", families = { "StaffComboAttack1Dash" } },
       ProjectileStaffDashHuge = { weapon = "WeaponStaffDash", families = { "StaffComboAttack1Dash" } },
@@ -1819,16 +1825,24 @@ if __MacGamingTrainerV1 == nil then
     local function scaleProjectileVisual(trigger)
       local route = type(trigger) == "table" and (projectileStartFx[trigger.name] or projectileBodyFx[trigger.name])
       if not route then return end
-      local native = __MGTHadesNativeV1
-      if type(native) ~= "table" then return end
-      local scale = native.scaleProjectileStartFx
-      if route.families then scale = native.scaleProjectileBodyFx end
-      if type(scale) ~= "function" then return end
       local hero, id = M.runtimeOwners.hero(), trigger.ProjectileId
       if not hero or trigger.TriggeredByTable ~= hero or not finite(id) or id % 1 ~= 0 or id <= 0 then return end
       local stat = route.stat or "attackRange"
       local factor = fireFxScale(stat, route.weapon, hero)
       if not factor then return end
+      -- With Hel equipped, DoThrowEx takes CustomThrowEx; these waves only
+      -- come from the rift's native SpawnOnDetonate, not the Lua wave hook.
+      -- SpawnObject forwards the BlinkWeapon, but Projectile::Init only
+      -- takes its projectile scale from GunWeapon. Scale the wave body here.
+      if trigger.name == "ProjectileThrowCharged" and type(SetProjectileScale) == "function"
+          and type(HeroHasTrait) == "function" and HeroHasTrait("LobGunAspect") then
+        SetProjectileScale({ Id = id, Fraction = factor, Duration = 0 })
+      end
+      local native = __MGTHadesNativeV1
+      if type(native) ~= "table" then return end
+      local scale = native.scaleProjectileStartFx
+      if route.families then scale = native.scaleProjectileBodyFx end
+      if type(scale) ~= "function" then return end
       local names = route.families
       if not names then
         local effect = GetProjectileDataValue({ Id = id, Property = "StartFx" })
@@ -1874,7 +1888,8 @@ if __MacGamingTrainerV1 == nil then
             -- CheckAxeNova's Lua spawn has no originating weapon. Native
             -- SpawnOnDetonate already inherits and does not pass here.
             stat, weapon, property = "attackRange", "WeaponAxe", "BlastRadiusModifier"
-          elseif args.Name == "ProjectileThrowCharged" and args.WeaponName == "WeaponLobSpecial" then
+          elseif args.Name == "ProjectileThrowCharged" and args.WeaponName == "WeaponLobSpecial"
+              and not (type(HeroHasTrait) == "function" and HeroHasTrait("LobGunAspect")) then
             -- The Skull's Lua omega waves have a BlinkWeapon origin. The
             -- game's Lua projectile path only inherits GunWeapon scaling.
             -- The regular BlinkWeapon projectile has its own native path.
