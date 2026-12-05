@@ -8,6 +8,7 @@ import sys
 import time
 
 from core.adapter import AdapterError
+from . import config
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
 from .native_mailbox import install_command_mailbox, prepare_command_mailbox
@@ -31,7 +32,7 @@ class HadesLuaTransport:
         if self.mailbox_mode not in ('mailbox', 'lldb'):
             raise ValueError('MGT_HADES_TRANSPORT must be mailbox or lldb')
         self.manifest = json.loads(Path(__file__).with_name('symbols.json').read_text())
-        self.supported_build = json.loads(Path(__file__).with_name('module.json').read_text())['supportedBuild']
+        self.supported_build = dict(config.SUPPORTED_BUILD)
         lldb.SBDebugger.Initialize()
         self.debugger = lldb.SBDebugger.Create()
         self.debugger.SetAsync(True)

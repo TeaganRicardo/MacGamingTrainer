@@ -48,8 +48,10 @@ def exercise(game):
             roots=(SaveRootSpec("main", str(saves), ("Profile*.sav",)),),
             provider=None, hot_backup=True, restore_policy="stoppedOnly", staged_restore=True,
         )
-        module = ROOT / "Backend/games" / game
-        version = json.loads((module / "module.json").read_text())["protocolVersion"]
+        manifest = (ROOT / "Modules/hades/module.json" if game == "hades"
+                    else ROOT / "Backend/games" / game / "module.json")
+        module = manifest.parent
+        version = json.loads(manifest.read_text(encoding="utf-8"))["protocolVersion"]
         context = GameAdapterContext(game, game, version, module, {}, save_management=spec, home=base / "home")
         adapter = (HadesAdapter(context, runtime=NoRuntime(),
                                preferences=HadesPreferenceStore(base / "preferences.json"))
