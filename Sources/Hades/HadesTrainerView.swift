@@ -228,8 +228,6 @@ struct HadesTrainerView: View {
             emphasized: model.canEditIntent,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            actualValue: model.features[HadesFeature.gameSpeed.rawValue]?.actualNumber,
-            desiredValue: model.number(.gameSpeed),
             onEditingChanged: { active in
                 gameSpeedEditing = active
                 if !active { gameSpeedPreview = nil }

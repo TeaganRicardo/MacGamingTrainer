@@ -2,7 +2,6 @@ import SwiftUI
 
 package struct TrainerTimeWarpRow: View {
     @Environment(\.trainerTheme) private var theme
-    @EnvironmentObject private var localization: TrainerLocalizationStore
 
     let title: String
     let icon: String
@@ -17,8 +16,6 @@ package struct TrainerTimeWarpRow: View {
     let emphasized: Bool
     let decreaseShortcut: String?
     let increaseShortcut: String?
-    let actualValue: Double?
-    let desiredValue: Double
     let onEditingChanged: (Bool) -> Void
     let onCommit: (TrainerTextField.Completion) -> String
     let onPreviewValue: (Double?) -> Void
@@ -47,8 +44,6 @@ package struct TrainerTimeWarpRow: View {
         emphasized: Bool,
         decreaseShortcut: String?,
         increaseShortcut: String?,
-        actualValue: Double?,
-        desiredValue: Double,
         onEditingChanged: @escaping (Bool) -> Void,
         onCommit: @escaping (TrainerTextField.Completion) -> String,
         onPreviewValue: @escaping (Double?) -> Void
@@ -66,59 +61,42 @@ package struct TrainerTimeWarpRow: View {
         self.emphasized = emphasized
         self.decreaseShortcut = decreaseShortcut
         self.increaseShortcut = increaseShortcut
-        self.actualValue = actualValue
-        self.desiredValue = desiredValue
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
         self.onPreviewValue = onPreviewValue
     }
 
-    private func formattedSpeed(_ value: Double) -> String {
-        String(format: "%.1f", value)
-    }
-
     package var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TrainerLabeledControlRow(
-                title: title,
-                icon: icon,
-                tint: emphasized ? theme.accent : theme.inactive,
-                emphasized: emphasized,
-                helpText: helpText
-            ) {
-                TrainerNumberField(
-                    text: $input,
-                    placeholder: placeholder,
+        TrainerLabeledControlRow(
+            title: title,
+            icon: icon,
+            tint: emphasized ? theme.accent : theme.inactive,
+            emphasized: emphasized,
+            helpText: helpText
+        ) {
+            TrainerNumberField(
+                text: $input,
+                placeholder: placeholder,
+                accessibilityLabel: accessibilityLabel,
+                width: theme.inlineFieldWidth,
+                enabled: enabled,
+                onEditingChanged: onEditingChanged,
+                onCommit: onCommit
+            )
+            Text("×").foregroundStyle(.secondary)
+            TrainerShortcutBadgeSlot(text: decreaseShortcut)
+            TrainerGamePageVisibilityGate { pageVisible in
+                TrainerMappedSlider(
+                    value: $sliderValue,
+                    mapping: mapping,
                     accessibilityLabel: accessibilityLabel,
-                    width: theme.inlineFieldWidth,
-                    enabled: enabled,
-                    onEditingChanged: onEditingChanged,
-                    onCommit: onCommit
+                    accessibilityHint: accessibilityHint,
+                    enabled: enabled && pageVisible,
+                    onPreviewValue: onPreviewValue
                 )
-                Text("×").foregroundStyle(.secondary)
-                TrainerShortcutBadgeSlot(text: decreaseShortcut)
-                TrainerGamePageVisibilityGate { pageVisible in
-                    TrainerMappedSlider(
-                        value: $sliderValue,
-                        mapping: mapping,
-                        accessibilityLabel: accessibilityLabel,
-                        accessibilityHint: accessibilityHint,
-                        enabled: enabled && pageVisible,
-                        onPreviewValue: onPreviewValue
-                    )
-                    .frame(width: 200)
-                }
-                TrainerShortcutBadgeSlot(text: increaseShortcut)
+                .frame(width: 200)
             }
-            if let actual = actualValue {
-                let key = abs(actual - desiredValue) < 0.000001
-                    ? "host.timeWarp.actual" : "host.timeWarp.pending"
-                Text(localization.presentation(key, arguments: [formattedSpeed(actual)]))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.rowHorizontalPadding)
-                    .padding(.bottom, theme.inlineRowVerticalPadding)
-            }
+            TrainerShortcutBadgeSlot(text: increaseShortcut)
         }
         .trainerGroupedRows()
     }
