@@ -1009,7 +1009,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
     patched = {}
     body = "    var body: some View {\n"
     for name in ("Hades2View", "Views/Hades2ValuesSection"):
-        source = ROOT / f"Sources/Hades2/{name}.swift"
+        source = ROOT / f"Modules/hades2/frontend/{name}.swift"
         text = source.read_text(encoding="utf-8")
         assert text.count(body) == 1, source
         patched[source] = root / source.name
@@ -1017,7 +1017,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
             text.replace(body, body + f'        let _ = SectionObservationProbe.record("{source.stem}")\n'),
             encoding="utf-8",
         )
-    gathering = ROOT / "Sources/Hades2/Views/Hades2GatheringPanel.swift"
+    gathering = ROOT / "Modules/hades2/frontend/Views/Hades2GatheringPanel.swift"
     enabled = "canGenerate: model.canGenerateGathering(family),"
     text = gathering.read_text(encoding="utf-8")
     assert text.count(enabled) == 1

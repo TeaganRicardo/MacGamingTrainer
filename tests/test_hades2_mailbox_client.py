@@ -212,7 +212,7 @@ class MailboxClientTests(unittest.TestCase):
             "-DMGT_MAILBOX_PORTABLE_TEST", "-fPIC",
             "-dynamiclib" if sys.platform == "darwin" else "-shared",
             "-I", str(ROOT / "Modules/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"),
-            str(ROOT / "Backend/games/hades2/native/CommandMailbox.c"),
+            str(ROOT / "Modules/hades2/native/CommandMailbox.c"),
             str(ROOT / "tests/fixtures/hades2/mailbox_client.c"),
             "-o", str(cls.library_path),
         ], check=True)

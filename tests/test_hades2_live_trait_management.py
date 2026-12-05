@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LUA = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text()
 CATALOG = (ROOT / "Modules/hades2/backend/catalog.py").read_text()
-TYPES = (ROOT / "Sources/Hades2/Hades2Types.swift").read_text()
+TYPES = (ROOT / "Modules/hades2/frontend/Hades2Types.swift").read_text()
 
 
 def test_current_run_traits_reuse_official_bilingual_localization_seam():

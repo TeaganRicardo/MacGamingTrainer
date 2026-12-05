@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-mailbox-protocol-") as temporary:
         compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O2",
         "-DMGT_MAILBOX_PORTABLE_TEST",
         "-I", str(ROOT / "Modules/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"),
-        str(ROOT / "Backend/games/hades2/native/CommandMailbox.c"),
+        str(ROOT / "Modules/hades2/native/CommandMailbox.c"),
         str(ROOT / "tests/fixtures/hades2/mailbox_protocol.c"),
         "-o", str(executable),
     ], check=True)
