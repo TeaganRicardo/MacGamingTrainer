@@ -68,13 +68,18 @@ class CommandMailboxLibrary:
     main_update: int
 
 
-def prepare_command_mailbox(transport, lldb):
-    """Load the universal mailbox dylib into the verified stopped Hades x86_64 target."""
+def command_mailbox_library_path() -> Path:
+    """Locate the built mailbox in an App package or the module-owned source tree."""
     module_dir = Path(__file__).resolve().parent
     packaged_native = module_dir / 'native'
     source_native = module_dir.parent / 'native'
     native_dir = packaged_native if packaged_native.is_dir() else source_native
-    path = (native_dir / 'libMGTHadesCommandMailbox.dylib').resolve(strict=True)
+    return native_dir / 'libMGTHadesCommandMailbox.dylib'
+
+
+def prepare_command_mailbox(transport, lldb):
+    """Load the universal mailbox dylib into the verified stopped Hades x86_64 target."""
+    path = command_mailbox_library_path().resolve(strict=True)
     try:
         image = load_native_image(
             transport.target, transport.process, lldb, path,
