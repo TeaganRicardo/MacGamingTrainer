@@ -893,6 +893,69 @@ private struct ResourceFixtureView: View {
 }
 
 @MainActor
+private func exerciseNativePopupDescriptions() {
+    let first = NSObject(), second = NSObject()
+    var dwell = TrainerPopupDescriptionDwell()
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0), "hover showed without dwelling")
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.199), "hover showed before 200 ms")
+    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.200), "hover did not show at 200 ms")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.24), "new leaf inherited previous dwell")
+    check(!dwell.isReady(for: nil, at: 0.45), "hover remained on pointer exit")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.46), "re-entry inherited previous dwell")
+
+    var activated: [String] = []
+    let multiline = "Official description.\nSecond line."
+    func picker(_ selectedTip: String?) -> some View {
+        TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: "Chosen"),
+            entries: [
+                .sectionHeader("Source"),
+                .item(id: "plain", label: TrainerPopupLabel(primary: "Plain"), enabled: true, selected: false),
+                .item(id: "disabled", label: TrainerPopupLabel(primary: "Blocked", mutedSuffixes: [" · unavailable"]),
+                      enabled: false, selected: false, toolTip: "Disabled description"),
+                .submenu(label: TrainerPopupLabel(primary: "Nested"), enabled: true, entries: [
+                    .item(id: "chosen", label: TrainerPopupLabel(primary: "Chosen"),
+                          enabled: true, selected: true, toolTip: selectedTip),
+                ]),
+            ],
+            accessibilityLabel: "Description selector"
+        ) { activated.append($0) }
+    }
+    func popup(in root: NSView) -> NSPopUpButton? {
+        if let button = root as? NSPopUpButton { return button }
+        for child in root.subviews {
+            if let button = popup(in: child) { return button }
+        }
+        return nil
+    }
+    let (window, host) = makeWindow(width: 300, height: 105, root: picker(multiline))
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, "native menu descriptions mounted") { popup(in: host)?.accessibilityHelp() == multiline }
+    guard let button = popup(in: host), let menu = button.menu, menu.items.count == 4,
+          let nested = menu.items[3].submenu?.items.first else { fatalError("missing native description menu") }
+    check(menu.items[0].accessibilityHelp() == nil && menu.items[1].accessibilityHelp() == nil,
+          "description leaked to a header or undocumented leaf")
+    check(menu.items[2].title == "Blocked · unavailable" && !menu.items[2].isEnabled &&
+          menu.items[2].accessibilityHelp() == "Disabled description", "disabled item lost its title, state or help")
+    check(nested.state == .on && nested.accessibilityHelp() == multiline && activated.isEmpty,
+          "nested leaf lost its help or attaching help invoked the action")
+    let translated = "官方说明。"
+    host.rootView = AnyView(picker(translated))
+    waitWindow(host, "native menu and closed help update together") {
+        let updated = popup(in: host)
+        return updated?.accessibilityHelp() == translated &&
+            updated?.menu?.items.last?.submenu?.items.first?.accessibilityHelp() == translated
+    }
+    host.rootView = AnyView(picker(nil))
+    waitWindow(host, "removed description clears closed help and native menu") {
+        guard let updated = popup(in: host) else { return false }
+        return updated.accessibilityHelp() == nil &&
+            updated.menu?.items.last?.submenu?.items.first?.accessibilityHelp() == nil
+    }
+    check(activated.isEmpty, "refreshing descriptions invoked a picker action")
+}
+
+@MainActor
 private func exerciseResourceControls(localization: TrainerLocalizationStore) {
     localization.language = .en
     let theme = TrainerTheme.standard
@@ -1541,6 +1604,7 @@ struct Main {
         exerciseCardsStatsLocks(localization: localization)
         exerciseButtonsBadgesSections(localization: localization)
         exerciseResourceControls(localization: localization)
+        exerciseNativePopupDescriptions()
         exerciseDisclosureProfilePickerPopover(localization: localization)
         exerciseSidebarAndPages(localization: localization)
         exerciseDraftGeneration()
