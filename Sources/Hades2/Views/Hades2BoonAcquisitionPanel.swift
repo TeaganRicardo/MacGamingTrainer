@@ -203,7 +203,10 @@ struct Hades2BoonAcquisitionPanel: View {
 
     private func isLegacyWellSource(_ option: BoonOption) -> Bool {
         let mode = option.acquisitionMode == "weaponBase" ? "weaponAspect" : option.acquisitionMode
-        return mode == "storeTrait" || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId)
+        let section = localization.language == .en ? option.englishSectionTitle : option.sectionTitle
+        return mode == "storeTrait"
+            || ["WellShop", "RoomShop", "TemporaryEffects"].contains(option.sourceId)
+            || section == text("hades2.traits.family.temporary")
     }
 
     private func exactSourceGroupID(_ option: BoonOption) -> String {
