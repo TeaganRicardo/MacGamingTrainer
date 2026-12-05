@@ -228,8 +228,13 @@ static int receivedFireFx(uint32_t serial) {
     return 0;
 }
 
+static int matchesFxName(const char *actual, const char *name, int family) {
+    size_t prefix = strlen(name);
+    return !strcmp(actual, name) || (family && !strncmp(actual, name, prefix) && actual[prefix] == '_');
+}
+
 static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
-                       uintptr_t unit, uintptr_t world, uint32_t frame, uint32_t maxAge,
+                       uintptr_t unit, uintptr_t world, uint32_t frame, uint32_t maxAge, int family,
                        const char *name, uintptr_t *selected, uint32_t *serial) {
     uintptr_t edges[2], strings;
     uint32_t length;
@@ -255,7 +260,8 @@ static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
         size_t available = length - guid;
         if (available > sizeof(actual)) available = sizeof(actual);
         if (!read(strings + guid, actual, available, context)) return 0;
-        if (!memchr(actual, 0, available) || strcmp(actual, name) != 0) continue;
+        if (!memchr(actual, 0, available)) continue;
+        if (!matchesFxName(actual, name, family)) continue;
         if (receivedFireFx(id)) continue;
         if (*selected) return 0; /* Two unseen candidates: do not guess. */
         *selected = animation;
@@ -293,7 +299,9 @@ static int prepareFireFxScale(ReadMemory read, void *context, uintptr_t root, fl
     return count;
 }
 
-static int scaleAttachedFx(lua_State *state, int projectile) {
+enum { FX_WEAPON, FX_PROJECTILE_START, FX_PROJECTILE_BODY };
+static int scaleAttachedFx(lua_State *state, int mode) {
+    int projectile = mode != FX_WEAPON;
     int32_t id;
     int numeric = 0;
     double factor = api.tonumberx(state, 3, &numeric);
@@ -311,9 +319,20 @@ static int scaleAttachedFx(lua_State *state, int projectile) {
         /* The Lua creation event supplies the exact projectile ID. Unlike
          * immediate PostFire effects, ARC StartFx may appear next update. */
         int32_t storedId;
-        if (!layout.findProjectile
-            || (strcmp(name, "AxeSwipeUpper") && strcmp(name, "AxeSwipeUpper_Apollo")
-                && strcmp(name, "AxeSpinDouble") && strcmp(name, "AxeSpinDouble_Apollo"))) return 0;
+        static const char *const supported[] = {
+            "AxeSwipeUpper", "AxeSpinDouble", "DaggerSwipe", "SuitPunchBase", "SuitPunch", "SuitPunchLarge",
+        };
+        static const char *const families[] = {
+            "StaffComboAttack1", "StaffComboAttack1Dash", "DaggerProjectileCurved",
+            "DaggerThrowMorrigan", "DaggerProjectileFx", "LobSpecialFx",
+        };
+        if (!layout.findProjectile) return 0;
+        int body = mode == FX_PROJECTILE_BODY;
+        const char *const *names = body ? families : supported;
+        size_t count = body ? sizeof(families) / sizeof(families[0]) : sizeof(supported) / sizeof(supported[0]);
+        size_t effect = 0;
+        while (effect < count && !matchesFxName(name, names[effect], !body)) ++effect;
+        if (effect == count) return 0;
         thing = (uintptr_t)layout.findProjectile(id);
         if (!thing || thing > UINTPTR_MAX - 0x800
             || !readSelf(thing + 0x48, &storedId, sizeof(storedId), NULL) || storedId != id) return 0;
@@ -326,7 +345,8 @@ static int scaleAttachedFx(lua_State *state, int projectile) {
         fireFxReceipt = (FireFxReceipt){ .world = world, .frame = frame };
     }
     if (fireFxReceipt.count == MAX_SCALED_PER_FRAME
-        || !freshFireFx(&layout, readSelf, NULL, thing, world, frame, projectile ? 1 : 0, name, &chosen, &serial)
+        || !freshFireFx(&layout, readSelf, NULL, thing, world, frame, projectile ? 1 : 0,
+                        mode == FX_PROJECTILE_BODY, name, &chosen, &serial)
         || !chosen) return 0;
     int count = prepareFireFxScale(readSelf, NULL, chosen, (float)factor, projectile, layers, scales);
     if (!count) return 0;
@@ -337,18 +357,20 @@ static int scaleAttachedFx(lua_State *state, int projectile) {
     return 1;
 }
 
-static int scaleFireFx(lua_State *state) { return scaleAttachedFx(state, 0); }
-static int scaleAxeSpecialStartFx(lua_State *state) { return scaleAttachedFx(state, 1); }
+static int scaleFireFx(lua_State *state) { return scaleAttachedFx(state, FX_WEAPON); }
+static int scaleProjectileStartFx(lua_State *state) { return scaleAttachedFx(state, FX_PROJECTILE_START); }
+static int scaleProjectileBodyFx(lua_State *state) { return scaleAttachedFx(state, FX_PROJECTILE_BODY); }
 
 static int registerQueries(lua_State *state) {
     api.rawgeti(state, -1001000, 2); /* Lua 5.2 registry -> globals. */
     api.pushlstring(state, "__MGTHadesNativeV1", sizeof("__MGTHadesNativeV1") - 1);
-    api.createtable(state, 0, 5);
+    api.createtable(state, 0, 6);
     api.pushinteger(state, QUERY_ABI); api.setfield(state, -2, "abi");
     api.pushcclosure(state, queryIdentity, 0); api.setfield(state, -2, "unitIdentity");
     api.pushcclosure(state, querySnapshot, 0); api.setfield(state, -2, "snapshotEffectBlocks");
     api.pushcclosure(state, scaleFireFx, 0); api.setfield(state, -2, "scaleFireFx");
-    api.pushcclosure(state, scaleAxeSpecialStartFx, 0); api.setfield(state, -2, "scaleAxeSpecialStartFx");
+    api.pushcclosure(state, scaleProjectileStartFx, 0); api.setfield(state, -2, "scaleProjectileStartFx");
+    api.pushcclosure(state, scaleProjectileBodyFx, 0); api.setfield(state, -2, "scaleProjectileBodyFx");
     api.rawset(state, -3); /* Private publication must not invoke __newindex. */
     api.settop(state, -2);
     return 0;

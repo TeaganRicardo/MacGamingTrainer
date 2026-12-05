@@ -21,22 +21,27 @@ MapState.EquippedWeapons = {
   WeaponCast = true, WeaponBlink = true, WeaponSuit = true, WeaponSuit2 = true,
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
   WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true, WeaponDagger = true,
-  WeaponAxeSpecial = true, WeaponAxeSpecialSwing = true,
+  WeaponAxeSpecial = true, WeaponAxeSpecialSwing = true, WeaponAxeDash = true, WeaponDagger5 = true,
+  WeaponSuitDash = true, WeaponSuitCharged = true, WeaponDaggerThrow = true, WeaponStaffDash = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
 WeaponSets = { LinkedWeaponUpgrades = {
-  WeaponSuit = { "WeaponSuit2" },
-  WeaponAxe = { "WeaponAxe2", "WeaponAxe3" },
+  WeaponSuit = { "WeaponSuit2", "WeaponSuitDash", "WeaponSuitCharged" },
+  WeaponAxe = { "WeaponAxe2", "WeaponAxe3", "WeaponAxeDash" },
+  WeaponDagger = { "WeaponDagger5" },
   WeaponLobSpecial = { "WeaponSkullImpulse" },
 } }
 TraitData.ApolloWeaponBoon = { PropertyChanges = {
+  { WeaponName = "WeaponStaffDash", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.4 },
   { WeaponName = "WeaponSuit", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Add", ChangeValue = 0.75 },
   { WeaponName = "WeaponAxe", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponDagger", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
+  { WeaponName = "WeaponDaggerThrow", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
+  { WeaponName = "WeaponLobSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponAxeSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponAxeSpecialSwing", WeaponProperty = "BlastRadiusMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponLobSpecial", WeaponProperty = "BlastRadiusMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
@@ -51,10 +56,16 @@ local weaponDefaults = {
   WeaponAxe = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe1" },
   WeaponAxe2 = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipe2_Apollo" },
   WeaponAxe3 = { ProjectileScaleMultiplier = 1, FireFx = "AxeNova" },
+  WeaponAxeDash = { ProjectileScaleMultiplier = 1, FireFx = "AxeSwipeUpper_Apollo" },
+  WeaponDagger5 = { ProjectileScaleMultiplier = 1 },
+  WeaponDaggerThrow = { ProjectileScaleMultiplier = 1 },
+  WeaponStaffDash = { ProjectileScaleMultiplier = 1 },
+  WeaponSuitDash = { ProjectileScaleMultiplier = 1, BlastRadiusMultiplier = 1.2 },
+  WeaponSuitCharged = { ProjectileScaleMultiplier = 1 },
   WeaponAxeSpecial = { ProjectileScaleMultiplier = 1, FireFx = "AxeSpinDouble" },
   WeaponAxeSpecialSwing = { BlastRadiusMultiplier = 1, FireFx = "AxeSwipeUpper_Apollo" },
   WeaponDagger = { ProjectileScaleMultiplier = 1, FireFx = "DaggerSwipeFast_Apollo" },
-  WeaponLobSpecial = { BlastRadiusMultiplier = 1, Projectile = "ProjectileThrowBlink" },
+  WeaponLobSpecial = { BlastRadiusMultiplier = 1, ProjectileScaleMultiplier = 1, Projectile = "ProjectileThrowBlink" },
   WeaponSkullImpulse = { BlastRadiusMultiplier = 1, Projectile = "ProjectileSkullImpulse" },
 }
 local projectileDefaults = {
@@ -100,10 +111,15 @@ local function nativePostFire(args) return args.name, nil, 42 end
 CheckPlayerOnFirePowers = nativePostFire
 __MGTHadesNativeV1 = { scaleFireFx = function(id, name, factor)
   FireFxCalls[#FireFxCalls + 1] = { id, name, factor }
-end, scaleAxeSpecialStartFx = function(id, name, factor)
+end, scaleProjectileStartFx = function(id, name, factor)
   startFxAttempts = startFxAttempts + 1
   if not startFxReady then return end
   FireFxCalls[#FireFxCalls + 1] = { id, name, factor }
+  return true
+end, scaleProjectileBodyFx = function(id, family, factor)
+  local effect = liveVisualProjectiles[id]
+  if effect ~= family and effect:sub(1, #family + 1) ~= family .. "_" then return end
+  FireFxCalls[#FireFxCalls + 1] = { id, effect, factor }
   return true
 end }
 function SimulatePostFire(name, owner)
@@ -114,6 +130,8 @@ end
 function SetAxeSpecialFireFx(name)
   weapons.WeaponAxeSpecial.FireFx = name
 end
+
+function CreateProjectileFromUnit(args, tail) return args, nil, tail end
 
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
 function GetProjectileDataValue(args)
@@ -321,6 +339,50 @@ def test_combat_stats():
                 assert(#FireFxCalls == 1)
             """)
             set_stat("specialRange", 150)
+            transport.evaluate("""
+                FireFxCalls = {}
+                VisualTick(true)
+                SimulatePostFire("WeaponAxeDash")
+                SimulateProjectileCreation("ProjectileDaggerBackstab", 81, "DaggerSwipe_Apollo")
+                SimulateProjectileCreation("ProjectileSuitCharged_Stage2", 82, "SuitPunchLarge_Base")
+                SimulateProjectileCreation("ProjectileSuit", 83, "SuitPunch_Apollo")
+                SimulateProjectileCreation("ProjectileDaggerExecuteMorrigan", 84, "DaggerSwipe_Apollo")
+                assert(#FireFxCalls == 4 and FireFxCalls[1][2] == "AxeSwipeUpper_Apollo"
+                  and FireFxCalls[1][3] == 2)
+                assert(FireFxCalls[2][1] == 81 and FireFxCalls[2][3] == 2)
+                assert(FireFxCalls[3][1] == 82 and FireFxCalls[3][3] == 2)
+                assert(FireFxCalls[4][1] == 83 and FireFxCalls[4][3] == 2)
+                SimulateProjectileCreation("ProjectileStaffDash", 85, "StaffComboAttack1Dash")
+                SimulateProjectileCreation("ProjectileDaggerThrow", 86, "DaggerThrowMorrigan_Apollo")
+                SimulateProjectileCreation("ProjectileDaggerThrowCharged", 87, "DaggerProjectileFx_Pan_Apollo")
+                SimulateProjectileCreation("ProjectileThrowCharged", 88, "LobSpecialFx_Persephone")
+                SimulateProjectileCreation("ProjectileDaggerThrowCharged", 89, "DaggerProjectileFxTrail")
+                assert(#FireFxCalls == 8)
+                assert(FireFxCalls[5][1] == 85 and FireFxCalls[5][3] == 2)
+                for i = 6, 8 do assert(FireFxCalls[i][3] == 1.5) end
+                CheckWeapon("WeaponSuitDash", "BlastRadiusMultiplier", 2.4)
+                CheckProjectile("WeaponSkullImpulse", "BlastStartRadius", 140)
+                local native = { Name = "HammerAxeNova", Id = CurrentRun.Hero.ObjectId,
+                  BlastRadiusModifier = 1.25, DamageMultiplier = 1.7 }
+                local scaled, gap, tail = CreateProjectileFromUnit(native, 55)
+                assert(gap == nil and tail == 55 and scaled.BlastRadiusModifier == 2.5)
+                assert(scaled.DamageMultiplier == 1.7 and native.BlastRadiusModifier == 1.25)
+                native.WeaponName = "WeaponAxeSpin"
+                assert(CreateProjectileFromUnit(native) == native)
+                native.WeaponName = nil
+                native.Name = "WomboStrike"
+                assert(CreateProjectileFromUnit(native) == native)
+                local wave = { Name = "ProjectileThrowCharged", WeaponName = "WeaponLobSpecial",
+                  Id = CurrentRun.Hero.ObjectId, ScaleMultiplier = 1.2, Angle = 90 }
+                local scaledWave = CreateProjectileFromUnit(wave)
+                assert(math.abs(scaledWave.ScaleMultiplier - 1.8) < 0.0001 and wave.ScaleMultiplier == 1.2)
+                assert(scaledWave.Angle == 90 and scaledWave.WeaponName == "WeaponLobSpecial")
+                wave.Name = "ProjectileThrowBlink"
+                assert(CreateProjectileFromUnit(wave) == wave)
+                wave.Name = "ProjectileThrowCharged"
+                wave.Id = 999
+                assert(CreateProjectileFromUnit(wave) == wave)
+            """)
             assert set_stat("castDuration", 5)["locked"] is True
             transport.evaluate("""
                 local attack = { Name = "WeaponSuit", ManaCost = 20, RequiredMana = 30 }
