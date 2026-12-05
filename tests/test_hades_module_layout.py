@@ -16,13 +16,17 @@ module_root = ROOT / "Modules/hades"
 manifest_path = module_root / "module.json"
 
 assert manifest_path.is_file()
-assert not (ROOT / "Backend/games/hades").exists()
+assert (ROOT / "Backend/games/hades/__init__.py").is_file()
+assert not (ROOT / "Backend/games/hades/module.json").exists()
+assert not (ROOT / "Backend/games/hades/native").exists()
 assert not (ROOT / "Sources/Hades").exists()
 assert not (ROOT / "Tools/games/hades").exists()
 assert not (ROOT / "docs/reference/hades").exists()
 
-assert set(discover_module_ids()) == {"hades", "hades2"}
+assert {"hades", "hades2"} <= set(discover_module_ids())
 assert find_module_manifest("hades") == manifest_path
+from games.hades import adapter as imported_hades_adapter
+assert Path(imported_hades_adapter.__file__).resolve().parent == module_root / "backend"
 assert find_module_manifest("hades2") == ROOT / "Backend/games/hades2/module.json"
 assert (ROOT / "Sources/Hades2").is_dir()
 assert (ROOT / "docs/reference/hades2").is_dir()

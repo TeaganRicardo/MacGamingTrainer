@@ -70,7 +70,11 @@ class CommandMailboxLibrary:
 
 def prepare_command_mailbox(transport, lldb):
     """Load the universal mailbox dylib into the verified stopped Hades x86_64 target."""
-    path = (Path(__file__).with_name('native') / 'libMGTHadesCommandMailbox.dylib').resolve(strict=True)
+    module_dir = Path(__file__).resolve().parent
+    packaged_native = module_dir / 'native'
+    source_native = module_dir.parent / 'native'
+    native_dir = packaged_native if packaged_native.is_dir() else source_native
+    path = (native_dir / 'libMGTHadesCommandMailbox.dylib').resolve(strict=True)
     try:
         image = load_native_image(
             transport.target, transport.process, lldb, path,

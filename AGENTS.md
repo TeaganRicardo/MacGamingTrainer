@@ -13,7 +13,7 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
 | `Sources/<Game>/**` | Legacy source frontend for Hades II during the transition |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/<id>/**` | Legacy source backend for Hades II and the staged runtime package consumed by the App |
+| `Backend/games/<id>/**` | Legacy source backend for Hades II and the staged runtime package consumed by the App. Hades I keeps a one-file source-import shim here; its implementation lives under `Modules/hades/backend/` |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
