@@ -4,14 +4,16 @@ name: Build 2 macOS
 # the same time. Each half still runs its tests one at a time, as the native
 # journeys' watchdog budgets assume.
 on:
+  # Run on main to seed shared caches for subsequent PRs.
+  workflow_dispatch:
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -27,6 +29,10 @@ jobs:
       - name: Decide what to run
         id: scope
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # A pull_request checkout is the merge commit, so HEAD^1 is the base.
           # --no-renames: a rename must list its old path too (c.py -> c.md is a code change).
           run=true
