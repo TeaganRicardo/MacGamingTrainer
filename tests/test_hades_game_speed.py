@@ -1,4 +1,6 @@
 """Hades game-speed preference, connection, and applied-state contract."""
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import sys

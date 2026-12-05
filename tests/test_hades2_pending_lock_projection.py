@@ -1,4 +1,6 @@
 """Durable locks stay pending until a resident supplies live observations."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 from pathlib import Path
 import sys

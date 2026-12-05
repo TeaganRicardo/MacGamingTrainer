@@ -1,4 +1,6 @@
 """Retained collection transport preserves complete, fresh resident observations."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import json
 import os

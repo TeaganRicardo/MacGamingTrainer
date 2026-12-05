@@ -1,4 +1,6 @@
 """Captured native health and mounted damage status use observed Hades owners."""
+MGT_TEST_OWNER = "hades"
+
 import math
 import tempfile
 import unittest

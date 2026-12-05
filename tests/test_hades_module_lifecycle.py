@@ -1,4 +1,6 @@
 """Hades debugger state ownership and irreversible best-effort quit cleanup."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import subprocess
 import sys

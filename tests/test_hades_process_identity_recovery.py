@@ -1,4 +1,6 @@
 """Process identity is stable across environments and preserves legacy recovery."""
+MGT_TEST_OWNER = "hades"
+
 import os
 from pathlib import Path
 import subprocess

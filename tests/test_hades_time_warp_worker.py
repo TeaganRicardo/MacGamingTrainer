@@ -1,4 +1,6 @@
 """Hades I Time Warp uses engine-global sgg::App::TimeScale and resets before detach."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import struct
 import sys

@@ -1,4 +1,6 @@
 """Staged Save actions remain editable while linked effects are recomputed."""
+MGT_TEST_OWNER = "hades2"
+
 import struct
 import sys
 import tempfile

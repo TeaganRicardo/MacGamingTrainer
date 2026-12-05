@@ -1,4 +1,6 @@
 """Exercise the shipped mailbox protocol through independent shared mappings."""
+MGT_TEST_OWNER = "hades2"
+
 import shutil
 import subprocess
 import tempfile

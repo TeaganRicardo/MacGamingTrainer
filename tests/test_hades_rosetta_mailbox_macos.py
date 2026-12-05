@@ -1,5 +1,6 @@
 """Real macOS universal (arm64 + x86_64) build & Rosetta 2 cross-arch mailbox test."""
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import json
 import os

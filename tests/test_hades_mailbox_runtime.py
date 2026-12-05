@@ -1,4 +1,6 @@
 """Hades I mailbox consumer runtime test with real Lua 5.2 and temporary leases."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import subprocess
 import sys

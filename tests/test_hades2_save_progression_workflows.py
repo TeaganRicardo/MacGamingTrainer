@@ -1,4 +1,6 @@
 """Permanent entity journeys use native linked owners on temporary Save files."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import struct
 import sys

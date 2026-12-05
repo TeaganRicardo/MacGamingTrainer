@@ -2,6 +2,8 @@
 
 Only synthetic document trees are used; this test never accesses user save paths.
 """
+MGT_TEST_OWNER = "hades2"
+
 import sys
 from pathlib import Path
 from types import SimpleNamespace

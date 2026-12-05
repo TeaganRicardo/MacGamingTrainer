@@ -1,4 +1,6 @@
 """One quest's observed lifecycle and authored context in the entity journey."""
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import sys
 import tempfile

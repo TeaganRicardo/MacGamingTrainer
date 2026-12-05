@@ -1,4 +1,6 @@
 """Currency modes and retired garden intent survive only valid migrations."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 import sys
 import tempfile

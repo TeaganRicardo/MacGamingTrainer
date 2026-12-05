@@ -1,4 +1,6 @@
 """Advanced search should materialize only the requested page."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 from pathlib import Path
 from types import SimpleNamespace

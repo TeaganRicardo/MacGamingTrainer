@@ -1,4 +1,6 @@
 """Hades II native timed, perfect-clear and elite chamber challenge contract (#729)."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

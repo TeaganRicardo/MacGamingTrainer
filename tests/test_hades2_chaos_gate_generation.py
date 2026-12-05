@@ -1,4 +1,6 @@
 """Room-scoped native Chaos Gate generation, issue #729."""
+MGT_TEST_OWNER = "hades2"
+
 import subprocess
 import tempfile
 from pathlib import Path

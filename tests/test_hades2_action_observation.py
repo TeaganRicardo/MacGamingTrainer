@@ -1,4 +1,6 @@
 """The native action ledger and the mailbox preserve outcomes without optional state."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 import os
 from pathlib import Path

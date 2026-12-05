@@ -1,4 +1,6 @@
 """Installed-source freshness metadata is shared only within one request."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 from pathlib import Path
 from unittest.mock import patch

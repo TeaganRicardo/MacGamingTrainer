@@ -1,4 +1,6 @@
 """Hades-owned continuous intent, native coroutine lifetime and absolute edits."""
+MGT_TEST_OWNER = "hades"
+
 import hashlib
 import json
 from pathlib import Path

@@ -1,4 +1,6 @@
 """Native dialogue source refresh stays out of the search hot path."""
+MGT_TEST_OWNER = "hades2"
+
 import hashlib
 import sys
 import tempfile

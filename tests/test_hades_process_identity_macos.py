@@ -1,6 +1,7 @@
 """The Darwin kernel path probe resolves the running native process."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import os
 import subprocess

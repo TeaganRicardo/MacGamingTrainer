@@ -1,6 +1,7 @@
 """Hades I 21-shortcut catalog, conflict/reflow rules, bilingual labels, and room-shortcut dispatch."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import json
 import shutil

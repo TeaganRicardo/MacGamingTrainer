@@ -4,6 +4,8 @@ Modules/hades2/backend/schema.py is the only authored identity/default/range sou
 Generated Swift/Lua projections are checked byte-for-byte, while semantic tests
 exercise the Host command and Adapter runtime-owner routes.
 """
+MGT_TEST_OWNER = "hades2"
+
 import importlib
 import importlib.util
 import re

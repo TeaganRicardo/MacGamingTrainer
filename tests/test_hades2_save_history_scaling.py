@@ -1,4 +1,6 @@
 """History browsing and individual edits scale with the physical saved records."""
+MGT_TEST_OWNER = "hades2"
+
 from contextlib import contextmanager
 from pathlib import Path
 import sys

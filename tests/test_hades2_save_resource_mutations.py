@@ -1,4 +1,6 @@
 """Resource browsing exposes reliable observed fields and creates absent owners."""
+MGT_TEST_OWNER = "hades2"
+
 from pathlib import Path
 import sys
 import tempfile

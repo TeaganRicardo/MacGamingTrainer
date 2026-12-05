@@ -1,4 +1,6 @@
 """Function search locates the continuous Hades workbench in both languages."""
+MGT_TEST_OWNER = "hades2"
+
 import json
 import re
 import shutil

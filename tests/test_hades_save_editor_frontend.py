@@ -1,6 +1,7 @@
 """Native AppKit UI checks for Hades I Save Editor and typed modal sheet parity (#751)."""
 
 MGT_PLATFORM = "macos"
+MGT_TEST_OWNER = "hades"
 
 import json
 import os

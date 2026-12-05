@@ -1,4 +1,6 @@
 """Captured controls cannot cross a verified Hades document baseline."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 import tempfile

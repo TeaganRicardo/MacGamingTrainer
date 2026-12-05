@@ -1,4 +1,6 @@
 """Hades II Vow of Time: native balance, lock scope and durable replay."""
+MGT_TEST_OWNER = "hades2"
+
 import sys
 import re
 import subprocess

@@ -1,4 +1,6 @@
 """Rosetta attach, Time Warp error propagation, timeout budgets, and EOF cleanup contracts."""
+MGT_TEST_OWNER = "hades"
+
 from pathlib import Path
 import sys
 import tempfile

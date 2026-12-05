@@ -1,4 +1,6 @@
 """Hades I global App::TimeScale controller and binary symbol contracts."""
+MGT_TEST_OWNER = "hades"
+
 import json
 from pathlib import Path
 import struct

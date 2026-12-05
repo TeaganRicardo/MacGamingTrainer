@@ -3,6 +3,8 @@
 This exercises the real JSONL subprocess boundary without attaching to a game or
 touching user saves. Only a lost, mutation-free initial attach may be retried.
 """
+MGT_TEST_OWNER = "hades2"
+
 import os
 import sys
 import tempfile

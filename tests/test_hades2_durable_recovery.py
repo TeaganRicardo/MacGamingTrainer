@@ -1,4 +1,6 @@
 """Recovery survives a backend restart without repeating a game operation."""
+MGT_TEST_OWNER = "hades2"
+
 import copy
 import json
 import os

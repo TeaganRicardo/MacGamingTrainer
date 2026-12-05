@@ -1,4 +1,5 @@
 """Cast stats use the native expansion and projectile fuse paths independently."""
+MGT_TEST_OWNER = "hades2"
 
 # ruff: noqa: E402
 
