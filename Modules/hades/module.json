@@ -4,23 +4,25 @@
   "displayName": "Hades",
   "protocolVersion": 9,
   "backend": {
-    "adapter": "games.hades.adapter:HadesAdapter"
+    "adapter": "games.hades.adapter:HadesAdapter",
+    "sourceDirectory": "backend"
   },
   "commandContract": {
     "metadata": "games.hades.command_contract:command_metadata",
     "enumName": "HadesCommand",
-    "defaultTimeoutSeconds": 30.0
+    "defaultTimeoutSeconds": 30
   },
   "frontend": {
-    "sourceDirectory": "Sources/Hades",
+    "sourceDirectory": "frontend",
     "moduleType": "HadesGameModule",
-    "minimumMacOS": "14.0"
+    "minimumMacOS": "14.0",
+    "swiftModule": "Hades"
   },
   "steamAppId": "1145360",
   "buildRequirements": {
     "lldbPython": true,
     "debuggerEntitlement": true,
-    "entitlements": "Backend/games/hades/trainer-entitlements.plist",
+    "entitlements": "backend/trainer-entitlements.plist",
     "luaScripts": [
       "runtime.lua"
     ]
@@ -54,7 +56,7 @@
     "steamBuildID": "10929685",
     "uuid": "BA8CE510-EB7F-3E65-96B6-574608EA4550",
     "originalExecutableSHA256": "f69aab08ba6d12da66252a198d3c6c6606fc9de2e1b277458fae442526a75279",
-    "referenceDirectory": "docs/reference/hades",
+    "referenceDirectory": "evidence",
     "nativeUUIDHeader": "native/SupportedBuildIdentity.h"
   },
   "nativeLibraries": [
@@ -69,15 +71,15 @@
   ],
   "appResources": [
     {
-      "source": "Sources/Hades/Presentation/Localization/hades.zh-CN.json",
+      "source": "frontend/Presentation/Localization/hades.zh-CN.json",
       "destination": "hades.zh-CN.json"
     },
     {
-      "source": "Sources/Hades/Presentation/Localization/hades.en.json",
+      "source": "frontend/Presentation/Localization/hades.en.json",
       "destination": "hades.en.json"
     },
     {
-      "source": "Sources/Hades/Presentation/SidebarIcon.icns",
+      "source": "frontend/Presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     }
   ]

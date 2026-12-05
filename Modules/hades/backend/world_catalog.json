@@ -403,7 +403,7 @@
     }
   },
   "sourceEvidence": {
-    "method": "Supported-build native room/door, loot, consumable and fishing owners; same-ID official bilingual HelpText/MiscText. Native entrypoints and limitations are mapped in docs/reference/hades/rooms_resources.md.",
+    "method": "Supported-build native room/door, loot, consumable and fishing owners; same-ID official bilingual HelpText/MiscText. Native entrypoints and limitations are mapped in Modules/hades/evidence/rooms_resources.md.",
     "files": {
       "Game/Text/zh-CN/HelpText.zh-CN.sjson": "0dc218bc3b8fc2e564dfbcc915d54fbfbf4059bc2767a72e909c462a9aec5417",
       "Game/Text/zh-CN/MiscText.zh-CN.sjson": "b022346ffe7c79377f795ed207da44110bfcb5a2d03f05ab5b1e7462df724101",

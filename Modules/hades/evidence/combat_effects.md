@@ -1,6 +1,6 @@
 # Hades I Common and Boons & Effects capabilities
 
-This is the source-backed coverage map for [#571](https://github.com/TeaganRicardo/MacGamingTrainer/issues/571), under [#124](https://github.com/TeaganRicardo/MacGamingTrainer/issues/124). Compatibility is owned by `Backend/games/hades/module.json`; the extracted native script and official bilingual text hashes are recorded in `catalog.json.sourceEvidence`. The supported native owners below are relative to the game's `Content/Scripts/` directory. They were inspected read-only; extraction loads data chunks rather than the game.
+This is the source-backed coverage map for [#571](https://github.com/TeaganRicardo/MacGamingTrainer/issues/571), under [#124](https://github.com/TeaganRicardo/MacGamingTrainer/issues/124). Compatibility is owned by `Modules/hades/module.json`; the extracted native script and official bilingual text hashes are recorded in `catalog.json.sourceEvidence`. The supported native owners below are relative to the game's `Content/Scripts/` directory. They were inspected read-only; extraction loads data chunks rather than the game.
 
 Resources, NPC rewards, exits and rooms have a separate [capability map](rooms_resources.md) for [#572](https://github.com/TeaganRicardo/MacGamingTrainer/issues/572). [Management parity](management-parity.md) records profiles and diagnostics for [#573](https://github.com/TeaganRicardo/MacGamingTrainer/issues/573), with semantic Save Editor completion retained in [#584](https://github.com/TeaganRicardo/MacGamingTrainer/issues/584).
 
