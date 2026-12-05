@@ -61,8 +61,8 @@ struct Main {
         check(model.rerolls == nil && !model.rerollsLocked && model.moveSpeedValue == nil && !model.moveSpeedLocked,
               "pending durable locks appeared as live observations")
         check(model.desiredLocks.rerolls == 13 && model.desiredLocks.stats["moveSpeed"] == 150 &&
-              model.gameSpeed == 1.5 && model.appliedGameSpeed == nil,
-              "pending targets disappeared or supplied an actual process speed")
+              model.gameSpeed == 1.5,
+              "pending targets disappeared")
         check(model.hostCurrentIssues.contains { $0.id == "pendingLock.rerolls" && $0.text.arguments == ["13"] } &&
               model.hostCurrentIssues.contains { $0.id == "pendingLock.stat.moveSpeed" && $0.text.arguments == ["150%"] },
               "pending target values are absent from the existing current-issues presentation")

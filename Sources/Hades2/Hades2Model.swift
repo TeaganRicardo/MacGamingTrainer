@@ -223,7 +223,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     var damageMultiplier = Hades2MultiplierKey.damageMultiplier.defaultValue
     var gameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
     /// Verified Process Time Warp observation; nil is unknown, not 1×.
-    private(set) var appliedGameSpeed: Double?
     var boonRarityTarget = "Heroic"
     // These wire keys now mean force one currently eligible special boon
     // into the native three-choice pool.
@@ -850,7 +849,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     private func resetTargetObservation() {
         runtimeImageRequired = false
         connected = false
-        appliedGameSpeed = nil
         scene = "unknown"
         capabilities = [:]
         activeFeatures = [:]
@@ -1014,18 +1012,6 @@ final class Hades2TrainerModel: TrainerHostModel {
             self.recoveryTargetPID = nil
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
-        // Preserve a same-process observation across sparse replies. An
-        // explicit null (unlike an absent diagnostics field) invalidates it.
-        if !connected || (patch.pid.isPresent && oldPID != pid) {
-            appliedGameSpeed = nil
-        }
-        // A present diagnostics object is an authoritative snapshot for
-        // speed observation, including an empty dictionary or invalid value.
-        // Only an entirely absent field is a sparse reply to preserve.
-        if payload.keys.contains("runtimeDiagnostics") {
-            let reported = (runtimeDiagnostics?["gameSpeedAppliedValue"] as? NSNumber)?.doubleValue
-            appliedGameSpeed = connected && (reported?.isFinite == true) ? reported : nil
-        }
         if let value = patch.version { version = value }
         if let value = patch.currentRunTraits { currentRunTraits = value }
         if let value = patch.currentRunTraitIdentityScope {
