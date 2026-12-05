@@ -983,7 +983,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-viewport-feedback-") as td:
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj/Host.strings",
                      destination / "Host.strings")
     main.write_text(textwrap.dedent(harness))
-    stub.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))))
+    stub.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))))
     compile_swift_test(
         games=("hades2",),
         harness_sources=[

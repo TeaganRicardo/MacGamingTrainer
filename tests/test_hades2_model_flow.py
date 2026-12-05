@@ -632,7 +632,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
     binary = td / "live_trait_model_flow"
     home = td / "home"
     home.mkdir()
-    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
+    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
 
     compile_swift_test(

@@ -148,7 +148,7 @@ assert 'firstLuaBoundary=0.000s' in failed_log
 assert 'jsonDecode=0.000s' in failed_log
 assert 'catalogLocalization=0.000s' in failed_log
 
-transport_source = (ROOT / 'Backend/games/hades2/transport.py').read_text()
+transport_source = (ROOT / 'Modules/hades2/backend/transport.py').read_text()
 assert "self.last_attach_profile={'reused':True,'total':0.0}" in transport_source
 
 print('connect_phase_profile_failure_paths_ok')

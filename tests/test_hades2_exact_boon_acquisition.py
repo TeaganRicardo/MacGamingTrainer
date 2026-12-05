@@ -6,7 +6,7 @@ from pathlib import Path
 from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52, terminal_case_sources
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT / "Backend/games/hades2/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
 LUA = require_lua52("exact-boon runtime behavior tests")
 
 HARNESS = r'''

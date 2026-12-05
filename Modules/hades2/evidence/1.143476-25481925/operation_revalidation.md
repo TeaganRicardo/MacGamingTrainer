@@ -114,7 +114,7 @@ The Trainer's existing exact special-trait seam also continues to call:
 
 `AddTraitToHero({ TraitName = entry.trait, FromLoot = true })`
 
-in `Backend/games/hades2/runtime/hades.lua`, while the separately classified Arachne path still performs the extra `SetupCostume()` step. This confirms that no one-language/generated-inventory shortcut has replaced the source-approved acquisition mechanic.
+in `Modules/hades2/backend/runtime/hades.lua`, while the separately classified Arachne path still performs the extra `SetupCostume()` step. This confirms that no one-language/generated-inventory shortcut has replaced the source-approved acquisition mechanic.
 
 This is an operation revalidation, not a new source census. The 74-target set must continue to come from the existing canonical legality ledger.
 

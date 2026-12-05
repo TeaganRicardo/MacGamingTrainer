@@ -129,7 +129,7 @@ for namespace, prefix, name in sorted(prefixes):
 # Player text in Swift comes from the tables. Core runtime log sentences and
 # Hades I's explicit zh-CN/en name pairs are the only Chinese Swift literals.
 CJK = re.compile(r"[\u3400-\u9fff]")
-for path in [*(ROOT / "Sources/Hades2").rglob("*.swift"), *(ROOT / "Sources/Core").rglob("*.swift")]:
+for path in [*(ROOT / "Modules/hades2/frontend").rglob("*.swift"), *(ROOT / "Sources/Core").rglob("*.swift")]:
     if path.is_relative_to(ROOT / "Sources/Core/Runtime"):
         continue
     for token in literals(path):

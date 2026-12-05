@@ -3,8 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
-    "Backend/games/hades2/command_contract.py": {"run": ["/usr/bin/open"]},
-    "Backend/games/hades2/transport.py": {"check_output": ["/usr/bin/xcrun"]},
+    "Modules/hades2/backend/command_contract.py": {"run": ["/usr/bin/open"]},
+    "Modules/hades2/backend/transport.py": {"check_output": ["/usr/bin/xcrun"]},
     "Backend/debugger/lldb_time_warp.py": {"check_output": ["/usr/bin/xcrun"]},
     "Modules/hades/backend/transport.py": {"check_output": ["/usr/bin/xcrun"]},
 }

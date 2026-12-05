@@ -1,67 +1,11 @@
 {
   "target": {
-    "gameVersion": "1.143476",
-    "steamBuild": "25481925",
+    "gameVersion": "1.139672",
+    "steamBuild": "24556151",
     "languages": [
       "zh-CN",
       "en"
     ]
-  },
-  "sourceEvidence": {
-    "sourceKind": "installed_game_source_archive",
-    "capturedAtUtc": "2026-09-30T04:08:07Z",
-    "repositoryBaseline": "03f4bdbf45adfc9df8929c22ee373136b230830d",
-    "archive": "hades2-catalog-evidence-1.143476-steam-25481925.tar.gz",
-    "archiveSha256": "621b4b7498b7ffd77e08c9b10ef58d743c9a0be1e1abe7c3f625598b21e284bb",
-    "fileManifest": "manifest/FILES.sha256",
-    "fileManifestEntriesVerified": 1164,
-    "nativeTermComparison": {
-      "field": "DisplayName",
-      "nativeTermCount": 51,
-      "exactMatches": 48,
-      "normalizedMatches": 3,
-      "mismatches": 0
-    },
-    "normalization": {
-      "rule": "Strip a single leading {!Icons.*} marker and its following whitespace from DisplayName before storing the user-readable value.",
-      "normalizedIds": [
-        "ReRollAlt",
-        "Health",
-        "Mana"
-      ]
-    },
-    "sourceFiles": {
-      "HelpText.zh-CN.sjson": {
-        "bundlePath": "sources/Text/zh-CN/HelpText.zh-CN.sjson",
-        "gamePath": "Content/Game/Text/zh-CN/HelpText.zh-CN.sjson",
-        "sha256": "688bb11c9abd68514e94805ee93ca05473c5b998521670e2eb32930c56415283"
-      },
-      "HelpText.en.sjson": {
-        "bundlePath": "sources/Text/en/HelpText.en.sjson",
-        "gamePath": "Content/Game/Text/en/HelpText.en.sjson",
-        "sha256": "955a0e05b1072d7d60eadd6240f59133191406078b153805c32ed76900f21e8b"
-      },
-      "ScreenText.zh-CN.sjson": {
-        "bundlePath": "sources/Text/zh-CN/ScreenText.zh-CN.sjson",
-        "gamePath": "Content/Game/Text/zh-CN/ScreenText.zh-CN.sjson",
-        "sha256": "96926b3e8a5cf1167f69a610a43c25cd60fc7ccc6f5be8fe0dee02e152304346"
-      },
-      "ScreenText.en.sjson": {
-        "bundlePath": "sources/Text/en/ScreenText.en.sjson",
-        "gamePath": "Content/Game/Text/en/ScreenText.en.sjson",
-        "sha256": "1f487de92208530189b63ba5c4fc4c23f1b4f4d038a7baa053042d7651d43eb3"
-      },
-      "TraitText.zh-CN.sjson": {
-        "bundlePath": "sources/Text/zh-CN/TraitText.zh-CN.sjson",
-        "gamePath": "Content/Game/Text/zh-CN/TraitText.zh-CN.sjson",
-        "sha256": "18238e96d684986829a4905acec8a82a30f6d60c3da39951184a238ccfe98c31"
-      },
-      "TraitText.en.sjson": {
-        "bundlePath": "sources/Text/en/TraitText.en.sjson",
-        "gamePath": "Content/Game/Text/en/TraitText.en.sjson",
-        "sha256": "75ef411d23f54d0caaf94e9b58b4f80768ec0ca23d394833dc9296d4b00b4712"
-      }
-    }
   },
   "officialTerms": {
     "boon": {
@@ -190,294 +134,6 @@
       "englishValue": "Chaos Gate",
       "englishSource": "HelpText.en.sjson",
       "verification": "Same localization ID verified in supported Hades II 1.143476 / Steam 25481925."
-    },
-    "fountain": {
-      "value": "泉水",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Fountain",
-      "englishValue": "Fountain",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "Same localization ID verified in supported Hades II 1.143476 / Steam 25481925."
-    },
-    "regionErebus": {
-      "value": "厄瑞玻斯",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeF",
-      "englishValue": "Erebus",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionOceanus": {
-      "value": "俄刻阿诺斯",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeG",
-      "englishValue": "Oceanus",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionFieldsOfMourning": {
-      "value": "哀悼原野",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeH",
-      "englishValue": "Fields of Mourning",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionTartarus": {
-      "value": "塔耳塔罗斯",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeI",
-      "englishValue": "Tartarus",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionEphyra": {
-      "value": "埃费拉城",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeN",
-      "englishValue": "City of Ephyra",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionRiftOfThessaly": {
-      "value": "色萨利裂谷",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeO",
-      "englishValue": "Rift of Thessaly",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionMountOlympus": {
-      "value": "奥林匹斯山",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeP",
-      "englishValue": "Mount Olympus",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "regionSummit": {
-      "value": "山顶",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "BiomeQ",
-      "englishValue": "The Summit",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "guardian": {
-      "value": "区域守卫",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Boss",
-      "englishValue": "Guardian",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "warden": {
-      "value": "哨卫",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "MiniBoss",
-      "englishValue": "Warden",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in both supported-build HelpText files."
-    },
-    "wardenRootStalker": {
-      "value": "尾随者",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Treant",
-      "englishValue": "Root-Stalker",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataF.lua: F_MiniBoss01 selects MiniBossTreant. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenShadowSpiller": {
-      "value": "泼影者",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "FogEmitter",
-      "englishValue": "Shadow-Spiller",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataF.lua: F_MiniBoss02 selects MiniBossFogEmitter. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenMasterSlicer": {
-      "value": "刺客大师",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "ZombieAssassin_Miniboss",
-      "englishValue": "Master-Slicer",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataF.lua: F_MiniBoss03 selects MiniBossAssassin. EncounterData_MiniBoss.lua supplies the named enemy."
-    },
-    "wardenDeepSerpent": {
-      "value": "巨海蛇",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "WaterUnitMiniboss",
-      "englishValue": "Deep Serpent",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataG.lua: G_MiniBoss01 selects MiniBossWaterUnit. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenKingVermin": {
-      "value": "鼠兽之王",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "CrawlerMinibossCodex",
-      "englishValue": "King Vermin",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataG.lua: G_MiniBoss02 selects MiniBossCrawler. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenHellifish": {
-      "value": "地狱水母",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Octofish_Miniboss",
-      "englishValue": "Hellifish",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataG.lua: G_MiniBoss03 selects MiniBossJellyfish. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenPhantom": {
-      "value": "魅影",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Vampire",
-      "englishValue": "Phantom",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataH.lua: H_MiniBoss01 selects MiniBossVampire. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenQueenLamia": {
-      "value": "拉米亚女王",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Lamia_Miniboss",
-      "englishValue": "Queen Lamia",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataH.lua: H_MiniBoss02 selects MiniBossLamia. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenVerminancer": {
-      "value": "御鼠大师",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "SatyrRatCatcher_Miniboss",
-      "englishValue": "The Verminancer",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataI.lua: I_MiniBoss01 selects MiniBossRatCatcher. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenGoldwrath": {
-      "value": "暴怒财奴",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "GoldElemental_MiniBoss",
-      "englishValue": "Goldwrath",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataI.lua: I_MiniBoss02 selects MiniBossGoldElemental. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenSatyrChampion": {
-      "value": "萨提尔斗士",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "SatyrCrossbow",
-      "englishValue": "Satyr Champion",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataN.lua: N_MiniBoss01 selects MiniBossSatyrCrossbow. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenErymanthianBoar": {
-      "value": "厄律曼托斯野猪",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Boar",
-      "englishValue": "Erymanthian Boar",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataN.lua: N_MiniBoss02 selects MiniBossBoar. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenCharybdis": {
-      "value": "卡律布狄斯",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Charybdis",
-      "englishValue": "Charybdis",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataO.lua: O_MiniBoss01 selects MiniBossCharybdis. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenYargonaut": {
-      "value": "阿尔戈海盗",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Captain",
-      "englishValue": "The Yargonaut",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataO.lua: O_MiniBoss02 selects MiniBossCaptain. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenTalos": {
-      "value": "塔罗斯",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Talos",
-      "englishValue": "Talos",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataP.lua: P_MiniBoss01 selects MiniBossTalos. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenMegaDracon": {
-      "value": "巨龙",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Dragon_MiniBoss",
-      "englishValue": "Mega-Dracon",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataP.lua: P_MiniBoss02 selects MiniBossDragon. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenSpawnOfTyphon": {
-      "value": "提丰之子",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Brute_Miniboss",
-      "englishValue": "Spawn of Typhon",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataQ.lua: Q_MiniBoss02 selects MiniBossBrute. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenTailOfTyphon": {
-      "value": "提丰之尾",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "TyphonTail",
-      "englishValue": "Tail of Typhon",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataQ.lua: Q_MiniBoss03 selects BossTyphonTail01. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenEyeOfTyphon": {
-      "value": "提丰之眼",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "TyphonEye",
-      "englishValue": "Eye of Typhon",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataQ.lua: Q_MiniBoss04 selects BossTyphonEye01. The encounter's HelpText entry inherits this DisplayName."
-    },
-    "wardenTwinsOfTyphon": {
-      "value": "提丰的孪生子",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "MiniBossStalker",
-      "englishValue": "Twins of Typhon",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "RoomDataQ.lua: Q_MiniBoss05 selects MiniBossStalker."
-    },
-    "arcanaCards": {
-      "value": "阿卡那牌",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "CardPlural",
-      "englishValue": "Arcana",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
-    },
-    "keepsakes": {
-      "value": "信物",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Keepsakes",
-      "englishValue": "Keepsakes",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
-    },
-    "familiars": {
-      "value": "魔宠",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "FamiliarPlural",
-      "englishValue": "Animal Familiars",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
-    },
-    "weaponAspect": {
-      "value": "形态",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Aspect",
-      "englishValue": "Aspect",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
-    },
-    "biome": {
-      "value": "区域",
-      "source": "HelpText.zh-CN.sjson",
-      "id": "Biome",
-      "englishValue": "Region",
-      "englishSource": "HelpText.en.sjson",
-      "verification": "DisplayName verified in the supported-build HelpText files; source archive manifest hashes match."
     }
   },
   "nativeChoiceTitles": {
@@ -793,7 +449,7 @@
       "reason": "Invincibility is a Trainer-owned custom damage-blocking feature distinct from Hades II native God Mode, so it has no official localization. The Trainer owns this bilingual pair."
     },
     "forceEnableRerolls": {
-      "value": "强制重骰",
+      "value": "强制启用重骰",
       "englishValue": "Force Enable Rerolls",
       "status": "trainer_product_label",
       "reason": "Trainer-owned durable control that exposes applicable native in-game reroll controls without granting reroll currency or changing permanent MetaUpgrade progression."
@@ -805,8 +461,8 @@
       "status": "trainer_product_label"
     },
     "gatheringNative": {
-      "value": "默认",
-      "englishValue": "Default",
+      "value": "原生 / 默认",
+      "englishValue": "Native / Default",
       "reason": "Trainer setting leaves native gathering or room occurrence probability unchanged.",
       "status": "trainer_product_label"
     },
@@ -817,8 +473,8 @@
       "status": "trainer_product_label"
     },
     "generateGathering": {
-      "value": "生成",
-      "englishValue": "Generate",
+      "value": "当前房间生成",
+      "englishValue": "Generate in Current Room",
       "reason": "Trainer one-shot action invokes native setup for one unused authored gathering point.",
       "status": "trainer_product_label"
     },
@@ -827,46 +483,10 @@
       "englishValue": "Apply Occurrence Chance",
       "status": "trainer_product_label",
       "reason": "Trainer action accepts a future-room Chaos Gate conditional chance; it does not create an entrance in the current room."
-    },
-    "infiniteMoney": {
-      "value": "无限金币",
-      "englishValue": "Infinite Gold",
-      "status": "trainer_product_label",
-      "reason": "Trainer mode that prevents ordinary gold consumption while retaining gains and native affordability."
-    },
-    "infiniteRerolls": {
-      "value": "无限重骰",
-      "englishValue": "Infinite Rerolls",
-      "status": "trainer_product_label",
-      "reason": "Trainer mode that retains the current reroll balance on native spends while accepting gains."
-    },
-    "gardenInstantMaturity": {
-      "value": "花园瞬间成熟",
-      "englishValue": "Instant Garden Maturity",
-      "status": "trainer_product_label",
-      "reason": "Explicit Trainer action to mature already-planted crops through the native garden tick without harvesting."
-    },
-    "unlimitedCast": {
-      "value": "法阵无限使用",
-      "englishValue": "Unlimited Cast",
-      "status": "trainer_product_label",
-      "reason": "Trainer control for continuously available native Cast delivery."
-    },
-    "unlimitedHex": {
-      "value": "巫咒无限使用",
-      "englishValue": "Unlimited Hex",
-      "status": "trainer_product_label",
-      "reason": "Trainer control for native Hex readiness."
-    },
-    "autoMiniGames": {
-      "value": "小游戏必定成功",
-      "englishValue": "Always Succeed at Minigames",
-      "status": "trainer_product_label",
-      "reason": "Trainer automation of the supported native fishing and exorcism minigames."
     }
   },
   "registry": {
-    "owner": "Backend/games/hades2",
+    "owner": "Modules/hades2/backend",
     "classPolicies": {
       "native_game": {
         "lifecycle": "active",

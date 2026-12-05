@@ -90,7 +90,7 @@ def _environment(name, *, include_temp=False, validation_age=None, running=False
         spec,
         base / "data",
         lambda: running,
-        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")),
+        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=base / "AbsentGame.app")),
     )
     return base, saves, service
 

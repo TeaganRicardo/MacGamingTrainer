@@ -62,7 +62,7 @@ def environment(name, state):
     )
     service = CoreSaveService(
         "hades2", spec, base / "data", lambda: False,
-        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")),
+        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=base / "AbsentGame.app")),
     )
     return saves, Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
 
@@ -311,7 +311,7 @@ class SaveActionJSONLAdapter(GameAdapter):
             game_id="hades2",
             display_name="Hades II",
             module_protocol_version=15,
-            module_dir=ROOT / "Backend/games/hades2",
+            module_dir=ROOT / "Modules/hades2",
             public_metadata={"protocolVersion": 15},
         ))
         self.workspace = workspace

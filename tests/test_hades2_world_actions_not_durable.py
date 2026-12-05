@@ -103,7 +103,7 @@ for retired in (
     else:
         raise AssertionError(retired + " remained a public Host command")
 
-runtime = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+runtime = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 replay = runtime[runtime.index("runtimeConfig.preferenceReplayCommands = {"):runtime.index(
     "function M.dispatchBatch", runtime.index("runtimeConfig.preferenceReplayCommands = {")
 )]

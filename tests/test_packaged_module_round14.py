@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
     shutil.copytree(root / 'Backend/core', backend / 'core')
     shutil.copy2(root / 'Backend/games/__init__.py', games / '__init__.py')
     shutil.copytree(fixture / 'backend', reference)
+    shutil.copy2(fixture / 'module.json', reference / 'module.json')
 
     # Repeated importable calls must validate each requested tree. The second
     # call cannot reuse the first call's registry/adapter module cache.

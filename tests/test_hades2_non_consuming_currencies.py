@@ -204,7 +204,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-non-consuming-") as temporary:
     harness = Path(temporary) / "currencies.lua"
     harness.write_text(HARNESS)
     result = subprocess.run(
-        [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+        [LUA, str(harness), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
          str(RESIDENT_DISPATCH_CONTRACT)],
         text=True, capture_output=True, timeout=30,
     )

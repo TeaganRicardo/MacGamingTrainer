@@ -26,7 +26,7 @@ class OfflineLuaTransport:
         self.temporary = tempfile.TemporaryDirectory(prefix="mgt-offline-resident-")
         self.runtime_path = Path(self.temporary.name) / "runtime.lua"
         self.runtime_path.write_text(resident_source(
-            (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+            (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
         ), encoding="utf-8")
         self.events = open(os.environ["MGT_PROFILE_EVENTS"], "a", encoding="utf-8")
         self.lua = subprocess.Popen([

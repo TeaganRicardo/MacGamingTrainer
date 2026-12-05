@@ -11,14 +11,14 @@
   },
   "owners": {
     "storyReset": {
-      "consumer": "Backend/games/hades2/save_investigation.py",
+      "consumer": "Modules/hades2/backend/save_investigation.py",
       "verifies": "StoryResetData.TextLines as the native reset boundary that authorizes installed-source dialogue investigation and dialogue edits.",
       "files": {
         "StoryResetData.lua": "58509042a27542f96d666071da2fa58ca3c3b227002e4ae628501b7d7738ef8e"
       }
     },
     "questRewardOwners": {
-      "consumer": "Backend/games/hades2/save_quest_rewards.py",
+      "consumer": "Modules/hades2/backend/save_quest_rewards.py",
       "verifies": "CashOutQuest, AddResource and the resource OnAdded/last-resource policies replayed by offline quest reward grants.",
       "files": {
         "QuestLogLogic.lua": "0dff8cb49c54715ffe13c1c2986553087688e9dbd2aec3fa1fe61943ba91c254",

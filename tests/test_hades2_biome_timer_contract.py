@@ -88,7 +88,7 @@ assert diff._owner_available(
     {"capabilities": {"setFeature": True}},
 )
 
-source = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+source = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 assert "setBiomeTime = " in source and "biomeTimeLocked = M.biomeTimerFrozen" in source
 assert 'if command == "set_counter" then' in source
 assert 'if command == "lock_biome_time" then' in source
@@ -141,9 +141,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-biome-timer-") as temp:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "biome_timer_lua_ok" in proc.stdout
 
-view = (ROOT / "Sources/Hades2/Views/Hades2ValuesSection.swift").read_text(encoding="utf-8")
-model = (ROOT / "Sources/Hades2/Hades2Model.swift").read_text(encoding="utf-8")
-navigation = (ROOT / "Sources/Hades2/Services/Hades2WorkbenchNavigation.swift").read_text(encoding="utf-8")
+view = (ROOT / "Modules/hades2/frontend/Views/Hades2ValuesSection.swift").read_text(encoding="utf-8")
+model = (ROOT / "Modules/hades2/frontend/Hades2Model.swift").read_text(encoding="utf-8")
+navigation = (ROOT / "Modules/hades2/frontend/Services/Hades2WorkbenchNavigation.swift").read_text(encoding="utf-8")
 assert r'ForEach(Hades2ExpandedMetric.order, id: \.self)' in view
 assert ".biomeTime," in navigation
 assert "text(metric.titleKey)" in view

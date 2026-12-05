@@ -204,7 +204,7 @@ else:
 assert len(mutation_session.calls) == 1
 assert mutation_adapter.preference_dirty is True
 assert mutation_adapter.state['status'] == 'waiting'
-module_protocol = json.loads((root/'Backend/games/hades2/module.json').read_text())['protocolVersion']
+module_protocol = json.loads((root/'Modules/hades2/module.json').read_text())['protocolVersion']
 assert a.game_id == 'hades2' and a.display_name == 'Hades II' and a.module_protocol_version == module_protocol
 assert a.state['version'] == '1.143476'
 assert 'infiniteMoney' in TOGGLES and 'gardenQoL' not in TOGGLES and 'enemyHealth' in STAT_RULES

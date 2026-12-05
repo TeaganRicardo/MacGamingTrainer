@@ -1068,7 +1068,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
     result = subprocess.run(
         [
             LUA, str(script),
-            str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
             str(RESIDENT_DISPATCH_CONTRACT),
         ],
         capture_output=True,
@@ -1090,7 +1090,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-exact-exit-") as directory:
     release_cases.extend(("reward", "apply_world_exit", phase) for phase in ("prompt", "door", "reroll", "missing"))
     for kind, command, phase in release_cases:
         result = subprocess.run(
-            [LUA, str(script), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            [LUA, str(script), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT), kind, command, phase],
             capture_output=True, text=True, timeout=30, check=False,
         )

@@ -60,7 +60,7 @@ nav = (ROOT / 'Modules/hades/frontend/HadesWorkbenchNavigation.swift').read_text
 time_warp_row = (ROOT / 'Sources/Core/UI/Components/TrainerTimeWarpRow.swift').read_text()
 assert 'TrainerMappedSlider(' in time_warp_row
 assert 'TrainerTimeWarpRow(' in view and 'model.setFeature(.gameSpeed' in view
-hades2_view = (ROOT / 'Sources/Hades2/Views/Hades2CommonControlsSection.swift').read_text()
+hades2_view = (ROOT / 'Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift').read_text()
 assert 'TrainerTimeWarpRow(' in hades2_view
 assert 'host.timeWarp.actual' not in time_warp_row
 assert 'host.timeWarp.pending' not in time_warp_row
@@ -70,7 +70,7 @@ hades_titles = {
     language: json.loads((ROOT / f'Modules/hades/frontend/Presentation/Localization/hades.{language}.json').read_text())['entries']['hades.gameSpeed']
     for language in ('zh-CN', 'en')
 }
-hades2_title = {language: json.loads((ROOT / f'Sources/Hades2/Presentation/Localization/hades2.{language}.json')
+hades2_title = {language: json.loads((ROOT / f'Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json')
                                      .read_text())['entries']['hades2.gameSpeed.title'] for language in ('zh-CN', 'en')}
 assert hades_titles == hades2_title, (hades_titles, hades2_title)
 assert 'gameSpeed' not in (ROOT / 'Modules/hades/backend/runtime.lua').read_text().split('local resourceNames', 1)[0].split('local defaults = {', 1)[1], \

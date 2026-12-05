@@ -328,7 +328,7 @@ for phase, invoke, expected_observations in (
 focus_symbol = '_ZN3sgg13ConfigOptions20RequireFocusToUpdateE'
 world_symbol = '_ZN3sgg5World6UpdateEf'
 lua_state_symbol = '_ZN3sgg13ScriptManager12LuaInterfaceE'
-symbols = json.loads((ROOT / 'Backend/games/hades2/symbols.json').read_text())['symbols']
+symbols = json.loads((ROOT / 'Modules/hades2/backend/symbols.json').read_text())['symbols']
 assert world_symbol in symbols
 addresses = {focus_symbol: 0x1000, world_symbol: 0x2000, lua_state_symbol: 0x3000}
 app_rendezvous = 0x4010

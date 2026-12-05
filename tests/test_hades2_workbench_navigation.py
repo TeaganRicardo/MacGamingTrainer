@@ -19,7 +19,7 @@ assert SWIFTC, 'swiftc required for workbench search behavior'
 reference = json.loads((supported_reference_directory('hades2')/'ui_terminology.json').read_text())
 labels = {}
 for language, term_field in [('zh-CN', 'value'), ('en', 'englishValue')]:
-    entries = json.loads((ROOT/f'Sources/Hades2/Presentation/Localization/hades2.{language}.json').read_text())['entries']
+    entries = json.loads((ROOT/f'Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json').read_text())['entries']
     for key, value in entries.items():
         def resolve(match):
             group, identity = match.group(1).split('.', 1)
@@ -218,15 +218,15 @@ with tempfile.TemporaryDirectory(prefix='mgt-workbench-navigation-') as temporar
         modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT/'Sources/Core/UI/TrainerSemanticIcon.swift',
                                                  ROOT/'Sources/Core/Cheats/TrainerCheatDefinition.swift',
                                                  ROOT/'Sources/Core/UI/TrainerWorkbenchSearch.swift']),
-                 SwiftModule('Hades2', [ROOT/'Sources/Hades2/Generated/Hades2Feature.generated.swift',
-                                        ROOT/'Sources/Hades2/Hades2Types.swift',
-                                        ROOT/'Sources/Hades2/Hades2Cheats.swift',
-                                        ROOT/'Sources/Hades2/Services/Hades2WorkbenchNavigation.swift'],
+                 SwiftModule('Hades2', [ROOT/'Modules/hades2/frontend/Generated/Hades2Feature.generated.swift',
+                                        ROOT/'Modules/hades2/frontend/Hades2Types.swift',
+                                        ROOT/'Modules/hades2/frontend/Hades2Cheats.swift',
+                                        ROOT/'Modules/hades2/frontend/Services/Hades2WorkbenchNavigation.swift'],
                              (SWIFT_CORE_MODULE,))],
         harness_sources=[main], output=binary, flags=(), swiftc=SWIFTC, cwd=ROOT,
     )
     subprocess.run([str(binary)], check=True)
 
-workbench_view = (ROOT / "Sources/Hades2/Views/Hades2RoomsSection.swift").read_text()
+workbench_view = (ROOT / "Modules/hades2/frontend/Views/Hades2RoomsSection.swift").read_text()
 assert "specialSearch" not in workbench_view
 assert "inline: true" in workbench_view

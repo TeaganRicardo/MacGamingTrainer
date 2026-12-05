@@ -4,6 +4,7 @@
   "displayName": "Reference Fixture",
   "protocolVersion": 1,
   "backend": {
+    "sourceDirectory": "backend",
     "adapter": "games.reference_fixture.adapter:ReferenceFixtureAdapter"
   },
   "commandContract": {
@@ -12,7 +13,8 @@
     "defaultTimeoutSeconds": 6.0
   },
   "frontend": {
-    "sourceDirectory": "Sources/ReferenceFixture",
+    "sourceDirectory": "frontend",
+    "swiftModule": "ReferenceFixture",
     "moduleType": "ReferenceFixtureGameModule",
     "architectures": [],
     "minimumMacOS": "14.0"
@@ -43,11 +45,11 @@
   },
   "appResources": [
     {
-      "source": "Sources/ReferenceFixture/Presentation/Localization/reference_fixture.zh-CN.json",
+      "source": "frontend/Presentation/Localization/reference_fixture.zh-CN.json",
       "destination": "reference_fixture.zh-CN.json"
     },
     {
-      "source": "Sources/ReferenceFixture/Presentation/Localization/reference_fixture.en.json",
+      "source": "frontend/Presentation/Localization/reference_fixture.en.json",
       "destination": "reference_fixture.en.json"
     }
   ]

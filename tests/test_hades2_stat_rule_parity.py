@@ -4,8 +4,8 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON_SCHEMA = ROOT / "Backend/games/hades2/schema.py"
-SWIFT_MODEL = ROOT / "Sources/Hades2/Hades2Model.swift"
+PYTHON_SCHEMA = ROOT / "Modules/hades2/backend/schema.py"
+SWIFT_MODEL = ROOT / "Modules/hades2/frontend/Hades2Model.swift"
 
 
 def _python_stat_ranges():

@@ -13,7 +13,7 @@ from pathlib import Path
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
 
-from .config import LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS
+from .config import BACKEND_ROOT, LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS
 from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
@@ -39,12 +39,8 @@ class _LLDBWorkerClient:
         self._initial_attach_reply_lost = False
 
     @staticmethod
-    def _backend_root():
-        return Path(__file__).resolve().parents[2]
-
-    @classmethod
-    def _make_sidecar(cls):
-        backend_root = cls._backend_root()
+    def _make_sidecar():
+        backend_root = BACKEND_ROOT
         environment = dict(os.environ)
         existing_path = environment.get("PYTHONPATH", "")
         environment["PYTHONPATH"] = (

@@ -14,7 +14,7 @@ from games.hades2.operation_budgets import (
     LUA_EXPRESSION_TIMEOUT_SECONDS,
 )
 
-transport_path = ROOT / 'Backend/games/hades2/transport.py'
+transport_path = ROOT / 'Modules/hades2/backend/transport.py'
 tree = ast.parse(transport_path.read_text())
 
 transport_class = next(

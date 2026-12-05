@@ -4,27 +4,29 @@
   "displayName": "Hades II",
   "protocolVersion": 25,
   "backend": {
-    "adapter": "games.hades2.adapter:Hades2Adapter"
+    "adapter": "games.hades2.adapter:Hades2Adapter",
+    "sourceDirectory": "backend"
   },
   "commandContract": {
     "metadata": "games.hades2.command_contract:command_metadata",
     "enumName": "Hades2Command",
-    "defaultTimeoutSeconds": 6.0
+    "defaultTimeoutSeconds": 6
   },
   "frontend": {
-    "sourceDirectory": "Sources/Hades2",
+    "sourceDirectory": "frontend",
     "moduleType": "Hades2GameModule",
     "architectures": [
       "arm64"
     ],
-    "minimumMacOS": "14.0"
+    "minimumMacOS": "14.0",
+    "swiftModule": "Hades2"
   },
   "steamAppId": "1145350",
   "buildRequirements": {
     "lldbPython": true,
     "processTimeWarp": true,
     "debuggerEntitlement": true,
-    "entitlements": "Backend/games/hades2/trainer-entitlements.plist",
+    "entitlements": "backend/trainer-entitlements.plist",
     "luaScripts": [
       "runtime/hades.lua"
     ]
@@ -55,15 +57,15 @@
       "destination": "hades2.installed_source_hashes.json"
     },
     {
-      "source": "Sources/Hades2/Presentation/Localization/hades2.zh-CN.json",
+      "source": "frontend/Presentation/Localization/hades2.zh-CN.json",
       "destination": "hades2.zh-CN.json"
     },
     {
-      "source": "Sources/Hades2/Presentation/Localization/hades2.en.json",
+      "source": "frontend/Presentation/Localization/hades2.en.json",
       "destination": "hades2.en.json"
     },
     {
-      "source": "Sources/Hades2/Presentation/SidebarIcon.icns",
+      "source": "frontend/Presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     }
   ],
@@ -94,7 +96,7 @@
     "steamBuildID": "25481925",
     "uuid": "35CD2E50-2D78-3A63-835B-3EB1224C6D65",
     "originalExecutableSHA256": "933a2db2251a3fddd70900016f323338690235c7b3aae63edd4a78ca18c3bfe3",
-    "referenceDirectory": "docs/reference/hades2/1.143476-25481925",
+    "referenceDirectory": "evidence/1.143476-25481925",
     "nativeUUIDHeader": "native/SupportedBuildIdentity.h"
   }
 }

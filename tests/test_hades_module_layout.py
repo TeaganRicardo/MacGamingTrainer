@@ -1,67 +1,87 @@
-"""Hades I is a single-folder source module while Hades II remains transitional."""
+"""The two Hades modules own their source and feed the existing runtime layout."""
 
-import sys
+import json
 from pathlib import Path
+import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
-sys.path.insert(0, str(ROOT / "Tools"))
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools")]
 
 from core.module_manifest import GameModuleManifest
 from core.registry import discover_manifests
+from games.hades import adapter as hades_adapter
+from games.hades2 import adapter as hades2_adapter
 from module_inventory import discover_module_ids, find_module_manifest
 from module_support import load_manifest
 from product_support import load_selection
+from supported_build import supported_reference_directory
 
-module_root = ROOT / "Modules/hades"
-manifest_path = module_root / "module.json"
+discovered = discover_manifests()
+assert discover_module_ids() == ("hades", "hades2")
+for game_id, swift_module, adapter, lua in (
+    ("hades", "Hades", hades_adapter, "runtime.lua"),
+    ("hades2", "Hades2", hades2_adapter, "runtime/hades.lua"),
+):
+    module = ROOT / "Modules" / game_id
+    manifest_path = module / "module.json"
+    bridge = ROOT / "Backend/games" / game_id
+    assert (bridge / "__init__.py").is_file()
+    assert not (bridge / "module.json").exists()
+    assert not (bridge / "native").exists()
+    assert not (ROOT / "Sources" / swift_module).exists()
+    assert not (ROOT / "Tools/games" / game_id).exists()
+    assert not (ROOT / "docs/reference" / game_id).exists()
 
-assert manifest_path.is_file()
-assert (ROOT / "Backend/games/hades/__init__.py").is_file()
-assert not (ROOT / "Backend/games/hades/module.json").exists()
-assert not (ROOT / "Backend/games/hades/native").exists()
-assert not (ROOT / "Sources/Hades").exists()
-assert not (ROOT / "Tools/games/hades").exists()
-assert not (ROOT / "docs/reference/hades").exists()
+    assert find_module_manifest(game_id) == manifest_path
+    assert discovered[game_id].source_path == manifest_path
+    assert Path(adapter.__file__).resolve().parent == module / "backend"
 
-assert {"hades", "hades2"} <= set(discover_module_ids())
-assert find_module_manifest("hades") == manifest_path
-assert discover_manifests()["hades"].source_path == manifest_path
-from games.hades import adapter as imported_hades_adapter
-assert Path(imported_hades_adapter.__file__).resolve().parent == module_root / "backend"
-assert find_module_manifest("hades2") == ROOT / "Backend/games/hades2/module.json"
-assert (ROOT / "Sources/Hades2").is_dir()
-assert (ROOT / "docs/reference/hades2").is_dir()
+    build = load_manifest(game_id)
+    assert ROOT / build.backend_source_directory == module / "backend"
+    assert ROOT / build.frontend.source_directory == module / "frontend"
+    assert build.frontend.swift_module == swift_module
+    assert ROOT / build.requirements.entitlements == module / "backend/trainer-entitlements.plist"
+    assert build.requirements.lua_scripts == (lua,)
+    assert (module / "backend" / lua).is_file()
+    assert (module / "native/SupportedBuildIdentity.h").is_file()
+    assert (module / "native/CommandMailbox.c").is_file()
+    assert supported_reference_directory(game_id).is_relative_to(module / "evidence")
 
-raw = __import__("json").loads(manifest_path.read_text(encoding="utf-8"))
-assert raw["backend"]["sourceDirectory"] == "backend"
-assert raw["frontend"]["sourceDirectory"] == "frontend"
-assert raw["frontend"]["swiftModule"] == "Hades"
-assert raw["buildRequirements"]["entitlements"] == "backend/trainer-entitlements.plist"
-assert raw["supportedBuild"]["referenceDirectory"] == "evidence"
+    runtime = GameModuleManifest.load(manifest_path)
+    for resource in runtime.app_resources:
+        resolved = runtime.module_resource_path(resource.destination)
+        assert resolved.is_file(), (manifest_path, resource.destination, resolved)
+        assert resolved.is_relative_to(module.resolve()), resolved
+    assert load_selection(game_id).ids == (game_id,)
 
-manifest = load_manifest("hades")
-assert manifest.module_directory == "Modules/hades"
-assert manifest.manifest_relative_path == "Modules/hades/module.json"
-assert manifest.backend_source_directory == "Modules/hades/backend"
-assert manifest.frontend.source_directory == "Modules/hades/frontend"
-assert manifest.frontend.swift_module == "Hades"
-assert manifest.requirements.entitlements == "Modules/hades/backend/trainer-entitlements.plist"
-assert manifest.requirements.lua_scripts == ("runtime.lua",)
-assert (ROOT / manifest.backend_source_directory / "runtime.lua").is_file()
-assert (module_root / "native/CommandMailbox.c").is_file()
-assert (module_root / "native/SupportedBuildIdentity.h").is_file()
-assert (module_root / "evidence/save_editor.md").is_file()
+assert load_selection("all").ids == ("hades2", "hades")
 
-runtime = GameModuleManifest.load(manifest_path)
-for resource in runtime.app_resources:
-    resolved = runtime.module_resource_path(resource.destination)
-    assert resolved == (module_root / resource.source).resolve()
-    assert resolved.is_file()
+with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
+    checkout = Path(temp).resolve()
+    (checkout / "app.json").touch()
+    games = checkout / "Backend/games"
+    old_manifest = games / "hades2/module.json"
+    old_manifest.parent.mkdir(parents=True)
+    old_manifest.write_text(json.dumps({"id": "hades2"}))
+    source_manifest = checkout / "Modules/hades/module.json"
+    source_manifest.parent.mkdir(parents=True)
+    source_manifest.write_bytes((ROOT / "Modules/hades/module.json").read_bytes())
 
-for selection in ("hades", "all"):
-    selected = load_selection(selection)
-    assert "hades" in selected.ids
-assert "hades2" in load_selection("all").ids
+    assert set(discover_manifests(games)) == {"hades"}
+    assert discover_module_ids(checkout) == ("hades",)
+    assert find_module_manifest("hades2", checkout) == checkout / "Modules/hades2/module.json"
+    source_manifest.unlink()
+    assert not discover_manifests(games)
 
-print("hades_single_folder_layout_ok")
+    resources = checkout / "Trainer.app/Contents/Resources"
+    bundle_games = resources / "Backend/games"
+    packaged_manifest = bundle_games / "hades/module.json"
+    packaged_manifest.parent.mkdir(parents=True)
+    packaged_manifest.write_bytes((ROOT / "Modules/hades/module.json").read_bytes())
+    ordinary_resource = resources / "Modules/hades/module.json"
+    ordinary_resource.parent.mkdir(parents=True)
+    ordinary_resource.write_text("{}")
+    assert discover_manifests(bundle_games)["hades"].source_path == packaged_manifest
+
+print("single_folder_game_module_layout_ok")

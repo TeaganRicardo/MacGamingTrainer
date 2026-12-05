@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from lua_native_prerequisites import require_lua52_native
 
 ROOT = Path(__file__).resolve().parents[1]
-SUPPORTED_MODULE = json.loads((ROOT / 'Backend/games/hades2/module.json').read_text(encoding='utf-8'))
+SUPPORTED_MODULE = json.loads((ROOT / 'Modules/hades2/module.json').read_text(encoding='utf-8'))
 SUPPORTED_GAME = SUPPORTED_MODULE['supportedBuild']
 _, compiler, lua_flags = require_lua52_native('Native query expression', language='c++')
 sys.path.insert(0, str(ROOT / 'Backend'))

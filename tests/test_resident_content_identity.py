@@ -63,7 +63,7 @@ class ResidentContentIdentity(unittest.TestCase):
     def test_hades2_same_content_retains_resident_and_changed_content_replaces_once(self):
         transport = LuaObservationTransport()
         self.addCleanup(transport.close)
-        source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
         Hades2ResidentSession(transport, bootstrap=source).status()
         transport.evaluate('SessionState.fixtureResident=__MacGamingTrainerV1; '
                            'SessionState.fixtureCleanupCount=0; '
@@ -108,7 +108,7 @@ class ResidentContentIdentity(unittest.TestCase):
                            '__MacGamingTrainerV1.dispatch=function(command, ...) '
                            'if command=="cleanup" then error("fixture cleanup failure") end; '
                            'return dispatch(command, ...) end')
-        source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text() + '\n-- update\n'
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text() + '\n-- update\n'
         with self.assertRaises(AdapterError) as raised:
             Hades2ResidentSession(transport, bootstrap=source).status()
         self.assertEqual(raised.exception.code, 'restart_required')
@@ -118,7 +118,7 @@ class ResidentContentIdentity(unittest.TestCase):
     def test_hades2_unknown_async_action_refuses_replacement_before_native_cleanup(self):
         transport = LuaObservationTransport()
         self.addCleanup(transport.close)
-        source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
         with tempfile.TemporaryDirectory(prefix='mgt-content-recovery-') as temporary:
             path = Path(temporary) / 'recovery.json'
 
@@ -180,7 +180,7 @@ class ResidentContentIdentity(unittest.TestCase):
             self.assertEqual(path.read_bytes(), pending)
 
     def test_hades2_pending_action_keeps_its_resident_until_the_callback_finishes(self):
-        source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
         for fails, completed_count in ((True, 1), (False, 1), (True, 128), (False, 128)):
             with self.subTest(fails=fails, completed_count=completed_count), \
                     tempfile.TemporaryDirectory(prefix='mgt-content-pending-') as temporary:
@@ -273,7 +273,7 @@ class ResidentContentIdentity(unittest.TestCase):
     def test_hades2_full_legacy_ledger_requires_restart_before_replacement(self):
         transport = LuaObservationTransport()
         self.addCleanup(transport.close)
-        source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
         with tempfile.TemporaryDirectory(prefix='mgt-content-legacy-') as temporary:
             path = Path(temporary) / 'recovery.json'
 
