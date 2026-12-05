@@ -357,7 +357,7 @@
       }
     },
     "currentRunEffects": {
-      "inventory": "Runtime-dynamic active CurrentRunTraits; each emitted leaf is an exact active TraitData identity.",
+      "inventory": "runtime-dynamic active CurrentRunTraits; each emitted leaf is an exact active TraitData identity.",
       "identityFields": [
         "name",
         "sourceId",
@@ -375,7 +375,7 @@
       "sourceTraitDataFiles": 37
     },
     "nestedCurrentExitRewards": {
-      "inventory": "Runtime-dynamic reward leaves grouped under each currently available exit target.",
+      "inventory": "runtime-dynamic reward leaves grouped under each currently available exit target.",
       "identity": "Exact reward leaf ID from the same catalog used by acquisition choices.",
       "resolution": "Each leaf uses the exact reward catalog identity; route labels, character labels and room categories are never used as substitute description IDs."
     }
