@@ -87,4 +87,3 @@ with tempfile.TemporaryDirectory() as directory:
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["text"] == "Updated official text."
 
 print("hades2_official_picker_descriptions_ok")
-

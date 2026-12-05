@@ -112,7 +112,7 @@ def _render_official_description(raw, names, language):
         # Values depend on native tooltip context (rarity, level, run state).
         # Never evaluate game expressions or borrow a value from another row.
         unavailable = True
-        implicit_percent = token.endswith(':P') and raw[match.end():match.end() + 1] != '%'
+        implicit_percent = token.endswith(':P') and match.string[match.end():match.end() + 1] != '%'
         return '…%' if implicit_percent else '…'
 
     rendered = raw
@@ -265,7 +265,6 @@ def _load_official_display_names(language, game):
 def official_display_names(identifiers, language='zh-CN', game_path=None):
     mapping = _load_official_display_names(str(language), _resolve_game_app(game_path))
     return {identifier: mapping[identifier] for identifier in identifiers if identifier in mapping}
-
 
 
 def official_descriptions(identifiers, language='zh-CN', game_path=None):
