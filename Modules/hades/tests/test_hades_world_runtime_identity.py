@@ -1,9 +1,12 @@
 """An attached Hades runtime refuses changed definitions before another command."""
-MGT_TEST_OWNER = "hades"
 
+from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 from hades_lua_fixture import adapter_for
 from core.adapter import AdapterError

@@ -34,8 +34,18 @@ export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
 tests="$(python3 Tools/test_platform.py macos ${selection[@]+"${selection[@]}"})" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
+scope_base="${MGT_CI_SCOPE_BASE:-}"
+if [ "$foreground" = --foreground-only ]; then scope_base=; fi
+if [ -n "$scope_base" ]; then
+  printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
+  if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
+    tests="$scoped"
+  else
+    echo "Could not select tests; running the full macOS test set." >&2
+  fi
+fi
+
 failures=()
-executed=0
 run() {
   local started=$SECONDS
   echo "==> $1"
@@ -48,19 +58,26 @@ run() {
   return 1
 }
 
-while IFS= read -r test; do
-  if [ "$foreground" = --foreground-only ] && [[ " $FOREGROUND " != *" $test "* ]]; then continue; fi
-  ((executed+=1))
-  printf '%s\n' "$test" >> "$LANE_TMP/full-tests"
-  if run "$test" python3 "$test"; then status=pass; else status=fail; fi
-  printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
-done <<< "$tests"
-
-if ((executed == 0)); then echo "ERROR: no macOS tests executed" >&2; exit 2; fi
-if [ -n "${MGT_CI_SCOPE_BASE:-}" ]; then
-  python3 Tools/ci_scope.py --base "$MGT_CI_SCOPE_BASE" --lane macOS \
-    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" ||
-    echo "Could not report test scope; the full macOS test set ran." >&2
+# An empty shard is valid after scoping; full discovery above must find tests.
+: > "$LANE_TMP/test-results"
+: > "$LANE_TMP/scheduled-tests"
+if [ -n "$tests" ]; then
+  while IFS= read -r test; do
+    if [ "$foreground" = --foreground-only ] && [[ " $FOREGROUND " != *" $test "* ]]; then continue; fi
+    printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
+    if run "$test" python3 "$test"; then status=pass; else status=fail; fi
+    printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
+  done <<< "$tests"
+fi
+if [ "$foreground" = --foreground-only ] && [ ! -s "$LANE_TMP/scheduled-tests" ]; then
+  echo "ERROR: no macOS foreground tests found" >&2
+  exit 2
+fi
+if [ -n "$scope_base" ]; then
+  python3 Tools/ci_scope.py --base "$scope_base" --lane macOS \
+    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
+    --scheduled "$LANE_TMP/scheduled-tests" ||
+    echo "Could not report test scope." >&2
 fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "macos_checks_ok"
