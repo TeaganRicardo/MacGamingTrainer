@@ -16,7 +16,7 @@ from supported_build import native_header, resolved_resource_source, supported_r
 
 manifest_paths = {
     "hades": ROOT / "Modules/hades/module.json",
-    "hades2": ROOT / "Backend/games/hades2/module.json",
+    "hades2": ROOT / "Modules/hades2/module.json",
 }
 backend_dirs = {}
 for game, path in manifest_paths.items():
@@ -40,7 +40,7 @@ assert "contentBuildInfo" in hades and "bundleVersion" not in hades
 assert "bundleVersion" in hades2 and "contentBuildInfo" not in hades2
 
 assert supported_reference_directory("hades") == ROOT / "Modules/hades/evidence"
-assert supported_reference_directory("hades2") == ROOT / hades2["referenceDirectory"]
+assert supported_reference_directory("hades2") == manifest_paths["hades2"].parent / hades2["referenceDirectory"]
 with tempfile.TemporaryDirectory() as temporary:
     fixture_module = Path(temporary) / "Backend/games/fixture/module.json"
     fixture_module.parent.mkdir(parents=True)
