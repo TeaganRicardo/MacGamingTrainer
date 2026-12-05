@@ -296,8 +296,8 @@ assert (hammer_exact['sectionTitle'], hammer_exact['englishSectionTitle']) == ('
 assert (hammer_live['displayName'], hammer_live['englishName']) == ('巨量弹仓', 'Mega Driver')
 assert (hammer_live['sourceName'], hammer_live['sourceEnglishName']) == ('狄德勒斯之锤', 'Daedalus Hammer')
 
-# Mounted effects without their own official title get "owner · effect"
-# labels, and owners resolve through official text (#240).
+# Mounted familiars without their own official title get "owner · effect"
+# labels. Arcana selections show only the official card title.
 frog, cat, raven, arcana, echo_owned, keepsake = localized({'currentRunTraits': [
     {'name': 'FamiliarFrogDamage', 'sourceId': 'FrogFamiliar', 'family': 'familiar'},
     {'name': 'FamiliarCatAttacks', 'sourceId': 'CatFamiliar', 'family': 'familiar'},
@@ -314,8 +314,7 @@ assert (frog['displayName'], frog['englishName']) == ('弗利诺斯 · 攻击伤
 assert (cat['displayName'], cat['englishName']) == ('图拉 · 攻击次数', 'Toula · Attack Count')
 assert (raven['displayName'], raven['englishName']) == ('锐眼', 'Sharp Eye')
 assert (raven['sourceName'], raven['sourceEnglishName']) == ('拉奇', 'Raki')
-assert (arcana['displayName'], arcana['englishName']) == (
-    '猎手 · 魔力未满时攻击/特技增伤', 'The Huntress · Attack/Special Damage Below Full Magick')
+assert (arcana['displayName'], arcana['englishName']) == ('猎手', 'The Huntress')
 assert (arcana['sourceName'], arcana['sourceEnglishName']) == ('猎手', 'The Huntress')
 assert (echo_owned['displayName'], echo_owned['englishName']) == ('InternalEchoEffect', 'InternalEchoEffect')
 assert (keepsake['displayName'], keepsake['englishName']) == ('更幸运的牙齿', 'Luckier Tooth')

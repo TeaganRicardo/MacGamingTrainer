@@ -1308,9 +1308,10 @@ class Hades2Adapter(GameAdapter):
     def _workspace_game_path(self) -> Path:
         if self._explicit_game_path is not None:
             return self._explicit_game_path
-        if self._game_path is not None:
+        if self._game_path is not None and self._game_path.exists():
             return self._game_path
-        return self.install_path()
+        game, _exe, _steam = preparation.resolve_paths(query_running=False)
+        return game
 
     def _require_save_workspace(self, identifier):
         return self.save_workspaces.require(identifier)

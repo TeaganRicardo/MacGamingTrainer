@@ -122,6 +122,7 @@ struct Hades2SaveEditorAction: Identifiable, Equatable {
     let choices: [String]
     let choiceNames: [String: String]
     let effects: [Hades2SaveEditorChange]
+    var choiceDescriptions: [String: [String: Hades2OfficialDescription]] = [:]
     var baselineGeneration = ""
     var typedBefore: Hades2SaveTypedValue? = nil
     var typedAfter: Hades2SaveTypedValue? = nil
@@ -160,7 +161,8 @@ struct Hades2SaveEditorAction: Identifiable, Equatable {
             discoveryReasonCode: nil,
             discoveryReason: nil,
             typedValue: typedAfter ?? typedBefore,
-            baselineGeneration: baselineGeneration
+            baselineGeneration: baselineGeneration,
+            choiceDescriptions: choiceDescriptions
         )
     }
 }
@@ -208,6 +210,7 @@ struct Hades2SaveEditorEntry: Identifiable, Equatable {
     var hostID: String? = nil
     var hostName: String? = nil
     var baselineGeneration = ""
+    var choiceDescriptions: [String: [String: Hades2OfficialDescription]] = [:]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id
@@ -229,6 +232,7 @@ struct Hades2SaveEditorEntry: Identifiable, Equatable {
             && lhs.entityName == rhs.entityName
             && lhs.choices == rhs.choices
             && lhs.choiceNames == rhs.choiceNames
+            && lhs.choiceDescriptions == rhs.choiceDescriptions
             && lhs.constraints == rhs.constraints
             && lhs.childCount == rhs.childCount
             && lhs.pathAmbiguous == rhs.pathAmbiguous
@@ -1440,6 +1444,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 choices: row["choices"] as? [String] ?? [],
                 choiceNames: row["choiceNames"] as? [String: String] ?? [:],
                 effects: effects,
+                choiceDescriptions: Self.decodeChoiceDescriptions(row),
                 baselineGeneration: baselineGeneration!,
                 typedBefore: row["typedBefore"].flatMap(Hades2SaveTypedValue.init),
                 typedAfter: row["typedAfter"].flatMap(Hades2SaveTypedValue.init),
@@ -1585,8 +1590,13 @@ final class Hades2SaveEditorModel: ObservableObject {
             content: row["content"] as? [String] ?? [],
             hostID: row["hostId"] as? String,
             hostName: row["hostName"] as? String,
-            baselineGeneration: baseline
+            baselineGeneration: baseline,
+            choiceDescriptions: decodeChoiceDescriptions(row)
         )
+    }
+
+    private static func decodeChoiceDescriptions(_ row: [String: Any]) -> [String: [String: Hades2OfficialDescription]] {
+        (row["choiceDescriptions"] as? [String: Any] ?? [:]).mapValues(Hades2OfficialDescription.decode)
     }
 
     private static func hashableScalar(_ value: Any?) -> AnyHashable? {

@@ -62,6 +62,26 @@ enum Hades2Presentation {
                     fallback: localization.string("hades2.spawn.unnamedEffect"))
     }
 
+    @MainActor
+    static func description(
+        _ descriptions: [String: Hades2OfficialDescription],
+        using localization: TrainerLocalizationStore
+    ) -> String? {
+        let english = localization.language == .en
+        let active = english ? "en" : "zh-CN"
+        let other = english ? "zh-CN" : "en"
+        guard let description = descriptions[active] ?? descriptions[other] else { return nil }
+        var text = description.text
+        if descriptions[active] == nil {
+            let label = english ? "hades2.description.officialChinese" : "hades2.description.officialEnglish"
+            text = localization.string(label) + "\n" + text
+        }
+        if description.unavailableValues {
+            text += "\n\n" + localization.string("hades2.description.contextUnavailable")
+        }
+        return text
+    }
+
     /// Resolves keys against a Host language. The catalogue holds only immutable
     /// tables; the language is supplied per call because the Host store, not this
     /// Read-only bilingual table + terminology expander. `Localization` inside

@@ -280,6 +280,128 @@
       "en": "Chaos Gate"
     }
   },
+  "descriptions": {
+    "ZeusUpgrade": {
+      "zh-CN": "奥林匹斯之王",
+      "en": "King of the Olympians"
+    },
+    "PoseidonUpgrade": {
+      "zh-CN": "海神",
+      "en": "God of the Seas"
+    },
+    "AthenaUpgrade": {
+      "zh-CN": "智慧女神",
+      "en": "Goddess of Wisdom"
+    },
+    "AphroditeUpgrade": {
+      "zh-CN": "司爱女神",
+      "en": "Goddess of Love"
+    },
+    "AresUpgrade": {
+      "zh-CN": "战神",
+      "en": "God of War"
+    },
+    "ArtemisUpgrade": {
+      "zh-CN": "狩猎女神",
+      "en": "Goddess of the Hunt"
+    },
+    "DionysusUpgrade": {
+      "zh-CN": "酒神",
+      "en": "God of Wine"
+    },
+    "DemeterUpgrade": {
+      "zh-CN": "四季女神",
+      "en": "Goddess of Seasons"
+    },
+    "HermesUpgrade": {
+      "zh-CN": "捷足之神",
+      "en": "God of Swiftness"
+    },
+    "TrialUpgrade": {
+      "zh-CN": "万物起源",
+      "en": "Origin of Creation"
+    },
+    "RoomRewardMetaPointDrop": {
+      "zh-CN": "用于永久提升力量。",
+      "en": "Used to permanently grow stronger."
+    },
+    "GemDrop": {
+      "zh-CN": "用于房屋承包商修整或交易。",
+      "en": "For House Contractor renovations, or for trade."
+    },
+    "LockKeyDrop": {
+      "zh-CN": "用于解锁冥府兵器和夜之圣镜上的天赋。",
+      "en": "For unlocking Infernal Arms and Mirror of Night talents."
+    },
+    "GiftDrop": {
+      "zh-CN": "可作为礼物赠予友人，或用于交易。",
+      "en": "For gifting to friends, or for trade."
+    },
+    "SuperGemDrop": {
+      "zh-CN": "用于价格昂贵的房屋承包商修整或交易。",
+      "en": "For pricier House Contractor renovations, or for trade."
+    },
+    "SuperLockKeyDrop": {
+      "zh-CN": "用于解锁冥府武器的新形态，单次使用。",
+      "en": "For harnessing Aspects of Infernal Arms, once worthy."
+    },
+    "SuperGiftDrop": {
+      "zh-CN": "可作为礼物赠予挚友，或用于某些道具的升级，或用于交易。",
+      "en": "For gifting to close friends, improving special items, or trade."
+    },
+    "RoomRewardMaxHealthDrop": {
+      "zh-CN": "提升生命值上限（同时也会恢复等量生命）。当前生命值：…/…",
+      "en": "An increase to your Life Total (healing you for the amount). Current Life Total: …/…."
+    },
+    "RoomRewardMoneyDrop": {
+      "zh-CN": "亡灵使用的货币。卡戎应该愿意用贵重物品来换取这种货币。",
+      "en": "For purchasing items during escape attempts. All of it is lost on death."
+    },
+    "trove": {
+      "zh-CN": "杀死宝箱守护者的速度越快，宝箱奖励越多。",
+      "en": "Treasure chests worth more the faster you slay the foes guarding them."
+    },
+    "fishing": {
+      "zh-CN": "可以用钓鱼杆来捕获水中生物的地点。",
+      "en": "Places where you may attempt to use the Rod of Fishing to retrieve a river denizen."
+    },
+    "chaos": {
+      "zh-CN": "要进入深不可测的混沌世界，需要牺牲一定的生命值值。",
+      "en": "A sacrifice of Life is necessary to access the unfathomable depths of Chaos."
+    },
+    "npc:Sisyphus": {
+      "zh-CN": "受折磨的灵魂",
+      "en": "Tortured Soul"
+    },
+    "npc:Eurydice": {
+      "zh-CN": "无忧无虑的缪斯女神",
+      "en": "Carefree Muse"
+    },
+    "npc:Patroclus": {
+      "zh-CN": "陨落的勇士",
+      "en": "Fallen Warrior"
+    },
+    "npc:Thanatos": {
+      "zh-CN": "死神",
+      "en": "Death Incarnate"
+    },
+    "shop:Charon": {
+      "zh-CN": "冥河摆渡人",
+      "en": "Stygian Boatman"
+    },
+    "Money": {
+      "zh-CN": "亡灵使用的货币。卡戎应该愿意用贵重物品来换取这种货币。",
+      "en": "For purchasing items during escape attempts. All of it is lost on death."
+    },
+    "RoomRewardMetaPointDropRunProgress": {
+      "zh-CN": "冥界修整：作为房间奖励的 黑暗 同时会给你 +5 生命上限。",
+      "en": "Underworld Renovation: Claiming Darkness chamber rewards gives you +5Max Life."
+    },
+    "GemDropRunProgress": {
+      "zh-CN": "冥界修整：作为房间奖励的 宝石 同时会给你 +20卡戎金币。",
+      "en": "Underworld Renovation: Claiming Gemstones chamber rewards gives you +20Charon's Obol."
+    }
+  },
   "sourceEvidence": {
     "method": "Supported-build native room/door, loot, consumable and fishing owners; same-ID official bilingual HelpText/MiscText. Native entrypoints and limitations are mapped in docs/reference/hades/rooms_resources.md.",
     "files": {

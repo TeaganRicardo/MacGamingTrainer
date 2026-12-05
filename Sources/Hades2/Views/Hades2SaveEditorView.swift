@@ -506,6 +506,22 @@ struct Hades2SaveEditorView: View {
                     _ = model.completeTextEdit(entry, text: value ? "true" : "false")
                 }
             )
+        } else if entry.valueType == "enum" && !entry.choiceDescriptions.isEmpty {
+            let selected = enumToken(stagedValue(for: entry))
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: entry.choiceNames[selected] ?? enumTitle(selected)),
+                entries: entry.choices.map { choice in
+                    .item(id: choice, label: TrainerPopupLabel(primary: entry.choiceNames[choice] ?? enumTitle(choice)),
+                          enabled: !model.busy, selected: choice == selected,
+                          toolTip: Hades2Presentation.description(entry.choiceDescriptions[choice] ?? [:],
+                                                                   using: localization))
+                },
+                accessibilityLabel: entry.displayName
+            ) { choice in
+                guard !model.busy, model.workspaceID == workspaceID, entry.baselineGeneration == model.baselineGeneration else { return }
+                _ = model.completeTextEdit(entry, text: choice)
+            }
+            .trainerPicker(.rowValue, state: model.busy ? .unavailable : .interactive)
         } else if entry.valueType == "enum" && !entry.choices.isEmpty {
             Picker(
                 entry.displayName,

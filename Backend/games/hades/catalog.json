@@ -81,8 +81,8 @@
         "en": "Lightning Rod"
       },
       "descriptions": {
-        "zh-CN": "掉落的每 … 秒引来一次天雷。 \n 闪电伤害： …",
-        "en": "Your collectible strike nearby foes with lightning every … Sec. \n Lightning Damage: …"
+        "zh-CN": "掉落的血石每 … 秒引来一次天雷。\n• 闪电伤害： …",
+        "en": "Your collectible Bloodstone strike nearby foes with lightning every … Sec.\n• Lightning Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -113,8 +113,8 @@
         "en": "Quick Reload"
       },
       "descriptions": {
-        "zh-CN": "敌人更快地掉落。 \n 掉落时间： … 秒",
-        "en": "Foes drop stuck in them faster. \n Drop Time: … Sec."
+        "zh-CN": "敌人更快地掉落血石。\n• 掉落时间： … 秒",
+        "en": "Foes drop Bloodstone stuck in them faster.\n• Drop Time: … Sec."
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -147,8 +147,8 @@
         "en": "Auto Reload"
       },
       "descriptions": {
-        "zh-CN": "让 自动回复的速度更快。\n回复时间： … 秒",
-        "en": "You regenerate faster. \n Regeneration Time: … Sec."
+        "zh-CN": "让 血石 自动回复的速度更快。\n• 回复时间： … 秒",
+        "en": "You regenerate Bloodstone faster.\n• Regeneration Time: … Sec."
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -181,8 +181,8 @@
         "en": "Dying Lament"
       },
       "descriptions": {
-        "zh-CN": "被杀时，敌人会对附近的敌人造成伤害，并施加虚弱。 \n 死亡时爆炸伤害： …",
-        "en": "When foes are slain, they damage nearby foes and inflict Weak. \n Death Blast Damage: …"
+        "zh-CN": "被杀时，敌人会对附近的敌人造成伤害，并施加虚弱。\n• 死亡时爆炸伤害： …",
+        "en": "When foes are slain, they damage nearby foes and inflict Weak.\n• Death Blast Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -215,8 +215,8 @@
         "en": "Empty Inside"
       },
       "descriptions": {
-        "zh-CN": "延长虚弱效果的持续时间。 \n 虚弱持续时间： … 秒",
-        "en": "Your Weak effects have a longer duration. \n Weak Bonus Duration: … Sec."
+        "zh-CN": "延长虚弱效果的持续时间。\n• 虚弱持续时间： … 秒",
+        "en": "Your Weak effects have a longer duration.\n• Weak Bonus Duration: … Sec."
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -249,8 +249,8 @@
         "en": "Broken Resolve"
       },
       "descriptions": {
-        "zh-CN": "强化虚弱对伤害的减免效果。 \n 虚弱减免伤害： …",
-        "en": "Your Weak effects are more potent. \n Weak Damage Reduction: …"
+        "zh-CN": "强化虚弱对伤害的减免效果。\n• 虚弱减免伤害： …",
+        "en": "Your Weak effects are more potent.\n• Weak Damage Reduction: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -283,8 +283,8 @@
         "en": "Blown Kiss"
       },
       "descriptions": {
-        "zh-CN": "投弹射击距离更远，可对未受伤害的敌人造成更高伤害。\n 首次命中伤害加成： …",
-        "en": "Your Cast shoots farther and is stronger against undamaged foes. \n First-Hit Bonus Damage: …"
+        "zh-CN": "投弹射击距离更远，可对未受伤害的敌人造成更高伤害。\n• 首次命中伤害加成： …",
+        "en": "Your Cast shoots farther and is stronger against undamaged foes.\n• First-Hit Bonus Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -317,8 +317,8 @@
         "en": "Crush Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹射出一道短距离、宽幅的冲击波，并施加虚弱。\n投弹伤害： …",
-        "en": "Your Cast is a wide, short-range blast that inflicts Weak. \n Cast Damage: …"
+        "zh-CN": "投弹射出一道短距离、宽幅的冲击波，并施加虚弱。\n• 投弹伤害： …",
+        "en": "Your Cast is a wide, short-range blast that inflicts Weak.\n• Cast Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -351,8 +351,8 @@
         "en": "Wave of Despair"
       },
       "descriptions": {
-        "zh-CN": "受到伤害后，会对附近的敌人造成伤害，并施加虚弱效果。 \n 复仇伤害： …",
-        "en": "After you take damage, damage foes around you and inflict Weak. \n Revenge Damage: …"
+        "zh-CN": "受到伤害后，会对附近的敌人造成伤害，并施加虚弱效果。\n• 复仇伤害： …",
+        "en": "After you take damage, damage foes around you and inflict Weak.\n• Revenge Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -385,8 +385,8 @@
         "en": "Passion Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺时，对终点附近的敌人造成伤害，并施加虚弱。 \n 冲刺伤害： …",
-        "en": "Your Dash deals damage where you end up, inflicting Weak. \n Dash Damage: …"
+        "zh-CN": "冲刺时，对终点附近的敌人造成伤害，并施加虚弱。\n• 冲刺伤害： …",
+        "en": "Your Dash deals damage where you end up, inflicting Weak.\n• Dash Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -419,8 +419,8 @@
         "en": "Heartbreak Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击更强，可以施加虚弱。 \n 特殊攻击伤害： …",
-        "en": "Your Special deals more damage and inflicts Weak. \n Special Damage: …"
+        "zh-CN": "特殊攻击更强，可以施加虚弱。\n• 特殊攻击伤害： …",
+        "en": "Your Special deals more damage and inflicts Weak.\n• Special Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -453,8 +453,8 @@
         "en": "Aphrodite's Aid"
       },
       "descriptions": {
-        "zh-CN": "求援射出一发跟踪箭，命中时施加魅惑。 \n 魅惑持续时间： … 秒 \n 消耗整条神力槽的加成： …伤害",
-        "en": "Your Call fires a seeking projectile that inflicts Charm. \n Charm Duration: … Sec. \n Max Gauge Bonus: … Damage"
+        "zh-CN": "求援射出一发跟踪箭，命中时施加魅惑。\n• 魅惑持续时间： … 秒\n• 消耗整条神力槽的加成： …伤害",
+        "en": "Your Call fires a seeking projectile that inflicts Charm.\n• Charm Duration: … Sec.\n• Max Gauge Bonus: … Damage"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -487,8 +487,8 @@
         "en": "Sweet Surrender"
       },
       "descriptions": {
-        "zh-CN": "处于虚弱状态的敌人会受到更高伤害。 \n 虚弱时伤害加成： …",
-        "en": "Weak-afflicted foes are also more susceptible to damage. \n Damage vs. Weak: …"
+        "zh-CN": "处于虚弱状态的敌人会受到更高伤害。\n• 虚弱时伤害加成： …",
+        "en": "Weak-afflicted foes are also more susceptible to damage.\n• Damage vs. Weak: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -521,8 +521,8 @@
         "en": "Heartbreak Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击更强，可以施加虚弱。 \n 攻击伤害： …",
-        "en": "Your Attack deals more damage and inflicts Weak. \n Attack Damage: …"
+        "zh-CN": "普通攻击更强，可以施加虚弱。\n• 攻击伤害： …",
+        "en": "Your Attack deals more damage and inflicts Weak.\n• Attack Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -555,8 +555,8 @@
         "en": "Black Metal"
       },
       "descriptions": {
-        "zh-CN": "剑刃旋风 能力可在更大的范围内造成伤害。 \n 杀伤范围奖励： …",
-        "en": "Your Blade Rift effects deal damage in a wider area. \n Bonus Area of Effect: …"
+        "zh-CN": "剑刃旋风 能力可在更大的范围内造成伤害。\n• 杀伤范围奖励： …",
+        "en": "Your Blade Rift effects deal damage in a wider area.\n• Bonus Area of Effect: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -589,8 +589,8 @@
         "en": "Vicious Cycle"
       },
       "descriptions": {
-        "zh-CN": "剑刃旋风每次连续击中目标时，可以提高伤害。 \n 每一击提高伤害： +…",
-        "en": "Your Blade Rift effects deal more damage for each consecutive hit. \n Damage Increase per Hit: +…"
+        "zh-CN": "剑刃旋风每次连续击中目标时，可以提高伤害。\n• 每一击提高伤害： +…",
+        "en": "Your Blade Rift effects deal more damage for each consecutive hit.\n• Damage Increase per Hit: +…"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -620,8 +620,8 @@
         "en": "Engulfing Vortex"
       },
       "descriptions": {
-        "zh-CN": "延长剑刃旋风的持续时间，并拉近附近的敌人。 \n 持续时间： +… 秒",
-        "en": "Your Blade Rift effects last longer and pull foes in. \n Rift Duration: +… Sec."
+        "zh-CN": "延长剑刃旋风的持续时间，并拉近附近的敌人。\n• 持续时间： +… 秒",
+        "en": "Your Blade Rift effects last longer and pull foes in.\n• Rift Duration: +… Sec."
       },
       "source": "AresUpgrade",
       "sources": [
@@ -654,8 +654,8 @@
         "en": "Hunting Blades"
       },
       "descriptions": {
-        "zh-CN": "投弹放出的剑刃旋风速度更快，且能索敌。 \n 索敌时间： … 秒",
-        "en": "Your Cast creates a faster Blade Rift that seeks the nearest foe. \n Seek Duration: … Sec."
+        "zh-CN": "投弹放出的剑刃旋风速度更快，且能索敌。\n• 索敌时间： … 秒",
+        "en": "Your Cast creates a faster Blade Rift that seeks the nearest foe.\n• Seek Duration: … Sec."
       },
       "source": "AresUpgrade",
       "sources": [
@@ -686,8 +686,8 @@
         "en": "Dire Misfortune"
       },
       "descriptions": {
-        "zh-CN": "使厄运可以叠加，进而提高伤害。 \n 每次叠加提升的伤害： …",
-        "en": "Your Doom effects deal more damage when applied multiple times. \n Bonus Damage per Stack: …"
+        "zh-CN": "使厄运可以叠加，进而提高伤害。\n• 每次叠加提升的伤害： …",
+        "en": "Your Doom effects deal more damage when applied multiple times.\n• Bonus Damage per Stack: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -720,8 +720,8 @@
         "en": "Impending Doom"
       },
       "descriptions": {
-        "zh-CN": "提升厄运效果的伤害，但是触发时间推迟 +…。\n 厄运伤害加成： …",
-        "en": "Your Doom effects deal more damage, but take +… Sec. to activate. \n Bonus Doom Damage: …"
+        "zh-CN": "提升厄运效果的伤害，但是触发时间推迟 +…。\n• 厄运伤害加成： …",
+        "en": "Your Doom effects deal more damage, but take +… Sec. to activate.\n• Bonus Doom Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -754,8 +754,8 @@
         "en": "Slicing Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹向前射出剑刃旋风。 \n 旋风每一击伤害： …",
-        "en": "Your Cast sends a Blade Rift hurtling ahead. \n Rift Damage per Hit: …"
+        "zh-CN": "投弹向前射出剑刃旋风。\n• 旋风每一击伤害： …",
+        "en": "Your Cast sends a Blade Rift hurtling ahead.\n• Rift Damage per Hit: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -788,8 +788,8 @@
         "en": "Curse of Vengeance"
       },
       "descriptions": {
-        "zh-CN": "受到伤害后，向周围的敌人施加厄运。 \n 厄运 伤害： …",
-        "en": "After you take damage, inflict Doom on foes around you. \n Doom Damage: …"
+        "zh-CN": "受到伤害后，向周围的敌人施加厄运。\n• 厄运 伤害： …",
+        "en": "After you take damage, inflict Doom on foes around you.\n• Doom Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -822,8 +822,8 @@
         "en": "Blade Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺在起点生成剑刃旋风。\n 旋风每一击伤害： …",
-        "en": "Your Dash creates a Blade Rift where you started. \n Rift Damage per Hit: …"
+        "zh-CN": "冲刺在起点生成剑刃旋风。\n• 旋风每一击伤害： …",
+        "en": "Your Dash creates a Blade Rift where you started.\n• Rift Damage per Hit: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -856,8 +856,8 @@
         "en": "Curse of Pain"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击施加厄运。 \n 厄运伤害： …",
-        "en": "Your Special inflicts Doom. \n Doom Damage: …"
+        "zh-CN": "特殊攻击施加厄运。\n• 厄运伤害： …",
+        "en": "Your Special inflicts Doom.\n• Doom Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -890,8 +890,8 @@
         "en": "Ares' Aid"
       },
       "descriptions": {
-        "zh-CN": "求援时变身为无敌的剑刃旋风，持续时间 … 秒。 \n 旋风每一击伤害： … \n 消耗整条神力槽的加成： … 秒持续时间",
-        "en": "Your Call turns you into an Impervious Blade Rift for … Sec. \n Rift Damage per Hit: … \n Max Gauge Bonus: … Sec. Duration"
+        "zh-CN": "求援时变身为无敌的剑刃旋风，持续时间 … 秒。\n• 旋风每一击伤害： …\n• 消耗整条神力槽的加成： … 秒持续时间",
+        "en": "Your Call turns you into an Impervious Blade Rift for … Sec.\n• Rift Damage per Hit: …\n• Max Gauge Bonus: … Sec. Duration"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -924,8 +924,8 @@
         "en": "Curse of Agony"
       },
       "descriptions": {
-        "zh-CN": "普通攻击施加厄运。 \n 厄运伤害： …",
-        "en": "Your Attack inflicts Doom. \n Doom Damage: …"
+        "zh-CN": "普通攻击施加厄运。\n• 厄运伤害： …",
+        "en": "Your Attack inflicts Doom.\n• Doom Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -958,8 +958,8 @@
         "en": "Exit Wounds"
       },
       "descriptions": {
-        "zh-CN": "从敌人身上掉落时，造成伤害。 \n 掉落时伤害： …",
-        "en": "Your foes take damage when your stuck in them is dislodged. \n Dislodge Damage: …"
+        "zh-CN": "血石从敌人身上掉落时，造成伤害。\n• 掉落时伤害： …",
+        "en": "Your foes take damage when your Bloodstone stuck in them is dislodged.\n• Dislodge Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -992,8 +992,8 @@
         "en": "Mirage Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹时会多射出一发，但这一发的伤害较低。\n 多射出一发的伤害： …%…%",
-        "en": "Your Cast fires a second projectile, which deals reduced base damage. \n Secondary Shot Damage: …%…%"
+        "zh-CN": "投弹时会多射出一发，但这一发的伤害较低。\n• 多射出一发的伤害： …% → …%",
+        "en": "Your Cast fires a second projectile, which deals reduced base damage.\n• Secondary Shot Damage: …% → …%"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1024,8 +1024,8 @@
         "en": "Clean Kill"
       },
       "descriptions": {
-        "zh-CN": "提升暴击伤害。 \n 暴击伤害： …",
-        "en": "Your Critical effects deal even more damage. \n Critical Damage: …"
+        "zh-CN": "提升暴击伤害。\n• 暴击伤害： …",
+        "en": "Your Critical effects deal even more damage.\n• Critical Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1058,8 +1058,8 @@
         "en": "True Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹可以追踪敌人，有 … 的几率造成暴击。 \n 投弹伤害： …",
-        "en": "Your Cast seeks foes, with … chance to deal Critical damage. \n Cast Damage: …"
+        "zh-CN": "投弹可以追踪敌人，有 …% 的几率造成暴击。\n• 投弹伤害： …",
+        "en": "Your Cast seeks foes, with …% chance to deal Critical damage.\n• Cast Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1092,8 +1092,8 @@
         "en": "Deadly Reversal"
       },
       "descriptions": {
-        "zh-CN": "反弹成功触发时，暂时提升…几率造成暴击伤害。 \n 持续时间： … 秒",
-        "en": "After you Deflect, briefly gain … chance to deal Critical damage. \n Effect Duration: … Sec."
+        "zh-CN": "反弹成功触发时，暂时提升…%几率造成暴击伤害。\n• 持续时间： … 秒",
+        "en": "After you Deflect, briefly gain …% chance to deal Critical damage.\n• Effect Duration: … Sec."
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1124,8 +1124,8 @@
         "en": "Hunter Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺攻击造成更高伤害。 \n 冲刺攻击伤害： …",
-        "en": "Your Dash-Strike deals more damage. \n Dash-Strike Damage: …"
+        "zh-CN": "冲刺攻击造成更高伤害。\n• 冲刺攻击伤害： …",
+        "en": "Your Dash-Strike deals more damage.\n• Dash-Strike Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1158,8 +1158,8 @@
         "en": "Deadly Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击更强，有 …的几率造成暴击。 \n 特殊攻击伤害： …",
-        "en": "Your Special is stronger, with … chance to deal Critical damage. \n Special Damage: …"
+        "zh-CN": "特殊攻击更强，有 …%的几率造成暴击。\n• 特殊攻击伤害： …",
+        "en": "Your Special is stronger, with …% chance to deal Critical damage.\n• Special Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1192,8 +1192,8 @@
         "en": "Artemis' Aid"
       },
       "descriptions": {
-        "zh-CN": "求援发射一枚追踪箭，有…几率造成暴击。 \n 箭矢伤害： … \n 消耗整条神力槽的加成 - 箭矢数量： …",
-        "en": "Your Call fires a seeking arrow with … Critical chance. \n Arrow Damage: … \n Max Gauge Bonus - Arrows Fired: …"
+        "zh-CN": "求援发射一枚追踪箭，有…%几率造成暴击。\n• 箭矢伤害： …\n• 消耗整条神力槽的加成 - 箭矢数量： …",
+        "en": "Your Call fires a seeking arrow with …% Critical chance.\n• Arrow Damage: …\n• Max Gauge Bonus - Arrows Fired: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1226,8 +1226,8 @@
         "en": "Support Fire"
       },
       "descriptions": {
-        "zh-CN": "当你投弹时，或者以普通攻击 / 特殊攻击击中目标时，射出一支跟踪箭。\n跟踪箭伤害： …",
-        "en": "After you Cast, or hit with an Attack or Special, fire a seeking arrow. \n Arrow Damage: …"
+        "zh-CN": "当你投弹时，或者以普通攻击 / 特殊攻击击中目标时，射出一支跟踪箭。\n• 跟踪箭伤害： …",
+        "en": "After you Cast, or hit with an Attack or Special, fire a seeking arrow.\n• Arrow Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1260,8 +1260,8 @@
         "en": "Deadly Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击更强，有 …的几率造成暴击。 \n 攻击伤害： …",
-        "en": "Your Attack is stronger, with … chance to deal Critical damage. \n Attack Damage: …"
+        "zh-CN": "普通攻击更强，有 …%的几率造成暴击。\n• 攻击伤害： …",
+        "en": "Your Attack is stronger, with …% chance to deal Critical damage.\n• Attack Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -1294,8 +1294,8 @@
         "en": "Blinding Flash"
       },
       "descriptions": {
-        "zh-CN": "带有反弹效果的攻击会让敌人进入暴露状态。\n 背刺伤害加成: …",
-        "en": "Your abilities that can Deflect also make foes Exposed. \n Bonus Backstab Damage: …"
+        "zh-CN": "带有反弹效果的攻击会让敌人进入暴露状态。\n• 背刺伤害加成: …",
+        "en": "Your abilities that can Deflect also make foes Exposed.\n• Bonus Backstab Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1328,8 +1328,8 @@
         "en": "Phalanx Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹会造成小范围伤害，还可以反弹。 \n 投弹伤害： …",
-        "en": "Your Cast damages foes in a small area, and can Deflect. \n Cast Damage: …"
+        "zh-CN": "投弹会造成小范围伤害，还可以反弹。\n• 投弹伤害： …",
+        "en": "Your Cast damages foes in a small area, and can Deflect.\n• Cast Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1362,8 +1362,8 @@
         "en": "Holy Shield"
       },
       "descriptions": {
-        "zh-CN": "受到伤害后，会对附近的敌人造成伤害，并产生短暂的反弹效果。 \n 复仇伤害： …",
-        "en": "After you take damage, damage foes around you and briefly Deflect. \n Revenge Damage: …"
+        "zh-CN": "受到伤害后，会对附近的敌人造成伤害，并产生短暂的反弹效果。\n• 复仇伤害： …",
+        "en": "After you take damage, damage foes around you and briefly Deflect.\n• Revenge Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1396,8 +1396,8 @@
         "en": "Divine Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺可以造成伤害，并可以反弹。 \n 冲刺伤害： …",
-        "en": "Your Dash deals damage and can Deflect. \n Dash Damage: …"
+        "zh-CN": "冲刺可以造成伤害，并可以反弹。\n• 冲刺伤害： …",
+        "en": "Your Dash deals damage and can Deflect.\n• Dash Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1430,8 +1430,8 @@
         "en": "Divine Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击更强，可以反弹。 \n 特殊攻击伤害： …",
-        "en": "Your Special is stronger, and can Deflect. \n Special Damage: …"
+        "zh-CN": "特殊攻击更强，可以反弹。\n• 特殊攻击伤害： …",
+        "en": "Your Special is stronger, and can Deflect.\n• Special Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1464,8 +1464,8 @@
         "en": "Brilliant Riposte"
       },
       "descriptions": {
-        "zh-CN": "提升反弹造成的伤害。 \n 反弹伤害： …",
-        "en": "When you Deflect attacks, it deals more damage. \n Deflect Damage: …"
+        "zh-CN": "提升反弹造成的伤害。\n• 反弹伤害： …",
+        "en": "When you Deflect attacks, it deals more damage.\n• Deflect Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1498,8 +1498,8 @@
         "en": "Athena's Aid"
       },
       "descriptions": {
-        "zh-CN": "求援会让你无敌并反弹所有攻击。 \n 持续时间： … 秒 \n 消耗整条神力槽的加成： …x 持续时间",
-        "en": "Your Call briefly makes you Impervious and Deflect all attacks. \n Effect Duration: … Sec. \n Max Gauge Bonus: …x Duration"
+        "zh-CN": "求援会让你无敌并反弹所有攻击。\n• 持续时间： … 秒\n• 消耗整条神力槽的加成： …x 持续时间",
+        "en": "Your Call briefly makes you Impervious and Deflect all attacks.\n• Effect Duration: … Sec.\n• Max Gauge Bonus: …x Duration"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1532,8 +1532,8 @@
         "en": "Divine Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击更强，可以反弹。 \n 普通攻击伤害： …",
-        "en": "Your Attack is stronger, and can Deflect. \n Attack Damage: …"
+        "zh-CN": "普通攻击更强，可以反弹。\n• 普通攻击伤害： …",
+        "en": "Your Attack is stronger, and can Deflect.\n• Attack Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -1566,8 +1566,8 @@
         "en": "Vengeful Mood"
       },
       "descriptions": {
-        "zh-CN": "不需受到伤害，即可触发复仇效果。 \n 自动复仇速度： … 秒",
-        "en": "Your Revenge effects sometimes occur without taking damage. \n Auto-Revenge Rate: … Sec."
+        "zh-CN": "不需受到伤害，即可触发复仇效果。\n• 自动复仇速度： … 秒",
+        "en": "Your Revenge effects sometimes occur without taking damage.\n• Auto-Revenge Rate: … Sec."
       },
       "source": "AresUpgrade",
       "sources": [
@@ -1598,8 +1598,8 @@
         "en": "Black Shawl"
       },
       "descriptions": {
-        "zh-CN": "对未曾受伤的敌人和被背刺的敌人造成 … 伤害。",
-        "en": "Deal … damage striking undamaged foes; also striking foes from behind."
+        "zh-CN": "对未曾受伤的敌人和被背刺的敌人造成 …% 伤害。",
+        "en": "Deal …% damage striking undamaged foes; also striking foes from behind."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -1631,8 +1631,8 @@
         "en": "Blizzard Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹射出的投掷物会缓慢移动，可以穿透敌人，并向其周围发射碎片。 \n 碎片伤害： …",
-        "en": "Your Cast moves slowly, piercing foes and firing shards around it. \n Shard Damage: …"
+        "zh-CN": "投弹射出的投掷物会缓慢移动，可以穿透敌人，并向其周围发射碎片。\n• 碎片伤害： …",
+        "en": "Your Cast moves slowly, piercing foes and firing shards around it.\n• Shard Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -1663,8 +1663,8 @@
         "en": "Typhoon's Fury"
       },
       "descriptions": {
-        "zh-CN": "击退敌人撞到障碍物时，会造成更高伤害。 \n 撞击伤害： …",
-        "en": "You deal more damage when slamming foes into barriers. \n Slam Damage: …"
+        "zh-CN": "击退敌人撞到障碍物时，会造成更高伤害。\n• 撞击伤害： …",
+        "en": "You deal more damage when slamming foes into barriers.\n• Slam Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -1697,8 +1697,8 @@
         "en": "Greatest Reflex"
       },
       "descriptions": {
-        "zh-CN": "增加可连续 冲刺 的次数。\n增加冲刺次数: +…",
-        "en": "You can Dash more times in a row. \n Bonus Dash Charges: +…"
+        "zh-CN": "增加可连续 冲刺 的次数。\n• 增加冲刺次数: +…",
+        "en": "You can Dash more times in a row.\n• Bonus Dash Charges: +…"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -1731,8 +1731,8 @@
         "en": "Chthonic Coin Purse"
       },
       "descriptions": {
-        "zh-CN": "获得 … 供逃跑行动中使用。（每次逃跑行动限一次）",
-        "en": "Receive … to spend as you please (once per escape attempt)."
+        "zh-CN": "获得 …卡戎金币 供逃跑行动中使用。（每次逃跑行动限一次）",
+        "en": "Receive …Charon's Obol to spend as you please (once per escape attempt)."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -1764,8 +1764,8 @@
         "en": "Wave Pounding"
       },
       "descriptions": {
-        "zh-CN": "有击退效果的祝福对Boss将造成更高伤害。 \n 对Boss的伤害加成： …",
-        "en": "Your Boons with knock-away effects deal bonus damage to Bosses. \n Knock-Away Damage vs. Bosses: …"
+        "zh-CN": "有击退效果的祝福对Boss将造成更高伤害。\n• 对Boss的伤害加成： …",
+        "en": "Your Boons with knock-away effects deal bonus damage to Bosses.\n• Knock-Away Damage vs. Bosses: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -1798,8 +1798,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 伤害减免： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Damage Reduction: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 伤害减免： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Damage Reduction: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1829,8 +1829,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 普通攻击 伤害奖励： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Attack Damage Bonus: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 普通攻击 伤害奖励： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Attack Damage Bonus: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1860,8 +1860,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 奖励： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Bonus: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 卡戎金币 奖励： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Charon's Obol Bonus: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1891,8 +1891,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你不知道你是否相信巨石…… \n 模糊奖励： +2%",
-        "en": "You do not know if you believe in Bouldy... \n Ambiguity Bonus: +2%"
+        "zh-CN": "你不知道你是否相信巨石……\n• 模糊奖励： +2%",
+        "en": "You do not know if you believe in Bouldy...\n• Ambiguity Bonus: +2%"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1922,8 +1922,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 投弹 伤害奖励： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Cast Damage Bonus: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 投弹 伤害奖励： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Cast Damage Bonus: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1953,8 +1953,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 特殊攻击 伤害奖励： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Special Damage Bonus: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 特殊攻击 伤害奖励： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Special Damage Bonus: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -1984,8 +1984,8 @@
         "en": "Heart of Stone"
       },
       "descriptions": {
-        "zh-CN": "你相信巨石，巨石也相信你。 \n 移动速度奖励： …",
-        "en": "You believe in Bouldy, and Bouldy believes in you. \n Move Speed Bonus: …"
+        "zh-CN": "你相信巨石，巨石也相信你。\n• 移动速度奖励： …",
+        "en": "You believe in Bouldy, and Bouldy believes in you.\n• Move Speed Bonus: …"
       },
       "source": "NPC_Bouldy_01",
       "sources": [
@@ -2046,8 +2046,8 @@
         "en": "Chain Shot"
       },
       "descriptions": {
-        "zh-CN": "普通攻击可以在至多 … 个敌人间弹射，每次弹射造成…基础伤害。",
-        "en": "Your Attack hits up to … foes, dealing … base damage for each."
+        "zh-CN": "普通攻击可以在至多 … 个敌人间弹射，每次弹射造成…%基础伤害。",
+        "en": "Your Attack hits up to … foes, dealing …% base damage for each."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2077,8 +2077,8 @@
         "en": "Point-Blank Shot"
       },
       "descriptions": {
-        "zh-CN": "普通攻击对近距离的敌人造成伤害 … 。",
-        "en": "Your Attack deals … damage to nearby foes."
+        "zh-CN": "普通攻击对近距离的敌人造成伤害 …% 。",
+        "en": "Your Attack deals …% damage to nearby foes."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2170,8 +2170,8 @@
         "en": "Sniper Shot"
       },
       "descriptions": {
-        "zh-CN": "普通攻击对远距离敌人增加 … 的伤害。",
-        "en": "Your Attack deals … damage to distant foes."
+        "zh-CN": "普通攻击对远距离敌人增加 …% 的伤害。",
+        "en": "Your Attack deals …% damage to distant foes."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2201,8 +2201,8 @@
         "en": "Piercing Volley"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击可以穿透敌人，并对护甲造成 … 伤害。",
-        "en": "Your Special pierces foes and deals … damage to Armor."
+        "zh-CN": "特殊攻击可以穿透敌人，并对护甲造成 …% 伤害。",
+        "en": "Your Special pierces foes and deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2232,8 +2232,8 @@
         "en": "Perfect Shot"
       },
       "descriptions": {
-        "zh-CN": "强力攻击的判定时间更宽松，且造成的伤害…。",
-        "en": "Your Power Shot is easier to execute and deals … damage."
+        "zh-CN": "强力攻击的判定时间更宽松，且造成的伤害…%。",
+        "en": "Your Power Shot is easier to execute and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2294,8 +2294,8 @@
         "en": "Charged Volley"
       },
       "descriptions": {
-        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …。射程改由蓄力程度决定。",
-        "en": "Hold Special for up to … base damage; minimum range reduced."
+        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …%。射程改由蓄力程度决定。",
+        "en": "Hold Special for up to …% base damage; minimum range reduced."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2325,8 +2325,8 @@
         "en": "Explosive Shot"
       },
       "descriptions": {
-        "zh-CN": "普通攻击命中时，在一定范围内造成 … 伤害，但蓄力速度变慢。",
-        "en": "Your Attack deals … damage in an area, but charges up slower."
+        "zh-CN": "普通攻击命中时，在一定范围内造成 …% 伤害，但蓄力速度变慢。",
+        "en": "Your Attack deals …% damage in an area, but charges up slower."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -2418,8 +2418,8 @@
         "en": "Parting Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹可以获得所有的背刺伤害加成。\n 背刺伤害加成： …",
-        "en": "Your Cast gains any bonuses you have for striking foes from behind. \n Bonus Backstab Damage: …"
+        "zh-CN": "投弹可以获得所有的背刺伤害加成。\n• 背刺伤害加成： …",
+        "en": "Your Cast gains any bonuses you have for striking foes from behind.\n• Bonus Backstab Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -2450,8 +2450,8 @@
         "en": "Snow Burst"
       },
       "descriptions": {
-        "zh-CN": "投弹时会对附近的敌人造成伤害，并施加冷冻。 \n 区域伤害： …",
-        "en": "Whenever you Cast, damage foes around you and inflict Chill. \n Area Damage: …"
+        "zh-CN": "投弹时会对附近的敌人造成伤害，并施加冷冻。\n• 区域伤害： …",
+        "en": "Whenever you Cast, damage foes around you and inflict Chill.\n• Area Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -2484,8 +2484,8 @@
         "en": "Side Hustle"
       },
       "descriptions": {
-        "zh-CN": "每次进入房间时，都能获得少量金钱。\n 每个房间的额外金钱： +…",
-        "en": "Each time you enter a Chamber, gain a bit of wealth. \n Bonus Wealth per Chamber: +…"
+        "zh-CN": "每次进入房间时，都能获得少量金钱。\n• 每个房间的额外金钱： +… 卡戎金币",
+        "en": "Each time you enter a Chamber, gain a bit of wealth.\n• Bonus Wealth per Chamber: +… Charon's Obol"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -2518,8 +2518,8 @@
         "en": "Pom Blossom"
       },
       "descriptions": {
-        "zh-CN": "每次… 遭遇战之后，获得+1 等级 （随机强化某项祝福 ）。",
-        "en": "After every … Encounters, gain +1 Lv. (a random Boon grows stronger)."
+        "zh-CN": "每次… 遭遇战之后，获得+1 等级石榴之力 （随机强化某项祝福 ）。",
+        "en": "After every … Encounters, gain +1 Lv.Pom Power (a random Boon grows stronger)."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -2551,8 +2551,8 @@
         "en": "Assault"
       },
       "descriptions": {
-        "zh-CN": "此后，你对未受伤的敌人造成…伤害。",
-        "en": "Afterward, you deal … damage striking undamaged foes."
+        "zh-CN": "此后，你对未受伤的敌人造成…%伤害。",
+        "en": "Afterward, you deal …% damage striking undamaged foes."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2584,8 +2584,8 @@
         "en": "Grasp"
       },
       "descriptions": {
-        "zh-CN": "此后， 获得 … 个。",
-        "en": "Afterward, gain +…."
+        "zh-CN": "此后， 获得 … 个血石。",
+        "en": "Afterward, gain +…Bloodstone."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2617,8 +2617,8 @@
         "en": "Ambush"
       },
       "descriptions": {
-        "zh-CN": "此后，你的背刺攻击造成…伤害。",
-        "en": "Afterward, you deal … damage striking foes from behind."
+        "zh-CN": "此后，你的背刺攻击造成…%伤害。",
+        "en": "Afterward, you deal …% damage striking foes from behind."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2650,8 +2650,8 @@
         "en": "Favor"
       },
       "descriptions": {
-        "zh-CN": "此后，祝福 将有 …的几率成为稀有或更高等级。",
-        "en": "Afterward, Boons have … chance to be Rare or better."
+        "zh-CN": "此后，祝福 将有 …%的几率成为稀有或更高等级。",
+        "en": "Afterward, Boons have …% chance to be Rare or better."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2683,8 +2683,8 @@
         "en": "Lunge"
       },
       "descriptions": {
-        "zh-CN": "此后，你的冲刺攻击伤害增加 … 。",
-        "en": "Afterward, your Dash-Strike deals … damage."
+        "zh-CN": "此后，你的冲刺攻击伤害增加 …% 。",
+        "en": "Afterward, your Dash-Strike deals …% damage."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2747,8 +2747,8 @@
         "en": "Soul"
       },
       "descriptions": {
-        "zh-CN": "此后，提升 …。",
-        "en": "Afterward, gain +…."
+        "zh-CN": "此后，提升 …生命上限。",
+        "en": "Afterward, gain +…Max Life."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2780,8 +2780,8 @@
         "en": "Strike"
       },
       "descriptions": {
-        "zh-CN": "此后，你的普通攻击伤害增加 … 。",
-        "en": "Afterward, your Attack deals … damage."
+        "zh-CN": "此后，你的普通攻击伤害增加 …% 。",
+        "en": "Afterward, your Attack deals …% damage."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2813,8 +2813,8 @@
         "en": "Eclipse"
       },
       "descriptions": {
-        "zh-CN": "此后，获取的 与 会增值 …。",
-        "en": "Afterward, any and you find are worth …."
+        "zh-CN": "此后，获取的 黑暗 与 宝石 会增值 …%。",
+        "en": "Afterward, any Darkness and Gemstones you find are worth …%."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2846,8 +2846,8 @@
         "en": "Affluence"
       },
       "descriptions": {
-        "zh-CN": "此后，获取的 会增值 …。",
-        "en": "Afterward, any you find is worth …."
+        "zh-CN": "此后，获取的 卡戎金币 会增值 …%。",
+        "en": "Afterward, any Charon's Obol you find is worth …%."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2879,8 +2879,8 @@
         "en": "Shot"
       },
       "descriptions": {
-        "zh-CN": "此后，你的投弹伤害增加 … 。",
-        "en": "Afterward, your Cast deals … damage."
+        "zh-CN": "此后，你的投弹伤害增加 …% 。",
+        "en": "Afterward, your Cast deals …% damage."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2912,8 +2912,8 @@
         "en": "Flourish"
       },
       "descriptions": {
-        "zh-CN": "此后，你的特殊攻击伤害增加 … 。",
-        "en": "Afterward, your Special deals … damage."
+        "zh-CN": "此后，你的特殊攻击伤害增加 …% 。",
+        "en": "Afterward, your Special deals …% damage."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -2945,8 +2945,8 @@
         "en": "Cosmic Egg"
       },
       "descriptions": {
-        "zh-CN": "进入混沌之门时不再损失 。来自卡俄斯的祝福有 … 的几率成为稀有或更高的等级。",
-        "en": "Enter Chaos Gates without losing . Blessings from Chaos have … chance to be Rare or better."
+        "zh-CN": "进入混沌之门时不再损失 生命值。来自卡俄斯的祝福有 …% 的几率成为稀有或更高的等级。",
+        "en": "Enter Chaos Gates without losing Life. Blessings from Chaos have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -2978,8 +2978,8 @@
         "en": "Slippery"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，你无法收集，持续 … 秒。",
-        "en": "For the next … Encounter(s), you cannot collect for … Sec."
+        "zh-CN": "接下来的 … 遭遇战，你无法收集血石，持续 … 秒。",
+        "en": "For the next … Encounter(s), you cannot collect Bloodstone for … Sec."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3010,8 +3010,8 @@
         "en": "Addled"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，每次投弹都会损失 -…。",
-        "en": "For the next … Encounter(s), each time you Cast, get hit for -…."
+        "zh-CN": "接下来的 … 遭遇战，每次投弹都会损失 -…生命值。",
+        "en": "For the next … Encounter(s), each time you Cast, get hit for -…Life."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3042,8 +3042,8 @@
         "en": "Excruciating"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，你将受到 … 伤害。",
-        "en": "For the next … Encounter(s), you take … damage."
+        "zh-CN": "接下来的 … 遭遇战，你将受到 …% 伤害。",
+        "en": "For the next … Encounter(s), you take …% damage."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3138,8 +3138,8 @@
         "en": "Atrophic"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，你的生命上限降低 …。",
-        "en": "For the next … Encounter(s), your Life Total is reduced by …."
+        "zh-CN": "接下来的 … 遭遇战，你的生命上限降低 …生命上限。",
+        "en": "For the next … Encounter(s), your Life Total is reduced by …Max Life."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3234,8 +3234,8 @@
         "en": "Pauper's"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，你无法获得。",
-        "en": "For the next … Encounter(s), you cannot earn ."
+        "zh-CN": "接下来的 … 遭遇战，你无法获得卡戎金币。",
+        "en": "For the next … Encounter(s), you cannot earn Charon's Obol."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3266,8 +3266,8 @@
         "en": "Maimed"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，每次普通攻击都会损失 -…。",
-        "en": "For the next … Encounter(s), each time you Attack, get hit for -…."
+        "zh-CN": "接下来的 … 遭遇战，每次普通攻击都会损失 -…生命值。",
+        "en": "For the next … Encounter(s), each time you Attack, get hit for -…Life."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3298,8 +3298,8 @@
         "en": "Flayed"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，每次特殊攻击都会损失 -…。",
-        "en": "For the next … Encounter(s), each time you Special, get hit for -…."
+        "zh-CN": "接下来的 … 遭遇战，每次特殊攻击都会损失 -…生命值。",
+        "en": "For the next … Encounter(s), each time you Special, get hit for -…Life."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3330,8 +3330,8 @@
         "en": "Roiling"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，敌人的数量增加 … 。",
-        "en": "For the next … standard Encounter(s), you face … more foes."
+        "zh-CN": "接下来的 … 遭遇战，敌人的数量增加 …% 。",
+        "en": "For the next … standard Encounter(s), you face …% more foes."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3362,8 +3362,8 @@
         "en": "Abyssal"
       },
       "descriptions": {
-        "zh-CN": "接下来的 … 遭遇战，你将受到来自陷阱的 … 伤害。",
-        "en": "For the next … Encounter(s), you take … damage from Traps."
+        "zh-CN": "接下来的 … 遭遇战，你将受到来自陷阱的 …% 伤害。",
+        "en": "For the next … Encounter(s), you take …% damage from Traps."
       },
       "source": "TrialUpgrade",
       "sources": [
@@ -3394,8 +3394,8 @@
         "en": "Unhealthy Fixation"
       },
       "descriptions": {
-        "zh-CN": "施加虚弱时，有 … 的几率施加魅惑。 \n 魅惑持续时间： … 秒。",
-        "en": "Your Weak effects also have a … chance to Charm foes. \n Charm Duration: … Sec."
+        "zh-CN": "施加虚弱时，有 …% 的几率施加魅惑。\n• 魅惑持续时间： … 秒。",
+        "en": "Your Weak effects also have a …% chance to Charm foes.\n• Charm Duration: … Sec."
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -3425,8 +3425,8 @@
         "en": "Pressure Points"
       },
       "descriptions": {
-        "zh-CN": "你造成的所有伤害都有几率暴击。 \n 暴击几率： …",
-        "en": "Any damage you deal has a chance to be Critical. \n Critical Chance: …"
+        "zh-CN": "你造成的所有伤害都有几率暴击。\n• 暴击几率： …",
+        "en": "Any damage you deal has a chance to be Critical.\n• Critical Chance: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -3459,8 +3459,8 @@
         "en": "Hunter's Mark"
       },
       "descriptions": {
-        "zh-CN": "你对敌人造成暴击伤害时，附近的一个敌人也会被标记。 \n 标记暴击几率： …",
-        "en": "After you deal Critical damage to a foe, a foe near it is Marked. \n Marked Critical Chance: …"
+        "zh-CN": "你对敌人造成暴击伤害时，附近的一个敌人也会被标记。\n• 标记暴击几率： …",
+        "en": "After you deal Critical damage to a foe, a foe near it is Marked.\n• Marked Critical Chance: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -3493,8 +3493,8 @@
         "en": "Hide Breaker"
       },
       "descriptions": {
-        "zh-CN": "暴击对护甲造成更高伤害。 \n 暴击对护甲伤害提升： …",
-        "en": "Your Critical effects deal even more damage to Armor. \n Critical Damage vs. Armor: …"
+        "zh-CN": "暴击对护甲造成更高伤害。\n• 暴击对护甲伤害提升： …",
+        "en": "Your Critical effects deal even more damage to Armor.\n• Critical Damage vs. Armor: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -3527,8 +3527,8 @@
         "en": "Hunter Instinct"
       },
       "descriptions": {
-        "zh-CN": "造成暴击伤害时，神力槽能量蓄积更快。 \n 暴击时神力积累速率： …%",
-        "en": "Your God Gauge charges up faster when you deal Critical damage. \n Added Gauge Gain on Critical: …%"
+        "zh-CN": "造成暴击伤害时，神力槽能量蓄积更快。\n• 暴击时神力积累速率： …%",
+        "en": "Your God Gauge charges up faster when you deal Critical damage.\n• Added Gauge Gain on Critical: …%"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -3561,8 +3561,8 @@
         "en": "Curse of Longing"
       },
       "descriptions": {
-        "zh-CN": "处于虚弱状态的敌人如果再被施以厄运，会持续受到厄运的伤害。 \n 每次厄运伤害降低至上一次的： …%",
-        "en": "Your Doom effects continuously strike Weak foes. \n Successive Hit Damage: …%"
+        "zh-CN": "处于虚弱状态的敌人如果再被施以厄运，会持续受到厄运的伤害。\n• 每次厄运伤害降低至上一次的： …%",
+        "en": "Your Doom effects continuously strike Weak foes.\n• Successive Hit Damage: …%"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -3593,8 +3593,8 @@
         "en": "Boiling Point"
       },
       "descriptions": {
-        "zh-CN": "因受到攻击而积累的神力槽能量更多。 \n 受到攻击时，神力蓄积速度加成： …",
-        "en": "Your God Gauge charges up faster when you take damage. \n Faster Gauge Gain When Hit: …"
+        "zh-CN": "因受到攻击而积累的神力槽能量更多。\n• 受到攻击时，神力蓄积速度加成： …",
+        "en": "Your God Gauge charges up faster when you take damage.\n• Faster Gauge Gain When Hit: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -3627,8 +3627,8 @@
         "en": "Glacial Glare"
       },
       "descriptions": {
-        "zh-CN": "投弹持续时间更长，且会施加冷冻。 \n 持续时间加成： … 秒",
-        "en": "Your Cast fires longer and inflicts Chill. \n Bonus Duration: … Sec."
+        "zh-CN": "投弹持续时间更长，且会施加冷冻。\n• 持续时间加成： … 秒",
+        "en": "Your Cast fires longer and inflicts Chill.\n• Bonus Duration: … Sec."
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3661,8 +3661,8 @@
         "en": "Crystal Beam"
       },
       "descriptions": {
-        "zh-CN": "投弹放下一颗水晶向敌人发射光线，持续…秒。 \n 伤害： … (每…秒)",
-        "en": "Your Cast drops a crystal that fires a beam at foes for … Sec. \n Cast Damage: … (every … Sec.)"
+        "zh-CN": "投弹放下一颗水晶向敌人发射光线，持续…秒。\n• 伤害： … (每…秒)",
+        "en": "Your Cast drops a crystal that fires a beam at foes for … Sec.\n• Cast Damage: … (every … Sec.)"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3695,8 +3695,8 @@
         "en": "Frozen Touch"
       },
       "descriptions": {
-        "zh-CN": "受到伤害后，会对敌人造成伤害， 并将其彻底冷冻。\n 复仇伤害： …",
-        "en": "After you take damage, damage and completely Chill your foe. \n Revenge Damage: …"
+        "zh-CN": "受到伤害后，会对敌人造成伤害， 并将其彻底冷冻。\n• 复仇伤害： …",
+        "en": "After you take damage, damage and completely Chill your foe.\n• Revenge Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3729,8 +3729,8 @@
         "en": "Mistral Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺时会向前刮起一阵狂风，并施加冷冻。 \n 狂风伤害： …",
-        "en": "Your Dash shoots a gust ahead that inflicts Chill. \n Gust Damage: …"
+        "zh-CN": "冲刺时会向前刮起一阵狂风，并施加冷冻。\n• 狂风伤害： …",
+        "en": "Your Dash shoots a gust ahead that inflicts Chill.\n• Gust Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3763,8 +3763,8 @@
         "en": "Frost Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击更强，可以施加冷冻。 \n 特殊攻击伤害： …",
-        "en": "Your Special is stronger and inflicts Chill. \n Special Damage: …"
+        "zh-CN": "特殊攻击更强，可以施加冷冻。\n• 特殊攻击伤害： …",
+        "en": "Your Special is stronger and inflicts Chill.\n• Special Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3797,8 +3797,8 @@
         "en": "Demeter's Aid"
       },
       "descriptions": {
-        "zh-CN": "求援生成一阵凛冬旋风，可以施加冷冻，持续…秒。\n旋风伤害：… (每… 秒) \n 消耗整条神力槽的加成： …秒持续时间",
-        "en": "Your Call creates a winter vortex that grows over … Sec., inflicting Chill. \n Vortex Damage: … (every … Sec.) \n Max Gauge Bonus: … Sec. Duration"
+        "zh-CN": "求援生成一阵凛冬旋风，可以施加冷冻，持续…秒。\n• 旋风伤害：… (每… 秒)\n• 消耗整条神力槽的加成： …秒持续时间",
+        "en": "Your Call creates a winter vortex that grows over … Sec., inflicting Chill.\n• Vortex Damage: … (every … Sec.)\n• Max Gauge Bonus: … Sec. Duration"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3831,8 +3831,8 @@
         "en": "Frost Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击更强，可以施加冷冻。\n 攻击伤害： …",
-        "en": "Your Attack is stronger and inflicts Chill. \n Attack Damage: …"
+        "zh-CN": "普通攻击更强，可以施加冷冻。\n• 攻击伤害： …",
+        "en": "Your Attack is stronger and inflicts Chill.\n• Attack Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -3865,8 +3865,8 @@
         "en": "Low Tolerance"
       },
       "descriptions": {
-        "zh-CN": "处于虚弱状态的敌人可以被叠加更多次的醉酒。 \n 虚弱后的醉酒叠加次数： +…",
-        "en": "Your Hangover effects can stack more times against Weak foes. \n Max Stacks vs. Weak: +…"
+        "zh-CN": "处于虚弱状态的敌人可以被叠加更多次的醉酒。\n• 虚弱后的醉酒叠加次数： +…",
+        "en": "Your Hangover effects can stack more times against Weak foes.\n• Max Stacks vs. Weak: +…"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -3897,8 +3897,8 @@
         "en": "Black Out"
       },
       "descriptions": {
-        "zh-CN": "处于醉酒状态的敌人站在欢庆迷雾内会受到高伤害。\n 伤害加成： …",
-        "en": "Hangover-afflicted foes take bonus damage in Festive Fog. \n Fog Combo Damage: …"
+        "zh-CN": "处于醉酒状态的敌人站在欢庆迷雾内会受到高伤害。\n• 伤害加成： …",
+        "en": "Hangover-afflicted foes take bonus damage in Festive Fog.\n• Fog Combo Damage: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -3928,8 +3928,8 @@
         "en": "High Tolerance"
       },
       "descriptions": {
-        "zh-CN": "你站在欢庆迷雾范围内可以减少所受伤害。 \n 伤害抵抗： …",
-        "en": "You take less damage while standing in Festive Fog. \n Damage Resistance: …"
+        "zh-CN": "你站在欢庆迷雾范围内可以减少所受伤害。\n• 伤害抵抗： …",
+        "en": "You take less damage while standing in Festive Fog.\n• Damage Resistance: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -3962,8 +3962,8 @@
         "en": "Bad Influence"
       },
       "descriptions": {
-        "zh-CN": "若有至少 … 个敌人同时处于醉酒状态，你的所有攻击会造成更高伤害。\n 伤害加成： …",
-        "en": "Deal more damage while … or more foes are Hangover-afflicted. \n Bonus Damage: …"
+        "zh-CN": "若有至少 … 个敌人同时处于醉酒状态，你的所有攻击会造成更高伤害。\n• 伤害加成： …",
+        "en": "Deal more damage while … or more foes are Hangover-afflicted.\n• Bonus Damage: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -3996,8 +3996,8 @@
         "en": "Trippy Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹掷出一朵爆炸性的大型欢庆迷雾。 \n 投弹伤害： …",
-        "en": "Your Cast lobs a large explosive that bursts into Festive Fog. \n Cast Damage: …"
+        "zh-CN": "投弹掷出一朵爆炸性的大型欢庆迷雾。\n• 投弹伤害： …",
+        "en": "Your Cast lobs a large explosive that bursts into Festive Fog.\n• Cast Damage: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4030,8 +4030,8 @@
         "en": "Drunken Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺时，对起点附近的敌人多次施加醉酒。\n醉酒伤害: …（每 0.5 秒）",
-        "en": "Your Dash causes Hangover several times near where you started. \n Hangover Damage: … (every … Sec.)"
+        "zh-CN": "冲刺时，对起点附近的敌人多次施加醉酒。\n• 醉酒伤害: …（每 0.5 秒）",
+        "en": "Your Dash causes Hangover several times near where you started.\n• Hangover Damage: … (every … Sec.)"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4064,8 +4064,8 @@
         "en": "Drunken Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击施加醉酒。 \n 醉酒伤害： …（每 0.5 秒）",
-        "en": "Your Special inflicts Hangover. \n Hangover Damage: … (every … Sec.)"
+        "zh-CN": "特殊攻击施加醉酒。\n• 醉酒伤害： …（每 0.5 秒）",
+        "en": "Your Special inflicts Hangover.\n• Hangover Damage: … (every … Sec.)"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4098,8 +4098,8 @@
         "en": "Dionysus' Aid"
       },
       "descriptions": {
-        "zh-CN": "求援向身边所有敌人施加醉酒持续…秒。 \n 醉酒 伤害： … （每…秒）\n 消耗整条神力槽的加成： … 秒持续时间",
-        "en": "Your Call inflicts Hangover on foes all around you for … Sec. \n Hangover Damage: … (every … Sec.)\n Max Gauge Bonus: … Sec. Duration"
+        "zh-CN": "求援向身边所有敌人施加醉酒持续…秒。\n• 醉酒 伤害： … （每…秒）\n• 消耗整条神力槽的加成： … 秒持续时间",
+        "en": "Your Call inflicts Hangover on foes all around you for … Sec.\n• Hangover Damage: … (every … Sec.)\n• Max Gauge Bonus: … Sec. Duration"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4132,8 +4132,8 @@
         "en": "Numbing Sensation"
       },
       "descriptions": {
-        "zh-CN": "使醉酒的敌人移动速度降低。\n 速度降低： …",
-        "en": "Your Hangover effects also make foes move slower. \n Move Speed Reduction: …"
+        "zh-CN": "使醉酒的敌人移动速度降低。\n• 速度降低： …",
+        "en": "Your Hangover effects also make foes move slower.\n• Move Speed Reduction: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4166,8 +4166,8 @@
         "en": "Peer Pressure"
       },
       "descriptions": {
-        "zh-CN": "处于醉酒状态的敌人每 4 秒就会将其传染给附近的敌人。\n 醉酒伤害： …（每 0.5 秒）",
-        "en": "Hangover-afflicted foes inflict it on other foes near them every … Sec. \n Hangover Damage: … (every … Sec.)"
+        "zh-CN": "处于醉酒状态的敌人每 4 秒就会将其传染给附近的敌人。\n• 醉酒伤害： …（每 0.5 秒）",
+        "en": "Hangover-afflicted foes inflict it on other foes near them every … Sec.\n• Hangover Damage: … (every … Sec.)"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4200,8 +4200,8 @@
         "en": "Drunken Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击施加醉酒。 \n 醉酒伤害： …（每 0.5 秒）",
-        "en": "Your Attack inflicts Hangover. \n Hangover Damage: … (every … Sec.)"
+        "zh-CN": "普通攻击施加醉酒。\n• 醉酒伤害： …（每 0.5 秒）",
+        "en": "Your Attack inflicts Hangover.\n• Hangover Damage: … (every … Sec.)"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4234,8 +4234,8 @@
         "en": "Myrmidon Bracer"
       },
       "descriptions": {
-        "zh-CN": "从前方受到 -…% 的伤害，但从后方为 …。",
-        "en": "Take -…% damage from the front, but take … from the back."
+        "zh-CN": "从前方受到 -…% 的伤害，但从后方为 …%。",
+        "en": "Take -…% damage from the front, but take …% from the back."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -4267,8 +4267,8 @@
         "en": "Distant Memory"
       },
       "descriptions": {
-        "zh-CN": "对远距离敌人造成 … 伤害。",
-        "en": "Deal … damage to distant foes."
+        "zh-CN": "对远距离敌人造成 …% 伤害。",
+        "en": "Deal …% damage to distant foes."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -4300,8 +4300,8 @@
         "en": "Greater Evasion"
       },
       "descriptions": {
-        "zh-CN": "每当你被击中时，都有一定几率自动发动闪避。\n 闪避几率： …",
-        "en": "Whenever you are hit, you have a chance to Dodge automatically. \n Dodge Chance: …"
+        "zh-CN": "每当你被击中时，都有一定几率自动发动闪避。\n• 闪避几率： …%",
+        "en": "Whenever you are hit, you have a chance to Dodge automatically.\n• Dodge Chance: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -4334,8 +4334,8 @@
         "en": "After Party"
       },
       "descriptions": {
-        "zh-CN": "如果遭遇战后你的低于某个阈值，就回复至这个值。 \n 生命回复阈值： …%",
-        "en": "If your is low after Encounters, restore to the threshold. \n Life Threshold: …%"
+        "zh-CN": "如果遭遇战后你的生命值低于某个阈值，就回复至这个值。\n• 生命回复阈值： …%生命值",
+        "en": "If your Life is low after Encounters, restore to the threshold.\n• Life Threshold: …%Life"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -4368,8 +4368,8 @@
         "en": "Second Wave"
       },
       "descriptions": {
-        "zh-CN": "具有击退效果的 祝福 可以将敌人多次击退。\n 额外击退效果： +1",
-        "en": "Your Boons with knock-away effects shove foes multiple times. \n Bonus Knock-Away Effects: +1"
+        "zh-CN": "具有击退效果的 祝福 可以将敌人多次击退。\n• 额外击退效果： +1",
+        "en": "Your Boons with knock-away effects shove foes multiple times.\n• Bonus Knock-Away Effects: +1"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -4434,8 +4434,8 @@
         "en": "Hydraulic Might"
       },
       "descriptions": {
-        "zh-CN": "在遭遇战最初的… 秒内，普通攻击 与 特殊攻击 会变得更强。\n 初始伤害加成： …",
-        "en": "Your Attack and Special are stronger the first … Sec. in Encounter(s). \n Initial Damage Bonus: …"
+        "zh-CN": "在遭遇战最初的… 秒内，普通攻击 与 特殊攻击 会变得更强。\n• 初始伤害加成： …",
+        "en": "Your Attack and Special are stronger the first … Sec. in Encounter(s).\n• Initial Damage Bonus: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -4468,8 +4468,8 @@
         "en": "Bronze Skin"
       },
       "descriptions": {
-        "zh-CN": "抵御来自敌人攻击的伤害。 \n 降低来自敌人的伤害： …",
-        "en": "Resist damage from foes' attacks. \n Reduced Damage From Foes: …"
+        "zh-CN": "抵御来自敌人攻击的伤害。\n• 降低来自敌人的伤害： …",
+        "en": "Resist damage from foes' attacks.\n• Reduced Damage From Foes: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -4502,8 +4502,8 @@
         "en": "Lambent Plume"
       },
       "descriptions": {
-        "zh-CN": "每次对遭遇战进行快速清场时，都会获得更大的闪避几率和移动速度。闪避几率和移动速度：…",
-        "en": "Gain greater Dodge chance and move speed each time you quickly clear an Encounter. Dodge Chance & Move Speed: …"
+        "zh-CN": "每次对遭遇战进行快速清场时，都会获得更大的闪避几率和移动速度。闪避几率和移动速度：…%",
+        "en": "Gain greater Dodge chance and move speed each time you quickly clear an Encounter. Dodge Chance & Move Speed: …%"
       },
       "source": "GiftOrdering",
       "sources": [
@@ -4535,8 +4535,8 @@
         "en": "Huge Catch"
       },
       "descriptions": {
-        "zh-CN": "在每个房间里有更高的几率出现钓鱼点。\n 钓鱼点出现几率： +…%",
-        "en": "You have a greater chance to find a Fishing Point in each Chamber. \n Fish Spawn Chance: +…%"
+        "zh-CN": "在每个房间里有更高的几率出现钓鱼点。\n• 钓鱼点出现几率： +…%",
+        "en": "You have a greater chance to find a Fishing Point in each Chamber.\n• Fish Spawn Chance: +…%"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -4628,8 +4628,8 @@
         "en": "Flying Cutter"
       },
       "descriptions": {
-        "zh-CN": "长按特殊攻击蓄力，射程会更远，基础伤害最高可达 …。",
-        "en": "Hold Special for longer range and up to … base damage."
+        "zh-CN": "长按特殊攻击蓄力，射程会更远，基础伤害最高可达 …%。",
+        "en": "Hold Special for longer range and up to …% base damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4690,8 +4690,8 @@
         "en": "Breaching Cross"
       },
       "descriptions": {
-        "zh-CN": "冲刺攻击获得穿刺效果，对护甲造成 …额外伤害。",
-        "en": "Your Dash-Strike pierces foes and deals … damage to Armor."
+        "zh-CN": "冲刺攻击获得穿刺效果，对护甲造成 …%额外伤害。",
+        "en": "Your Dash-Strike pierces foes and deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4721,8 +4721,8 @@
         "en": "Rending Claws"
       },
       "descriptions": {
-        "zh-CN": "所有处于致残状态的敌人，受到伤害 …，移动速度降低 …%。",
-        "en": "Maim-afflicted foes take … damage and move …% slower."
+        "zh-CN": "所有处于致残状态的敌人，受到伤害 …%，移动速度降低 …%。",
+        "en": "Maim-afflicted foes take …% damage and move …% slower."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4752,8 +4752,8 @@
         "en": "Explosive Upper"
       },
       "descriptions": {
-        "zh-CN": "冲刺上勾拳可造成 … 的区域伤害",
-        "en": "Your Dash-Upper deals … damage in an area."
+        "zh-CN": "冲刺上勾拳可造成 …% 的区域伤害",
+        "en": "Your Dash-Upper deals …% damage in an area."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4814,8 +4814,8 @@
         "en": "Draining Cutter"
       },
       "descriptions": {
-        "zh-CN": "以特殊攻击击杀敌人时，回复 …%。",
-        "en": "Whenever your Special slays foes, restore …%."
+        "zh-CN": "以特殊攻击击杀敌人时，回复 …%治疗。",
+        "en": "Whenever your Special slays foes, restore …%Healing."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4845,8 +4845,8 @@
         "en": "Long Knuckle"
       },
       "descriptions": {
-        "zh-CN": "普通攻击 的距离更远，伤害提升 …。",
-        "en": "Your Attack has more range and deals … damage."
+        "zh-CN": "普通攻击 的距离更远，伤害提升 …%。",
+        "en": "Your Attack has more range and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -4969,8 +4969,8 @@
         "en": "Eternal Rose"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自阿弗洛狄忒。她的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Aphrodite. Her blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自阿弗洛狄忒。她的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Aphrodite. Her blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5002,8 +5002,8 @@
         "en": "Blood-filled Vial"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自阿瑞斯。他的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Ares. His blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自阿瑞斯。他的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Ares. His blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5035,8 +5035,8 @@
         "en": "Adamant Arrowhead"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自阿尔忒弥斯。她的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Artemis. Her blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自阿尔忒弥斯。她的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Artemis. Her blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5068,8 +5068,8 @@
         "en": "Owl Pendant"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自雅典娜。她的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Athena. Her blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自雅典娜。她的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Athena. Her blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5101,8 +5101,8 @@
         "en": "Frostbitten Horn"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自得墨忒尔。她的祝福将有 … 的机会成为稀有物品或更好的物品。",
-        "en": "The next Boon you find will be from Demeter. Her blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自得墨忒尔。她的祝福将有 …% 的机会成为稀有物品或更好的物品。",
+        "en": "The next Boon you find will be from Demeter. Her blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5134,8 +5134,8 @@
         "en": "Overflowing Cup"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自迪奥尼索司。他的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Dionysus. His blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自迪奥尼索司。他的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Dionysus. His blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5167,8 +5167,8 @@
         "en": "Conch Shell"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自波塞冬。他的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Poseidon. His blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自波塞冬。他的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Poseidon. His blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5200,8 +5200,8 @@
         "en": "Thunder Signet"
       },
       "descriptions": {
-        "zh-CN": "你找到的下一个祝福将来自宙斯。他的祝福将有 … 的几率成为稀有或更高等级。",
-        "en": "The next Boon you find will be from Zeus. His blessings have … chance to be Rare or better."
+        "zh-CN": "你找到的下一个祝福将来自宙斯。他的祝福将有 …% 的几率成为稀有或更高等级。",
+        "en": "The next Boon you find will be from Zeus. His blessings have …% chance to be Rare or better."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -5233,8 +5233,8 @@
         "en": "Strong Drink"
       },
       "descriptions": {
-        "zh-CN": "饮用泉水会回复所有，并增加你的伤害。\n每次饮用泉水增加伤害： …",
-        "en": "Using a Fountain restores all and gives you bonus damage. \n Bonus Damage per Fountain: …"
+        "zh-CN": "饮用泉水会回复所有生命值，并增加你的伤害。\n• 每次饮用泉水增加伤害： …",
+        "en": "Using a Fountain restores all Life and gives you bonus damage.\n• Bonus Damage per Fountain: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -5302,8 +5302,8 @@
         "en": "Piercing Fire"
       },
       "descriptions": {
-        "zh-CN": "普通攻击可以穿透敌人，并对护甲造成 … 伤害。",
-        "en": "Your Attack pierces foes and deals … damage to Armor."
+        "zh-CN": "普通攻击可以穿透敌人，并对护甲造成 …% 伤害。",
+        "en": "Your Attack pierces foes and deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5426,8 +5426,8 @@
         "en": "Hazard Bomb"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击 伤害范围更大，基础伤害 … ，但也会伤到你自己。",
-        "en": "Your Special deals … base damage in a large area; it can hurt you."
+        "zh-CN": "特殊攻击 伤害范围更大，基础伤害 …% ，但也会伤到你自己。",
+        "en": "Your Special deals …% base damage in a large area; it can hurt you."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5519,8 +5519,8 @@
         "en": "Seeking Fire"
       },
       "descriptions": {
-        "zh-CN": "普通攻击会自动攻击最近的敌人，造成…伤害。",
-        "en": "Your Attack seeks the nearest foe and deals … damage."
+        "zh-CN": "普通攻击会自动攻击最近的敌人，造成…%伤害。",
+        "en": "Your Attack seeks the nearest foe and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5581,8 +5581,8 @@
         "en": "Greater Inferno"
       },
       "descriptions": {
-        "zh-CN": "伊甸之火地狱烈焰将在更大范围内造成 …伤害。",
-        "en": "Your Igneus Eden Hellfire radiates … damage in a larger area."
+        "zh-CN": "伊甸之火地狱烈焰将在更大范围内造成 …%伤害。",
+        "en": "Your Igneus Eden Hellfire radiates …% damage in a larger area."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5612,8 +5612,8 @@
         "en": "Eternal Chamber"
       },
       "descriptions": {
-        "zh-CN": "伊甸之火普通攻击的弹仓容量变为∞，但造成的伤害不再提高。",
-        "en": "Your Igneus Eden Attack has ∞, but its damage no longer ramps."
+        "zh-CN": "伊甸之火普通攻击的弹仓容量变为∞电池，但造成的伤害不再提高。",
+        "en": "Your Igneus Eden Attack has ∞Cells, but its damage no longer ramps."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5643,8 +5643,8 @@
         "en": "Concentrated Beam"
       },
       "descriptions": {
-        "zh-CN": "伊甸之火普通攻击对单个敌人造成的伤害提高速度增加…。",
-        "en": "Your Igneus Eden Attack damage to a foe ramps up … faster."
+        "zh-CN": "伊甸之火普通攻击对单个敌人造成的伤害提高速度增加…%。",
+        "en": "Your Igneus Eden Attack damage to a foe ramps up …% faster."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5674,8 +5674,8 @@
         "en": "Flash Fire"
       },
       "descriptions": {
-        "zh-CN": "你的 伊甸之火 普通攻击 初始开火速度提高… ，射程变为 … 。",
-        "en": "Your Igneus Eden Attack starts firing … faster with … range."
+        "zh-CN": "你的 伊甸之火 普通攻击 初始开火速度提高…% ，射程变为 …% 。",
+        "en": "Your Igneus Eden Attack starts firing …% faster with …% range."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5736,8 +5736,8 @@
         "en": "Flurry Fire"
       },
       "descriptions": {
-        "zh-CN": "普通攻击射速更快，精度更高，弹夹容量 +…。",
-        "en": "Your Attack is faster and more accurate; gain +…."
+        "zh-CN": "普通攻击射速更快，精度更高，弹夹容量 +…弹药。",
+        "en": "Your Attack is faster and more accurate; gain +…Rounds."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5767,8 +5767,8 @@
         "en": "Spread Fire"
       },
       "descriptions": {
-        "zh-CN": "普通攻击变为短距离散射，造成…基础伤害，但弹匣容量…。",
-        "en": "Your Attack deals … base damage in a short spread; you have …."
+        "zh-CN": "普通攻击变为短距离散射，造成…基础伤害，但弹匣容量…弹药。",
+        "en": "Your Attack deals … base damage in a short spread; you have …Rounds."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5798,8 +5798,8 @@
         "en": "Targeting System"
       },
       "descriptions": {
-        "zh-CN": "被特殊攻击瞄准的敌人移速变慢并受到…伤害。",
-        "en": "Foes targeted by your Special move slower and take … damage."
+        "zh-CN": "被特殊攻击瞄准的敌人移速变慢并受到…%伤害。",
+        "en": "Foes targeted by your Special move slower and take …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -5862,8 +5862,8 @@
         "en": "Life Affirmation"
       },
       "descriptions": {
-        "zh-CN": "提升 房间奖励的数额。 \n 奖励数额： …",
-        "en": "Any chamber rewards are worth more. \n Bonus Life Gain: …"
+        "zh-CN": "提升 生命值 房间奖励的数额。\n• 奖励数额： …",
+        "en": "Any Max Life chamber rewards are worth more.\n• Bonus Life Gain: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -5896,8 +5896,8 @@
         "en": "Heart Rend"
       },
       "descriptions": {
-        "zh-CN": "处于虚弱状态的敌人会受到更高的暴击伤害。 \n 虚弱提升暴击伤害： …",
-        "en": "Your Critical effects deal even more damage to Weak foes. \n Bonus Critical Damage vs. Weak: …"
+        "zh-CN": "处于虚弱状态的敌人会受到更高的暴击伤害。\n• 虚弱提升暴击伤害： …%",
+        "en": "Your Critical effects deal even more damage to Weak foes.\n• Bonus Critical Damage vs. Weak: …%"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -5928,8 +5928,8 @@
         "en": "Swift Flourish"
       },
       "descriptions": {
-        "zh-CN": "你的 特殊攻击 变得更快。\n 特殊攻击速度： …",
-        "en": "Your Special is faster. \n Special Speed: …"
+        "zh-CN": "你的 特殊攻击 变得更快。\n• 特殊攻击速度： …%",
+        "en": "Your Special is faster.\n• Special Speed: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -5962,8 +5962,8 @@
         "en": "Second Wind"
       },
       "descriptions": {
-        "zh-CN": "求援后，提升闪避几率和移动速度，持续 … 秒。 \n 闪避几率和移动速度： …",
-        "en": "After using Call, gain Dodge chance and move speed for … Sec. \n Bonus Dodge Chance & Move Speed: …"
+        "zh-CN": "求援后，提升闪避几率和移动速度，持续 … 秒。\n• 闪避几率和移动速度： …",
+        "en": "After using Call, gain Dodge chance and move speed for … Sec.\n• Bonus Dodge Chance & Move Speed: …"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -5996,8 +5996,8 @@
         "en": "Swift Strike"
       },
       "descriptions": {
-        "zh-CN": "你的 普通攻击 变得更快。\n 普通攻击速度： …",
-        "en": "Your Attack is faster. \n Attack Speed: …"
+        "zh-CN": "你的 普通攻击 变得更快。\n• 普通攻击速度： …%",
+        "en": "Your Attack is faster.\n• Attack Speed: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -6030,8 +6030,8 @@
         "en": "Crystal Clarity"
       },
       "descriptions": {
-        "zh-CN": "投弹更强，瞄准敌人的速度更快。\n 光线伤害： …",
-        "en": "Your Cast is stronger and tracks foes more effectively. \n Beam Damage: …"
+        "zh-CN": "投弹更强，瞄准敌人的速度更快。\n• 光线伤害： …%",
+        "en": "Your Cast is stronger and tracks foes more effectively.\n• Beam Damage: …%"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -6062,8 +6062,8 @@
         "en": "Ice Wine"
       },
       "descriptions": {
-        "zh-CN": "投弹会稍作延迟，然后在目标位置造成欢庆迷雾的爆炸，对附近的敌人造成伤害并施加冷冻。\n 爆炸伤害： …",
-        "en": "Your Cast blasts an area with freezing Festive Fog that inflicts Chill. \n Blast Damage: …"
+        "zh-CN": "投弹会稍作延迟，然后在目标位置造成欢庆迷雾的爆炸，对附近的敌人造成伤害并施加冷冻。\n• 爆炸伤害： …%",
+        "en": "Your Cast blasts an area with freezing Festive Fog that inflicts Chill.\n• Blast Damage: …%"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -6094,8 +6094,8 @@
         "en": "Sea Storm"
       },
       "descriptions": {
-        "zh-CN": "当你的祝福击退敌人时，敌人会被天雷击中。\n 闪电伤害： …",
-        "en": "When you knock foes away, they are struck by lightning. \n Lightning Damage: …"
+        "zh-CN": "当你的祝福击退敌人时，敌人会被天雷击中。\n• 闪电伤害： …",
+        "en": "When you knock foes away, they are struck by lightning.\n• Lightning Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -6126,8 +6126,8 @@
         "en": "Sweet Nectar"
       },
       "descriptions": {
-        "zh-CN": "提升力量石榴的效果。 \n 石榴的升级效果： +…",
-        "en": "Any Poms of Power you find are more potent. \n Bonus Lv. from Poms: +…"
+        "zh-CN": "提升力量石榴的效果。\n• 石榴的升级效果： +…",
+        "en": "Any Poms of Power you find are more potent.\n• Bonus Lv. from Poms: +…"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -6158,8 +6158,8 @@
         "en": "Urge to Kill"
       },
       "descriptions": {
-        "zh-CN": "提升普通攻击、特殊攻击和投弹的伤害。 \n 伤害加成： …",
-        "en": "Your Attack, Special, and Cast deal more damage. \n Bonus Damage: …"
+        "zh-CN": "提升普通攻击、特殊攻击和投弹的伤害。\n• 伤害加成： …",
+        "en": "Your Attack, Special, and Cast deal more damage.\n• Bonus Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -6192,8 +6192,8 @@
         "en": "Winter Harvest"
       },
       "descriptions": {
-        "zh-CN": "处于冷冻状态的敌人的生命值低至 …% 时，会爆裂而死，爆炸会施予冷冻。\n 爆炸的区域伤害： …",
-        "en": "Chill-afflicted foes shatter at …%, inflicting Chill nearby. \n Shatter Area Damage: …"
+        "zh-CN": "处于冷冻状态的敌人的生命值低至 …%生命值 时，会爆裂而死，爆炸会施予冷冻。\n• 爆炸的区域伤害： …",
+        "en": "Chill-afflicted foes shatter at …%Life, inflicting Chill nearby.\n• Shatter Area Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -6223,8 +6223,8 @@
         "en": "Cold Fusion"
       },
       "descriptions": {
-        "zh-CN": "身负心惊胆战效果的敌人在发起攻击时无法移除这一效果。\n 心惊胆战持续时间： … 秒",
-        "en": "Your Jolted effects do not expire when foes attack. \n Jolted Duration: … Sec."
+        "zh-CN": "身负心惊胆战效果的敌人在发起攻击时无法移除这一效果。\n• 心惊胆战持续时间： … 秒",
+        "en": "Your Jolted effects do not expire when foes attack.\n• Jolted Duration: … Sec."
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -6255,8 +6255,8 @@
         "en": "Blood Frenzy"
       },
       "descriptions": {
-        "zh-CN": "使用死里逃生后，你在该场遭遇战内可造成更高伤害。\n遭遇战 伤害加成： …",
-        "en": "After using Death Defiance, deal more damage that Encounter. \n Encounter Bonus Damage: …"
+        "zh-CN": "使用死里逃生后，你在该场遭遇战内可造成更高伤害。\n• 遭遇战 伤害加成： …",
+        "en": "After using Death Defiance, deal more damage that Encounter.\n• Encounter Bonus Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -6289,8 +6289,8 @@
         "en": "Harpy Feather Duster"
       },
       "descriptions": {
-        "zh-CN": "打碎罐子时，有 …% 的几率掉落回复 的物品。",
-        "en": "Broken urns have a …% chance to contain items."
+        "zh-CN": "打碎罐子时，有 …% 的几率掉落回复 治疗 的物品。",
+        "en": "Broken urns have a …% chance to contain Healing items."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -6322,8 +6322,8 @@
         "en": "Scintillating Feast"
       },
       "descriptions": {
-        "zh-CN": "欢庆迷雾会持续引来天雷。 \n 闪电伤害： …",
-        "en": "Your Festive Fog effects also deal lightning damage periodically. \n Lightning Damage: …"
+        "zh-CN": "欢庆迷雾会持续引来天雷。\n• 闪电伤害： …",
+        "en": "Your Festive Fog effects also deal lightning damage periodically.\n• Lightning Damage: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -6354,8 +6354,8 @@
         "en": "Skull Earring"
       },
       "descriptions": {
-        "zh-CN": "在不高于…%时，造成… 伤害。",
-        "en": "Deal … damage while at …% or less."
+        "zh-CN": "在不高于…%生命值时，造成…% 伤害。",
+        "en": "Deal …% damage while at …%Life or less."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -6387,8 +6387,8 @@
         "en": "Positive Outlook"
       },
       "descriptions": {
-        "zh-CN": "生命不大于 …% 时，减少所受伤害。\n伤害抵抗： …",
-        "en": "You take less damage while at …% or below. \n Damage Resistance: …"
+        "zh-CN": "生命不大于 …%生命值 时，减少所受伤害。\n• 伤害抵抗： …",
+        "en": "You take less damage while at …%Life or below.\n• Damage Resistance: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -6421,8 +6421,8 @@
         "en": "Greater Recall"
       },
       "descriptions": {
-        "zh-CN": "你的会自动返回身边。\n 血石返回延迟时间： 0秒。",
-        "en": "Your return to you automatically. \n Bloodstone Return Delay: 0 Sec."
+        "zh-CN": "你的血石会自动返回身边。\n• 血石返回延迟时间： 0秒。",
+        "en": "Your Bloodstone return to you automatically.\n• Bloodstone Return Delay: 0 Sec."
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -6452,8 +6452,8 @@
         "en": "Old Spiked Collar"
       },
       "descriptions": {
-        "zh-CN": "生命上限 +…。",
-        "en": "Add +… to your Life Total."
+        "zh-CN": "生命上限 +…生命上限。",
+        "en": "Add +…Max Life to your Life Total."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -6485,8 +6485,8 @@
         "en": "Arctic Blast"
       },
       "descriptions": {
-        "zh-CN": "冷冻叠加至… 次时，形成一阵冲击波，并清空冷冻状态。\n 冲击波区域伤害： …",
-        "en": "Applying … stacks of Chill causes a blast, clearing the effect. \n Blast Area Damage: …"
+        "zh-CN": "冷冻叠加至… 次时，形成一阵冲击波，并清空冷冻状态。\n• 冲击波区域伤害： …",
+        "en": "Applying … stacks of Chill causes a blast, clearing the effect.\n• Blast Area Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -6519,8 +6519,8 @@
         "en": "Killing Freeze"
       },
       "descriptions": {
-        "zh-CN": "当所有敌人同时处于冷冻状态时，他们的速度会变慢 …并开始腐朽。\n 腐朽伤害： … （每 … 秒）",
-        "en": "When all foes are Chill-afflicted, they are … slower and decay. \n Decay Damage: … (every … Sec.)"
+        "zh-CN": "当所有敌人同时处于冷冻状态时，他们的速度会变慢 …并开始腐朽。\n• 腐朽伤害： … （每 … 秒）",
+        "en": "When all foes are Chill-afflicted, they are … slower and decay.\n• Decay Damage: … (every … Sec.)"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -6553,8 +6553,8 @@
         "en": "Fully Loaded"
       },
       "descriptions": {
-        "zh-CN": "增加数量上限，供投弹使用。 \n 血石上限： …",
-        "en": "Gain extra for your Cast. \n Max Bloodstones: …"
+        "zh-CN": "增加血石数量上限，供投弹使用。\n• 血石上限： …血石",
+        "en": "Gain extra Bloodstone for your Cast.\n• Max Bloodstones: …Bloodstone"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -6584,8 +6584,8 @@
         "en": "Greater Haste"
       },
       "descriptions": {
-        "zh-CN": "你的移动速度变得更快。\n 移动速度： …%",
-        "en": "You move faster. \n Move Speed: …%"
+        "zh-CN": "你的移动速度变得更快。\n• 移动速度： …%",
+        "en": "You move faster.\n• Move Speed: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -6618,8 +6618,8 @@
         "en": "Stubborn Roots"
       },
       "descriptions": {
-        "zh-CN": "当你的 死里逃生 耗尽时，你的 会缓慢恢复。\n 战斗中生命值恢复： … （每… 秒。）",
-        "en": "If you have no Death Defiance, your slowly recovers. \n Life Regeneration During Battle: … (every … Sec.)"
+        "zh-CN": "当你的 死里逃生 耗尽时，你的 生命值 会缓慢恢复。\n• 战斗中生命值恢复： … 治疗 （每… 秒。）",
+        "en": "If you have no Death Defiance, your Life slowly recovers.\n• Life Regeneration During Battle: … Healing (every … Sec.)"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -6650,8 +6650,8 @@
         "en": "Battle Rage"
       },
       "descriptions": {
-        "zh-CN": "杀死敌人后，提升下一次普通攻击或特殊攻击的伤害。 \n 伤害加成： …",
-        "en": "After slaying a foe, your next Attack or Special deals more damage. \n Damage Bonus: …"
+        "zh-CN": "杀死敌人后，提升下一次普通攻击或特殊攻击的伤害。\n• 伤害加成： …",
+        "en": "After slaying a foe, your next Attack or Special deals more damage.\n• Damage Bonus: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -6684,8 +6684,8 @@
         "en": "Billowing Strength"
       },
       "descriptions": {
-        "zh-CN": "求援后，提高你造成的所有伤害。持续时间 … 秒。 \n 伤害加成： …",
-        "en": "After using Call, you deal more damage for … Sec. \n Bonus Damage: …"
+        "zh-CN": "求援后，提高你造成的所有伤害。持续时间 … 秒。\n• 伤害加成： …",
+        "en": "After using Call, you deal more damage for … Sec.\n• Bonus Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -6718,8 +6718,8 @@
         "en": "Pierced Butterfly"
       },
       "descriptions": {
-        "zh-CN": "每次在没有受到伤害的情况下对遭遇战进行清场将获得额外伤害奖励。伤害奖励：…",
-        "en": "Gain bonus damage each time you clear an Encounter without taking damage. Bonus Damage: …"
+        "zh-CN": "每次在没有受到伤害的情况下对遭遇战进行清场将获得额外伤害奖励。伤害奖励：…%",
+        "en": "Gain bonus damage each time you clear an Encounter without taking damage. Bonus Damage: …%"
       },
       "source": "GiftOrdering",
       "sources": [
@@ -6751,8 +6751,8 @@
         "en": "Lightning Reflexes"
       },
       "descriptions": {
-        "zh-CN": "若在被击中前的瞬间冲刺，一道雷电将会击中附近的敌人。 \n 雷电伤害： …",
-        "en": "After you Dash just before getting hit, a bolt strikes a nearby foe. \n Bolt Damage: …"
+        "zh-CN": "若在被击中前的瞬间冲刺，一道雷电将会击中附近的敌人。\n• 雷电伤害： …",
+        "en": "After you Dash just before getting hit, a bolt strikes a nearby foe.\n• Bolt Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -6785,8 +6785,8 @@
         "en": "Splitting Headache"
       },
       "descriptions": {
-        "zh-CN": "身负醉酒的敌人更容易被暴击。 \n 每次 额外 暴击 概率: …",
-        "en": "Hangover-afflicted foes are more likely to take Critical damage. \n Bonus Critical Chance per : …"
+        "zh-CN": "身负醉酒的敌人更容易被暴击。\n• 每次 醉酒额外 暴击 概率: …%",
+        "en": "Hangover-afflicted foes are more likely to take Critical damage.\n• Bonus Critical Chance per Hangover: …%"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -6817,8 +6817,8 @@
         "en": "Curse of Nausea"
       },
       "descriptions": {
-        "zh-CN": "醉酒更快生效。 \n 醉酒 伤害速度： … 秒… 秒",
-        "en": "Your Hangover effects deal damage faster. \n Hangover Damage Rate: … Sec.… Sec."
+        "zh-CN": "醉酒更快生效。\n• 醉酒 伤害速度： … 秒 → … 秒",
+        "en": "Your Hangover effects deal damage faster.\n• Hangover Damage Rate: … Sec. → … Sec."
       },
       "source": "AresUpgrade",
       "sources": [
@@ -6849,8 +6849,8 @@
         "en": "Curse of Drowning"
       },
       "descriptions": {
-        "zh-CN": "洪水射击变为脉冲，攻击你身边的敌人。\n 每次投弹脉冲攻击次数： …",
-        "en": "Your Flood Shot becomes a pulse that damages foes around you. \n Pulses per Cast: …"
+        "zh-CN": "洪水射击变为脉冲，攻击你身边的敌人。\n• 每次投弹脉冲攻击次数： …",
+        "en": "Your Flood Shot becomes a pulse that damages foes around you.\n• Pulses per Cast: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -6881,8 +6881,8 @@
         "en": "Flood Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹命中时，伤害并击退一定范围内的敌人。 \n 投弹伤害： …",
-        "en": "Your Cast damages foes in an area and knocks them away. \n Cast Damage: …"
+        "zh-CN": "投弹命中时，伤害并击退一定范围内的敌人。\n• 投弹伤害： …",
+        "en": "Your Cast damages foes in an area and knocks them away.\n• Cast Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -6915,8 +6915,8 @@
         "en": "Tidal Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺时可以伤害并击退附近的敌人。 \n 冲刺伤害： …",
-        "en": "Your Dash damages foes in an area and knocks them away. \n Dash Damage: …"
+        "zh-CN": "冲刺时可以伤害并击退附近的敌人。\n• 冲刺伤害： …",
+        "en": "Your Dash damages foes in an area and knocks them away.\n• Dash Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -6949,8 +6949,8 @@
         "en": "Tempest Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击更强，可以击退敌人。\n 特殊攻击伤害： …",
-        "en": "Your Special deals more damage and knocks foes away. \n Special Damage: …"
+        "zh-CN": "特殊攻击更强，可以击退敌人。\n• 特殊攻击伤害： …",
+        "en": "Your Special deals more damage and knocks foes away.\n• Special Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -6983,8 +6983,8 @@
         "en": "Rip Current"
       },
       "descriptions": {
-        "zh-CN": "求援 会将敌人拉近，持续时间更长。\n 持续时间加成： … 秒",
-        "en": "Your Call pulls in foes and the effect lasts longer. \n Bonus Duration: … Sec. Duration"
+        "zh-CN": "求援 会将敌人拉近，持续时间更长。\n• 持续时间加成： … 秒",
+        "en": "Your Call pulls in foes and the effect lasts longer.\n• Bonus Duration: … Sec. Duration"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -7017,8 +7017,8 @@
         "en": "Poseidon's Aid"
       },
       "descriptions": {
-        "zh-CN": "求援后，进入无敌状态，可以撞击敌人。持续时间 … 秒。\n 撞击伤害： … \n 消耗整条神力槽的加成： … 秒",
-        "en": "Your Call makes you surge into foes while Impervious for … Sec. \n Impact Damage: … \n Max Gauge Bonus: … Sec."
+        "zh-CN": "求援后，进入无敌状态，可以撞击敌人。持续时间 … 秒。\n• 撞击伤害： …\n• 消耗整条神力槽的加成： … 秒",
+        "en": "Your Call makes you surge into foes while Impervious for … Sec.\n• Impact Damage: …\n• Max Gauge Bonus: … Sec."
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -7051,8 +7051,8 @@
         "en": "Tempest Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击更强，可以击退敌人。\n 攻击伤害： …",
-        "en": "Your Attack deals more damage and knocks foes away. \n Attack Damage: …"
+        "zh-CN": "普通攻击更强，可以击退敌人。\n• 攻击伤害： …",
+        "en": "Your Attack deals more damage and knocks foes away.\n• Attack Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -7085,8 +7085,8 @@
         "en": "Proud Bearing"
       },
       "descriptions": {
-        "zh-CN": "在遭遇战开始时神力槽里就有能量。\n 起始能量： …%",
-        "en": "You begin each Encounter with your God Gauge partly full. \n Starting Gauge: …%…%"
+        "zh-CN": "在遭遇战开始时神力槽里就有能量。\n• 起始能量： …%",
+        "en": "You begin each Encounter with your God Gauge partly full.\n• Starting Gauge: …% → …%"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -7119,8 +7119,8 @@
         "en": "Different League"
       },
       "descriptions": {
-        "zh-CN": "抵御附近敌人攻击产生的部分伤害。 \n 降低来自敌人的伤害： …",
-        "en": "Resist some damage from nearby foes' attacks. \n Reduced Damage From Foes: …"
+        "zh-CN": "抵御附近敌人攻击产生的部分伤害。\n• 降低来自敌人的伤害： …",
+        "en": "Resist some damage from nearby foes' attacks.\n• Reduced Damage From Foes: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -7153,8 +7153,8 @@
         "en": "Flurry Cast"
       },
       "descriptions": {
-        "zh-CN": "按住投弹可以连续投射。\n 投弹速度： …",
-        "en": "Hold Cast to fire in rapid succession. \n Cast Speed: …"
+        "zh-CN": "按住投弹可以连续投射。\n• 投弹速度： …%",
+        "en": "Hold Cast to fire in rapid succession.\n• Cast Speed: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -7187,8 +7187,8 @@
         "en": "Exclusive Access"
       },
       "descriptions": {
-        "zh-CN": "提升接下来拿到的祝福的质量。 \n 祝福稀有度至少为： 史诗",
-        "en": "Any Boons you find are more potent. \n Minimum Boon Rarity: Epic"
+        "zh-CN": "提升接下来拿到的祝福的质量。\n• 祝福稀有度至少为： 史诗",
+        "en": "Any Boons you find are more potent.\n• Minimum Boon Rarity: Epic"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -7219,8 +7219,8 @@
         "en": "Lightning Phalanx"
       },
       "descriptions": {
-        "zh-CN": "你的杀阵射击投弹可在敌人之间弹射。 \n 最大弹射次数： …",
-        "en": "Your Phalanx Shot Cast bounces between nearby foes. \n Max Bounces: …"
+        "zh-CN": "你的杀阵射击投弹可在敌人之间弹射。\n• 最大弹射次数： …",
+        "en": "Your Phalanx Shot Cast bounces between nearby foes.\n• Max Bounces: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -7251,8 +7251,8 @@
         "en": "Smoldering Air"
       },
       "descriptions": {
-        "zh-CN": "你的神力槽会自动蓄积，但上限变成25%。\n 自动蓄积速度: 1% (每…秒)",
-        "en": "Your God Gauge charges up automatically, but is capped at 25%. \n Auto Gauge Gain: 1% (every … Sec.)"
+        "zh-CN": "你的神力槽会自动蓄积，但上限变成25%。\n• 自动蓄积速度: 1% (每…秒)",
+        "en": "Your God Gauge charges up automatically, but is capped at 25%.\n• Auto Gauge Gain: 1% (every … Sec.)"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -7283,8 +7283,8 @@
         "en": "Quick Favor"
       },
       "descriptions": {
-        "zh-CN": "你的神力槽会自动蓄积。\n 自动蓄积速度： +1% （每…秒）",
-        "en": "Your God Gauge charges up automatically. \n Auto Gauge Gain: +1% (every … Sec.)"
+        "zh-CN": "你的神力槽会自动蓄积。\n• 自动蓄积速度： +1% （每…秒）",
+        "en": "Your God Gauge charges up automatically.\n• Auto Gauge Gain: +1% (every … Sec.)"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -7317,8 +7317,8 @@
         "en": "Lucky Tooth"
       },
       "descriptions": {
-        "zh-CN": "当你的生命值耗尽时，恢复 … （每次逃脱行动仅可用一次）。",
-        "en": "Automatically restore up to … when your Life Total is depleted (once per escape attempt)."
+        "zh-CN": "当你的生命值耗尽时，恢复 …生命值 （每次逃脱行动仅可用一次）。",
+        "en": "Automatically restore up to …Life when your Life Total is depleted (once per escape attempt)."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -7350,8 +7350,8 @@
         "en": "Heaven's Vengeance"
       },
       "descriptions": {
-        "zh-CN": "受到伤害时以天雷还击。 \n 复仇伤害： …",
-        "en": "After you take damage, your foe is struck by lightning. \n Revenge Damage: …"
+        "zh-CN": "受到伤害时以天雷还击。\n• 复仇伤害： …",
+        "en": "After you take damage, your foe is struck by lightning.\n• Revenge Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -7384,8 +7384,8 @@
         "en": "Ocean's Bounty"
       },
       "descriptions": {
-        "zh-CN": "提升 、 和 房间奖励的数额。 \n 奖励数额： …",
-        "en": "Any , and chamber rewards are worth more. \n Reward Value: …"
+        "zh-CN": "提升 宝石、黑暗 和 卡戎金币 房间奖励的数额。\n• 奖励数额： …",
+        "en": "Any Gemstones, Darkness and Charon's Obol chamber rewards are worth more.\n• Reward Value: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -7418,8 +7418,8 @@
         "en": "Quick Recovery"
       },
       "descriptions": {
-        "zh-CN": "受到伤害后，立刻按下冲刺可恢复部分刚刚失去的。\n 生命值恢复： 所受伤害的…%",
-        "en": "After taking damage, quickly Dash to recover some you just lost. \n Life Recovered: …% of damage taken"
+        "zh-CN": "受到伤害后，立刻按下冲刺可恢复部分刚刚失去的生命值。\n• 生命值恢复： 所受伤害的…%",
+        "en": "After taking damage, quickly Dash to recover some Life you just lost.\n• Life Recovered: …% of damage taken"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -7452,8 +7452,8 @@
         "en": "Hyper Sprint"
       },
       "descriptions": {
-        "zh-CN": "使用冲刺后，暂时获得坚韧效果，移动速度提高… 。\n 加速持续时间： …秒。",
-        "en": "After you Dash, briefly become Sturdy and move … faster. \n Sprint Duration: … Sec."
+        "zh-CN": "使用冲刺后，暂时获得坚韧效果，移动速度提高…% 。\n• 加速持续时间： …秒。",
+        "en": "After you Dash, briefly become Sturdy and move …% faster.\n• Sprint Duration: … Sec."
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -7486,8 +7486,8 @@
         "en": "Cold Embrace"
       },
       "descriptions": {
-        "zh-CN": "你的 投弹 放置的水晶会向你发射光束，持续 +… 秒。\n 投弹 伤害加成： …",
-        "en": "Your Cast crystal fires its beam directly at you for +… Sec. \n Bonus Cast Damage: …"
+        "zh-CN": "你的 投弹 放置的水晶会向你发射光束，持续 +… 秒。\n• 投弹 伤害加成： …%",
+        "en": "Your Cast crystal fires its beam directly at you for +… Sec.\n• Bonus Cast Damage: …%"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -7582,8 +7582,8 @@
         "en": "Ferocious Guard"
       },
       "descriptions": {
-        "zh-CN": "格挡住敌人的攻击之后，你的伤害与移动速度获得…加成，持续…秒。",
-        "en": "After blocking a foe, gain … damage and move speed for … Sec."
+        "zh-CN": "格挡住敌人的攻击之后，你的伤害与移动速度获得…%加成，持续…秒。",
+        "en": "After blocking a foe, gain …% damage and move speed for … Sec."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -7646,8 +7646,8 @@
         "en": "Breaching Rush"
       },
       "descriptions": {
-        "zh-CN": "奔牛冲撞对护甲的伤害提升 …。",
-        "en": "Your Bull Rush deals … damage to Armor."
+        "zh-CN": "奔牛冲撞对护甲的伤害提升 …%。",
+        "en": "Your Bull Rush deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -7708,8 +7708,8 @@
         "en": "Dashing Wallop"
       },
       "descriptions": {
-        "zh-CN": "冲刺攻击的范围扩大，伤害增加 …。",
-        "en": "Your Dash-Strike deals … damage in a larger area."
+        "zh-CN": "冲刺攻击的范围扩大，伤害增加 …%。",
+        "en": "Your Dash-Strike deals …% damage in a larger area."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -7739,8 +7739,8 @@
         "en": "Divine Protection"
       },
       "descriptions": {
-        "zh-CN": "获得一层护盾，可以用于抵消一次伤害。 \n 护盾冷却时间： … 秒",
-        "en": "You have a barrier that negates an instance of damage. \n Barrier Refresh Time: … Sec."
+        "zh-CN": "获得一层护盾，可以用于抵消一次伤害。\n• 护盾冷却时间： … 秒",
+        "en": "You have a barrier that negates an instance of damage.\n• Barrier Refresh Time: … Sec."
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -7801,8 +7801,8 @@
         "en": "Passion Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以施加虚弱。\n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you and inflicts Weak. \n Blast Damage: …"
+        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以施加虚弱。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you and inflicts Weak.\n• Blast Damage: …"
       },
       "source": "AphroditeUpgrade",
       "sources": [
@@ -7835,8 +7835,8 @@
         "en": "Slicing Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹会向前射出大型剑刃旋风，持续较短时间。 \n 旋风每一击伤害： …",
-        "en": "Your Cast sends a large Blade Rift hurtling ahead for a brief time. \n Rift Damage per Hit: …"
+        "zh-CN": "投弹会向前射出大型剑刃旋风，持续较短时间。\n• 旋风每一击伤害： …",
+        "en": "Your Cast sends a large Blade Rift hurtling ahead for a brief time.\n• Rift Damage per Hit: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -7869,8 +7869,8 @@
         "en": "Hunter's Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹对周围敌人造成伤害，有…的几率暴击。 \n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you, with a … Critical chance. \n Blast Damage: …"
+        "zh-CN": "投弹对周围敌人造成伤害，有…%的几率暴击。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you, with a …% Critical chance.\n• Blast Damage: …"
       },
       "source": "ArtemisUpgrade",
       "sources": [
@@ -7903,8 +7903,8 @@
         "en": "Phalanx Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以反弹。\n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you, and can Deflect. \n Blast Damage: …"
+        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以反弹。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you, and can Deflect.\n• Blast Damage: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -7937,8 +7937,8 @@
         "en": "Icy Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以施加冷冻。\n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you and inflicts Chill. \n Blast Damage: …"
+        "zh-CN": "投弹可以对周围的敌人造成伤害，还可以施加冷冻。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you and inflicts Chill.\n• Blast Damage: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -7971,8 +7971,8 @@
         "en": "Trippy Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹对周围的敌人造成伤害，并留下一团欢庆迷雾。\n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you, leaving behind Festive Fog. \n Blast Damage: …"
+        "zh-CN": "投弹对周围的敌人造成伤害，并留下一团欢庆迷雾。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you, leaving behind Festive Fog.\n• Blast Damage: …"
       },
       "source": "DionysusUpgrade",
       "sources": [
@@ -8005,8 +8005,8 @@
         "en": "Flood Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹可以对周围的敌人造成伤害，并击退他们。\n 爆炸伤害： …",
-        "en": "Your Cast damages foes around you and knocks them away. \n Blast Damage: …"
+        "zh-CN": "投弹可以对周围的敌人造成伤害，并击退他们。\n• 爆炸伤害： …",
+        "en": "Your Cast damages foes around you and knocks them away.\n• Blast Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -8039,8 +8039,8 @@
         "en": "Thunder Flare"
       },
       "descriptions": {
-        "zh-CN": "投弹会引来一道天雷，轰击邻近的敌人。 \n 闪电伤害： …",
-        "en": "Your Cast causes a lightning bolt to strike nearby foes. \n Bolt Damage: …"
+        "zh-CN": "投弹会引来一道天雷，轰击邻近的敌人。\n• 闪电伤害： …",
+        "en": "Your Cast causes a lightning bolt to strike nearby foes.\n• Bolt Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -8073,8 +8073,8 @@
         "en": "Minotaur Rush"
       },
       "descriptions": {
-        "zh-CN": "使奔牛冲撞具有强力冲撞能力，可以造成 …伤害。",
-        "en": "Your Bull Rush gains a Power Rush that deals … damage."
+        "zh-CN": "使奔牛冲撞具有强力冲撞能力，可以造成 …%伤害。",
+        "en": "Your Bull Rush gains a Power Rush that deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8166,8 +8166,8 @@
         "en": "Charged Flight"
       },
       "descriptions": {
-        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …。",
-        "en": "Hold Special to charge your throw for up to … base damage."
+        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …%。",
+        "en": "Hold Special to charge your throw for up to …% base damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8197,8 +8197,8 @@
         "en": "Empowering Flight"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击命中后，你的下一次…攻击造成…伤害。",
-        "en": "After your Special hits, your next … Attacks deal … damage."
+        "zh-CN": "特殊攻击命中后，你的下一次…攻击造成…%伤害。",
+        "en": "After your Special hits, your next … Attacks deal …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8259,8 +8259,8 @@
         "en": "Dashing Flight"
       },
       "descriptions": {
-        "zh-CN": "当你冲刺时，你的特殊攻击变得更快，可造成…伤害。",
-        "en": "During your Dash, your Special is faster and deals … damage."
+        "zh-CN": "当你冲刺时，你的特殊攻击变得更快，可造成…%伤害。",
+        "en": "During your Dash, your Special is faster and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8323,8 +8323,8 @@
         "en": "Companion Shady"
       },
       "descriptions": {
-        "zh-CN": "召唤 时，在近处的某一片范围内造成 … 伤害，并掉落少量 与 。",
-        "en": "Your Summon deals … damage in an area, and drops a smattering of , , and ."
+        "zh-CN": "召唤 时，在近处的某一片范围内造成 … 伤害，并掉落少量 治疗 黑暗 与 卡戎金币。",
+        "en": "Your Summon deals … damage in an area, and drops a smattering of Healing, Darkness, and Charon's Obol."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -8358,8 +8358,8 @@
         "en": "Companion Rib"
       },
       "descriptions": {
-        "zh-CN": "召唤 召唤一位盟友。该盟友拥有 250，会嘲讽敌人攻击自身，直到死亡为止。",
-        "en": "Your Summon creates a distraction with …, provoking your foes to attack it until it dies."
+        "zh-CN": "召唤 召唤一位盟友。该盟友拥有 250生命值，会嘲讽敌人攻击自身，直到死亡为止。",
+        "en": "Your Summon creates a distraction with …Life, provoking your foes to attack it until it dies."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -8393,8 +8393,8 @@
         "en": "Breaking Wave"
       },
       "descriptions": {
-        "zh-CN": "击退敌人撞击到障碍物时，会产生波浪，造成区域伤害。 \n 波浪伤害： …",
-        "en": "Slamming foes into barriers creates a watery blast in the area. \n Blast Damage: …"
+        "zh-CN": "击退敌人撞击到障碍物时，会产生波浪，造成区域伤害。\n• 波浪伤害： …",
+        "en": "Slamming foes into barriers creates a watery blast in the area.\n• Blast Damage: …"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -8427,8 +8427,8 @@
         "en": "Razor Shoals"
       },
       "descriptions": {
-        "zh-CN": "能造成击退效果的祝福还可以崩裂敌人。\n 崩裂伤害： …（每 … 秒）",
-        "en": "Your Boons with knock-away effects also Rupture foes. \n Rupture Damage: … (every … Sec.)"
+        "zh-CN": "能造成击退效果的祝福还可以崩裂敌人。\n• 崩裂伤害： …（每 … 秒）",
+        "en": "Your Boons with knock-away effects also Rupture foes.\n• Rupture Damage: … (every … Sec.)"
       },
       "source": "PoseidonUpgrade",
       "sources": [
@@ -8461,8 +8461,8 @@
         "en": "Calculated Risk"
       },
       "descriptions": {
-        "zh-CN": "敌人的远程射击速度变慢。 \n 敌人远程射击速度减慢： …",
-        "en": "Your foes' ranged-attack projectiles are slower. \n Foe Projectile Speed Reduction: …"
+        "zh-CN": "敌人的远程射击速度变慢。\n• 敌人远程射击速度减慢： …%",
+        "en": "Your foes' ranged-attack projectiles are slower.\n• Foe Projectile Speed Reduction: …%"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -8586,8 +8586,8 @@
         "en": "Extending Jab"
       },
       "descriptions": {
-        "zh-CN": "普通攻击的距离更远，并对远距离的敌人造成 … 更高的伤害。",
-        "en": "Your Attack has more range and deals … damage to distant foes."
+        "zh-CN": "普通攻击的距离更远，并对远距离的敌人造成 …% 更高的伤害。",
+        "en": "Your Attack has more range and deals …% damage to distant foes."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8679,8 +8679,8 @@
         "en": "Massive Spin"
       },
       "descriptions": {
-        "zh-CN": "横扫攻击的伤害提升… ，半径增加。",
-        "en": "Your Spin Attack deals … damage and hits a larger area."
+        "zh-CN": "横扫攻击的伤害提升…% ，半径增加。",
+        "en": "Your Spin Attack deals …% damage and hits a larger area."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8710,8 +8710,8 @@
         "en": "Winged Serpent"
       },
       "descriptions": {
-        "zh-CN": "你的冷艳锯横扫攻击飞行距离提高…。",
-        "en": "Your Frost Fair Blade Spin Attack travels for … longer."
+        "zh-CN": "你的冷艳锯横扫攻击飞行距离提高…%。",
+        "en": "Your Frost Fair Blade Spin Attack travels for …% longer."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8741,8 +8741,8 @@
         "en": "Chain Skewer"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击可以在至多 … 个敌人间弹射，每次弹射造成…伤害。",
-        "en": "Your Special hits up to … foes, dealing … base damage for each."
+        "zh-CN": "特殊攻击可以在至多 … 个敌人间弹射，每次弹射造成…%伤害。",
+        "en": "Your Special hits up to … foes, dealing …% base damage for each."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8772,8 +8772,8 @@
         "en": "Vicious Skewer"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击的伤害提升 … ；收回时有 … 的几率造成暴击。",
-        "en": "Your Special deals … damage; … Critical chance on recovery."
+        "zh-CN": "特殊攻击的伤害提升 …% ；收回时有 …% 的几率造成暴击。",
+        "en": "Your Special deals …% damage; …% Critical chance on recovery."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8803,8 +8803,8 @@
         "en": "Charged Skewer"
       },
       "descriptions": {
-        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …。射程改由蓄力程度决定。",
-        "en": "Hold Special for up to … base damage; minimum range reduced."
+        "zh-CN": "长按特殊攻击蓄力，基础伤害最高可达 …%。射程改由蓄力程度决定。",
+        "en": "Hold Special for up to …% base damage; minimum range reduced."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8865,8 +8865,8 @@
         "en": "Breaching Skewer"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击对护甲的伤害提升 …。",
-        "en": "Your Special deals … damage to Armor."
+        "zh-CN": "特殊攻击对护甲的伤害提升 …%。",
+        "en": "Your Special deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -8896,8 +8896,8 @@
         "en": "Rush Delivery"
       },
       "descriptions": {
-        "zh-CN": "你会根据当前的移动速度加成获得伤害加成。\n 速度加成带来的伤害加成： …%",
-        "en": "You deal bonus damage based on any bonus move speed. \n Bonus Damage From Bonus Speed: …%"
+        "zh-CN": "你会根据当前的移动速度加成获得伤害加成。\n• 速度加成带来的伤害加成： …%",
+        "en": "You deal bonus damage based on any bonus move speed.\n• Bonus Damage From Bonus Speed: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -8930,8 +8930,8 @@
         "en": "Freezing Vortex"
       },
       "descriptions": {
-        "zh-CN": "为投弹附加冷冻效果，但范围缩小，移动速度也会变慢。 \n剑刃旋风 范围： …%",
-        "en": "Your Cast inflicts Chill, but is smaller and moves slower. \n Blade Rift Size: …%"
+        "zh-CN": "为投弹附加冷冻效果，但范围缩小，移动速度也会变慢。\n• 剑刃旋风 范围： …%",
+        "en": "Your Cast inflicts Chill, but is smaller and moves slower.\n• Blade Rift Size: …%"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -8962,8 +8962,8 @@
         "en": "Unshakable Mettle"
       },
       "descriptions": {
-        "zh-CN": "你不会被Boss击晕，同时能减免部分伤害。 \n Boss伤害减免： …",
-        "en": "You cannot be stunned, and resist some damage from Bosses. \n Boss Damage Reduction: …"
+        "zh-CN": "你不会被Boss击晕，同时能减免部分伤害。\n• Boss伤害减免： …%",
+        "en": "You cannot be stunned, and resist some damage from Bosses.\n• Boss Damage Reduction: …%"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -8994,8 +8994,8 @@
         "en": "Clouded Judgment"
       },
       "descriptions": {
-        "zh-CN": "造成或受到伤害时，加速对神力槽的累积。 \n 神力累积速度： …",
-        "en": "Your God Gauge charges up faster when you deal or take damage. \n Faster Gauge Gain: …"
+        "zh-CN": "造成或受到伤害时，加速对神力槽的累积。\n• 神力累积速度： …",
+        "en": "Your God Gauge charges up faster when you deal or take damage.\n• Faster Gauge Gain: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -9028,8 +9028,8 @@
         "en": "Shadow Slash"
       },
       "descriptions": {
-        "zh-CN": "普通攻击 在背刺时造成… 伤害。",
-        "en": "Your Attack deals … damage striking foes from behind."
+        "zh-CN": "普通攻击 在背刺时造成…% 伤害。",
+        "en": "Your Attack deals …% damage striking foes from behind."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9090,8 +9090,8 @@
         "en": "Greater Consecration"
       },
       "descriptions": {
-        "zh-CN": "王者之圣剑 范围变得更大… ，对敌人的减速效果增强… 。",
-        "en": "Your Holy Excalibur aura is … larger; makes foes … slower."
+        "zh-CN": "王者之圣剑 范围变得更大…% ，对敌人的减速效果增强…% 。",
+        "en": "Your Holy Excalibur aura is …% larger; makes foes …% slower."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9121,8 +9121,8 @@
         "en": "Cruel Thrust"
       },
       "descriptions": {
-        "zh-CN": "突刺的伤害提升 … ，且有 … 的几率造成暴击。",
-        "en": "Your Thrust deals … damage and has a … Critical chance."
+        "zh-CN": "突刺的伤害提升 …% ，且有 …% 的几率造成暴击。",
+        "en": "Your Thrust deals …% damage and has a …% Critical chance."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9152,8 +9152,8 @@
         "en": "Cursed Slash"
       },
       "descriptions": {
-        "zh-CN": "每次 普通攻击 命中时回复 …，但 -…% 。",
-        "en": "Your Attack restores … per hit, but you have -…%."
+        "zh-CN": "每次 普通攻击 命中时回复 …治疗，但 -…% 生命上限。",
+        "en": "Your Attack restores …Healing per hit, but you have -…%Max Life."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9183,8 +9183,8 @@
         "en": "Double Edge"
       },
       "descriptions": {
-        "zh-CN": "冲刺攻击会连击两次，伤害提升 … 。",
-        "en": "Your Dash-Strike hits twice and deals … damage."
+        "zh-CN": "冲刺攻击会连击两次，伤害提升 …% 。",
+        "en": "Your Dash-Strike hits twice and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9214,8 +9214,8 @@
         "en": "Hoarding Slash"
       },
       "descriptions": {
-        "zh-CN": "普通攻击会造成额外伤害，伤害加成等同于你当前 的…% 。",
-        "en": "Your Attack deals bonus damage equal to …% of your current ."
+        "zh-CN": "普通攻击会造成额外伤害，伤害加成等同于你当前 卡戎金币 的…% 。",
+        "en": "Your Attack deals bonus damage equal to …% of your current Charon's Obol."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9245,8 +9245,8 @@
         "en": "Breaching Slash"
       },
       "descriptions": {
-        "zh-CN": "普通攻击对护甲的伤害 … 。",
-        "en": "Your Attack deals … damage to Armor."
+        "zh-CN": "普通攻击对护甲的伤害 …% 。",
+        "en": "Your Attack deals …% damage to Armor."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9307,8 +9307,8 @@
         "en": "Super Nova"
       },
       "descriptions": {
-        "zh-CN": "增加特殊攻击的杀伤范围，伤害提升 … 。",
-        "en": "Your Special hits a wider area and deals … damage."
+        "zh-CN": "增加特殊攻击的杀伤范围，伤害提升 …% 。",
+        "en": "Your Special hits a wider area and deals …% damage."
       },
       "source": "WeaponUpgrade",
       "sources": [
@@ -9431,8 +9431,8 @@
         "en": "Eris Bangle"
       },
       "descriptions": {
-        "zh-CN": "被动道具：对未受伤敌人造成的伤害提高… 。\n 持续时间： … 遭遇战",
-        "en": "Passive: You deal … damage striking undamaged foes. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：对未受伤敌人造成的伤害提高…% 。\n• 持续时间： … 遭遇战",
+        "en": "Passive: You deal …% damage striking undamaged foes.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9462,8 +9462,8 @@
         "en": "Nail of Talos"
       },
       "descriptions": {
-        "zh-CN": "被动道具：对护甲伤害提高… 。\n 持续时间： … 遭遇战",
-        "en": "Passive: You deal … damage to Armor. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：对护甲伤害提高…% 。\n• 持续时间： … 遭遇战",
+        "en": "Passive: You deal …% damage to Armor.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9493,8 +9493,8 @@
         "en": "Nemesis Crest"
       },
       "descriptions": {
-        "zh-CN": "被动道具：背刺伤害提高… 。\n 持续时间： … 遭遇战",
-        "en": "Passive: You deal … damage striking foes from behind. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：背刺伤害提高…% 。\n• 持续时间： … 遭遇战",
+        "en": "Passive: You deal …% damage striking foes from behind.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9524,8 +9524,8 @@
         "en": "Flame Wheels Release"
       },
       "descriptions": {
-        "zh-CN": "被动道具： … 不会在遭遇战出现。\n 持续时间： … 次遭遇战",
-        "en": "Passive: Prevent … foes from appearing in Encounter(s). \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具： … 不会在遭遇战出现。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Prevent … foes from appearing in Encounter(s).\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9586,8 +9586,8 @@
         "en": "HydraLite"
       },
       "descriptions": {
-        "zh-CN": "被动道具：每次进入房间时恢复 …%。 \n 持续时间： … 个房间",
-        "en": "Passive: Restore …% when you enter a chamber. \n Duration: … Chamber(s)"
+        "zh-CN": "被动道具：每次进入房间时恢复 …%生命值。\n• 持续时间： … 个房间",
+        "en": "Passive: Restore …%Life when you enter a chamber.\n• Duration: … Chamber(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9617,8 +9617,8 @@
         "en": "HydraLite Gold"
       },
       "descriptions": {
-        "zh-CN": "被动道具：每次进入房间时恢复 …%。 \n 持续时间： … 个房间",
-        "en": "Passive: Restore …% when you enter a chamber. \n Duration: … Chamber(s)"
+        "zh-CN": "被动道具：每次进入房间时恢复 …%生命值。\n• 持续时间： … 个房间",
+        "en": "Passive: Restore …%Life when you enter a chamber.\n• Duration: … Chamber(s)"
       },
       "source": "NPC_Patroclus_01",
       "sources": [
@@ -9741,8 +9741,8 @@
         "en": "Braid of Atlas"
       },
       "descriptions": {
-        "zh-CN": "被动道具：投弹造成的伤害 … 。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Your Cast deals … damage. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：投弹造成的伤害 …% 。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Your Cast deals …% damage.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9772,8 +9772,8 @@
         "en": "Chimaera Jerky"
       },
       "descriptions": {
-        "zh-CN": "被动道具：特殊攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Your Special deals … damage. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：特殊攻击造成的伤害 …% 。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Your Special deals …% damage.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9803,8 +9803,8 @@
         "en": "Stygian Shard"
       },
       "descriptions": {
-        "zh-CN": "被动道具：陷阱对敌人造成的伤害… 。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Traps deal … damage to your foes. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：陷阱对敌人造成的伤害…% 。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Traps deal …% damage to your foes.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9834,8 +9834,8 @@
         "en": "Cyclops Jerky"
       },
       "descriptions": {
-        "zh-CN": "被动道具：普通攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Your Attack deals … damage. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：普通攻击造成的伤害 …% 。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Your Attack deals …% damage.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9865,8 +9865,8 @@
         "en": "Cyclops Jerky Select"
       },
       "descriptions": {
-        "zh-CN": "被动道具：普通攻击造成的伤害 … 。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Your Attack deals … damage. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：普通攻击造成的伤害 …% 。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Your Attack deals …% damage.\n• Duration: … Encounter(s)"
       },
       "source": "NPC_Patroclus_01",
       "sources": [
@@ -9896,8 +9896,8 @@
         "en": "Touch of Styx"
       },
       "descriptions": {
-        "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 … \n 持续时间： … 遭遇战",
-        "en": "Passive: Stubborn Defiance restores … more than usual. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 …% 治疗\n• 持续时间： … 遭遇战",
+        "en": "Passive: Stubborn Defiance restores …% more Healing than usual.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9927,8 +9927,8 @@
         "en": "Prometheus Stone"
       },
       "descriptions": {
-        "zh-CN": "被动道具：数量上限 +…，供投弹使用。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Gain +… for your Cast. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：血石数量上限 +…，供投弹使用。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Gain +…Bloodstone for your Cast.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9958,8 +9958,8 @@
         "en": "Ignited Ichor"
       },
       "descriptions": {
-        "zh-CN": "被动道具：移动速度提升…%。 \n 持续时间： … 次遭遇战",
-        "en": "Passive: Gain …% move speed. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：移动速度提升…%。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: Gain …% move speed.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -9989,8 +9989,8 @@
         "en": "Aether Net"
       },
       "descriptions": {
-        "zh-CN": "被动道具：遭遇战开始时神力槽里就有…%能量。\n 持续时间： … 次遭遇战",
-        "en": "Passive: You start Encounter(s) with your God Gauge …% full. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：遭遇战开始时神力槽里就有…%能量。\n• 持续时间： … 次遭遇战",
+        "en": "Passive: You start Encounter(s) with your God Gauge …% full.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -10020,8 +10020,8 @@
         "en": "Eye of Lamia"
       },
       "descriptions": {
-        "zh-CN": "被动道具：被杀的敌人有 …% 的几率掉落 物品。 \n 持续时间： … 遭遇战",
-        "en": "Passive: Slain foes have a … chance to drop items. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：被杀的敌人有 …% 的几率掉落 治疗 物品。\n• 持续时间： … 遭遇战",
+        "en": "Passive: Slain foes have a …% chance to drop Healing items.\n• Duration: … Encounter(s)"
       },
       "source": "RoomShop",
       "sources": [
@@ -10086,8 +10086,8 @@
         "en": "Sure Footing"
       },
       "descriptions": {
-        "zh-CN": "抵御来自陷阱的伤害。 \n 降低来自陷阱的伤害： …",
-        "en": "Resist damage from Traps. \n Reduced Damage From Traps: …"
+        "zh-CN": "抵御来自陷阱的伤害。\n• 降低来自陷阱的伤害： …",
+        "en": "Resist damage from Traps.\n• Reduced Damage From Traps: …"
       },
       "source": "AthenaUpgrade",
       "sources": [
@@ -10120,8 +10120,8 @@
         "en": "Merciful End"
       },
       "descriptions": {
-        "zh-CN": "当你以带有反弹效果的攻击击中厄运附身的敌人时，将立即触发厄运的伤害，并将其移除。\n 如此触发厄运时可造成额外伤害： …",
-        "en": "Your abilities that can Deflect immediately activate Doom effects. \n Doom Combo Damage: …"
+        "zh-CN": "当你以带有反弹效果的攻击击中厄运附身的敌人时，将立即触发厄运的伤害，并将其移除。\n• 如此触发厄运时可造成额外伤害： …",
+        "en": "Your abilities that can Deflect immediately activate Doom effects.\n• Doom Combo Damage: …"
       },
       "source": "AresUpgrade",
       "sources": [
@@ -10152,8 +10152,8 @@
         "en": "Bad News"
       },
       "descriptions": {
-        "zh-CN": "投弹对于没有附身的敌人造成更高伤害。\n 伤害加成： …",
-        "en": "Your Cast deals bonus damage to foes without in them. \n First-Shot Damage: …"
+        "zh-CN": "投弹对于没有血石附身的敌人造成更高伤害。\n• 伤害加成： …%",
+        "en": "Your Cast deals bonus damage to foes without Bloodstone in them.\n• First-Shot Damage: …%"
       },
       "source": "HermesUpgrade",
       "sources": [
@@ -10183,8 +10183,8 @@
         "en": "Touch of Styx Dark"
       },
       "descriptions": {
-        "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 … \n 持续时间： … 遭遇战",
-        "en": "Passive: Stubborn Defiance restores … more than usual. \n Duration: … Encounter(s)"
+        "zh-CN": "被动道具：百折不挠生效时，恢复的生命值增加 …% 治疗\n• 持续时间： … 遭遇战",
+        "en": "Passive: Stubborn Defiance restores …% more Healing than usual.\n• Duration: … Encounter(s)"
       },
       "source": "NPC_Patroclus_01",
       "sources": [
@@ -10214,8 +10214,8 @@
         "en": "Shattered Shackle"
       },
       "descriptions": {
-        "zh-CN": "当没有祝福强化时，普通攻击、特殊攻击与投弹各自造成 … 伤害。",
-        "en": "Your Attack, Special, and Cast each deal … damage while not empowered by a Boon."
+        "zh-CN": "当没有祝福强化时，普通攻击、特殊攻击与投弹各自造成 …% 伤害。",
+        "en": "Your Attack, Special, and Cast each deal …% damage while not empowered by a Boon."
       },
       "source": "GiftOrdering",
       "sources": [
@@ -10247,8 +10247,8 @@
         "en": "Ravenous Will"
       },
       "descriptions": {
-        "zh-CN": "当你没有可用时，受到的伤害可以减免 …%，且对敌人造成更高伤害。\n 伤害加成： …",
-        "en": "When you have no , take …% less damage and deal more. \n Damage Bonus: …"
+        "zh-CN": "当你没有血石可用时，受到的伤害可以减免 …%，且对敌人造成更高伤害。\n• 伤害加成： …",
+        "en": "When you have no Bloodstone, take …% less damage and deal more.\n• Damage Bonus: …"
       },
       "source": "DemeterUpgrade",
       "sources": [
@@ -10281,8 +10281,8 @@
         "en": "High Voltage"
       },
       "descriptions": {
-        "zh-CN": "增加天雷的伤害范围。 \n 天雷伤害半径： …",
-        "en": "Your lightning bolt effects deal damage in a larger area. \n Bolt Area of Effect: …"
+        "zh-CN": "增加天雷的伤害范围。\n• 天雷伤害半径： …",
+        "en": "Your lightning bolt effects deal damage in a larger area.\n• Bolt Area of Effect: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10315,8 +10315,8 @@
         "en": "Double Strike"
       },
       "descriptions": {
-        "zh-CN": "闪电球技能将有几率袭击两次。 \n 劈击几率： …",
-        "en": "Your lightning bolt effects have a chance to strike twice. \n Strike Chance: …"
+        "zh-CN": "闪电球技能将有几率袭击两次。\n• 劈击几率： …",
+        "en": "Your lightning bolt effects have a chance to strike twice.\n• Strike Chance: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10349,8 +10349,8 @@
         "en": "Storm Lightning"
       },
       "descriptions": {
-        "zh-CN": "增加连环闪电的弹射次数。 \n 弹射次数： +…+…",
-        "en": "Your chain-lightning effects bounce more times before expiring. \n Lightning Bounces: +…+…"
+        "zh-CN": "增加连环闪电的弹射次数。\n• 弹射次数： +… → +…",
+        "en": "Your chain-lightning effects bounce more times before expiring.\n• Lightning Bounces: +… → +…"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10383,8 +10383,8 @@
         "en": "Splitting Bolt"
       },
       "descriptions": {
-        "zh-CN": "每次以雷电击伤敌人时，产生一次额外雷击。\n 闪电伤害： …",
-        "en": "Whenever you strike foes with lightning Boons, fire an electric bolt. \n Lightning Damage: …"
+        "zh-CN": "每次以雷电击伤敌人时，产生一次额外雷击。\n• 闪电伤害： …",
+        "en": "Whenever you strike foes with lightning Boons, fire an electric bolt.\n• Lightning Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10414,8 +10414,8 @@
         "en": "Static Discharge"
       },
       "descriptions": {
-        "zh-CN": "所有雷电效果都将施加心惊胆战。\n 心惊胆战伤害： …",
-        "en": "Your lightning effects also make foes Jolted. \n Jolt Damage: …"
+        "zh-CN": "所有雷电效果都将施加心惊胆战。\n• 心惊胆战伤害： …",
+        "en": "Your lightning effects also make foes Jolted.\n• Jolt Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10448,8 +10448,8 @@
         "en": "Electric Shot"
       },
       "descriptions": {
-        "zh-CN": "投弹射出连环闪电，在敌人之间弹射。 \n 投弹伤害： …",
-        "en": "Your Cast is a burst of chain-lightning that bounces between foes. \n Cast Damage: …"
+        "zh-CN": "投弹射出连环闪电，在敌人之间弹射。\n• 投弹伤害： …",
+        "en": "Your Cast is a burst of chain-lightning that bounces between foes.\n• Cast Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10482,8 +10482,8 @@
         "en": "Thunder Dash"
       },
       "descriptions": {
-        "zh-CN": "冲刺引来一道天雷，打击邻近的敌人。 \n 闪电伤害： …",
-        "en": "Your Dash causes a lightning bolt to strike nearby foes. \n Bolt Damage: …"
+        "zh-CN": "冲刺引来一道天雷，打击邻近的敌人。\n• 闪电伤害： …",
+        "en": "Your Dash causes a lightning bolt to strike nearby foes.\n• Bolt Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10516,8 +10516,8 @@
         "en": "Thunder Flourish"
       },
       "descriptions": {
-        "zh-CN": "特殊攻击引来一道天雷，打击目标附近的敌人。 \n 闪电伤害： …",
-        "en": "Your Special causes a lightning bolt to strike nearby foes. \n Bolt Damage: …"
+        "zh-CN": "特殊攻击引来一道天雷，打击目标附近的敌人。\n• 闪电伤害： …",
+        "en": "Your Special causes a lightning bolt to strike nearby foes.\n• Bolt Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10550,8 +10550,8 @@
         "en": "Zeus' Aid"
       },
       "descriptions": {
-        "zh-CN": "使用求援可以在 … 秒 内，用天雷快速轰击附近的敌人。\n 闪电伤害： … \n 消耗整条神力槽的加成： … 秒持续时间",
-        "en": "Your Call makes lightning rapidly strike nearby foes for … Sec. \n Lightning Damage: … \n Max Gauge Bonus: … Sec. Duration"
+        "zh-CN": "使用求援可以在 … 秒 内，用天雷快速轰击附近的敌人。\n• 闪电伤害： …\n• 消耗整条神力槽的加成： … 秒持续时间",
+        "en": "Your Call makes lightning rapidly strike nearby foes for … Sec.\n• Lightning Damage: …\n• Max Gauge Bonus: … Sec. Duration"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -10584,8 +10584,8 @@
         "en": "Lightning Strike"
       },
       "descriptions": {
-        "zh-CN": "普通攻击命中时，射出连环闪电。 \n 闪电伤害： …",
-        "en": "Your Attack emits chain-lightning when you damage a foe. \n Lightning Damage: …"
+        "zh-CN": "普通攻击命中时，射出连环闪电。\n• 闪电伤害： …",
+        "en": "Your Attack emits chain-lightning when you damage a foe.\n• Lightning Damage: …"
       },
       "source": "ZeusUpgrade",
       "sources": [
@@ -12272,6 +12272,280 @@
     "ZeusWeaponTrait": {
       "zh-CN": "闪电攻击",
       "en": "Lightning Strike"
+    }
+  },
+  "traitDescriptions": {
+    "BowBaseUpgradeTrait": {
+      "zh-CN": "索心弓最初以这种形态呈现。\n• 普通攻击造成暴击的几率： …%\n\n能掌控它和被它射穿的心藏同样坚韧，但前者远少于后者。",
+      "en": "The form in which the heart-seeking bow first revealed itself.\n• Critical Attack Chance: …%\n\nIt senses stalwart hearts, mostly to stop them but occasionally to be used."
+    },
+    "BowBondTrait": {
+      "zh-CN": "你拥有了天神之弓沙兰迦，可以使出同甘共苦。\n• 同甘共苦 伤害： 普通攻击的…%\n\n这位保卫者的箭术仅是他众多无双本领之一。",
+      "en": "You have Celestial Sharanga, which can cause Shared Suffering.\n• Shared Suffering Damage: …% of Attack\n\nThe preserver's marksmanship is one of his many unequaled qualities."
+    },
+    "BowDashFanTrait": {
+      "zh-CN": "冲刺攻击发射…枚箭矢，可对小范围内的敌人造成…伤害。",
+      "en": "Your Dash-Strike fires … shots for … damage in a short-range spread."
+    },
+    "BowLoadAmmoTrait": {
+      "zh-CN": "投弹改为给下一次普通攻击附着血石，射中敌人时发动。\n• 血石掉落时间： … 秒\n\n天后的所作所为让人不敢与她接近。",
+      "en": "Your Cast loads Bloodstone into your next Attack, firing on impact.\n• Bloodstone Drop Time: … Sec.\n\nNone dared approach the queen of the gods, a reputation she cultivated."
+    },
+    "BowMarkHomingTrait": {
+      "zh-CN": "最后被普通攻击击中的敌人，将短暂成为特殊攻击自动追踪的目标。\n• 特殊攻击的箭矢数目： … → …\n\n当它诞生时，半人马族首领便确认了它的神力。",
+      "en": "Your Special automatically seeks the foe last struck by your Attack.\n• Max Shots per Special: … → …\n\nWhen first it was fashioned, the centaur lord himself affirmed its might."
+    },
+    "BowRandomExplosionTrait": {
+      "zh-CN": "按住普通攻击以在周围产生小型爆炸，并造成 … 伤害。",
+      "en": "Holding Attack creates miniblasts nearby that deal … damage."
+    },
+    "BowTransitionTapFireTrait": {
+      "zh-CN": "普通攻击后，按下普通攻击可以再射出一箭，造成…伤害。",
+      "en": "After your Attack, press Attack for a shot that deals … damage."
+    },
+    "BowWideShotTrait": {
+      "zh-CN": "普通攻击的攻击范围提高 …% 。",
+      "en": "Your Attack hits a …% wider area."
+    },
+    "ChaosBlessingGemTrait": {
+      "zh-CN": "此后，获取的 宝石 会增值 …%。",
+      "en": "Afterward, any Gemstones you find are worth …%."
+    },
+    "ChaosBlessingHealTrait": {
+      "zh-CN": "此后，恢复 …生命值。",
+      "en": "Afterward, restore …Life."
+    },
+    "ChaosBlessingTrapDamageTrait": {
+      "zh-CN": "此后，陷阱对敌人造成的伤害增加 …%。",
+      "en": "Afterward, Traps deal …% damage to your foes."
+    },
+    "ChaosCurseDashAttackTrait": {
+      "zh-CN": "接下来的 … 遭遇战，每次冲刺都会损失 -…生命值。",
+      "en": "For the next … Encounter(s), each time you Dash, get hit for -…Life."
+    },
+    "CollisionTouchTrait": {
+      "zh-CN": "杀入敌军阵营，让他们的行动速度降低 …% ，效果维持 … 秒。",
+      "en": "Running into foes makes them …% slower for … Sec."
+    },
+    "DeathDefianceFreezeTimeTrait": {
+      "zh-CN": "百折不挠可以让时间几乎冻结，效果维持 … 秒。",
+      "en": "Stubborn Defiance makes time come almost to a halt for … seconds."
+    },
+    "DionysusNullifyProjectileTrait": {
+      "zh-CN": "欢庆迷雾可阻挡敌人的远程攻击，但范围更小。\n• 欢庆迷雾 生效范围： …%",
+      "en": "Your Festive Fog blocks most foes' ranged attacks, but is smaller.\n• Festive Fog Area of Effect: …%"
+    },
+    "DiscountTrait": {
+      "zh-CN": "所有的物品价格变为 -…% 卡戎金币（仅限本次脱逃）。",
+      "en": "All items can be purchased for -…% Charon's Obol(this escape attempt)."
+    },
+    "DislodgeAmmoTrait": {
+      "zh-CN": "特殊攻击击中附有 血石 的敌人时，会使其 血石 掉落。\n• 投弹伤害： …%\n\n这把剑的第一位主人在统治海洋之前，就喜欢兴风作浪。",
+      "en": "Your Special dislodges Bloodstone from foes.\n• Cast Damage: …%\n\nEven before he ruled the seas, the blade's first bearer liked making a splash."
+    },
+    "FistBaseUpgradeTrait": {
+      "zh-CN": "双子之拳最初以这种形态呈现。\n• 闪避几率： …%\n\n双子之拳从属于它们的主人，但它俩之间的羁绊才最为强烈。",
+      "en": "The form in which the twin fists first revealed themselves.\n• Dodge Chance: …%\n\nThe twin fists are bound to their bearer, but most fiercely to each other."
+    },
+    "FistChargeAttackTrait": {
+      "zh-CN": "长按普通攻击使出强击并提升50%伤害。",
+      "en": "Hold Attack for a blow that can Power Strike for +50% damage."
+    },
+    "FistDetonateTrait": {
+      "zh-CN": "持有恩奇都之爪，其冲刺上勾拳可使敌人致残。\n• 致残伤害: …\n\n这位半神王继承了半兽人的凶蛮的力量与坚强的内心。",
+      "en": "You have the Claws of Enkidu, whose Dash-Upper can Maim foes.\n• Maim Damage: …\n\nThe god-king inherited the beast-man's savage strength and stout heart."
+    },
+    "FistVacuumTrait": {
+      "zh-CN": "特殊攻击变为磁力勾拳：可以拉动敌人，拉动伤害为 … 。\n• 磁化敌人受普通攻击与投弹伤害增加： …%\n\n这对拳套适应了青铜巨人庞大的骨架，成为了巨人的力量源泉。",
+      "en": "Your Special becomes Magnetic Cutter; its pull deals … damage.\n• Magnetized Attack & Cast Bonus: …%\n\nPower filled the bronze giant as they conformed to its massive frame."
+    },
+    "FistWeaveTrait": {
+      "zh-CN": "以普通攻击击中敌人 … 次之后，下一次特殊攻击可以瞬间多次打击。\n• 特殊攻击增加打击次数： …\n\n她有培育生命的力量，自然也需要它们夺走生命的力量相配合。",
+      "en": "After landing … strikes, your next Special hits more times.\n• Bonus Special Hits: …\n\nThey were a natural fit; her power to bring life, their power to take it."
+    },
+    "GiftHealthTrait": {
+      "zh-CN": "捡起 蜜露 时，获得 生命上限。\n• 生命上限增加： +…生命上限",
+      "en": "Gain Max Life when you pick up Nectar.\n• Life Gain: +…Max Life"
+    },
+    "GodModeTrait": {
+      "zh-CN": "在神力模式下，减免所受的各种伤害。\n• 减免伤害： …%",
+      "en": "You are resistant to all sources of damage while in God Mode.\n• Damage Resistance: …%"
+    },
+    "GunBaseUpgradeTrait": {
+      "zh-CN": "狮鹫弩炮最初以这种形态呈现。\n• 弹药量增加： +…\n\n狮鹫的形象庄严高贵，掩盖了它的真实意图，却掩盖不了它的力量。",
+      "en": "The form in which the adamant rail first revealed itself.\n• Bonus Ammo Capacity: +…\n\nThe image of the noble gryphon belies its true intent but not its power."
+    },
+    "GunConsecutiveFireTrait": {
+      "zh-CN": "普通攻击连续射击分别造成+…伤害。",
+      "en": "Your Attack deals +… damage for each consecutive hit to a foe."
+    },
+    "GunDashAmmoTrait": {
+      "zh-CN": "冲刺将装弹 3 发弹药。",
+      "en": "Your Dash makes you Reload 3 ammo."
+    },
+    "GunEmptyClipBlastTrait": {
+      "zh-CN": "弹匣打空时，对周围敌人造成…伤害。",
+      "en": "When you deplete your ammo, deal … damage to foes around you."
+    },
+    "GunFinalBulletTrait": {
+      "zh-CN": "普通攻击打光子弹时，弹匣中的最后一发子弹可造成…%伤害。",
+      "en": "Your last Attack before depleting your ammo deals …% damage."
+    },
+    "GunGrenadeSelfEmpowerTrait": {
+      "zh-CN": "被自己的特殊攻击击中后，所有攻击造成更高伤害。效果持续 4 秒。\n• 伤害加成： …%\n\n纷争女神曾带着它潜逃，就因为它具有毁灭性的诱惑。",
+      "en": "For 4 Sec. after absorbing your Special's blast, deal more damage.\n• Bonus Damage: …%\n\nStrife herself once stole away with it, such was its destructive allure."
+    },
+    "GunLoadedGrenadeTrait": {
+      "zh-CN": "你获得伊甸之火，可以射出威力巨大的地狱烈焰。\n• 地狱烈焰 爆炸伤害： …\n\n从天堂跌落的时候，他满腔怒火，尽其所能地进行还击。",
+      "en": "You have Igneus Eden, which launches volatile Hellfire.\n• Hellfire Blast Damage: …\n\nAs he fell from grace, he nonetheless fought back in all his defiant fury."
+    },
+    "GunManualReloadTrait": {
+      "zh-CN": "手动 装弹 后，下一次攻击将得到强化。\n• 强化攻击基础伤害： …\n\n在她成为灶神之前，她专门研究另一种火。",
+      "en": "After you manually Reload, your next shot is empowered.\n• Empowered Shot Base Damage: …\n\nBefore she was goddess of the hearth, she specialized in another type of fire."
+    },
+    "HarvestBoonTrait": {
+      "zh-CN": "若干祝福变为普通，然后每…场遭遇战提升稀有度。\n…",
+      "en": "Your Boons become Common, then gain Rarity every … Encounter(s).\n…"
+    },
+    "HealingPotencyTrait": {
+      "zh-CN": "所有 治疗 效果增强。\n• 回复效果增加: …",
+      "en": "Any Healing effects are more potent.\n• Bonus Restoration: …"
+    },
+    "HermesPlannedRushTrait": {
+      "zh-CN": "按住 ，以便瞄准冲刺。使用期间，时间变慢 …%。",
+      "en": "Hold to aim your Dash. During this, time moves …% slower."
+    },
+    "HermesRushAreaSlow": {
+      "zh-CN": "冲刺将让附近敌人的行动速度降低 …%，效果持续 … 秒。",
+      "en": "Your Dash makes nearby foes …% slower for … Sec."
+    },
+    "LastStandDurationTrait": {
+      "zh-CN": "死里逃生时，保持无敌更长时间。\n• 持续时间： … 秒",
+      "en": "Death Defiance makes you Impervious longer.\n• Effect Duration: … Sec."
+    },
+    "LastStandHealTrait": {
+      "zh-CN": "死里逃生时，回复更多生命值值。\n• 回复增强： …",
+      "en": "Death Defiance restores more Life than usual.\n• Bonus Restoration: …"
+    },
+    "MegaRubbleTrait": {
+      "zh-CN": "陷阱 和柱子上掉落的碎石将对敌人造成 …% 伤害。",
+      "en": "Traps and rubble falling from pillars deal …% damage to foes."
+    },
+    "MetaPointHealTrait": {
+      "zh-CN": "每当收集 黑暗 时，回复其数量 …% 的 生命值。",
+      "en": "Whenever you gain Darkness, restore Life for …% of the amount."
+    },
+    "ShieldBaseUpgradeTrait": {
+      "zh-CN": "混沌之盾最初以这种形态呈现。\n• 普通攻击与冲刺攻击伤害： +…\n\n盾上那副消瘦的面孔有时会颤抖，仿佛是要说话一样。",
+      "en": "The form in which the shield of chaos first revealed itself.\n• Attack & Dash-Strike Damage: +…\n\nSometimes the bone-etched visage shudders as though it means to speak."
+    },
+    "ShieldBashReflectTrait": {
+      "zh-CN": "进行反弹时，普通攻击产生 …% 的伤害。",
+      "en": "Your Attack deals …% damage when you Deflect."
+    },
+    "ShieldDamageBarrierTrait": {
+      "zh-CN": "受到伤害后，会短暂向所有方向反弹。",
+      "en": "After you take damage, briefly Deflect in all directions."
+    },
+    "ShieldDamageReductionTrait": {
+      "zh-CN": "你受到的伤害降低 …%。",
+      "en": "You take …% less damage."
+    },
+    "ShieldLoadAmmoTrait": {
+      "zh-CN": "你获得奈格灵之盾，但会承受…%伤害。\n• 巨龙怒袭 伤害加成与范围加成： …%\n\n要是这位武士之王的利剑也能提供这样的保护就好了。",
+      "en": "You have Naegling's Board, but take …% damage.\n• Dragon Rush Bonus Damage & Area: …%\n\nWould that the stalwart warrior-king's sword offered similar protection."
+    },
+    "ShieldRushBonusProjectileTrait": {
+      "zh-CN": "使用奔牛冲撞技能后，你的下一个特殊攻击技能将投射多个盾牌。\n• 投盾奖励： …\n\n所有甘泉来自原始的地下深渊；只有一件精美的物品作证。",
+      "en": "After your Bull Rush, your next Special throws multiple Shields.\n• Bonus Shields Thrown: …\n\nAll sprang from the primordial depths; only one artifact bore witness."
+    },
+    "ShieldRushPunchTrait": {
+      "zh-CN": "奔牛冲撞改为短距离冲击，可造成 … 伤害。",
+      "en": "Your Bull Rush becomes a close hit that deals … damage."
+    },
+    "ShieldSlowChargeDamage": {
+      "zh-CN": "奔牛冲撞将产生 +200% 的伤害，但能量蓄积速度将变慢。",
+      "en": "Your Bull Rush deals +200% damage, but charges up slower."
+    },
+    "ShieldThrowJumpDamageTrait": {
+      "zh-CN": "飞行中，特殊攻击将在每次反弹后产生 …% 的伤害。",
+      "en": "Your Special deals …% damage after each bounce during flight."
+    },
+    "ShieldThrowSingleTargetTrait": {
+      "zh-CN": "按住特殊攻击以快速投掷，击中时产生区域伤害。",
+      "en": "Hold Special to throw rapidly, dealing area damage on impact."
+    },
+    "ShieldTwoShieldTrait": {
+      "zh-CN": "特殊攻击替换成风暴之盾。\n• 风暴之盾每次造成基础伤害： …\n\n自从成为奥林匹斯之王，他再也无所畏惧。",
+      "en": "Your Special becomes Blitz Disc.\n• Blitz Disc Base Damage per Hit: …\n\nOnce he became king of the Olympians, he truly had nothing left to fear."
+    },
+    "SpearBaseUpgradeTrait": {
+      "zh-CN": "永恒之矛最初以这种形态呈现。\n• 特殊攻击伤害、射程、速度加成： …%\n\n它的形状反映了主人的真面目，同时也隐藏了自身的真相。",
+      "en": "The form in which the eternal spear first revealed itself.\n• Special Damage, Range, & Speed: …%\n\nIts shape reflects its bearer's true self, hiding its own all the while."
+    },
+    "SpearSpinAura": {
+      "zh-CN": "你的横扫攻击会在 1.2 秒的时间内在一定区域持续造成伤害。",
+      "en": "Your Spin Attack continues dealing damage in the area for 1.2 Sec."
+    },
+    "SpearSpinTravel": {
+      "zh-CN": "持有冷艳锯，但你的 生命上限 和 治疗 会降低。\n• 生命上限与回复惩罚： …%\n\n这位虎将出生入死，只为一统天下。",
+      "en": "You have the Frost Fair Blade, but your Max Life and Healing are reduced.\n• Max Life & Healing: …%\n\nA mighty general shall battle with unmatched ferocity to unite his people."
+    },
+    "SpearTeleportTrait": {
+      "zh-CN": "使用 特殊攻击 后，可以用 冲锋陷阵 取回你的矛。\n• 冲锋陷阵后的伤害加成： …%\n\n希腊第一勇士不论远近作战，都所向披靡。",
+      "en": "After your Special, you can retrieve your Spear with Raging Rush.\n• Post-Rush Bonus Damage: …%\n\nThe greatest of the Greeks was peerless in battle, up close and from afar."
+    },
+    "SpearThrowFarRangeDamage": {
+      "zh-CN": "特殊攻击将对远距离的敌人最大产生 …% 的伤害。",
+      "en": "Your Special deals up to …% damage to distant foes."
+    },
+    "SpearThrowObjectAOETrait": {
+      "zh-CN": "特殊攻击会不断地对周围的敌人造成…伤害，直到你将其收回为止。",
+      "en": "Your Special repeatedly deals … damage around it, until you recall."
+    },
+    "SpearWeaveTrait": {
+      "zh-CN": "横扫攻击升级为神罚攻击。\n• 神罚后伤害加成: …%\n\n冥王丢弃了永恒之矛，去寻找更强大的武器。",
+      "en": "Your Spin Attack becomes Punishing Sweep.\n• Punishing Bonus Damage: …%\n\nThe god of the dead discarded the eternal spear for a larger counterpart."
+    },
+    "SuperTemporaryBoonRarityTrait": {
+      "zh-CN": "你找到的下几个祝福会提升稀有度。\n• 剩余次数： …",
+      "en": "The next several Boons you find have upgraded Rarity.\n• Boons Remaining: …"
+    },
+    "SwordBaseUpgradeTrait": {
+      "zh-CN": "冥界之刃首先以这种形态展现。\n• 额外攻击与移动速度： …%\n\n如此神剑必然蠢蠢欲动，怎能沉寂万年。",
+      "en": "The form in which the blade of the underworld first revealed itself.\n• Bonus Attack Speed & Move Speed: …%\n\nA blade such as this seeks not to remain idle for more than an aeon or two."
+    },
+    "SwordConsecrationTrait": {
+      "zh-CN": "持有王者之圣剑可增加生命上限 +50生命上限。\n• 光环可减免伤害: …%.\n\n勇武治下的王国，可得一时和平，但也不免灭亡。",
+      "en": "You have Holy Excalibur, and +…Max Life to your Life Total.\n• Aura Damage Reduction: …%\n\nPeace and destruction await a kingdom governed by the rule of might."
+    },
+    "SwordConsecutiveFirstStrikeTrait": {
+      "zh-CN": "砍杀每连续击中敌人一次，都可造成+10 伤害。",
+      "en": "Your Slash deals +10 damage for each consecutive hit to a foe."
+    },
+    "SwordCriticalParryTrait": {
+      "zh-CN": "使用特殊攻击后，普通攻击可能会产生暴击伤害，并持续 … 秒。\n• 额外暴击几率： …%\n\n倪克斯的一个女儿曾用这把剑消灭暴徒。",
+      "en": "For … Sec. after your Special, your Attack may deal Critical damage.\n• Bonus Critical Chance: …%\n\nOne of Nyx's daughters once brandished the blade against the arrogant."
+    },
+    "SwordRandomExplosionTrait": {
+      "zh-CN": "你的普通攻击会在周围产生小型爆炸，并造成 … 伤害。",
+      "en": "Your Attack creates a miniblast nearby that deals … damage."
+    },
+    "SwordSecondaryBlinkTrait": {
+      "zh-CN": "特殊攻击速度非常快，可以连续使用。",
+      "en": "Your Special is very quick, and can be used repeatedly."
+    },
+    "SwordThirdStrikeChargeTrait": {
+      "zh-CN": "你的突刺会造成 +200% 伤害，但速度减慢。",
+      "en": "Your Thrust deals +200% damage, but is slower."
+    },
+    "UnusedWeaponBonusTrait": {
+      "zh-CN": "收集到的 黑暗 增值 +20%。",
+      "en": "Whenever you find Darkness, gain +…%."
+    },
+    "UnusedWeaponBonusTraitAddGems": {
+      "zh-CN": "收集黑暗 或 宝石时，数量+…%。",
+      "en": "Whenever you find Darkness or Gemstones, gain +…%."
     }
   }
 }

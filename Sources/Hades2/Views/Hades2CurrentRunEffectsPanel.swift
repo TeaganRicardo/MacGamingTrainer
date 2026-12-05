@@ -224,7 +224,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                     entries: sections.flatMap { section in
                         [.sectionHeader(section.title)] + section.items.map { trait in
                             .item(id: trait.id, label: currentRunTraitPickerLabel(trait),
-                                  enabled: true, selected: trait.id == model.selectedManagedTraitID)
+                                  enabled: true, selected: trait.id == model.selectedManagedTraitID,
+                                  toolTip: Hades2Presentation.description(trait.officialDescription, using: localization))
                         }
                     },
                     accessibilityLabel: text("hades2.traits.manager")

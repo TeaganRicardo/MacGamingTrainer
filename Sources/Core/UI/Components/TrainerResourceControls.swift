@@ -38,6 +38,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let searchPlaceholder: String
     let emptyLabel: String
     let itemLabel: (Item) -> String
+    let itemDescription: ((Item) -> String?)?
     let popupItemLabel: ((Item) -> TrainerPopupLabel)?
     let onCommit: (TrainerTextField.Completion) -> String
     let onEditingChanged: (Bool) -> Void
@@ -55,6 +56,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         emptyLabel: String = "host.resource.noMatches",
         itemLabel: @escaping (Item) -> String,
         popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
+        itemDescription: ((Item) -> String?)? = nil,
         onEditingChanged: @escaping (Bool) -> Void = { _ in },
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
@@ -70,6 +72,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self.emptyLabel = emptyLabel
         self.itemLabel = itemLabel
         self.popupItemLabel = popupItemLabel
+        self.itemDescription = itemDescription
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
     }
@@ -77,19 +80,23 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     @ViewBuilder
     private var optionPicker: some View {
         let hasOptions = sections.contains { !$0.items.isEmpty }
-        if let popupItemLabel {
+        if popupItemLabel != nil || itemDescription != nil {
+            let label = popupItemLabel ?? { TrainerPopupLabel(primary: itemLabel($0)) }
             let selected = sections.lazy.flatMap(\.items).first { $0.id == selection }
             TrainerNestedPopupButton(
-                title: selected.map(popupItemLabel)
+                title: selected.map(label)
                     ?? TrainerPopupLabel(primary: localization.presentation(emptyLabel)),
-                entries: sections.flatMap { section in
+                entries: (popupItemLabel == nil && selection.isEmpty
+                    ? [.item(id: "", label: TrainerPopupLabel(primary: localization.presentation(emptyLabel)),
+                             enabled: true, selected: true)] : []) + sections.flatMap { section in
                     [.sectionHeader(section.title)] + section.items.map { item in
-                        .item(id: item.id, label: popupItemLabel(item), enabled: true, selected: item.id == selection)
+                        .item(id: item.id, label: label(item), enabled: true, selected: item.id == selection,
+                              toolTip: itemDescription?(item))
                     }
                 },
                 accessibilityLabel: title
             ) { selection = $0 }
-            .trainerPicker(.expanding, state: hasOptions ? .interactive : .unavailable)
+            .trainerPicker(.expanding, state: (popupItemLabel != nil || enabled) && hasOptions ? .interactive : .unavailable)
         } else {
             Picker(title, selection: $selection) {
                 if selection.isEmpty || !hasOptions {
@@ -169,9 +176,10 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     let actionTitle: String
     let shortcutText: String?
     let itemLabel: (Item) -> String
+    let itemDescription: ((Item) -> String?)?
     let onAction: (String) -> Void
 
-    package init(title: String?, icon: String?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, onAction: @escaping (String) -> Void) {
+    package init(title: String?, icon: String?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, itemDescription: ((Item) -> String?)? = nil, onAction: @escaping (String) -> Void) {
         self.title = title
         self.icon = icon
         self.pickerLabel = pickerLabel
@@ -184,6 +192,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
         self.actionTitle = actionTitle
         self.shortcutText = shortcutText
         self.itemLabel = itemLabel
+        self.itemDescription = itemDescription
         self.onAction = onAction
     }
 
@@ -215,20 +224,37 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
 
     @ViewBuilder
     private var optionPicker: some View {
-        Picker(pickerLabel, selection: $selection) {
-            if selection.isEmpty || allItems.isEmpty {
-                Text(emptyLabel).tag("")
-            }
-            ForEach(sections) { section in
-                Section(header: Text(section.title)) {
-                    ForEach(section.items) { item in
-                        Text(itemLabel(item)).tag(item.id)
+        if let itemDescription {
+            let selected = allItems.first { $0.id == selection }
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: selected.map(itemLabel) ?? emptyLabel),
+                entries: (selection.isEmpty
+                    ? [.item(id: "", label: TrainerPopupLabel(primary: emptyLabel),
+                             enabled: true, selected: true)] : []) + sections.flatMap { section in
+                    [.sectionHeader(section.title)] + section.items.map { item in
+                        .item(id: item.id, label: TrainerPopupLabel(primary: itemLabel(item)),
+                              enabled: true, selected: item.id == selection, toolTip: itemDescription(item))
+                    }
+                },
+                accessibilityLabel: pickerLabel
+            ) { selection = $0 }
+            .trainerPicker(inline ? .rowAction : .expanding, state: enabled && !allItems.isEmpty ? .interactive : .unavailable)
+        } else {
+            Picker(pickerLabel, selection: $selection) {
+                if selection.isEmpty || allItems.isEmpty {
+                    Text(emptyLabel).tag("")
+                }
+                ForEach(sections) { section in
+                    Section(header: Text(section.title)) {
+                        ForEach(section.items) { item in
+                            Text(itemLabel(item)).tag(item.id)
+                        }
                     }
                 }
             }
+            .labelsHidden()
+            .trainerPicker(inline ? .rowAction : .expanding, state: enabled && !allItems.isEmpty ? .interactive : .unavailable)
         }
-        .labelsHidden()
-        .trainerPicker(inline ? .rowAction : .expanding, state: enabled && !allItems.isEmpty ? .interactive : .unavailable)
     }
 
     @ViewBuilder

@@ -11,7 +11,7 @@ _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from generate_hades_catalog import render_text, text_records
+from generate_hades_catalog import render_description, render_text, text_records
 OUTPUT = ROOT / 'Backend/games/hades/world_catalog.json'
 OLYMPIANS = ('ZeusUpgrade', 'PoseidonUpgrade', 'AthenaUpgrade', 'AphroditeUpgrade',
              'AresUpgrade', 'ArtemisUpgrade', 'DionysusUpgrade', 'DemeterUpgrade')
@@ -34,6 +34,19 @@ GROUPS = {
 SECTION_TEXT_IDS = {'chaos': 'NPC_Chaos_01'}
 TERMS = {'trove': 'ChallengeSwitch', 'well': 'Store_Title', 'purge': 'SellTrait_Title',
          'fishing': 'FishingPoint', 'chaos': 'HealthGate'}
+# The door reward IDs are distinct from their official resource-help IDs.
+# ConsumableData.lua ties these IDs to the resource or health they actually grant.
+REWARD_DESCRIPTION_IDS = {
+    'RoomRewardMetaPointDrop': 'MetaPoint', 'GemDrop': 'Gem', 'LockKeyDrop': 'LockKey',
+    'GiftDrop': 'GiftPoint', 'SuperGemDrop': 'SuperGem', 'SuperLockKeyDrop': 'SuperLockKey',
+    'SuperGiftDrop': 'SuperGiftPoint', 'RoomRewardMaxHealthDrop': 'HealthUp_Small',
+    'RoomRewardMoneyDrop': 'Currency',
+}
+OCCURRENCE_DESCRIPTION_IDS = {
+    'npc:Sisyphus': 'NPC_Sisyphus_01', 'npc:Eurydice': 'NPC_Eurydice_01',
+    'npc:Patroclus': 'NPC_Patroclus_01', 'npc:Thanatos': 'NPC_Thanatos_01',
+    'shop:Charon': 'NPC_Charon_01',
+}
 SCRIPTS = ('RoomManager.lua', 'RunManager.lua', 'RoomEvents.lua', 'RoomPresentation.lua',
            'FishingScripts.lua', 'Interactables.lua', 'LootData.lua', 'ConsumableData.lua',
            'RoomData.lua', 'RoomDataTartarus.lua', 'RoomDataAsphodel.lua',
@@ -72,10 +85,26 @@ def generate(content):
         return row
 
     rewards = {identifier: reward(identifier) for identifier in (*LOOT, *CONSUMABLES)}
+    description_ids = {
+        **{key: REWARD_DESCRIPTION_IDS.get(key, key) for key in rewards},
+        **TERMS,
+        **OCCURRENCE_DESCRIPTION_IDS,
+        'Money': 'Currency',
+        'RoomRewardMetaPointDropRunProgress': 'RoomRewardMetaPointDropRunProgress',
+        'GemDropRunProgress': 'GemDropRunProgress',
+    }
+    descriptions = {}
+    for key, text_id in description_ids.items():
+        localized_descriptions = {
+            language: render_description(records, text_id, language) for language, records in localized.items()
+        }
+        if any(localized_descriptions.values()):
+            descriptions[key] = {language: value for language, value in localized_descriptions.items() if value}
     paths.extend(content / 'Scripts' / name for name in SCRIPTS)
     return {
         'schemaVersion': 1, 'rewards': rewards,
         'terms': {key: names(identifier) for key, identifier in TERMS.items()},
+        'descriptions': descriptions,
         'sourceEvidence': {
             'method': 'Supported-build native room/door, loot, consumable and fishing owners; '
                       'same-ID official bilingual HelpText/MiscText. Native entrypoints and '

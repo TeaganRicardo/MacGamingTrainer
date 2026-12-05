@@ -22,6 +22,7 @@ if not SWIFTC:
 
 HARNESS = r'''
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -893,6 +894,210 @@ private struct ResourceFixtureView: View {
 }
 
 @MainActor
+private func exerciseNativePopupDescriptions() {
+    let first = NSObject(), second = NSObject()
+    var dwell = TrainerPopupDescriptionDwell()
+    check(TrainerPopupDescriptionDwell.delay == 0.200, "native description dwell must remain 200 ms")
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0), "hover showed without dwelling")
+    check(!dwell.isReady(for: ObjectIdentifier(first), at: 0.199), "hover showed before 200 ms")
+    check(dwell.isReady(for: ObjectIdentifier(first), at: 0.200), "hover did not show at 200 ms")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.24), "new leaf inherited previous dwell")
+    check(!dwell.isReady(for: nil, at: 0.45), "hover remained on pointer exit")
+    check(!dwell.isReady(for: ObjectIdentifier(second), at: 0.46), "re-entry inherited previous dwell")
+
+    let paragraphs = "First line.\n\nSecond paragraph."
+    let layout = TrainerPopupDescriptionText.make(paragraphs, maxWidth: 140, maxHeight: 500)!
+    let withTrailingLines = TrainerPopupDescriptionText.make(paragraphs + " \n\n", maxWidth: 140, maxHeight: 500)!
+    let withoutBlankParagraph = TrainerPopupDescriptionText.make("First line.\nSecond paragraph.",
+        maxWidth: 140, maxHeight: 500)!
+    check(layout.view.string == paragraphs && withTrailingLines.view.string == paragraphs &&
+          withTrailingLines.size == layout.size && layout.size.height > withoutBlankParagraph.size.height,
+          "tooltip left a trailing line or collapsed an internal paragraph")
+    let long = Array(repeating: "A long native paragraph.", count: 10).joined(separator: "\n\n")
+    let capped = TrainerPopupDescriptionText.make(long, maxWidth: 120, maxHeight: 65)!
+    check(capped.size.height <= 65 && capped.view.string.hasSuffix("…") && capped.view.string != long,
+          "screen-limited tooltip silently clipped content")
+
+    var activated: [String] = []
+    let multiline = "Official description.\nSecond line."
+    func picker(_ selectedTip: String?) -> some View {
+        TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: "Chosen"),
+            entries: [
+                .sectionHeader("Source"),
+                .item(id: "plain", label: TrainerPopupLabel(primary: "Plain"), enabled: true, selected: false),
+                .item(id: "disabled", label: TrainerPopupLabel(primary: "Blocked", mutedSuffixes: [" · unavailable"]),
+                      enabled: false, selected: false, toolTip: "Disabled description"),
+                .submenu(label: TrainerPopupLabel(primary: "Nested"), enabled: true, entries: [
+                    .item(id: "chosen", label: TrainerPopupLabel(primary: "Chosen"),
+                          enabled: true, selected: true, toolTip: selectedTip),
+                ]),
+            ],
+            accessibilityLabel: "Description selector"
+        ) { activated.append($0) }
+    }
+    func popup(in root: NSView) -> NSPopUpButton? {
+        if let button = root as? NSPopUpButton { return button }
+        for child in root.subviews {
+            if let button = popup(in: child) { return button }
+        }
+        return nil
+    }
+    let (window, host) = makeWindow(width: 300, height: 105, root: picker(multiline))
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, "native menu descriptions mounted") { popup(in: host)?.accessibilityHelp() == multiline }
+    guard let button = popup(in: host), let menu = button.menu, menu.items.count == 4,
+          let nested = menu.items[3].submenu?.items.first else { fatalError("missing native description menu") }
+    check(menu.items[0].accessibilityHelp() == nil && menu.items[1].accessibilityHelp() == nil,
+          "description leaked to a header or undocumented leaf")
+    check(menu.items[2].title == "Blocked · unavailable" && !menu.items[2].isEnabled &&
+          menu.items[2].accessibilityHelp() == "Disabled description", "disabled item lost its title, state or help")
+    check(nested.state == .on && nested.accessibilityHelp() == multiline && activated.isEmpty,
+          "nested leaf lost its help or attaching help invoked the action")
+    let translated = "官方说明。"
+    host.rootView = AnyView(picker(translated))
+    waitWindow(host, "native menu and closed help update together") {
+        let updated = popup(in: host)
+        return updated?.accessibilityHelp() == translated &&
+            updated?.menu?.items.last?.submenu?.items.first?.accessibilityHelp() == translated
+    }
+    host.rootView = AnyView(picker(nil))
+    waitWindow(host, "removed description clears closed help and native menu") {
+        guard let updated = popup(in: host) else { return false }
+        return updated.accessibilityHelp() == nil &&
+            updated.menu?.items.last?.submenu?.items.first?.accessibilityHelp() == nil
+    }
+    check(activated.isEmpty, "refreshing descriptions invoked a picker action")
+}
+
+@MainActor
+private func exercisePopupDescriptionMenuPerformance() {
+    func largePicker(withDescriptions: Bool, onSelect: @escaping (String) -> Void) -> AnyView {
+        let entries = (0..<512).map { index in
+            TrainerPopupMenuEntry.item(
+                id: "choice-\(index)",
+                label: TrainerPopupLabel(primary: "Choice \(index)"),
+                enabled: index % 7 != 0,
+                selected: false,
+                toolTip: withDescriptions ? "Official description for choice \(index)." : nil
+            )
+        }
+        return AnyView(TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: "Large catalog"),
+            entries: entries,
+            accessibilityLabel: "Large catalog performance"
+        ) { onSelect($0) })
+    }
+
+    func popup(in root: NSView) -> NSPopUpButton? {
+        if let button = root as? NSPopUpButton { return button }
+        for child in root.subviews {
+            if let button = popup(in: child) { return button }
+        }
+        return nil
+    }
+
+    func visibleRows(_ menu: NSMenu) -> [(Int, NSRect)] {
+        let frame = menu.accessibilityFrame()
+        guard !frame.isEmpty else { return [] }
+        let screenFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame ?? frame
+        let viewport = frame.intersection(screenFrame)
+        return menu.items.enumerated().compactMap { index, item in
+            let rect = item.accessibilityFrame()
+            return rect.isEmpty || !rect.intersects(viewport) ? nil : (index, rect)
+        }
+    }
+
+    func measure(withDescriptions: Bool) -> (readyMS: Double, hitP95MS: Double, samples: Int, first: Int, last: Int) {
+        var selected: [String] = []
+        let (window, host) = makeWindow(
+            width: 320, height: 110,
+            root: largePicker(withDescriptions: withDescriptions) { selected.append($0) }
+        )
+        defer { window.contentView = nil; window.close() }
+        window.makeKeyAndOrderFront(nil)
+        pump()
+        guard let button = popup(in: host), let menu = button.menu else {
+            fatalError("large native popup did not mount")
+        }
+        check(menu.items.count == 512, "large native popup lost catalog leaves")
+
+        var readyMS = 0.0
+        var hitP95MS = 0.0
+        var samples = 0
+        var firstVisible: Int?
+        var lastVisible: Int?
+        var completed = false
+        let started = ProcessInfo.processInfo.systemUptime
+
+        let openTimer = Timer(timeInterval: 0.02, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                readyMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                let visible = visibleRows(menu)
+                check(!visible.isEmpty, "512-row native popup exposed no visible leaves")
+                firstVisible = visible.first?.0
+
+                var durations: [TimeInterval] = []
+                for (index, rect) in visible {
+                    for _ in 0..<8 {
+                        let sampleStart = ProcessInfo.processInfo.systemUptime
+                        let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
+                        durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
+                        check(hit is NSMenuItem, "native hit-test missed visible leaf \(index)")
+                        samples += 1
+                    }
+                }
+                let ordered = durations.sorted()
+                let p95Index = min(ordered.count - 1, max(0, Int(ceil(Double(ordered.count) * 0.95)) - 1))
+                hitP95MS = ordered[p95Index] * 1000
+                check(hitP95MS < (1000.0 / 60.0),
+                      "large-menu accessibility hit-test exceeded one 60 Hz frame")
+
+                // Use native keyboard navigation while the real shared popup is
+                // tracking. This scrolls the menu viewport without activating a leaf.
+                for _ in 0..<48 {
+                    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true),
+                          let up = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: false) else {
+                        fatalError("could not create native menu navigation events")
+                    }
+                    down.post(tap: .cghidEventTap)
+                    up.post(tap: .cghidEventTap)
+                }
+
+                let scrollTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        let after = visibleRows(menu)
+                        lastVisible = after.first?.0
+                        check(lastVisible != nil && lastVisible != firstVisible,
+                              "native menu did not advance its visible rows after keyboard scrolling")
+                        check(selected.isEmpty, "browsing the large menu invoked a selection action")
+                        completed = true
+                        menu.cancelTracking()
+                    }
+                }
+                RunLoop.main.add(scrollTimer, forMode: .eventTracking)
+            }
+        }
+        RunLoop.main.add(openTimer, forMode: .eventTracking)
+        button.performClick(nil)
+        check(completed, "large-menu performance fixture did not finish native scrolling")
+        return (readyMS, hitP95MS, samples, firstVisible ?? -1, lastVisible ?? -1)
+    }
+
+    let baseline = measure(withDescriptions: false)
+    let described = measure(withDescriptions: true)
+    check(described.readyMS <= baseline.readyMS + 100,
+          "adding official descriptions materially increased large-menu open latency")
+    check(described.hitP95MS <= max(baseline.hitP95MS * 2 + 0.5, 2.0),
+          "official descriptions materially increased large-menu hit-test latency")
+    print("popup_description_perf rows=512 " +
+          "baseline_ready_ms=\(Int(baseline.readyMS)) described_ready_ms=\(Int(described.readyMS)) " +
+          "baseline_hit_p95_ms=\(baseline.hitP95MS) described_hit_p95_ms=\(described.hitP95MS) " +
+          "scroll_from=\(described.first) scroll_to=\(described.last)")
+}
+
+@MainActor
 private func exerciseResourceControls(localization: TrainerLocalizationStore) {
     localization.language = .en
     let theme = TrainerTheme.standard
@@ -1541,6 +1746,8 @@ struct Main {
         exerciseCardsStatsLocks(localization: localization)
         exerciseButtonsBadgesSections(localization: localization)
         exerciseResourceControls(localization: localization)
+        exerciseNativePopupDescriptions()
+        exercisePopupDescriptionMenuPerformance()
         exerciseDisclosureProfilePickerPopover(localization: localization)
         exerciseSidebarAndPages(localization: localization)
         exerciseDraftGeneration()

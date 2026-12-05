@@ -421,12 +421,13 @@ struct HadesTrainerView: View {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)
                 },
-                itemLabel: { resource in
-                    let label = resourceLabel(resource)
+                itemLabel: resourceLabel,
+                popupItemLabel: { resource in
                     let countText = model.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
                     let lockText = model.resourceLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
-                    return label + countText + lockText
+                    return TrainerPopupLabel(primary: resourceLabel(resource), mutedSuffixes: [countText, lockText])
                 },
+                itemDescription: { HadesDescription.tooltip($0.descriptions, using: localization) },
                 onEditingChanged: TrainerTextField.editingTracker(
                     $focusedField, equals: .resource(selectedResource)
                 ),
@@ -614,6 +615,19 @@ private struct HadesCatalogView: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
+    private func rewardPicker(
+        _ key: String, selection: Binding<String>, entries: [HadesCatalogEntry],
+        placeholder: String = "hades.emptyCatalog"
+    ) -> some View {
+        HadesDescriptionPopup(
+            label: text(key), selection: selection,
+            groups: [.init(options: entries.map {
+                .init(id: $0.id, title: itemTitle($0), description: HadesDescription.tooltip($0.descriptions, using: localization))
+            })],
+            placeholder: text(placeholder), width: .layoutAllocated, enabled: !entries.isEmpty
+        )
+    }
+
     private func exactBoonShortcut(_ action: HadesShortcutAction) -> some View {
         ZStack(alignment: .leading) {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.acquireChaosPair)).hidden()
@@ -631,24 +645,10 @@ private struct HadesCatalogView: View {
             minimumActionWidth: theme.compactActionWidth
         ) {
             exactBoonCaption("hades.chaosBlessing")
-            Picker(text("hades.chaosBlessing"), selection: $model.selectedChaosBlessing) {
-                if chaosBlessings.isEmpty { Text(text("hades.emptyCatalog")).tag("") }
-                ForEach(chaosBlessings) { entry in
-                    Text(itemTitle(entry)).tag(entry.id)
-                }
-            }
-            .labelsHidden()
-            .trainerPicker(.layoutAllocated, state: model.canMutate && !chaosBlessings.isEmpty ? .interactive : .unavailable)
+            rewardPicker("hades.chaosBlessing", selection: $model.selectedChaosBlessing, entries: chaosBlessings)
 
             exactBoonCaption("hades.chaosCurse")
-            Picker(text("hades.chaosCurse"), selection: $model.selectedChaosCurse) {
-                if chaosCurses.isEmpty { Text(text("hades.emptyCatalog")).tag("") }
-                ForEach(chaosCurses) { entry in
-                    Text(itemTitle(entry)).tag(entry.id)
-                }
-            }
-            .labelsHidden()
-            .trainerPicker(.layoutAllocated, state: model.canMutate && !chaosCurses.isEmpty ? .interactive : .unavailable)
+            rewardPicker("hades.chaosCurse", selection: $model.selectedChaosCurse, entries: chaosCurses)
 
             exactBoonShortcut(.acquireChaosPair)
             TrainerSecondaryActionButton(
@@ -707,21 +707,13 @@ private struct HadesCatalogView: View {
                 }
             }
             .labelsHidden()
-            .trainerPicker(.layoutAllocated, state: model.canMutate && !sourceGroups.isEmpty ? .interactive : .unavailable)
+            .trainerPicker(.layoutAllocated, state: sourceGroups.isEmpty ? .unavailable : .interactive)
 
             exactBoonCaption("hades.selectTrait")
-            Picker(text("hades.selectTrait"), selection: $model.selectedExactTrait) {
-                if selectedEntries.isEmpty {
-                    Text(text("hades.emptyCatalog")).tag("")
-                } else if !selectedEntries.contains(where: { $0.id == model.selectedExactTrait }) {
-                    Text(text("hades.selectTraitPlaceholder")).tag("")
-                }
-                ForEach(selectedEntries) { entry in
-                    Text(itemTitle(entry)).tag(entry.id)
-                }
-            }
-            .labelsHidden()
-            .trainerPicker(.layoutAllocated, state: model.canMutate && !selectedEntries.isEmpty ? .interactive : .unavailable)
+            rewardPicker(
+                "hades.selectTrait", selection: $model.selectedExactTrait, entries: selectedEntries,
+                placeholder: selectedEntries.isEmpty ? "hades.emptyCatalog" : "hades.selectTraitPlaceholder"
+            )
 
             exactBoonShortcut(.acquireExactBoon)
             TrainerSecondaryActionButton(
@@ -830,12 +822,11 @@ private struct HadesCurrentTraitsPanel: View {
         matches.first { $0.instanceId == selection }
     }
 
-    private func pickerLabel(_ trait: HadesCurrentTrait) -> String {
-        [
-            model.traitName(trait, language: localization.language),
-            text("hades.level") + " " + String(trait.level),
-            text("hades.rarity.\(trait.rarity)"),
-        ].joined(separator: " · ")
+    private func pickerLabel(_ trait: HadesCurrentTrait) -> TrainerPopupLabel {
+        TrainerPopupLabel(primary: model.traitName(trait, language: localization.language), mutedSuffixes: [
+            " · " + text("hades.level") + " " + String(trait.level),
+            " · " + text("hades.rarity.\(trait.rarity)"),
+        ])
     }
 
     var body: some View {
@@ -849,20 +840,17 @@ private struct HadesCurrentTraitsPanel: View {
                 )
                 .fixedSize()
 
-                Picker(text("hades.currentTraits"), selection: $selection) {
-                    if pickerSections.allSatisfy({ $0.items.isEmpty }) {
-                        Text(text("hades.emptyTraits")).tag("")
-                    }
-                    ForEach(pickerSections) { section in
-                        Section(header: Text(section.title)) {
-                            ForEach(section.items) { trait in
-                                Text(pickerLabel(trait)).tag(trait.instanceId)
-                            }
-                        }
-                    }
-                }
-                .labelsHidden()
-                .trainerPicker(.expanding, state: pickerSections.allSatisfy({ $0.items.isEmpty }) ? .unavailable : .interactive)
+                HadesDescriptionPopup(
+                    label: text("hades.currentTraits"), selection: $selection,
+                    groups: pickerSections.map { section in
+                        .init(title: section.title, options: section.items.map { trait in
+                            let text = catalogEntry(trait)?.descriptions ?? model.traitDescriptions[trait.name]
+                            return .init(id: trait.instanceId, label: pickerLabel(trait),
+                                         description: HadesDescription.tooltip(text, using: localization))
+                        })
+                    },
+                    placeholder: text("hades.emptyTraits"), width: .expanding, enabled: !matches.isEmpty
+                )
 
                 TrainerSearchField(
                     text: $search,

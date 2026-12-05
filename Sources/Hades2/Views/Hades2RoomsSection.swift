@@ -238,6 +238,11 @@ struct Hades2RoomsSection: View {
         return TrainerPopupLabel(primary: label, mutedSuffixes: suffixes)
     }
 
+    private func worldRewardDescription(_ identity: String) -> String? {
+        guard let option = model.boons.first(where: { $0.id == identity }) else { return nil }
+        return Hades2Presentation.description(option.officialDescription, using: localization)
+    }
+
     /// One room type's submenu: "Any reward" (a reservation; the game picks),
     /// then Olympians, then other rewards. A reward under the door's own room
     /// type edits that room in place.
@@ -263,7 +268,8 @@ struct Hades2RoomsSection: View {
                     label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
                         enabled: reward.enabled, reason: reward.reason),
                     enabled: reward.enabled,
-                    selected: model.selectedWorldExitTarget == choice.id
+                    selected: model.selectedWorldExitTarget == choice.id,
+                    toolTip: worldRewardDescription(reward.id)
                 ))
             }
         }
@@ -276,7 +282,8 @@ struct Hades2RoomsSection: View {
                     label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
                         enabled: reward.enabled, reason: reward.reason),
                     enabled: reward.enabled,
-                    selected: model.selectedWorldExitTarget == choice.id
+                    selected: model.selectedWorldExitTarget == choice.id,
+                    toolTip: worldRewardDescription(reward.id)
                 ))
             }
         }
@@ -542,6 +549,7 @@ struct Hades2RoomsSection: View {
             actionTitle: text(actionTitleKey),
             shortcutText: model.shortcutText(shortcut),
             itemLabel: { Hades2Presentation.boonName($0, using: localization) },
+            itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) },
             onAction: onAction
         )
     }

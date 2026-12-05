@@ -230,6 +230,14 @@ Rules are tagged by how they are enforced:
 
 ---
 
+## Official descriptions in catalog selectors
+
+- Resolve player-facing official descriptions from each game’s supported-build localization by stable content/text ID. Follow description-field inheritance independently of title inheritance. Keep the game’s paragraphs, units, and verified literal numbers; do not guess a rarity/level value or show raw game markup. Document missing source text and unresolved contextual substitutions per language.
+- Resolve/cache descriptions with the catalog or localization source, never on hover. Keep offline browsing, action availability, and manual selections unchanged. Core receives optional plain text and does not resolve game IDs or parse game formatting.
+- Set the leaf’s `toolTip` (including disabled leaves) or supply the shared grouped/resource picker’s `itemDescription`. The closed control derives accessibility help from the selected leaf. Verify real open-menu hover and consider nested, missing, and multiline entries. No inline effect description in item titles.
+
+---
+
 ## 11. Test Harness & CI Tribal Knowledge
 
 1. **Test Isolation (Hard Rule #1)** `[CI-enforced]`

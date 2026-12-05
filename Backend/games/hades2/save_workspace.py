@@ -1848,6 +1848,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 "constraints": dict(row.get("constraints") or {}),
                 "choices": list(row.get("choices") or ()),
                 "choiceNames": dict(row.get("choiceNames") or {}),
+                "choiceDescriptions": dict(row.get("choiceDescriptions") or {}),
                 "content": row.get("content", []),
                 "hostName": row.get("hostName"),
                 **({"beforePresent": intent["beforePresent"], "afterPresent": True} if intent["domain"] in ("history", "resources") else {}),
