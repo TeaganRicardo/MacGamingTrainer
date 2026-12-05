@@ -4,6 +4,8 @@ name: Build 2 macOS
 # the same time. Each half still runs its tests one at a time, as the native
 # journeys' watchdog budgets assume.
 on:
+  # Run on main to seed shared caches for subsequent PRs.
+  workflow_dispatch:
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
@@ -14,8 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -31,6 +33,10 @@ jobs:
       - name: Decide what to run
         id: scope
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # A pull_request checkout is the merge commit, so HEAD^1 is the base.
           # --no-renames: a rename must list its old path too (c.py -> c.md is a code change).
           run=true
@@ -52,10 +58,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install Python and Lua 5.2
-        run: |
-          bash Tools/ci_prerequisites/python.sh
-          bash Tools/ci_prerequisites/lua52.sh
+      - uses: ./.github/actions/macos-python
+
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Build and verify Hades diagnostic App
         run: |
@@ -95,19 +101,32 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Install Python
-        run: |
-          bash Tools/ci_prerequisites/python.sh
-          # Compiled Swift test modules persist between runs through actions/cache.
-          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/macos-python
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Configure Swift test cache
+        id: swift-cache
+        env:
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'tests/swift_test_compiler.py', 'Tools/swift_module_layout.py', 'Tools/generate_game_binding.py', 'Tools/product_support.py') }}
+        run: |
+          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
+          echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
+          toolchain="$( { xcrun swiftc --version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -c1-16)"
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Swift test modules
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            ${{ runner.temp }}/swift-test-cache
-            ${{ runner.temp }}/ci-prerequisites
-          key: macos-tests-${{ matrix.shard }}-${{ hashFiles('Sources/**', 'Modules/*/frontend/**', 'tests/swift_test_compiler.py', 'Tools/ci_prerequisites/*.sh') }}
-          restore-keys: macos-tests-${{ matrix.shard }}-
+          path: ${{ runner.temp }}/swift-test-cache
+          key: mgt-swift-tests-v2-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.shard }}-${{ steps.swift-cache.outputs.core }}-${{ hashFiles('Modules/*/frontend/**', 'Modules/*/module.json') }}
+          restore-keys: |
+            mgt-swift-tests-v2-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.shard }}-${{ steps.swift-cache.outputs.core }}-
+            mgt-swift-tests-v2-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.shard }}-
+
+      - name: Restore Lua 5.2
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/ci-prerequisites
+          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
 
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
