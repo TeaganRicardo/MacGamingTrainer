@@ -975,11 +975,11 @@ private func exercisePopupDescriptionMenuPerformance() {
     func largePicker(withDescriptions: Bool, onSelect: @escaping (String) -> Void) -> AnyView {
         let entries = (0..<512).map { index in
             TrainerPopupMenuEntry.item(
-                id: "choice-\\(index)",
-                label: TrainerPopupLabel(primary: "Choice \\(index)"),
+                id: "choice-\(index)",
+                label: TrainerPopupLabel(primary: "Choice \(index)"),
                 enabled: index % 7 != 0,
                 selected: false,
-                toolTip: withDescriptions ? "Official description for choice \\(index)." : nil
+                toolTip: withDescriptions ? "Official description for choice \(index)." : nil
             )
         }
         return AnyView(TrainerNestedPopupButton(
@@ -1044,7 +1044,7 @@ private func exercisePopupDescriptionMenuPerformance() {
                         let sampleStart = ProcessInfo.processInfo.systemUptime
                         let hit = menu.accessibilityHitTest(NSPoint(x: rect.midX, y: rect.midY))
                         durations.append(ProcessInfo.processInfo.systemUptime - sampleStart)
-                        check(hit is NSMenuItem, "native hit-test missed visible leaf \\(index)")
+                        check(hit is NSMenuItem, "native hit-test missed visible leaf \(index)")
                         samples += 1
                     }
                 }
@@ -1092,9 +1092,9 @@ private func exercisePopupDescriptionMenuPerformance() {
     check(described.hitP95MS <= max(baseline.hitP95MS * 2 + 0.5, 2.0),
           "official descriptions materially increased large-menu hit-test latency")
     print("popup_description_perf rows=512 " +
-          "baseline_ready_ms=\\(Int(baseline.readyMS)) described_ready_ms=\\(Int(described.readyMS)) " +
-          "baseline_hit_p95_ms=\\(baseline.hitP95MS) described_hit_p95_ms=\\(described.hitP95MS) " +
-          "scroll_from=\\(described.first) scroll_to=\\(described.last)")
+          "baseline_ready_ms=\(Int(baseline.readyMS)) described_ready_ms=\(Int(described.readyMS)) " +
+          "baseline_hit_p95_ms=\(baseline.hitP95MS) described_hit_p95_ms=\(described.hitP95MS) " +
+          "scroll_from=\(described.first) scroll_to=\(described.last)")
 }
 
 @MainActor
