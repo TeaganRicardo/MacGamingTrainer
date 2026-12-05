@@ -266,6 +266,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var facilityReason: String?
     var selectedFacilityID = ""
     var boons: [BoonOption] = []
+    @ObservationIgnored private var observedCatalogGeneration: String?
+    @ObservationIgnored private var loadedCatalogGeneration: String?
+    @ObservationIgnored private var requestedCatalogGeneration: String?
     var selectedOlympianReward = ""
     var selectedPickupReward = ""
     var selectedSpecialReward = ""
@@ -927,6 +930,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         elements = ElementCount.inDisplayOrder([])
         resources = []
         boons = []
+        observedCatalogGeneration = nil
+        loadedCatalogGeneration = nil
+        requestedCatalogGeneration = nil
         acquisitionReviewAction = nil
     }
 
@@ -973,6 +979,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        let generation = payload["catalogGeneration"] as? String
+        let isCatalog = generation != nil && payload["boons"] != nil
+        if isCatalog, generation != observedCatalogGeneration { return }
         let patch = Hades2StatePatch(payload)
         if patch.hasCurrentRuntimeObservations == false { resetTargetObservation() }
         let runtimeDiagnostics = payload["runtimeDiagnostics"] as? [String: Any]
@@ -988,6 +997,16 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.pid.isPresent, oldPID != patch.pid.value { invalidateTextEdits() }
         if let value = patch.connected { connected = value }
         if patch.pid.isPresent { pid = patch.pid.value }
+        if !connected || (patch.pid.isPresent && oldPID != pid) {
+            observedCatalogGeneration = nil
+            loadedCatalogGeneration = nil
+        }
+        if isCatalog {
+            loadedCatalogGeneration = generation
+        } else if payload.keys.contains("catalogGeneration") {
+            observedCatalogGeneration = connected ? generation : nil
+            if let generation = observedCatalogGeneration { requestCatalog(generation) }
+        }
         // Recovery belongs to the game lifetime and survives backend stops.
         // Sparse replies preserve it; an explicit null or new PID retires it.
         if let pid, let recoveryTargetPID, pid != recoveryTargetPID {
@@ -1106,6 +1125,22 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.spellCharge.isPresent { spellCharge = patch.spellCharge.value }
         if patch.spellChargeCost.isPresent { spellChargeCost = patch.spellChargeCost.value }
         if patch.runCount.isPresent { runCount = patch.runCount.value }
+    }
+
+    private func requestCatalog(_ generation: String) {
+        guard loadedCatalogGeneration != generation, requestedCatalogGeneration != generation else { return }
+        requestedCatalogGeneration = generation
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard self.connected, self.observedCatalogGeneration == generation else {
+                if self.requestedCatalogGeneration == generation { self.requestedCatalogGeneration = nil }
+                return
+            }
+            self.api.request(.catalog(generation: generation), operation: "hades2.op.refreshCatalog",
+                             announceSuccess: false, completion: { [weak self] _ in
+                if self?.requestedCatalogGeneration == generation { self?.requestedCatalogGeneration = nil }
+            })
+        }
     }
 
     private func applyManagementPatch(_ patch: Hades2StatePatch) {

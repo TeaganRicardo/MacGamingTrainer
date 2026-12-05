@@ -71,7 +71,7 @@ def clear_active(state,preserve_desired=False):
 
 def mark_disconnected(state):
     """Lose transport verification without pretending the Lua session was cleared."""
-    state.update(connected=False, scene='unknown')
+    state.update(connected=False, scene='unknown', catalogGeneration=None)
     state['gatheringTargets']={}
     state['gardenScopeToken']=None
     state['facilityReason']=None
@@ -152,7 +152,7 @@ class Hades2Adapter(GameAdapter):
         desired_defaults=desired_feature_defaults()
         self.state={'connected':False,'pid':None,'version':'1.'+preparation.VERSION,'status':'disconnected','scene':'unknown',
                     **desired_defaults,
-                    'resources':[],'rewards':[],'stats':{},'statSupport':{},'elements':[], 'boonRarity':default_boon_rarity(), 'worldActions':{'exits':[]}, 'gatheringProbabilities':{}, 'gatheringTargets':{}, 'gardenScopeToken':None, 'facilityReason':None,
+                    'resources':[],'stats':{},'statSupport':{},'elements':[], 'boonRarity':default_boon_rarity(), 'worldActions':{'exits':[]}, 'gatheringProbabilities':{}, 'gatheringTargets':{}, 'gardenScopeToken':None, 'facilityReason':None,
                     'desiredFeatures':{key:desired_defaults[key] for key in TOGGLES},
                     'activeFeatures':{**{key:False for key in TOGGLES}, 'damageMultiplier':False, 'gameSpeed':False},
                     'dormantFeatures':{},
@@ -1024,7 +1024,7 @@ class Hades2Adapter(GameAdapter):
             finally:
                 profile['attachTotal']=time.monotonic()-phase
                 attach_profile=self.runtime.last_attach_profile
-            self.state['connected']=True
+            self.state.update(connected=True,catalogGeneration=None)
             if not probe_runtime:
                 outcome='deferred'
                 clear_active(self.state,preserve_desired=True)
@@ -1033,7 +1033,7 @@ class Hades2Adapter(GameAdapter):
                 return dict(self.state)
             phase=time.monotonic()
             try:
-                result=self.execute('status',{'includeCatalogs':True})
+                result=self.execute('status',{})
             except TransportError as e:
                 message=str(e)
                 bootstrap_waiting=e.code=='lua_error' and any(marker in message for marker in (
@@ -1066,7 +1066,14 @@ class Hades2Adapter(GameAdapter):
                 self._last_status_boundary_duration,self._last_status_json_duration,self._last_status_localize_duration,
             )
 
+    def catalog(self, generation):
+        if not self.state.get('connected') or self.runtime.transport_tainted:
+            return {}
+        snapshot = self.runtime.catalog(generation)
+        return dict(snapshot, pid=self.runtime.pid) if snapshot is not None else {}
+
     def _mark_runtime_generation_invalidated(self):
+        self.state['catalogGeneration'] = None
         self._invalidate_game_speed_observation()
         self.preference_dirty=True
         clear_active(self.state,preserve_desired=True)
@@ -1132,7 +1139,8 @@ class Hades2Adapter(GameAdapter):
         capabilities=dict(capabilities)
         capabilities['hotBackup']=True;capabilities['hotRestore']=False
         decoded['capabilities']=capabilities
-        self.state.update(decoded,connected=True,pid=self.runtime.pid)
+        self.state.update(decoded,connected=True,pid=self.runtime.pid,
+                          catalogGeneration=self.runtime.catalog_generation)
         self.state.pop('error',None)
         return decoded
 

@@ -13,7 +13,7 @@ from hades2_lua_observation_fixture import LuaObservationTransport
 from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
 
 with tempfile.TemporaryDirectory(prefix='mgt-nullable-observation-') as temporary, \
-     patch.object(resident_session, 'localize_catalog', side_effect=lambda payload: payload):
+     patch.object(resident_session, 'localize_catalog', side_effect=lambda payload, **_kwargs: payload):
     context = hades2_adapter_context(Path(temporary))
     transport = LuaObservationTransport()
     try:
@@ -22,7 +22,9 @@ with tempfile.TemporaryDirectory(prefix='mgt-nullable-observation-') as temporar
         transport.evaluate("CurrentRun.Hero.Traits = { { Slot = 'Spell', PreEquipWeapons = { 'HexWeapon' } } }")
         first = adapter.observe_runtime()
         assert first['spellChargeCost'] == 20
-        catalogs = (first['boons'], first['rewards'])
+        assert "boons" not in first and "rewards" not in first
+        catalog = adapter.catalog(first["catalogGeneration"])
+        assert "boons" in catalog and "rewards" in catalog
         transport.evaluate('CurrentRun.Hero.Traits = {}')
         raw = adapter.runtime.observe_status({'includeCatalogs': False}).payload
         assert 'spellChargeCost' in raw and raw['spellChargeCost'] is None, 'absent Hex omitted its nullable cost'
@@ -35,7 +37,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-nullable-observation-') as temporar
         assert 'currentRunTraitsReason' in raw
         adapter._merge_resident_reply(adapter.runtime.observe_status({'includeCatalogs': False}))
         assert adapter.state['spellChargeCost'] is None
-        assert (adapter.state['boons'], adapter.state['rewards']) == catalogs
+        assert 'boons' not in adapter.state and 'rewards' not in adapter.state
+        assert adapter.catalog(first['catalogGeneration']) == catalog
         adapter.dispatch('list_profiles', {}, 'profiles')
         assert adapter.state['spellChargeCost'] is None and adapter.state['scene'] == 'run'
     finally:
