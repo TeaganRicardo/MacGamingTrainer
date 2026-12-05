@@ -220,7 +220,8 @@ compile_swift_modules() {
     local archives=() game_pids=()
     local game_count=${#GAME_IDS[@]} game_jobs="$SWIFT_JOBS"
     local parallel_games=0
-    if ((game_count > 1 && SWIFT_JOBS >= game_count)); then
+    # Keep compilers serial if a split would leave any of them with one job.
+    if ((game_count > 1 && SWIFT_JOBS >= 2 * game_count)); then
         parallel_games=1
         game_jobs=$((SWIFT_JOBS / game_count))
     fi
