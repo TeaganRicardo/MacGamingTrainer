@@ -12,11 +12,12 @@ import tempfile
 import tokenize
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Tools'))
 from generate_game_binding import generate_module_sources  # noqa: E402,I001
+from module_inventory import discover_module_manifests  # noqa: E402
 from product_support import load_selection, swift_module_sources  # noqa: E402
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE  # noqa: E402
 
@@ -69,15 +70,12 @@ def _discover_manifests(root: Path) -> list[ModuleSpec]:
             raise AssertionError(f'duplicate module manifest for {game_id}: {mpath}')
         frontend = raw.get('frontend', {})
         if is_fixture:
-            backend_dir = mpath.parent
-            frontend_dir = root / 'ContractFixtures' / 'reference_module' / 'frontend'
-        elif mpath.parent.parent == root / 'Modules':
+            backend_dir = mpath.parent / 'backend'
+            frontend_dir = mpath.parent / 'frontend'
+        else:
             module_root = mpath.parent
             backend_dir = module_root / raw.get('backend', {}).get('sourceDirectory', 'backend')
             frontend_dir = module_root / frontend.get('sourceDirectory', 'frontend')
-        else:
-            backend_dir = mpath.parent
-            frontend_dir = root / frontend.get('sourceDirectory', '')
         specs.append(ModuleSpec(
             id=game_id,
             frontend_dir=frontend_dir,
@@ -87,23 +85,13 @@ def _discover_manifests(root: Path) -> list[ModuleSpec]:
         ))
         seen_ids.add(game_id)
 
-    for game_id in declared_ids:
-        candidates = (
-            root / 'Modules' / game_id / 'module.json',
-            root / 'Backend' / 'games' / game_id / 'module.json',
-        )
-        manifest = next((path for path in candidates if path.is_file()), None)
-        if manifest is None:
-            raise FileNotFoundError(f'No module manifest for app.json module {game_id!r}')
+    manifests = discover_module_manifests(root)
+    if missing := set(declared_ids) - manifests.keys():
+        raise FileNotFoundError(f'No module manifests for app.json modules {sorted(missing)}')
+    for manifest in manifests.values():
         add_manifest(manifest)
 
-    for modules_root in (root / 'Modules', root / 'Backend' / 'games'):
-        if modules_root.is_dir():
-            for manifest in sorted(modules_root.glob('*/module.json')):
-                if manifest.parent.name not in seen_ids:
-                    add_manifest(manifest)
-
-    fixture_manifest = root / 'ContractFixtures' / 'reference_module' / 'backend' / 'module.json'
+    fixture_manifest = root / 'ContractFixtures' / 'reference_module' / 'module.json'
     if fixture_manifest.is_file():
         raw_fixture = json.loads(fixture_manifest.read_text(encoding='utf-8'))
         if raw_fixture.get('id') not in seen_ids:
@@ -120,14 +108,6 @@ def _iter_swift_files(directory: Path, root: Path, tracked: Optional[frozenset[s
     if not directory.is_dir():
         return []
     return [p for p in sorted(directory.rglob('*.swift')) if not _ignore_local_finder_duplicate(p, root, tracked)]
-
-
-def _is_game_owned_tool(path: Path, game_ids: Iterable[str], root: Path) -> bool:
-    return any(
-        path.is_relative_to(root / 'Tools' / 'games' / gid)
-        or path.is_relative_to(root / 'Modules' / gid / 'tools')
-        for gid in game_ids
-    )
 
 
 def _resolved_python_imports(
@@ -266,7 +246,7 @@ def check_python_import_boundaries(root: Path) -> list[str]:
     shared_py = (
         _iter_python_files(backend_root / 'core', root, tracked)
         + _iter_python_files(backend_root / 'debugger', root, tracked)
-        + [path for path in _iter_python_files(root / 'Tools', root, tracked) if not _is_game_owned_tool(path, all_ids, root)]
+        + _iter_python_files(root / 'Tools', root, tracked)
     )
 
     for path in shared_py:
@@ -284,20 +264,14 @@ def check_python_import_boundaries(root: Path) -> list[str]:
     for spec in specs:
         other_ids = all_ids - {spec.id}
         game_tool_dir = root / 'Modules' / spec.id / 'tools'
-        if not game_tool_dir.is_dir():
-            game_tool_dir = root / 'Tools' / 'games' / spec.id
-        legacy_backend = spec.backend_dir.is_relative_to(backend_root)
-        backend_pkg_root = backend_root if legacy_backend else spec.backend_dir
-        backend_pkg_prefix = None if legacy_backend else f'games.{spec.id}'
-        tool_pkg_root = root / 'Tools' if game_tool_dir.is_relative_to(root / 'Tools') else game_tool_dir
         owned_files = [
-            (spec.backend_dir, backend_pkg_root, backend_pkg_prefix),
-            (game_tool_dir, tool_pkg_root, None),
+            (spec.backend_dir, f'games.{spec.id}'),
+            (game_tool_dir, None),
         ]
-        for directory, pkg_root, pkg_prefix in owned_files:
+        for directory, pkg_prefix in owned_files:
             for path in _iter_python_files(directory, root, tracked):
                 rel = path.relative_to(root).as_posix()
-                for target in sorted(_resolved_python_imports(path, pkg_root, package_prefix=pkg_prefix)):
+                for target in sorted(_resolved_python_imports(path, directory, package_prefix=pkg_prefix)):
                     imported_game = _target_matches_any_games_pkg(target)
                     if imported_game is not None and imported_game not in ('games', spec.id):
                         errors.append(f'{rel}: module {spec.id!r} imports foreign game package {target!r}')
@@ -430,15 +404,15 @@ assert not check_python_import_boundaries(ROOT), check_python_import_boundaries(
 assert not check_module_storage_keys(ROOT), check_module_storage_keys(ROOT)
 
 with tempfile.TemporaryDirectory(prefix='mgt-storage-syntax-') as temporary:
-    fixture = Path(temporary)
+    fixture = Path(temporary).resolve()
     (fixture / 'app.json').write_text(json.dumps({'modules': ['alpha']}))
-    manifest = fixture / 'Backend/games/alpha/module.json'
+    manifest = fixture / 'Modules/alpha/module.json'
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({
         'id': 'alpha',
-        'frontend': {'sourceDirectory': 'Sources/Alpha', 'moduleType': 'AlphaModule'},
+        'frontend': {'sourceDirectory': 'frontend', 'moduleType': 'AlphaModule'},
     }))
-    swift = fixture / 'Sources/Alpha/Probe.swift'
+    swift = fixture / 'Modules/alpha/frontend/Probe.swift'
     swift.parent.mkdir(parents=True)
     for source in (
         'let note = "Do not use @AppStorage directly"',
@@ -452,6 +426,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-storage-syntax-') as temporary:
     assert len(errors) == 1 and 'must not use @AppStorage directly' in errors[0], errors
 
 assert not (ROOT / 'Backend/games/reference_fixture').exists()
-assert not (ROOT / 'Sources/ReferenceFixture').exists()
+assert not (ROOT / 'Modules/reference_fixture').exists()
 
 print('cross_game_isolation_ok')

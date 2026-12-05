@@ -256,7 +256,7 @@ def test_diagnostics_builder() -> None:
 
 
 def test_context_resource_path() -> None:
-    reference_dir = "docs/reference/fixture/standalone"
+    reference_dir = "evidence/standalone"
     declarations = {
         "id": "fixture",
         "displayName": "Fixture",
@@ -266,23 +266,23 @@ def test_context_resource_path() -> None:
         "supportedBuild": {"referenceDirectory": reference_dir},
         "appResources": [
             {"source": "@supportedBuild/original.json", "destination": "renamed.json"},
-            {"source": "Sources/Fixture/labels.json", "destination": "locale/en.json"},
+            {"source": "frontend/labels.json", "destination": "locale/en.json"},
         ],
     }
     with tempfile.TemporaryDirectory(prefix="mgt-ctx-res-") as tmp:
         project = Path(tmp)
         bundle = project / "Fixture.app/Contents/Resources"
+        module = project / "Modules/fixture"
         source_files = {
-            "renamed.json": project / reference_dir / "original.json",
-            "locale/en.json": project / "Sources/Fixture/labels.json",
+            "renamed.json": module / reference_dir / "original.json",
+            "locale/en.json": module / "frontend/labels.json",
         }
-        for root in (project, bundle):
-            declaration = root / "Backend/games/fixture/module.json"
+        for declaration in (module / "module.json", bundle / "Backend/games/fixture/module.json"):
             declaration.parent.mkdir(parents=True)
             declaration.write_text(json.dumps(declarations), encoding="utf-8")
             ctx = GameAdapterContext.from_manifest(GameModuleManifest.load(declaration), home=project)
             for destination, source in source_files.items():
-                expected = source if root == project else bundle / "Modules/fixture" / destination
+                expected = source if declaration.parent == module else bundle / "Modules/fixture" / destination
                 expected.parent.mkdir(parents=True, exist_ok=True)
                 expected.write_text(destination, encoding="utf-8")
                 assert ctx.module_resource_path(destination) == expected.resolve()

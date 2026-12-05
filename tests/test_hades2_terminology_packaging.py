@@ -50,7 +50,7 @@ def test_bundled_resource_wins_over_source_tree_fallback():
         bundled_reference = resources / "Modules/hades2/ui_terminology.json"
         module_file.parent.mkdir(parents=True)
         source_reference.parent.mkdir(parents=True)
-        bundled_reference.parent.mkdir(parents=True)
+        bundled_reference.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SOURCE_REFERENCE, source_reference)
         bundled_data = json.loads(SOURCE_REFERENCE.read_text(encoding="utf-8"))
         bundled_data["target"]["steamBuild"] = "bundled-resource"
@@ -83,7 +83,7 @@ def test_present_but_invalid_bundle_is_not_hidden_by_source_fallback():
         source_reference = resources / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
         module_file.parent.mkdir(parents=True)
         source_reference.parent.mkdir(parents=True)
-        bundled_reference.parent.mkdir(parents=True)
+        bundled_reference.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SOURCE_REFERENCE, source_reference)
         bundled_reference.write_text("{invalid", encoding="utf-8")
 
@@ -124,7 +124,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
     ]
     assert resolved_resource_source(
         manifest["appResources"][0]["source"], SUPPORTED_BUILD
-    ) == SOURCE_REFERENCE.relative_to(ROOT).as_posix()
+    ) == SOURCE_REFERENCE.relative_to(ROOT / "Modules/hades2").as_posix()
     assert "stage-runtime" in build
 
     # Both shipped languages must exist in the source tree: a missing table

@@ -558,7 +558,7 @@ def main():
             h2_spec,
             root / "h2-real-ws/data",
             lambda: False,
-            provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=root / "AbsentGame.app")),
+            provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2/backend", game_path=root / "AbsentGame.app")),
         )
         h2_reg = sse.SaveEditorWorkspaceRegistry(
             lambda: h2_service,

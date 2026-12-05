@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+
+from reference_module_project import stage_project
 import shutil
 import sys
 import tempfile
@@ -675,6 +677,9 @@ def run_context_journey(*, state_only=False):
         project = Path(directory)
         shutil.copytree(ROOT / "Backend/core", project / "Backend/core")
         shutil.copytree(ROOT / "Sources/Core", project / "Sources/Core")
+        shutil.copytree(ROOT / "Resources", project / "Resources")
+        (project / "Backend/games").mkdir()
+        shutil.copy2(ROOT / "Backend/games/__init__.py", project / "Backend/games/__init__.py")
         shutil.copytree(ROOT / "Tools", project / "Tools")
         shutil.copy2(ROOT / "Info.plist", project / "Info.plist")
         for language in ("en", "zh-CN"):
@@ -684,9 +689,10 @@ def run_context_journey(*, state_only=False):
                          localized / "Host.strings")
         modules = []
         for word, name in (("First", "first_fixture"), ("Second", "second_fixture")):
-            destination = project / "Backend/games" / name
-            shutil.copytree(FIXTURE / "backend", destination)
-            adapter = destination / "adapter.py"
+            module = project / "Modules" / name
+            backend_package = module / "backend"
+            shutil.copytree(FIXTURE / "backend", backend_package)
+            adapter = backend_package / "adapter.py"
             adapter.write_text("import os, time, json\nfrom pathlib import Path\n" + adapter.read_text().replace(
                 "referenceFixture.", word.lower() + "Fixture.").replace(
                 "    def dispatch(self, command, params, request_id):",
@@ -695,27 +701,27 @@ def run_context_journey(*, state_only=False):
                 "            log.write(json.dumps({'command': command, 'params': params}) + '\\n')").replace(
                 "'enabled': self.enabled}", "'enabled': self.enabled, 'pid': os.getpid()}").replace(
                 "if command == 'set_enabled':", "if command == 'set_enabled':\n            time.sleep(0.3)"))
-            manifest = json.loads((destination / "module.json").read_text())
+            manifest = json.loads((FIXTURE / "module.json").read_text())
             manifest["id"] = name
             manifest["displayName"] = word + " Fixture"
             manifest["backend"]["adapter"] = f"games.{name}.adapter:ReferenceFixtureAdapter"
             if "commandContract" in manifest:
                 manifest["commandContract"]["metadata"] = f"games.{name}.command_contract:command_metadata"
                 manifest["commandContract"]["enumName"] = f"{word}FixtureCommand"
-            manifest["frontend"]["sourceDirectory"] = f"Sources/{word}Fixture"
+            manifest["frontend"]["swiftModule"] = word + "Fixture"
             manifest["frontend"]["moduleType"] = word + "FixtureGameModule"
             manifest["targetApplication"]["processName"] = word + "InertTarget"
             manifest["targetApplication"]["bundleIdentifier"] = "test." + name
             manifest["appResources"] = [
                 {
-                    "source": f"Sources/{word}Fixture/Localization/{name}.{language}.json",
+                    "source": f"frontend/Localization/{name}.{language}.json",
                     "destination": f"{name}.{language}.json",
                 }
                 for language in ("zh-CN", "en")
             ]
             manifest.pop("app", None)
-            (destination / "module.json").write_text(json.dumps(manifest))
-            frontend_dir = project / manifest["frontend"]["sourceDirectory"]
+            (module / "module.json").write_text(json.dumps(manifest))
+            frontend_dir = module / "frontend"
             (frontend_dir / "Localization").mkdir(parents=True)
             (frontend_dir / "Generated").mkdir(parents=True)
             for language in ("zh-CN", "en"):
@@ -778,6 +784,10 @@ def run_context_journey(*, state_only=False):
             )
             source.write_text(fixture_source)
             modules.append(name)
+        product = json.loads((ROOT / "app.json").read_text())
+        product["modules"] = modules
+        (project / "app.json").write_text(json.dumps(product))
+        backend = stage_project(project, project / "Fixture.app/Contents/Resources", "all")
         main = project / "Harness.swift"
         main.write_text(HARNESS)
         binary = project / "test"
@@ -793,7 +803,7 @@ def run_context_journey(*, state_only=False):
         )
         env = {**os.environ, "HOME": str(project / "home"), "PYTHONDONTWRITEBYTECODE": "1"}
         Path(env["HOME"]).mkdir()
-        launch_fixture([str(binary), str(project / "Backend/core/server.py"), FixtureWorker(sys.executable),
+        launch_fixture([str(binary), str(backend / "core/server.py"), FixtureWorker(sys.executable),
                         "state-only" if state_only else "navigation"],
                        journey="multi_game.context_state" if state_only else "multi_game.context_navigation", budgets=JOURNEY_BUDGETS,
                        cwd=project, env=env, check=True)

@@ -143,7 +143,7 @@ def _verify_backend_files(module, packaged_module_dir):
             f'(missing: {sorted(expected - actual)}, extra: {sorted(actual - expected)})'
         )
 
-    source_root = ROOT / (module.backend_source_directory or f'Backend/games/{module.id}')
+    source_root = ROOT / module.backend_source_directory
     if source_root.is_symlink() or not source_root.is_dir():
         raise ValueError(f'{module.id}: backend source directory is missing or unsafe: {source_root}')
     generated_native = {Path('native') / library.filename for library in module.native_libraries}
@@ -177,8 +177,7 @@ def _verify_backend_files(module, packaged_module_dir):
 def _verify_shipped_runtime(module, games_dir):
     lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
     for relative in lua_scripts:
-        backend_rel = getattr(module, 'backend_source_directory', '') or f'Backend/games/{module.id}'
-        source = ROOT / backend_rel / relative
+        source = ROOT / module.backend_source_directory / relative
         packaged = games_dir / module.id / relative
         if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
                 or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):

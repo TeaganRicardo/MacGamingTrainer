@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from core import __file__ as CORE_PACKAGE_FILE
 from core.module_manifest import GameModuleManifest
 from core.steam_install import (
     acf_install_dir as _acf_install_dir,
@@ -13,6 +14,7 @@ from core.steam_install import (
     steamapps_candidates as _steamapps_candidates,
 )
 
+BACKEND_ROOT = Path(CORE_PACKAGE_FILE).resolve().parents[1]
 MODULE_DIR = Path(__file__).resolve().parent
 MODULE_MANIFEST_PATH = MODULE_DIR / 'module.json'
 if not MODULE_MANIFEST_PATH.is_file():

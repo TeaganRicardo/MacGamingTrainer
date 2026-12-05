@@ -96,7 +96,7 @@ jobs:
           path: |
             ${{ runner.temp }}/swift-test-cache
             ${{ runner.temp }}/ci-prerequisites
-          key: macos-tests-${{ matrix.shard }}-${{ hashFiles('Sources/**', 'tests/swift_test_compiler.py', 'Tools/ci_prerequisites/*.sh') }}
+          key: macos-tests-${{ matrix.shard }}-${{ hashFiles('Sources/**', 'Modules/*/frontend/**', 'tests/swift_test_compiler.py', 'Tools/ci_prerequisites/*.sh') }}
           restore-keys: macos-tests-${{ matrix.shard }}-
 
       - name: Install Lua 5.2

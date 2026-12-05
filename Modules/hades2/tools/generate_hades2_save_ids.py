@@ -186,7 +186,7 @@ def render_words(items):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scripts", type=Path, help="Installed Content/Scripts directory")
-    supported = json.loads((Path(__file__).resolve().parents[3] / "Backend/games/hades2/module.json").read_text(encoding="utf-8"))["supportedBuild"]
+    supported = json.loads((Path(__file__).resolve().parents[1] / "module.json").read_text(encoding="utf-8"))["supportedBuild"]
     parser.add_argument("--version", default="1." + supported["bundleVersion"])
     parser.add_argument("--steam-build", default=supported["steamBuildID"])
     args = parser.parse_args()

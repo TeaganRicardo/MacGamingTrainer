@@ -42,7 +42,7 @@ end
         harness.write_text(fixture)
         runtime = Path(self.temporary.name) / 'runtime.lua'
         runtime.write_text(resident_source(
-            (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text(encoding='utf-8')
+            (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text(encoding='utf-8')
         ), encoding='utf-8')
         self.process = subprocess.Popen(
             [require_lua52("resident observation integration"), str(harness),

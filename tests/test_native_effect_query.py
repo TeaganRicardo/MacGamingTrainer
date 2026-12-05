@@ -10,7 +10,7 @@ _, compiler, lua_flags = require_lua52_native("Native effect-block query", langu
 with tempfile.TemporaryDirectory(prefix='mgt-native-effect-query-') as temporary:
     executable = Path(temporary) / 'query_fixture'
     subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra',
-        '-I', str(ROOT / 'Backend/games/hades2/native'),
+        '-I', str(ROOT / 'Modules/hades2/native'),
         str(ROOT / 'tests/fixtures/hades2/native_effect_query.c'),
         *lua_flags, '-lm', *(['-ldl'] if sys.platform.startswith('linux') else []),
         '-o', str(executable)], check=True)

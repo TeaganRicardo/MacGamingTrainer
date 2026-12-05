@@ -10,12 +10,11 @@ from macos_fixture_policy import launch_fixture
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 import os
-import shutil
+from reference_module_project import create_project
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "ContractFixtures/reference_module"
 PAGE = "ReferenceFixtureContent"
 VALUES = "ReferenceFixtureValuesSection"
 COMMON = "ReferenceFixtureCommonControlsSection"
@@ -161,14 +160,7 @@ print("reference_module_section_observation_ok")
 with tempfile.TemporaryDirectory(prefix="mgt-section-observation-") as td:
     temp = Path(td)
     project = temp / "project"
-    (project / "Backend/games").mkdir(parents=True)
-    shutil.copytree(ROOT / "Backend/core", project / "Backend/core")
-    shutil.copytree(FIXTURE / "backend", project / "Backend/games/reference_fixture")
-    shutil.copytree(ROOT / "Sources/Core", project / "Sources/Core")
-    shutil.copytree(FIXTURE / "frontend", project / "Sources/ReferenceFixture")
-    shutil.copytree(ROOT / "Tools", project / "Tools")
-    shutil.copy2(ROOT / "Info.plist", project / "Info.plist")
-    module = project / "Sources/ReferenceFixture/ReferenceFixtureModule.swift"
+    module = create_project(project) / "frontend/ReferenceFixtureModule.swift"
     module.write_text(instrument(module.read_text(encoding="utf-8")), encoding="utf-8")
     probe = temp / "SectionProbe.swift"
     probe.write_text(PROBE, encoding="utf-8")

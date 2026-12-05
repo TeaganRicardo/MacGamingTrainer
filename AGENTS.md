@@ -1,6 +1,6 @@
 # Working on MacGamingTrainer
 
-MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II and Hades). Each game gets live cheats and a Save Editor. This is the only development guide. Hades II legacy research is in `docs/reference/`; migrated modules keep evidence in their own `evidence/` folder. Incident write-ups and the supported-build runbook are in `docs/development/`.
+MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II and Hades). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its research and supported-build evidence in its own `evidence/` folder. Incident write-ups and the supported-build runbook are in `docs/development/`.
 
 ## Where things live
 
@@ -11,14 +11,12 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Sources/App.swift` | App entry point. It sees only the generated game bindings |
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
 | `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
-| `Sources/<Game>/**` | Legacy source frontend for Hades II during the transition |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/<id>/**` | Legacy source backend for Hades II and the staged runtime package consumed by the App. Hades I keeps a one-file source-import shim here; its implementation lives under `Modules/hades/backend/` |
+| `Backend/games/<id>/__init__.py` | Source-import bridges for the two Hades modules. The App stages the full Python packages at this location inside its resources |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
 | `tests/` | Behavior tests, named `test_<subject>.py` |
-| `docs/reference/<id>/` | Legacy Hades II versioned research. Hades I and future modules keep supported-build evidence in `Modules/<id>/evidence/` |
 
 Game meaning stays in the game's module: commands, names, rules and save fields. Core gets a mechanism once two games need it, and it never learns game words such as "boon". Core cannot import a game, and games cannot import each other; the Swift module graph (`Tools/product_support.py`) enforces both.
 
@@ -62,8 +60,8 @@ A PR that changes only Markdown skips the work in both checks. The manual `macOS
 
 Read the [hard UI specification](docs/development/hard-ui-specification.md) and [game module standard](docs/development/game-module-standard.md) before adding a game or changing a module's workbench, UI, connection, commands or Save workflow. Use Hades II to choose the equivalent interaction and show one working player journey before expanding the module.
 
-1. Create `Modules/<id>/`. Copy `ContractFixtures/reference_module/backend/` to `Modules/<id>/backend/` and `ContractFixtures/reference_module/frontend/` to `Modules/<id>/frontend/`; move the fixture manifest to `Modules/<id>/module.json`. Set `backend.sourceDirectory` to `backend`, `frontend.sourceDirectory` to `frontend`, and give `frontend.swiftModule` a unique explicit PascalCase name. Keep the runtime adapter import under `games.<id>.`. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
-2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed. Hades I and Hades II have migrated to `Modules/hades/` and `Modules/hades2/` respectively.
+1. Copy `ContractFixtures/reference_module/` to `Modules/<id>/`. Give `frontend.swiftModule` a unique PascalCase name. Keep the runtime adapter import under `games.<id>.`. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
+2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed.
 
 | Block | Use it when |
 | --- | --- |

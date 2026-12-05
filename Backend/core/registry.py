@@ -14,16 +14,18 @@ def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
     root = Path(root)
     backend_root = root.parent
     source_modules_root = root.parent.parent / 'Modules'
-    candidates = [(path, False) for path in sorted(root.glob('*/module.json'))]
-    if source_modules_root.is_dir():
-        candidates.extend((path, True) for path in sorted(source_modules_root.glob('*/module.json')))
-    for path, source_module in candidates:
+    source_manifests = sorted(source_modules_root.glob('*/module.json'))
+    source_checkout = bool(source_manifests) or (source_modules_root.parent / 'app.json').is_file()
+    candidates = source_manifests if source_checkout else sorted(root.glob('*/module.json'))
+    for path in candidates:
         manifest = None
         try:
             manifest = GameModuleManifest.load(path)
             # A shipped backend validates its own layout, without requiring
             # the frontend/build sources omitted from the App bundle.
-            if source_module:
+            if source_checkout:
+                if path.parent.name != manifest.id:
+                    raise ManifestError(f'Game module {manifest.id!r} must live at Modules/{manifest.id}/module.json.')
                 manifest.validate_adapter_package()
             else:
                 manifest.validate_backend_layout(backend_root)

@@ -32,13 +32,13 @@ Rules are tagged by how they are enforced:
 ## 2. Architecture, Module Boundaries & Core Purity
 
 1. **Strict Module Import Graph (`Tools/product_support.py`)** `[CI-enforced]`
-   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `Modules/<id>/backend/`, or the legacy `Sources/<Game>/` and `Backend/games/<id>/` paths).
+   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `Modules/<id>/backend/`).
    - Core (`Sources/Core/**`, `Backend/core/**`) extracts shared mechanisms once two modules require them, and **Core never imports or names game-specific mechanics**.
    - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
    - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
-   - Every shipping game module, whether its manifest is at `Modules/<id>/module.json` or legacy `Backend/games/<id>/module.json`, MUST declare `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
+   - Every shipping game module declares its manifest at `Modules/<id>/module.json` and MUST include `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
    - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 

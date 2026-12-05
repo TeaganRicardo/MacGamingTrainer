@@ -476,7 +476,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-invincibility-") as temporary:
     for name, case in CASES.items():
         harness.write_text(HARNESS + case + "\nprint('invincibility_ok')\n")
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            [LUA, str(harness), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT)], capture_output=True, text=True, timeout=15,
         )
         if result.returncode:

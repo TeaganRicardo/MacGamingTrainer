@@ -33,7 +33,7 @@ for old_version in (3, 4, 11, 12, 13):
     ):
         assert key not in normalized, (old_version, key, normalized)
 
-lua = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+lua = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 assert 'command == "set_next_room_reward"' not in lua
 assert "M.nextRoomReward" not in lua
 assert "nextRoomRewardToken" not in lua

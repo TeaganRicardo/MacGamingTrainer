@@ -15,8 +15,7 @@ if BACKEND not in sys.path:
 
 from core.module_manifest import resolved_resource_source as resolved_resource_source
 from module_inventory import (
-    ModuleInventoryError, discover_module_manifests, find_module_manifest, is_single_folder_manifest,
-    module_backend_directory,
+    ModuleInventoryError, discover_module_manifests, find_module_manifest, module_backend_directory,
 )
 
 _HEADER_KEY = "nativeUUIDHeader"
@@ -36,16 +35,11 @@ def supported_reference_directory(game_id: str, *, root: Path = ROOT) -> Path:
     """Directory of the reference snapshot for the game's declared supported build."""
     manifest_file = find_module_manifest(game_id, root=root)
     declaration = json.loads(manifest_file.read_text(encoding="utf-8"))
-    return _reference_directory(manifest_file, root, game_id, declaration["supportedBuild"]["referenceDirectory"])
+    return _reference_directory(manifest_file.parent, game_id, declaration["supportedBuild"]["referenceDirectory"])
 
 
-def _reference_directory(module: Path, root: Path, game_id: str, reference: object) -> Path:
-    single_folder = is_single_folder_manifest(module, root)
-    base = module.parent if single_folder else root
-    prefix = f"docs/reference/{game_id}"
-    if not isinstance(reference, str) or not reference.strip() or (
-        not single_folder and reference != prefix and not reference.startswith(prefix + "/")
-    ):
+def _reference_directory(base: Path, game_id: str, reference: object) -> Path:
+    if not isinstance(reference, str) or not reference.strip():
         raise ValueError(f"{game_id}: supportedBuild reference directory must be game-owned")
     parts = Path(reference)
     if parts.is_absolute() or ".." in parts.parts or "\\" in reference:
@@ -80,12 +74,12 @@ def native_header(build: dict, *, game_name: str) -> str:
     )
 
 
-def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generated: bool = True) -> dict | None:
+def validate_supported_build(module: Path, *, verify_generated: bool = True) -> dict | None:
     """Validate game-owned build identity without adding fields to Core's runtime manifest."""
     raw = json.loads(module.read_text(encoding="utf-8"))
     game_id = raw["id"]
     build = raw.get("supportedBuild")
-    backend = module_backend_directory(module, root, raw)
+    backend = module_backend_directory(module, raw)
     symbols_path = backend / "symbols.json"
     catalog_path = backend / "catalog.json"
     for path in (symbols_path, catalog_path):
@@ -118,7 +112,7 @@ def validate_supported_build(module: Path, *, root: Path = ROOT, verify_generate
             raise ValueError(f"{game_id}: supportedBuild native build version is invalid")
     elif not isinstance(version_value, str) or not _DECIMAL.fullmatch(version_value):
         raise ValueError(f"{game_id}: supportedBuild native build version is invalid")
-    directory = _reference_directory(module, root, game_id, build["referenceDirectory"]).resolve()
+    directory = _reference_directory(module.parent, game_id, build["referenceDirectory"]).resolve()
     if not directory.is_dir():
         raise ValueError(f"{game_id}: supportedBuild reference directory is unavailable")
 

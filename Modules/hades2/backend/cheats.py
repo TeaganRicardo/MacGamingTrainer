@@ -12,7 +12,7 @@ from core.cheats import (
     CheatLabel,
 )
 
-from .config import MODULE_MANIFEST
+from .config import BACKEND_ROOT, MODULE_DIR, MODULE_MANIFEST
 from .terminology import TerminologyRegistry, load_hades2_terminology
 
 _TERM_PATTERN = re.compile(r"\{term:([^}]+)\}")
@@ -25,8 +25,8 @@ def _load_entries(language: str) -> dict[str, str]:
 
 
 def _disable_all_label(language: str) -> str:
-    root = MODULE_MANIFEST.source_path.resolve().parents[3]
-    packaged = root.name == "Resources" and root.parent.name == "Contents"
+    root = BACKEND_ROOT.parent
+    packaged = MODULE_MANIFEST.source_path.parent == MODULE_DIR
     tables = root if packaged else root / "Resources" / "Localization"
     source = (tables / f"{language}.lproj" / "Host.strings").read_text(encoding="utf-8")
     match = re.search(r'^"host\.disableAll"\s*=\s*("(?:[^"\\]|\\.)*");$', source, re.MULTILINE)
