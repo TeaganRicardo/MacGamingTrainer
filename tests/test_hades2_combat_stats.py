@@ -22,7 +22,7 @@ MapState.EquippedWeapons = {
   WeaponLobSpecial = true, WeaponSkullImpulse = true,
   WeaponAxe = true, WeaponAxe2 = true, WeaponAxe3 = true, WeaponDagger = true,
   WeaponAxeSpecial = true, WeaponAxeSpecialSwing = true, WeaponAxeDash = true, WeaponDagger5 = true,
-  WeaponSuitDash = true, WeaponSuitCharged = true, WeaponDaggerThrow = true, WeaponStaffDash = true,
+  WeaponSuitDash = true, WeaponSuitCharged = true, WeaponDaggerThrow = true, WeaponStaffDash = true, WeaponStaffBall = true,
 }
 SessionState.PropertyChangeList = { ProjectileChanges = {} }
 WeaponSetLookups = { HeroSpellWeapons = { WeaponSpellMeteor = true } }
@@ -40,6 +40,7 @@ TraitData.ApolloWeaponBoon = { PropertyChanges = {
   { WeaponName = "WeaponSuit", WeaponProperty = "FireSound", ChangeType = "Absolute", ChangeValue = "Apollo" },
 } }
 TraitData.ApolloSpecialBoon = { PropertyChanges = {
+  { WeaponName = "WeaponStaffBall", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponDaggerThrow", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.6 },
   { WeaponName = "WeaponLobSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
   { WeaponName = "WeaponAxeSpecial", WeaponProperty = "ProjectileScaleMultiplier", ChangeType = "Multiply", ChangeValue = 1.2 },
@@ -60,6 +61,7 @@ local weaponDefaults = {
   WeaponDagger5 = { ProjectileScaleMultiplier = 1 },
   WeaponDaggerThrow = { ProjectileScaleMultiplier = 1 },
   WeaponStaffDash = { ProjectileScaleMultiplier = 1 },
+  WeaponStaffBall = { ProjectileScaleMultiplier = 1 },
   WeaponSuitDash = { ProjectileScaleMultiplier = 1, BlastRadiusMultiplier = 1.2 },
   WeaponSuitCharged = { ProjectileScaleMultiplier = 1 },
   WeaponAxeSpecial = { ProjectileScaleMultiplier = 1, FireFx = "AxeSpinDouble" },
@@ -132,6 +134,13 @@ function SetAxeSpecialFireFx(name)
 end
 
 function CreateProjectileFromUnit(args, tail) return args, nil, tail end
+function CreateAnimation(args) return args end
+function CheckStaffProjectilePull(victim, args, trigger, tail)
+  local chosen = trigger.Ex and args.ExPullVfx or args.PullVfx
+  local fx = CreateAnimation({ Name = chosen, DestinationId = victim.ObjectId, Scale = 1.25 })
+  if trigger.Fail then error("native pull error") end
+  return args, nil, fx, tail
+end
 
 function GetWeaponDataValue(args) return weapons[args.WeaponName][args.Property] end
 function GetProjectileDataValue(args)
@@ -361,6 +370,23 @@ def test_combat_stats():
                 assert(FireFxCalls[5][1] == 85 and FireFxCalls[5][3] == 2)
                 for i = 6, 8 do assert(FireFxCalls[i][3] == 1.5) end
                 CheckWeapon("WeaponSuitDash", "BlastRadiusMultiplier", 2.4)
+                local victim = { ObjectId = 99 }
+                local pull = { Radius = 500, RadiusEx = 900, PlayerDistance = 400, ScaleY = 0.55,
+                  PullVfx = "AnubisVacuumFxFront_Base", ExPullVfx = "AnubisExVacuumFxFront_Apollo" }
+                local trigger = { SourceWeapon = "WeaponStaffBall" }
+                local pulled, gap, fx, tail = CheckStaffProjectilePull(victim, pull, trigger, 42)
+                assert(pulled.Radius == 750 and pulled.RadiusEx == 1350 and gap == nil and tail == 42)
+                assert(pull.Radius == 500 and pull.RadiusEx == 900 and pulled.PlayerDistance == 400 and pulled.ScaleY == 0.55)
+                assert(fx.Name == pull.PullVfx and fx.DestinationId == 99 and fx.Scale == 1.875)
+                trigger.Ex = true
+                pulled, gap, fx = CheckStaffProjectilePull(victim, pull, trigger)
+                assert(fx.Name == pull.ExPullVfx and fx.Scale == 1.875)
+                trigger.SourceWeapon = "WeaponStaffSwing5"
+                pulled, gap, fx = CheckStaffProjectilePull(victim, pull, trigger)
+                assert(pulled == pull and fx.Scale == 1.25)
+                trigger.SourceWeapon, trigger.Fail = "WeaponStaffBall", true
+                assert(not pcall(CheckStaffProjectilePull, victim, pull, trigger))
+                assert(CreateAnimation({ Name = pull.PullVfx, Scale = 1.25 }).Scale == 1.25)
                 CheckProjectile("WeaponSkullImpulse", "BlastStartRadius", 140)
                 local native = { Name = "HammerAxeNova", Id = CurrentRun.Hero.ObjectId,
                   BlastRadiusModifier = 1.25, DamageMultiplier = 1.7 }

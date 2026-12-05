@@ -1892,6 +1892,42 @@ if __MacGamingTrainerV1 == nil then
         return original(args, ...)
       end)
     end
+    -- Anubis finds enemies around the impact with Lua distances, not
+    -- projectile collision data. Keep the destination and force unchanged.
+    local pullScaleByThread = {}
+    local anubisPullFx = { "AnubisVacuumFxFront", "AnubisExVacuumFxFront" }
+    local function installAnubisPull()
+      if type(CheckStaffProjectilePull) ~= "function" then return end
+      if type(CreateAnimation) == "function" then
+        installHook("CreateAnimation", function(original, args, ...)
+          local factor = pullScaleByThread[coroutine.running()]
+          if factor and type(args) == "table" and type(args.Name) == "string"
+              and matchesFxFamily(args.Name, anubisPullFx) and (args.Scale == nil or finite(args.Scale)) then
+            local replacement = shallowCopy(args)
+            replacement.Scale = (args.Scale or 1) * factor
+            return original(replacement, ...)
+          end
+          return original(args, ...)
+        end)
+      end
+      installHook("CheckStaffProjectilePull", function(original, victim, args, trigger, ...)
+        local hero = M.runtimeOwners.hero()
+        local factor = hero and type(trigger) == "table" and trigger.SourceWeapon == "WeaponStaffBall"
+          and fireFxScale("specialRange", "WeaponStaffBall", hero)
+        if not (victim and factor and type(args) == "table" and finite(args.Radius) and finite(args.RadiusEx)) then
+          return original(victim, args, trigger, ...)
+        end
+        local adjusted = shallowCopy(args)
+        adjusted.Radius, adjusted.RadiusEx = args.Radius * factor, args.RadiusEx * factor
+        local co = coroutine.running()
+        local previous = pullScaleByThread[co]
+        pullScaleByThread[co] = factor
+        local values = table.pack(pcall(original, victim, adjusted, trigger, ...))
+        pullScaleByThread[co] = previous
+        if not values[1] then error(values[2], 0) end
+        return table.unpack(values, 2, values.n)
+      end)
+    end
     local function specs(stat)
       if stat == "dashInterval" then return { { weapon = "WeaponBlink", property = "ClipRegenInterval" } } end
       local result, seen = {}, {}
@@ -2017,7 +2053,10 @@ if __MacGamingTrainerV1 == nil then
         installProjectileStartFx()
         installIndependentWeaponProjectiles()
       end
-      if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
+      if stat == "specialRange" then
+        M.ensureProjectilePropertyRefresh()
+        installAnubisPull()
+      end
       if not ownsRecord(record, hero) or record.target ~= target then
         if ownsRecord(record, hero) then restore(record) end
         record = { hero = hero, objectId = hero.ObjectId, map = MapState, run = CurrentRun, session = SessionState,
@@ -2036,6 +2075,10 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if record == nil then return end
       M.statRuntime[stat] = nil
+      if stat == "specialRange" then
+        releaseHook("CheckStaffProjectilePull")
+        releaseHook("CreateAnimation")
+      end
       if not (M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("CheckPlayerOnFirePowers")
         releaseHook("CreateProjectileFromUnit")
