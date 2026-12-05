@@ -39,7 +39,9 @@ Resources (32), Garden (27), Gifts (11), and Fish (27). 96/97 have official
 descriptions in both languages; MysteryResource is the sole confirmed
 no-description exception. No resource leaf has only one language available.
 The full ID-by-ID inventory, exact source hashes, and fixed seed growth values
-are recorded in hades2-resource-picker-coverage.json.
+are recorded in hades2-resource-picker-coverage.json. Money is handled by the
+dedicated currency control rather than the material selector, so it is outside
+the 97 inventory leaves.
 
 | Selector family | Leaf inventory in the supported source | English | Simplified Chinese | Exact identity rule |
 | --- | --- | --- | --- | --- |
