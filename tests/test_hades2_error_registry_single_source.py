@@ -174,7 +174,7 @@ def _key_and_args(call: ast.Call, fn: str):
 
 raw_cjk_raises = []
 bad_typed_keys = []
-for path in sorted((ROOT / "Backend/games/hades2").glob("*.py")):
+for path in sorted((ROOT / "Modules/hades2/backend").glob("*.py")):
     if path.name == "error_presentation.py":
         continue
     tree = ast.parse(path.read_text(encoding="utf-8"))

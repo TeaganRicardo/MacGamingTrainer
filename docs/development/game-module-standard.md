@@ -70,7 +70,7 @@ Rules are tagged by how they are enforced:
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
 | `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `dead_cells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
-| Swift module & folder | `Sources/<PascalCase>/` | `Sources/Hades2/`, `Sources/DeadCells/`, `Sources/AstralAscent/` | `Sources/dead_cells/`, monolithic single file |
+| Swift module & folder | `Modules/<id>/frontend/` (legacy: `Sources/<PascalCase>/`) | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/dead_cells/frontend/` | `Sources/dead_cells/`, monolithic single file |
 | `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadCells.`, `astralAscent.` | `dead_cells.`, shared prefixes |
 | Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `dead_cells.en.json`, `dead_cells.zh-CN.json` | Scattered ad-hoc JSON paths |
 
@@ -105,7 +105,7 @@ Rules are tagged by how they are enforced:
 
 ### 3.3 Single-folder checkout
 
-For a new module, copy the Reference template into `Modules/<id>/` and move its manifest to `Modules/<id>/module.json`. Set `frontend.sourceDirectory` to `frontend`, give `frontend.swiftModule` its own name, and make resource sources relative to the module. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. The existing Hades checkouts can use the legacy layout during the migration.
+For a new module, copy the Reference template into `Modules/<id>/` and move its manifest to `Modules/<id>/module.json`. Set `frontend.sourceDirectory` to `frontend`, give `frontend.swiftModule` its own name, and make resource sources relative to the module. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. Hades I and Hades II have migrated to single-folder layout; remaining legacy modules must migrate before adding new module-specific source paths.
 
 For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
 

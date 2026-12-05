@@ -80,7 +80,7 @@ def test_present_but_invalid_bundle_is_not_hidden_by_source_fallback():
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
         module_file = resources / "Backend/games/hades2/terminology.py"
         bundled_reference = resources / "Modules/hades2/ui_terminology.json"
-        source_reference = resources / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+        source_reference = resources / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
         module_file.parent.mkdir(parents=True)
         source_reference.parent.mkdir(parents=True)
         bundled_reference.parent.mkdir(parents=True)
@@ -130,7 +130,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
     # Both shipped languages must exist in the source tree: a missing table
     # would silently drop one language back to raw keys at runtime.
     for language in ("zh-CN", "en"):
-        table = ROOT / f"frontend/Presentation/Localization/hades2.{language}.json"
+        table = ROOT / f"Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json"
         assert table.is_file(), f"missing packaged Hades presentation table: {table}"
 
     # Verify Tools/package_app.py and Tools/verify_module_build.py own declared
