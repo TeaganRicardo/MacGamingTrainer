@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON_SCHEMA = ROOT / "Backend/games/hades2/schema.py"
+PYTHON_SCHEMA = ROOT / "Modules/hades2/backend/schema.py"
 SWIFT_MODEL = ROOT / "Sources/Hades2/Hades2Model.swift"
 
 
