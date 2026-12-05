@@ -10,6 +10,7 @@ from .config import GAME_APP
 
 _DEFAULT_GAME_APP = GAME_APP
 _OFFICIAL_TEXT_CACHE = {}
+_OFFICIAL_DESCRIPTION_CACHE = {}
 _RESOLVED_GAME_APP = None
 
 
@@ -18,6 +19,7 @@ def invalidate_display_names():
     global _RESOLVED_GAME_APP
     _RESOLVED_GAME_APP = None
     _OFFICIAL_TEXT_CACHE.clear()
+    _OFFICIAL_DESCRIPTION_CACHE.clear()
 
 
 def _resolve_game_app(game_path=None):
@@ -62,9 +64,92 @@ def _clean_display_name(value):
     value = re.sub(r'\s*·\s*', ' · ', value)
     return value.strip(' \t\r\n·')
 
-def _load_official_display_names(language, game_path=None):
-    language = str(language)
-    game = _resolve_game_app(game_path)
+# The approved text families describe game content. Dialogue/Codex prose and
+# patch notes are not substitute effect descriptions, even on an ID collision.
+_DESCRIPTION_FILES = ('HelpText', 'TraitText', 'ScreenText', 'MiscText')
+_DESCRIPTION_TOKEN = re.compile(r'\{([^{}]*)\}')
+_DESCRIPTION_ICONS = {
+    'Currency': 'Money',
+    'Health': 'Health',
+    'HealthUp': 'HealthUp',
+    'Mana': 'Mana',
+    'ManaUp': 'ManaUp',
+    'ManaCrystal': 'Grasp',
+    'Armor': 'Armor',
+    'Clock': 'Second',
+}
+_LITERAL_ICONS = {
+    'Omega': 'Ω', 'Omega_NoTooltip': 'Ω', 'Slash': '/',
+    'DivLong': '\n', 'DivShort': '\n',
+}
+
+
+def _render_official_description(raw, names):
+    unavailable = False
+
+    def substitute(match):
+        nonlocal unavailable
+        token = match.group(1)
+        if token.startswith('#'):
+            return ''
+        if token.startswith('$Keywords.'):
+            identifier = token[len('$Keywords.'):].split(':', 1)[0]
+            name = names.get(identifier)
+            if name:
+                return name
+        if token.startswith('!Icons.'):
+            icon = token[len('!Icons.'):]
+            if icon in _LITERAL_ICONS:
+                return _LITERAL_ICONS[icon]
+            name = names.get(_DESCRIPTION_ICONS.get(icon, icon))
+            if name:
+                return ' ' + name + ' '
+        # Values depend on native tooltip context (rarity, level, run state).
+        # Never evaluate game expressions or borrow a value from another row.
+        unavailable = True
+        return '…'
+
+    rendered = raw
+    while (updated := _DESCRIPTION_TOKEN.sub(substitute, rendered)) != rendered:
+        rendered = updated
+    rendered = rendered.replace('\r\n', '\n').replace('\r', '\n')
+    lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in rendered.split('\n')]
+    text = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+    text = re.sub(r' +([,，。.!！?？:：;；])', r'\1', text)
+    if not any(character.isalnum() for character in text):
+        return None
+    if '{' in text or '}' in text:
+        # Malformed source: do not leak a partial template as official text.
+        return None
+    return {'text': text, 'unavailableValues': unavailable}
+
+
+class _DescriptionIndex:
+    def __init__(self, descriptions, inherited_from, names):
+        self.descriptions = descriptions
+        self.inherited_from = inherited_from
+        self.names = names
+        self.rendered = {}
+
+    def get(self, identifier):
+        if identifier in self.rendered:
+            return self.rendered[identifier]
+        current = identifier
+        seen = set()
+        description = None
+        while current and current not in seen:
+            seen.add(current)
+            if current in self.descriptions:
+                description = _render_official_description(self.descriptions[current], self.names)
+                if description is not None:
+                    description['textId'] = current
+                break
+            current = self.inherited_from.get(current)
+        self.rendered[identifier] = description
+        return description
+
+
+def _load_official_display_names(language, game):
     cache_key = (str(game), language)
     cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
     if cached is not None:
@@ -90,13 +175,18 @@ def _load_official_display_names(language, game_path=None):
     id_pattern = re.compile(r'\bId\s*=\s*"((?:\\.|[^"\\])*)"')
     display_pattern = re.compile(r'\bDisplayName\s*=\s*"((?:\\.|[^"\\])*)"')
     inherit_pattern = re.compile(r'\bInheritFrom\s*=\s*(?:\{\s*)?"((?:\\.|[^"\\])*)"')
+    description_pattern = re.compile(r'\bDescription\s*=\s*"((?:\\.|[^"\\])*)"')
     inherited_from = {}
+    descriptions = {}
     objectives = {}
     for path in files:
         try:
             text = path.read_text(encoding='utf-8-sig', errors='replace')
         except OSError:
             continue
+        allow_descriptions = any(
+            path.name in (f'{family}.{language}.sjson', f'{family}.sjson') for family in _DESCRIPTION_FILES
+        )
         ids = list(id_pattern.finditer(text))
         for index, match in enumerate(ids):
             identifier = _sjson_unescape(match.group(1))
@@ -107,6 +197,10 @@ def _load_official_display_names(language, game_path=None):
                 names[identifier] = _clean_display_name(display_name)
                 if identifier.startswith('Objective_'):
                     objectives[identifier] = display_name
+            if allow_descriptions and identifier not in descriptions:
+                description = description_pattern.search(text, match.end(), end)
+                if description:
+                    descriptions[identifier] = _sjson_unescape(description.group(1))
             inherit = inherit_pattern.search(text, match.end(), end)
             if inherit and identifier not in inherited_from:
                 inherited_from[identifier] = _sjson_unescape(inherit.group(1))
@@ -143,9 +237,22 @@ def _load_official_display_names(language, game_path=None):
                        lambda match: names.get(match.group(1), ''), title)
         names[identifier] = _clean_display_name(title.replace('{!Icons.Omega}', 'Ω'))
 
-    _OFFICIAL_TEXT_CACHE[cache_key] = names
+    if names or descriptions:
+        _OFFICIAL_TEXT_CACHE[cache_key] = names
+        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(descriptions, inherited_from, names)
     return names
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):
-    mapping = _load_official_display_names(language, game_path=game_path)
+    mapping = _load_official_display_names(str(language), _resolve_game_app(game_path))
     return {identifier: mapping[identifier] for identifier in identifiers if identifier in mapping}
+
+
+
+def official_descriptions(identifiers, language='zh-CN', game_path=None):
+    language = str(language)
+    game = _resolve_game_app(game_path)
+    _load_official_display_names(language, game)
+    index = _OFFICIAL_DESCRIPTION_CACHE.get((str(game), language))
+    if index is None or (str(game), language) not in _OFFICIAL_TEXT_CACHE:
+        return {}
+    return {identifier: value for identifier in identifiers if (value := index.get(identifier)) is not None}

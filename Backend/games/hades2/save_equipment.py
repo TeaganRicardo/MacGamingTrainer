@@ -7,7 +7,7 @@ requested tier sequence without changing a runtime trait stack. Changing a durab
 """
 
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
-from .localization import official_display_names
+from .localization import official_descriptions, official_display_names
 from .save_document import clone_lua_value, AmbiguousLuaKeyError, LuaTable
 
 
@@ -624,6 +624,23 @@ def rows(root, language="zh-CN", game_path=None):
             ),
             owner_state=selection_owner_state,
         ))
+    equipment_choices = [
+        row for row in result
+        if row["id"].startswith("aspectSelection:") or row["id"] == "familiarSelection"
+    ]
+    identities = {value for row in equipment_choices for value in row["choices"] if isinstance(value, str) and value}
+    descriptions = {
+        locale: official_descriptions(identities, locale, game_path=game_path)
+        for locale in ("en", "zh-CN")
+    } if identities else {}
+    for row in equipment_choices:
+        annotated = {}
+        for value in row["choices"]:
+            translations = {locale: by_id[value] for locale, by_id in descriptions.items() if value in by_id}
+            if translations:
+                annotated[value] = translations
+        if annotated:
+            row["choiceDescriptions"] = annotated
     return result
 
 

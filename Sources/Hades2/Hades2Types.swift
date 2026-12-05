@@ -26,6 +26,20 @@ struct Hades2BoonSourceGroup: Decodable, Equatable, Sendable {
     let englishTitle: String
 }
 
+/// Official text is independent from trainer-owned notes and row labels.
+struct Hades2OfficialDescription: Equatable, Sendable {
+    let text: String
+    let unavailableValues: Bool
+
+    static func decode(_ value: Any?) -> [String: Self] {
+        guard let values = value as? [String: [String: Any]] else { return [:] }
+        return values.compactMapValues { row in
+            guard let text = row["text"] as? String, !text.isEmpty else { return nil }
+            return Self(text: text, unavailableValues: row["unavailableValues"] as? Bool ?? false)
+        }
+    }
+}
+
 struct BoonOption: Identifiable, Equatable {
     let id: String
     let name: String
@@ -60,6 +74,7 @@ struct BoonOption: Identifiable, Equatable {
     let sortGroup: Int
     let sortOrder: Int
     var sourceGroup: Hades2BoonSourceGroup? = nil
+    var officialDescription: [String: Hades2OfficialDescription] = [:]
 }
 
 extension Sequence where Element == BoonOption {
@@ -275,6 +290,7 @@ struct CurrentRunTrait: Identifiable, Equatable, Sendable {
     let removalScopeAllMatching: Bool
     let deferredIssue: Int?
     var sourceGroup: Hades2BoonSourceGroup? = nil
+    var officialDescription: [String: Hades2OfficialDescription] = [:]
 
     var id: String { "\(generationID):\(runID):\(instanceID)" }
     var hasTemporaryContextualControls: Bool {

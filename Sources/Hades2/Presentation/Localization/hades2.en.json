@@ -1,5 +1,8 @@
 {
   "entries": {
+    "hades2.description.contextUnavailable": "Some values depend on the current game context.",
+    "hades2.description.officialChinese": "Official text (Chinese)",
+    "hades2.description.officialEnglish": "Official text (English)",
     "hades2.acquisition.adjustedRarity": "Adjusted to supported rarity:",
     "hades2.acquisition.adjustedRarityCompact": "Auto →",
     "hades2.acquisition.chooseReward": "Choose a reward",

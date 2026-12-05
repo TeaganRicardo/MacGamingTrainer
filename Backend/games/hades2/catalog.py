@@ -116,33 +116,7 @@ _CURRENT_RUN_DERIVED_NAMES = {
     'FamiliarPolecatResourceBonus': ('额外采集概率', 'Bonus Gathering Chance'),
     'FamiliarPolecatDamage': ('攻击伤害', 'Attack Damage'),
 
-    # Arcana mounted traits: concise functional descriptors derived from the
-    # official target-build card Description. Native card titles remain sourceName.
-    'ChannelSlowMetaUpgrade': ('Ω招式加速', 'Faster Omega Moves'),
-    'DoorHealMetaUpgrade': ('离开房间恢复生命', 'Post-Room Healing'),
-    'LowManaDamageMetaupgrade': ('魔力未满时攻击/特技增伤', 'Attack/Special Damage Below Full Magick'),
-    'CastDamageMetaUpgrade': ('Ω蓄力时减缓时间', 'Time Slow While Channeling Ω'),
-    'SorceryRegenMetaUpgrade': ('巫咒自动充能', 'Automatic Hex Charge'),
-    'InsideCastBuffMetaUpgrade': ('法阵内敌人增伤', 'Cast-Area Enemy Damage'),
-    'HealthManaBonusMetaUpgrade': ('最大生命值/魔力值增加', 'Max Life/Magick Increase'),
-    'DodgeBonusMetaUpgrade': ('施展法阵时短暂无敌并提高移速', 'Cast Invulnerability & Move Speed'),
-    'ManaOverTimeMetaUpgrade': ('魔力值自动恢复', 'Magick Regeneration'),
-    'MagicCritMetaUpgrade': ('Ω组合技暴击率', 'Omega Combo Critical Chance'),
-    'SprintShieldMetaUpgrade': ('冲刺加速并穿过敌人', 'Faster Sprint & Phasing'),
-    'LastStandSlowTimeMetaUpgrade': ('增加死里逃生次数', 'Extra Death Defiance'),
-    'ChamberHealthMetaUpgrade': ('每5个房间增加生命值/魔力值上限', 'Max Life/Magick Every 5 Rooms'),
-    'EffectVulnerabilityMetaUpgrade': ('至少2种奥林匹斯状态时增伤', 'Damage vs. 2+ Olympian Statuses'),
-    'BossShieldMetaUpgrade': ('区域守卫战前几次受击免伤', 'First Guardian Hits Blocked'),
-    'DoorRerollMetaUpgrade': ('重塑地点奖励', 'Location Reward Rerolls'),
-    'StartingGoldMetaUpgrade': ('增加初始金币', 'Starting Gold Increase'),
-    'MetaToRunMetaUpgrade': ('局外奖励转化为局内奖励', 'Meta-to-Run Reward Conversion'),
-    'RarityBoostMetaUpgrade': ('提高稀有/传奇祝福概率', 'Higher Rare/Legendary Boon Chance'),
-    'DuoRarityBoostMetaUpgrade': ('提高双重祝福概率', 'Higher Duo Boon Chance'),
-    'RerollTradeOffMetaUpgrade': ('增加重塑命运次数', 'Extra Reroll Uses'),
-    'PanelRerollMetaUpgrade': ('重塑祝福及其他选项', 'Boon/Choice Rerolls'),
-    'LowHealthBuffMetaUpgrade': ('无死里逃生时增伤减伤', 'No-Death-Defiance Damage & Defense'),
-    'EpicRarityBoostMetaUpgrade': ('提高史诗祝福概率', 'Higher Epic Boon Chance'),
-    'BossProgressionMetaUpgrade': ('击败区域守卫后随机激活阿卡那', 'Random Arcana Activation After Guardian'),
+
 }
 
 
@@ -334,6 +308,33 @@ def _source_group(item, zh, en, reference_terms):
     return None
 
 
+def _official_description_ids(item, identifier):
+    # Arcana card ownership, native alternate display IDs and the established
+    # reward aliases are authoritative joins. A generic menu or character
+    # source ID is never a description of an individual choice.
+    source = item.get('sourceId') if item.get('family') == 'arcana' else None
+    linked = _LINKED_OFFICIAL_NAME_IDS.get(identifier)
+    direct = (item.get('displayId'), identifier)
+    candidates = (linked,) if identifier in _PREFERRED_LINKED_OFFICIAL_NAME_IDS else (*direct, linked)
+    return tuple(dict.fromkeys(value for value in (source, *candidates) if isinstance(value, str) and value))
+
+
+def _project_official_description(item, identifier, descriptions):
+    # Pick one stable source ID for both languages. If a locale is missing,
+    # report it explicitly at the view boundary rather than mixing two IDs.
+    candidates = _official_description_ids(item, identifier)
+    item.pop('officialDescription', None)
+    for candidate in candidates:
+        translations = {
+            language: mapping[candidate]
+            for language, mapping in descriptions.items()
+            if candidate in mapping
+        }
+        if translations:
+            item['officialDescription'] = translations
+            break
+
+
 def localize_catalog(decoded, game_path=None):
     entries=decoded.get('rewards')
     if not isinstance(entries,list):entries=decoded.get('boons')
@@ -376,6 +377,18 @@ def localize_catalog(decoded, game_path=None):
     localization_ids=unique | linked_ids | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values()) | set(_NATIVE_CHOICE_TITLE_IDS.values()) | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values()) | set(_OFFICIAL_CATEGORY_TITLE_IDS.values()) | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
     zh=localization.official_display_names(localization_ids,'zh-CN',game_path=game_path)
     en=localization.official_display_names(localization_ids,'en',game_path=game_path)
+    description_ids = set()
+    for rows, mounted in ((entries, False), (current_run_traits, True)):
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            identifier = item.get('name') if mounted else item.get('trait') if item.get('kind') == 'trait' else item.get('id')
+            if isinstance(identifier, str) and identifier:
+                description_ids.update(_official_description_ids(item, identifier))
+    descriptions = {
+        language: localization.official_descriptions(description_ids, language, game_path=game_path)
+        for language in ('en', 'zh-CN')
+    } if description_ids else {}
     reference_terms = {
         term.localization_id: term
         for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
@@ -386,6 +399,7 @@ def localize_catalog(decoded, game_path=None):
         if not isinstance(item,dict):continue
         identifier=item.get('trait') if item.get('kind')=='trait' else item.get('id')
         if not isinstance(identifier,str):continue
+        _project_official_description(item, identifier, descriptions)
         for key in ('name','englishName','sourceName','sourceEnglishName','sectionTitle','englishSectionTitle','category','englishCategory','nativeChoiceTitle','nativeChoiceEnglishTitle'):
             if isinstance(item.get(key),str):item[key]=_clean(item[key])
         section_title=item.get('sectionTitle')
@@ -405,7 +419,14 @@ def localize_catalog(decoded, game_path=None):
         managed_mode=item.get('acquisitionMode') in (
             'arcana','biomeState','familiar','keepsake','managedObserved','standaloneEffect','storeTrait','weaponBase','weaponAspect'
         )
-        derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier) if managed_mode else None
+        is_arcana = item.get('family') == 'arcana'
+        if is_arcana:
+            # Arcana rows select a card, not the card's mounted effect. Keep
+            # the native card title alone; the effect text belongs on hover.
+            card_id = item.get('sourceId')
+            official_zh = _clean(zh.get(card_id)) or official_zh
+            official_en = _clean(en.get(card_id)) or official_en
+        derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier) if managed_mode and not is_arcana else None
         if isinstance(official_en,str) and official_en:
             item['englishName']=official_en
             item['englishNameSource']='official_en'
@@ -472,7 +493,7 @@ def localize_catalog(decoded, game_path=None):
                 )
                 item['sectionTitle']=_clean(zh.get(title_text_id)) or item.get('sectionTitle','')
                 item['englishSectionTitle']=_clean(en.get(title_text_id)) or item.get('englishSectionTitle','')
-            if derived_name and item.get('family') in ('arcana','familiar'):
+            if derived_name and item.get('family') == 'familiar':
                 if official_source:
                     item['name']=f'{official_source} · {derived_name[0]}'
                 if official_source_en:
@@ -570,6 +591,7 @@ def localize_catalog(decoded, game_path=None):
         if not isinstance(item,dict):continue
         identifier=item.get('name')
         if not isinstance(identifier,str) or not identifier:continue
+        _project_official_description(item, identifier, descriptions)
         family=item.get('family') if isinstance(item.get('family'),str) else 'other'
         source_id=item.get('sourceId')
         if isinstance(source_id,str) and source_id:
@@ -594,7 +616,7 @@ def localize_catalog(decoded, game_path=None):
             presentation_id=identifier
         official_zh=_clean(zh.get(presentation_id)) if presentation_id in zh else None
         official_en=_clean(en.get(presentation_id)) if presentation_id in en else None
-        derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier)
+        derived_name=_CURRENT_RUN_DERIVED_NAMES.get(identifier) if family != 'arcana' else None
         if derived_name:
             # The registry is intentionally more specific than either a missing
             # native title or (for Arcana) an inherited card title. Card/source
@@ -613,24 +635,17 @@ def localize_catalog(decoded, game_path=None):
 
         source_zh=item['sourceName']
         source_en=item['sourceEnglishName']
-        # Arcana keeps its native card title; Familiar derived rows keep the native
-        # familiar owner. Only the Trainer-owned function descriptor comes from
-        # the exception registry.
+        # Arcana uses only its native card title. Familiar derived rows still
+        # distinguish multiple effects owned by the same familiar.
         if family == 'arcana' and source_zh:
-            if display_zh == '未命名效果' or not display_zh:
-                display_zh=source_zh
-            elif display_zh != source_zh:
-                display_zh=f'{source_zh} · {display_zh}'
+            display_zh=source_zh
         elif family == 'familiar' and derived_name and source_zh:
             display_zh=f'{source_zh} · {display_zh}'
         elif display_zh == '未命名效果' or not display_zh:
             display_zh=identifier
 
         if family == 'arcana' and source_en:
-            if display_en == 'Unnamed Effect' or not display_en:
-                display_en=source_en
-            elif display_en != source_en:
-                display_en=f'{source_en} · {display_en}'
+            display_en=source_en
         elif family == 'familiar' and derived_name and source_en:
             display_en=f'{source_en} · {display_en}'
         elif display_en == 'Unnamed Effect' or not display_en:

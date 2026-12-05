@@ -548,7 +548,8 @@ struct Hades2StatePatch {
             sortSection: row["sortSection"] as? Int ?? Int.max,
             sortGroup: row["sortGroup"] as? Int ?? Int.max,
             sortOrder: row["sortOrder"] as? Int ?? Int.max,
-            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"]),
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 
@@ -665,7 +666,8 @@ struct Hades2StatePatch {
             removalReason: row["removalReason"] as? String ?? "",
             removalScopeAllMatching: row["removalScopeAllMatching"] as? Bool ?? false,
             deferredIssue: row["deferredIssue"] as? Int,
-            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"])
+            sourceGroup: decodeBoonSourceGroup(row["sourceGroup"]),
+            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
         )
     }
 

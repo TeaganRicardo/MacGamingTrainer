@@ -41,28 +41,12 @@ struct Hades2BoonAcquisitionPanel: View {
                     minimumActionWidth: theme.compactActionWidth
                 ) {
                     exactBoonCaption("hades2.spawn.chaosBlessing")
-                    Picker(text("hades2.spawn.chaosBlessing"), selection: $model.selectedChaosBlessing) {
-                        if chaosBlessingOptions.isEmpty {
-                            Text(text("hades2.spawn.noItems")).tag("")
-                        }
-                        ForEach(chaosBlessingOptions) { option in
-                            Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .trainerPicker(.layoutAllocated, state: !chaosBlessingOptions.isEmpty ? .interactive : .unavailable)
+                    catalogPicker("hades2.spawn.chaosBlessing", selection: $model.selectedChaosBlessing,
+                                  options: chaosBlessingOptions)
 
                     exactBoonCaption("hades2.spawn.chaosCurse")
-                    Picker(text("hades2.spawn.chaosCurse"), selection: $model.selectedChaosCurse) {
-                        if chaosCurseOptions.isEmpty {
-                            Text(text("hades2.spawn.noItems")).tag("")
-                        }
-                        ForEach(chaosCurseOptions) { option in
-                            Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .trainerPicker(.layoutAllocated, state: !chaosCurseOptions.isEmpty ? .interactive : .unavailable)
+                    catalogPicker("hades2.spawn.chaosCurse", selection: $model.selectedChaosCurse,
+                                  options: chaosCurseOptions)
 
                     exactBoonShortcut(.acquireChaosPair)
                     TrainerSecondaryActionButton(
@@ -108,18 +92,8 @@ struct Hades2BoonAcquisitionPanel: View {
                     .trainerPicker(.layoutAllocated, state: !exactBoonSourceGroups.isEmpty ? .interactive : .unavailable)
 
                     exactBoonCaption("hades2.spawn.exactTarget")
-                    Picker(text("hades2.spawn.exactTarget"), selection: exactItemSelection) {
-                        if selectedExactItems.isEmpty {
-                            Text(text("hades2.spawn.noItems")).tag("")
-                        } else if exactOption == nil {
-                            Text(text("hades2.acquisition.chooseReward")).tag("")
-                        }
-                        ForEach(selectedExactItems) { option in
-                            Text(Hades2Presentation.boonName(option, using: localization)).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .trainerPicker(.layoutAllocated, state: !selectedExactItems.isEmpty ? .interactive : .unavailable)
+                    catalogPicker("hades2.spawn.exactTarget", selection: exactItemSelection,
+                                  options: selectedExactItems, unselectedKey: "hades2.acquisition.chooseReward")
 
                     exactBoonShortcut(.acquireExactBoon)
                     TrainerSecondaryActionButton(
@@ -163,6 +137,26 @@ struct Hades2BoonAcquisitionPanel: View {
         .onChange(of: model.genericExactBoonOptions.map(\.id), initial: true) { _, ids in
             repairExactSelection(ids)
         }
+    }
+
+    private func catalogPicker(
+        _ key: String, selection: Binding<String>, options: [BoonOption],
+        unselectedKey: String = "hades2.spawn.noItems"
+    ) -> some View {
+        let selected = options.first { $0.id == selection.wrappedValue }
+        let placeholder = text(options.isEmpty ? "hades2.spawn.noItems" : unselectedKey)
+        let title = selected.map { Hades2Presentation.boonName($0, using: localization) } ?? placeholder
+        return TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: title),
+            entries: options.map { option in
+                .item(id: option.id,
+                      label: TrainerPopupLabel(primary: Hades2Presentation.boonName(option, using: localization)),
+                      enabled: true, selected: option.id == selection.wrappedValue,
+                      toolTip: Hades2Presentation.description(option.officialDescription, using: localization))
+            },
+            accessibilityLabel: text(key)
+        ) { selection.wrappedValue = $0 }
+        .trainerPicker(.layoutAllocated, state: options.isEmpty ? .unavailable : .interactive)
     }
 
     private func text(_ key: String) -> String {

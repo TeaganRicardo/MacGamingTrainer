@@ -208,6 +208,7 @@ struct Hades2SaveEditorEntry: Identifiable, Equatable {
     var hostID: String? = nil
     var hostName: String? = nil
     var baselineGeneration = ""
+    var choiceDescriptions: [String: [String: Hades2OfficialDescription]] = [:]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id
@@ -229,6 +230,7 @@ struct Hades2SaveEditorEntry: Identifiable, Equatable {
             && lhs.entityName == rhs.entityName
             && lhs.choices == rhs.choices
             && lhs.choiceNames == rhs.choiceNames
+            && lhs.choiceDescriptions == rhs.choiceDescriptions
             && lhs.constraints == rhs.constraints
             && lhs.childCount == rhs.childCount
             && lhs.pathAmbiguous == rhs.pathAmbiguous
@@ -1585,7 +1587,9 @@ final class Hades2SaveEditorModel: ObservableObject {
             content: row["content"] as? [String] ?? [],
             hostID: row["hostId"] as? String,
             hostName: row["hostName"] as? String,
-            baselineGeneration: baseline
+            baselineGeneration: baseline,
+            choiceDescriptions: (row["choiceDescriptions"] as? [String: Any] ?? [:])
+                .mapValues(Hades2OfficialDescription.decode)
         )
     }
 
