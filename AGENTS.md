@@ -63,7 +63,7 @@ A PR that changes only Markdown skips the work in both checks. The manual `macOS
 Read the [hard UI specification](docs/development/hard-ui-specification.md) and [game module standard](docs/development/game-module-standard.md) before adding a game or changing a module's workbench, UI, connection, commands or Save workflow. Use Hades II to choose the equivalent interaction and show one working player journey before expanding the module.
 
 1. Create `Modules/<id>/`. Copy `ContractFixtures/reference_module/backend/` to `Modules/<id>/backend/` and `ContractFixtures/reference_module/frontend/` to `Modules/<id>/frontend/`; move the fixture manifest to `Modules/<id>/module.json`. Set `backend.sourceDirectory` to `backend`, `frontend.sourceDirectory` to `frontend`, and give `frontend.swiftModule` a unique explicit PascalCase name. Keep the runtime adapter import under `games.<id>.`. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
-2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed. Hades I has migrated to `Modules/hades/`; Hades II remains in the legacy layout until PR 3.
+2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed. Hades I and Hades II have migrated to `Modules/hades/` and `Modules/hades2/` respectively.
 
 | Block | Use it when |
 | --- | --- |

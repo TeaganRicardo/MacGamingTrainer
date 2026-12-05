@@ -35,12 +35,13 @@ xcrun lldb -P
 
 - `Sources/Core/` — shared Host, runtime, input, UI, and optional Save infrastructure.
 - `Modules/hades/frontend/` — Hades frontend and game-owned state/presentation.
-- `Sources/Hades2/` — Hades II frontend and game-owned presentation/state.
+- `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
 - `Backend/core/` — shared backend infrastructure.
 - `Modules/hades/backend/` — Hades x86_64 debugger/Lua bridge, gameplay controls, and native save workspace.
-- `Backend/games/hades2/` — Hades II backend, transport, persistence, catalog, and resident runtime.
+- `Modules/hades2/backend/` — Hades II backend, transport, persistence, catalog, and resident runtime.
 - `ContractFixtures/reference_module/` — executable cross-game module contract fixture.
-- `docs/reference/hades2/` — versioned Hades II research/reference data.
+- `Modules/hades2/evidence/` — versioned Hades II research/reference data.
+- `Modules/hades2/tools/` — Hades II catalog and code generators.
 - `Tools/` and `tests/` — build, validation, and executable contracts.
 
 ## Development
