@@ -57,5 +57,9 @@ for selector in report["otherSelectors"].values():
 assert set(report["dynamicSelectors"]) == {
     "exactAcquisition", "currentRunEffects", "nestedCurrentExitRewards"
 }
+for selector in report["dynamicSelectors"].values():
+    assert selector["inventory"].startswith("runtime-dynamic")
+    assert selector["english"]
+    assert selector["simplifiedChinese"]
 
 print("hades2_resource_picker_coverage_ok")
