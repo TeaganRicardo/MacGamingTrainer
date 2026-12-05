@@ -25,6 +25,10 @@ assert get_entry('MaxHealthKeepsakeTrait')['kind'] == 'keepsake'
 assert get_entry('FuryAssistTrait')['kind'] == 'companion'
 assert get_entry('ShopTier1Trait') is None
 assert catalog(language='en', query='宙斯 闪电攻击')[0]['name'] == 'Lightning Strike'
+ammo_duo = get_entry('AmmoBoltTrait')
+assert ammo_duo['sourceNames'] == {'zh-CN': '阿尔忒弥斯 / 宙斯', 'en': 'Artemis / Zeus'}
+assert ammo_duo['sourceGroupNames'] == {'zh-CN': '双重祝福', 'en': 'Duo'}
+assert any(row['id'] == 'AmmoBoltTrait' for row in catalog(query='Zeus 闪电'))
 assert any(row['id'] == 'ZeusWeaponTrait' and row['name'] == '闪电攻击'
            for row in catalog(language='zh-CN', query='zeus lightning strike'))
 assert all(row['kind'] == 'hammer' for row in catalog(kind='hammer'))
