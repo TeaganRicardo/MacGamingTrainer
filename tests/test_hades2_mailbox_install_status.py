@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-mailbox-install-status-") as tempor
     )
     subprocess.run([
         compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-D_POSIX_C_SOURCE=200809L",
-        "-I", str(ROOT / "Backend/games/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"), str(source), "-o", str(executable),
+        "-I", str(ROOT / "Modules/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"), str(source), "-o", str(executable),
     ], check=True)
     native_values = tuple(map(int, subprocess.check_output([str(executable)], text=True).split()))
     assert native_values == (INSTALL_SUCCESS, INSTALL_FAILURE, INSTALL_RESTART_REQUIRED), native_values

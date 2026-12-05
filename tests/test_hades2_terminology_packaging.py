@@ -13,9 +13,9 @@ sys.path.insert(0, str(ROOT / "Tools"))
 from games.hades2.terminology import TerminologyRegistry, _reference_path
 from supported_build import resolved_resource_source
 
-MANIFEST = json.loads((ROOT / "Backend/games/hades2/module.json").read_text(encoding="utf-8"))
+MANIFEST = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))
 SUPPORTED_BUILD = MANIFEST["supportedBuild"]
-SOURCE_REFERENCE = ROOT / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+SOURCE_REFERENCE = ROOT / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
 
 
 def test_time_warp_target_slices():
@@ -46,7 +46,7 @@ def test_bundled_resource_wins_over_source_tree_fallback():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-bundle-") as temporary:
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
         module_file = resources / "Backend/games/hades2/terminology.py"
-        source_reference = resources / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+        source_reference = resources / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
         bundled_reference = resources / "Modules/hades2/ui_terminology.json"
         module_file.parent.mkdir(parents=True)
         source_reference.parent.mkdir(parents=True)
@@ -64,8 +64,8 @@ def test_bundled_resource_wins_over_source_tree_fallback():
 def test_development_execution_falls_back_to_source_reference():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-source-") as temporary:
         repository = Path(temporary)
-        module_file = repository / "Backend/games/hades2/terminology.py"
-        source_reference = repository / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+        module_file = repository / "Modules/hades2/backend/terminology.py"
+        source_reference = repository / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
         module_file.parent.mkdir(parents=True)
         source_reference.parent.mkdir(parents=True)
         shutil.copyfile(SOURCE_REFERENCE, source_reference)
@@ -110,15 +110,15 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             "destination": "hades2.installed_source_hashes.json",
         },
         {
-            "source": "Sources/Hades2/Presentation/Localization/hades2.zh-CN.json",
+            "source": "frontend/Presentation/Localization/hades2.zh-CN.json",
             "destination": "hades2.zh-CN.json",
         },
         {
-            "source": "Sources/Hades2/Presentation/Localization/hades2.en.json",
+            "source": "frontend/Presentation/Localization/hades2.en.json",
             "destination": "hades2.en.json",
         },
         {
-            "source": "Sources/Hades2/Presentation/SidebarIcon.icns",
+            "source": "frontend/Presentation/SidebarIcon.icns",
             "destination": "SidebarIcon.icns",
         },
     ]
@@ -130,7 +130,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
     # Both shipped languages must exist in the source tree: a missing table
     # would silently drop one language back to raw keys at runtime.
     for language in ("zh-CN", "en"):
-        table = ROOT / f"Sources/Hades2/Presentation/Localization/hades2.{language}.json"
+        table = ROOT / f"frontend/Presentation/Localization/hades2.{language}.json"
         assert table.is_file(), f"missing packaged Hades presentation table: {table}"
 
     # Verify Tools/package_app.py and Tools/verify_module_build.py own declared
@@ -143,7 +143,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
 
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-pkg-") as temporary:
         project = Path(temporary)
-        for rel in ("Backend", "Modules/hades", "Sources", "Resources", "Tools", SUPPORTED_BUILD["referenceDirectory"]):
+        for rel in ("Backend", "Modules/hades", "Modules/hades2", "Sources", "Resources", "Tools"):
             shutil.copytree(ROOT / rel, project / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for rel in ("Info.plist", "app.json"):
             shutil.copy2(ROOT / rel, project / rel)
@@ -269,7 +269,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
 
             # A module-relative name may equal a real Host-owned root file.
             # Test both non-selected and selected module declarations.
-            foreign_manifest = project / 'Backend/games/hades2/module.json'
+            foreign_manifest = project / 'Modules/hades2/module.json'
             foreign_original = foreign_manifest.read_text()
             foreign = json.loads(foreign_original)
             foreign['appResources'].append({**foreign['appResources'][0], 'destination': 'ACTIVE_GAME_ID'})
