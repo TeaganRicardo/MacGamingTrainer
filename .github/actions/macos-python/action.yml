@@ -1,0 +1,14 @@
+name: Pinned macOS Python
+description: Restore the verified archive cache and install the declared Python.
+runs:
+  using: composite
+  steps:
+    - name: Restore pinned Python archives
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/python-runtime/*.tar.gz
+        key: macos-python-archives-v1-${{ runner.arch }}-${{ hashFiles('Tools/python_runtime.json') }}
+
+    - name: Install pinned Python
+      shell: bash
+      run: bash Tools/ci_prerequisites/python.sh
