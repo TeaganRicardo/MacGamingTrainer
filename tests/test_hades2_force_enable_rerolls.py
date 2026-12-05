@@ -579,7 +579,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-force-enable-rerolls-') as temporar
     harness = Path(temporary) / 'force-enable-rerolls.lua'
     harness.write_text(HARNESS)
     result = subprocess.run(
-        [LUA, str(harness), str(ROOT / 'Backend/games/hades2/runtime/hades.lua'), str(RESIDENT_DISPATCH_CONTRACT)],
+        [LUA, str(harness), str(ROOT / 'Modules/hades2/backend/runtime/hades.lua'), str(RESIDENT_DISPATCH_CONTRACT)],
         cwd=ROOT,
         text=True,
         capture_output=True,
