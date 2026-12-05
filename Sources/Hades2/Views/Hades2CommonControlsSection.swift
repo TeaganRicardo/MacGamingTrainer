@@ -59,7 +59,7 @@ private struct Hades2GameSpeedPanel: View {
             emphasized: model.canEditDesired,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            actualValue: model.appliedGameSpeed,
+            actualValue: nil,
             desiredValue: model.gameSpeed,
             onEditingChanged: { editing = $0 },
             onCommit: model.textCompletion(.gameSpeed, localization: localization),
