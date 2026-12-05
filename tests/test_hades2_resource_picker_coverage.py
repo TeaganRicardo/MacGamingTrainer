@@ -25,6 +25,8 @@ assert report["totals"] == {
 assert selectors["InventoryScreen_ResourcesTab"]["missingBothLanguages"] == ["MysteryResource"]
 assert len(report["sourceHashesSHA256"]) == 4
 assert all(len(value) == 64 for value in report["sourceHashesSHA256"].values())
+assert report["seedGrowTimeUnit"] == "TimeTicks"
+assert "not seconds" in report["tokenPolicies"]["!Icons.Clock"]
 assert report["seedGrowTimeMax"] == {
     "SeedMystery": 11,
     "PlantFNightshadeSeed": 5,

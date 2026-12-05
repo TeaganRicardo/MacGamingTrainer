@@ -78,7 +78,6 @@ _DESCRIPTION_ICONS = {
     'ManaUp': 'ManaUp',
     'ManaCrystal': 'Grasp',
     'Armor': 'Armor',
-    'Clock': 'Second',
 }
 _LITERAL_ICONS = {
     'Omega': 'Ω', 'Omega_NoTooltip': 'Ω', 'Slash': '/',
