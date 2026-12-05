@@ -100,8 +100,17 @@ exercises disabled leaves, measures menu-ready time and p95 hit-test latency,
 then navigates with native arrow-key events while tracking to verify that the
 visible row window advances without selecting a leaf. The description-bearing
 case also runs the shared 200 ms hover tracker. Hit-test p95 must remain below
-the 16.7 ms 60 Hz frame budget. CI prints baseline/described menu timings and
-the before/after visible row.
+the 16.7 ms 60 Hz frame budget.
+
+Recorded on the macos-26 CI runner, commit 81b522dbb32acd316a43ec31728ad14b755f96db
+([run 47513403356](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/47513403356)):
+the 512-row baseline popup opened in 95 ms and the description-bearing popup in
+37 ms. Hit-test p95 was 0.055875 ms baseline and 0.055917 ms with descriptions
+(a 0.000042 ms difference). Native keyboard navigation advanced the first
+visible row from 0 to 22, and the test confirmed that browsing invoked no leaf
+selection. This is a single sequential sample; the lower second open time is
+consistent with warm-up and is not treated as an improvement. Both hit-test
+measurements are about 0.34% of a 16.7 ms frame budget.
 
 On macOS 27.0.1 a synthetic menu displayed separate hints on the closed control,
 enabled and disabled leaves, and a multiline nested leaf without choosing any
