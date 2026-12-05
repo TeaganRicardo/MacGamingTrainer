@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -139,6 +140,38 @@ def _verify_backend_files(module, packaged_module_dir):
             f'{module.id}: backend files differ from the runtime plan '
             f'(missing: {sorted(expected - actual)}, extra: {sorted(actual - expected)})'
         )
+
+    source_root = ROOT / (module.backend_source_directory or f'Backend/games/{module.id}')
+    if source_root.is_symlink() or not source_root.is_dir():
+        raise ValueError(f'{module.id}: backend source directory is missing or unsafe: {source_root}')
+    generated_native = {Path('native') / library.filename for library in module.native_libraries}
+    for relative in module.backend_files:
+        relative_path = Path(relative)
+        if relative_path in generated_native:
+            continue
+        source = source_root / relative_path
+        packaged = packaged_module_dir / relative_path
+        if (
+            source.is_symlink()
+            or not source.is_file()
+            or packaged.is_symlink()
+            or not packaged.is_file()
+            or source.read_bytes() != packaged.read_bytes()
+        ):
+            raise ValueError(f'{module.id}: packaged backend file differs from source: {packaged}')
+        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
+            raise ValueError(f'{module.id}: packaged backend file mode differs from source: {packaged}')
+
+    source_directories = {Path('.')}
+    for relative in module.backend_files:
+        source_directories.update(Path(relative).parents)
+    for relative in source_directories:
+        source = source_root if relative == Path('.') else source_root / relative
+        packaged = packaged_module_dir if relative == Path('.') else packaged_module_dir / relative
+        if source.is_symlink() or not source.is_dir() or packaged.is_symlink() or not packaged.is_dir():
+            raise ValueError(f'{module.id}: packaged backend directory is missing or unsafe: {packaged}')
+        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
+            raise ValueError(f'{module.id}: packaged backend directory mode differs from source: {packaged}')
 
 
 def _verify_shipped_runtime(module, games_dir):
