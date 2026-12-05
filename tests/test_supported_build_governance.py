@@ -65,7 +65,7 @@ assert "0xba,0x8c,0xe5,0x10" not in hades_mailbox_c
 
 header = manifest_paths["hades2"].parent / hades2["nativeUUIDHeader"]
 assert header.read_text(encoding="utf-8") == native_header(
-    hades2, game_name=json.loads((game_root / "hades2/module.json").read_text())["displayName"]
+    hades2, game_name=json.loads((manifest_paths["hades2"]).read_text())["displayName"]
 )
 for source in ("EffectBlockQuery.c", "CommandMailbox.c"):
     c = (backend_dirs["hades2"] / "native" / source).read_text(encoding="utf-8")

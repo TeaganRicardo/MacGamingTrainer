@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'Tools' / 'games' / 'hades'))
+sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 
 from games.hades.catalog import catalog, get_entry, resource_catalog, data, trait_names, trait_description
 from generate_hades_catalog import generate, render_description, RESOURCE_TEXT_IDS, EVIDENCE_SCRIPTS

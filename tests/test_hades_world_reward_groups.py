@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'Tools' / 'games' / 'hades'))
+sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 
 from games.hades.world import reward_catalog, runtime_definitions, world_descriptions
 import generate_hades_world_catalog as generator
