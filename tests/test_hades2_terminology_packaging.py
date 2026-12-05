@@ -125,7 +125,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
     assert resolved_resource_source(
         manifest["appResources"][0]["source"], SUPPORTED_BUILD
     ) == SOURCE_REFERENCE.relative_to(ROOT).as_posix()
-    assert "package-app-resources" in build
+    assert "stage-runtime" in build
 
     # Both shipped languages must exist in the source tree: a missing table
     # would silently drop one language back to raw keys at runtime.
@@ -166,14 +166,10 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             dist = project / "dist"
             app_path = dist / f"{hades_mod.app.display_name}.app"
             res_dir = app_path / "Contents/Resources"
-            (res_dir / "Backend/games/hades").mkdir(parents=True)
-            shutil.copy2(project / "Backend/games/hades/module.json", res_dir / "Backend/games/hades/module.json")
+            package_app.stage_runtime(hades_selection.normalized(), project, res_dir)
             (res_dir / "ACTIVE_GAME_ID").write_text("hades\n", encoding="utf-8")
             norm_manifest = project / "hades.normalized.json"
             norm_manifest.write_text(json.dumps(hades_selection.normalized()), encoding="utf-8")
-            package_app.package_app_resources(norm_manifest, project, res_dir)
-            if hades_mod.requirements.lldb_python:
-                shutil.copytree(project / "Backend/debugger", res_dir / "Backend/debugger")
             for lib in hades_mod.native_libraries:
                 native = res_dir / "Backend/games/hades/native" / lib.filename
                 native.parent.mkdir(parents=True, exist_ok=True)

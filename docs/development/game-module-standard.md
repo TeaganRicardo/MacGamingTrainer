@@ -32,13 +32,13 @@ Rules are tagged by how they are enforced:
 ## 2. Architecture, Module Boundaries & Core Purity
 
 1. **Strict Module Import Graph (`Tools/product_support.py`)** `[CI-enforced]`
-   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Sources/<Game>/`, `Backend/games/<id>/`).
+   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `Modules/<id>/backend/`, or the legacy `Sources/<Game>/` and `Backend/games/<id>/` paths).
    - Core (`Sources/Core/**`, `Backend/core/**`) extracts shared mechanisms once two modules require them, and **Core never imports or names game-specific mechanics**.
    - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
    - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
-   - Every shipping game module under `Backend/games/<id>/` MUST declare `commandContract` in its `module.json` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
+   - Every shipping game module, whether its manifest is at `Modules/<id>/module.json` or legacy `Backend/games/<id>/module.json`, MUST declare `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
    - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
@@ -57,8 +57,9 @@ Rules are tagged by how they are enforced:
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
    - What is checked automatically:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
-     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) requires each buildable `module.json` to live directly under `Backend/games/<id>/`, with a folder name matching the manifest `id`.
-     - [`Tools/module_support.py`](../../Tools/module_support.py) requires `frontend.sourceDirectory` to exist under `Sources/`. Its final component is the Swift module name, which must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
+     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/` (single-folder layout) or legacy `Backend/games/<id>/`, with a folder name matching the manifest `id` and no duplicate IDs across roots.
+     - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`) or under legacy `Sources/<Game>/`. The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
+     - [`Tools/package_app.py`](../../Tools/package_app.py) (`stage-runtime`) stages the runtime backend and resources from the normalized build selection. Backend code goes into `Contents/Resources/Backend/games/<id>/`, omitting build-only `.c`/`.h` sources, entitlements plists, and `__pycache__`. Inside a module's `backend/` package, prefer relative imports (`from .foo import bar`) to keep imports within the package.
      - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
@@ -75,14 +76,14 @@ Rules are tagged by how they are enforced:
 
 2. **Canonical Directory & File Decomposition** `[Hard review rule]`
    - Never collapse an entire production module into one monolithic `<Game>Module.swift`. Decompose responsibilities cleanly across matching Swift & Python layers:
-     - **Swift frontend (`Sources/<PascalCase>/`)**:
+     - **Swift frontend (`Modules/<id>/frontend/` or legacy `Sources/<PascalCase>/`)**:
        - `Generated/` (`<Prefix>Command.generated.swift`, generated descriptors/feature specs)
        - `<Prefix>Module.swift` (`TrainerGameModule` conformance & catalog/search/management wiring), `<Prefix>Model.swift`, `<Prefix>View.swift` (or `<Prefix>TrainerView.swift`), `<Prefix>Cheats.swift`, `<Prefix>Types.swift`, `<Prefix>CurrentIssues.swift`
        - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json`
        - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
-     - **Python backend (`Backend/games/<id>/`)**:
-       - `module.json`, `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
+     - **Python backend (`Modules/<id>/backend/` or legacy `Backend/games/<id>/`)**:
+       - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
 
@@ -102,12 +103,20 @@ Rules are tagged by how they are enforced:
 
 ---
 
+### 3.3 Single-folder checkout
+
+For a new module, copy the Reference template into `Modules/<id>/` and move its manifest to `Modules/<id>/module.json`. Set `frontend.sourceDirectory` to `frontend`, give `frontend.swiftModule` its own name, and make resource sources relative to the module. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. The existing Hades checkouts can use the legacy layout during the migration.
+
+For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
+
+Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/package_app.py stage-runtime` takes that selection, the checkout root and a fresh `Contents/Resources` directory. The App build and the command generator use this layout so a staged backend loads `games.<id>` and its declared resources from the same tree.
+
 ## 4. Manifest (`module.json`), `Info.plist`, Build & Packaging Invariants
 
 1. **Single Owner per Version, Identity & Build Image (`app.json`, `Info.plist`, `module.json`)** `[CI-enforced]`
    - **Product version** (`CFBundleShortVersionString` / `CFBundleVersion`): lives ONLY in [`Info.plist`](../../Info.plist) and changes ONLY in release PRs (`AGENTS.md`).
    - **Product manifest**: product name, bundle ID, minimum macOS, host architectures, and bundled `modules` live in [`app.json`](../../app.json).
-   - **Supported game build**: exact verified game build (`steamBuildID` or `buildVersion`), binary architecture, and offset/image identity live ONLY in `Backend/games/<id>/module.json` under `supportedBuild`.
+   - **Supported game build**: exact verified game build (`steamBuildID` or `buildVersion`), binary architecture, and offset/image identity live ONLY under `supportedBuild` in the module's `module.json`.
    - Never hardcode or duplicate versions, build IDs, UUIDs, or SHA-256 hashes in Python/Swift code, workflows, or docs — read them from their owner.
    - Verify native images fail-closed against `supportedBuild` using [`Backend/core/macho.py`](../../Backend/core/macho.py) (`AGENTS.md` Hard Rule #4).
 
@@ -115,7 +124,7 @@ Rules are tagged by how they are enforced:
    - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
    - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
    - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources`.
-   - Access packaged data exclusively via `GameAdapterContext.module_resource_path(destination)` in Python and [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) in Swift (`@supportedBuild/<file>` resolves identically in source checkouts and packaged `.app` bundles).
+   - Access packaged data exclusively via `GameAdapterContext.module_resource_path(destination)` in Python and [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) in Swift using the same resource destination in development staging and the packaged `.app`.
 
 3. **Architecture Separation & Atomic `.app` Publication (`#938`)** `[Hard review rule]`
    - Host architecture is governed by `app.json`; target game architecture and any injected C libraries belong in `supportedBuild` (`arm64` Host App can drive an `x86_64` game via Rosetta + LLDB).

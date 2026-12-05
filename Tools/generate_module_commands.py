@@ -4,20 +4,35 @@
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
+import json
 import math
 from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
-if str(ROOT / "Backend") not in sys.path:
-    sys.path.insert(0, str(ROOT / "Backend"))
+from module_inventory import ModuleInventoryError, discover_module_ids  # noqa: E402
+from module_support import BuildManifest, ManifestError, load_manifest  # noqa: E402
+from package_app import stage_runtime  # noqa: E402
+from product_support import diagnostic_selection  # noqa: E402
 
-from module_inventory import discover_module_ids  # noqa: E402
-from module_support import ManifestError, load_manifest  # noqa: E402
+
+_READ_STAGED_COMMANDS = """
+import json
+import sys
+from contextlib import redirect_stdout
+from importlib import import_module
+
+sys.path.insert(0, sys.argv[1])
+module_name, attr_name = sys.argv[2].split(':', 1)
+with redirect_stdout(sys.stderr):
+    rows = list(getattr(import_module(module_name), attr_name)())
+print(json.dumps(rows))
+"""
 
 
 def swift_case(name: str) -> str:
@@ -25,11 +40,19 @@ def swift_case(name: str) -> str:
     return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
 
 
-def load_command_rows(metadata_ref: str) -> list[dict]:
-    module_name, attr_name = metadata_ref.split(":", 1)
-    module = import_module(module_name)
-    provider = getattr(module, attr_name)
-    rows = list(provider())
+def load_command_rows(metadata_ref: str, manifest: BuildManifest) -> list[dict]:
+    selection = diagnostic_selection(manifest).normalized()
+    with TemporaryDirectory(prefix="mgt-command-metadata-") as temporary:
+        resources = Path(temporary) / "Contents/Resources"
+        stage_runtime(selection, ROOT, resources)
+        completed = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", _READ_STAGED_COMMANDS, resources / "Backend", metadata_ref],
+            capture_output=True,
+            text=True,
+        )
+    if completed.returncode:
+        raise ManifestError(f"{metadata_ref}: {completed.stderr.strip()}")
+    rows = json.loads(completed.stdout)
     if not rows:
         raise ManifestError(f"{metadata_ref} returned no commands.")
     seen: set[str] = set()
@@ -64,7 +87,7 @@ def render_commands(game_id: str) -> str:
         raise ManifestError(f"Game module {game_id!r} does not declare commandContract.")
     spec = manifest.command_contract
     module_ref = spec.metadata.split(":", 1)[0]
-    rows = load_command_rows(spec.metadata)
+    rows = load_command_rows(spec.metadata, manifest)
     default_timeout = float(spec.default_timeout_seconds)
 
     lines = [
@@ -233,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         target = Path(args.output) if args.output else default_output_path(args.game_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered, encoding="utf-8")
-    except (ManifestError, OSError, ImportError, AttributeError, ValueError) as error:
+    except (ModuleInventoryError, ManifestError, OSError, subprocess.CalledProcessError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0

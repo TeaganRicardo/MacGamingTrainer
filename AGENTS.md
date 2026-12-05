@@ -10,14 +10,15 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Info.plist` | Product version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) |
 | `Sources/App.swift` | App entry point. It sees only the generated game bindings |
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
-| `Sources/<Game>/**` | One game's frontend, compiled as its own Swift module |
+| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
+| `Sources/<Game>/**` | Legacy source frontend for existing modules during the transition |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/<id>/**` | One game's backend: `module.json`, adapter, transport, resident Lua, catalogs, save codec |
-| `ContractFixtures/reference_module/` | A minimal module that never ships. Start a new game from it |
-| `Native/` | Native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
-| `Tools/` | Build, packaging and validation scripts. Game generators are in `Tools/games/<id>/` |
+| `Backend/games/<id>/**` | Legacy source backend for existing modules and the staged runtime package consumed by the App |
+| `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
+| `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
+| `Tools/` | Shared build, packaging and validation scripts. Existing game-specific generators remain in `Tools/games/<id>/` until migrated |
 | `tests/` | Behavior tests, named `test_<subject>.py` |
-| `docs/reference/<id>/` | Versioned game research. Some files are packaged data; `module.json` says which |
+| `docs/reference/<id>/` | Legacy versioned game research. Migrated modules keep supported-build evidence in `Modules/<id>/evidence/` |
 
 Game meaning stays in the game's module: commands, names, rules and save fields. Core gets a mechanism once two games need it, and it never learns game words such as "boon". Core cannot import a game, and games cannot import each other; the Swift module graph (`Tools/product_support.py`) enforces both.
 
@@ -61,8 +62,8 @@ A PR that changes only Markdown skips the work in both checks. The manual `macOS
 
 Read the [hard UI specification](docs/development/hard-ui-specification.md) and [game module standard](docs/development/game-module-standard.md) before adding a game or changing a module's workbench, UI, connection, commands or Save workflow. Use Hades II to choose the equivalent interaction and show one working player journey before expanding the module.
 
-1. Copy `ContractFixtures/reference_module/backend/` to `Backend/games/<id>/` and `ContractFixtures/reference_module/frontend/` to `Sources/<Game>/`. Use a short lowercase module ID. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
-2. Fill in `Backend/games/<id>/module.json`. Add optional blocks only when needed.
+1. Create `Modules/<id>/`. Copy `ContractFixtures/reference_module/backend/` to `Modules/<id>/backend/` and `ContractFixtures/reference_module/frontend/` to `Modules/<id>/frontend/`; move the fixture manifest to `Modules/<id>/module.json`. Set `backend.sourceDirectory` to `backend`, `frontend.sourceDirectory` to `frontend`, and give `frontend.swiftModule` a unique explicit PascalCase name. Keep the runtime adapter import under `games.<id>.`. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
+2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed. Existing Hades modules remain in the legacy layout until their migration PRs.
 
 | Block | Use it when |
 | --- | --- |

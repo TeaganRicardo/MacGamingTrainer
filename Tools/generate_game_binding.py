@@ -10,11 +10,13 @@ import argparse
 import sys
 from pathlib import Path
 
+from module_inventory import ModuleInventoryError
 from module_support import (
     HOST_PROTOCOL_VERSION,
     ManifestError,
     load_manifest,
     swift_string,
+    validate_swift_module_names,
 )
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -123,6 +125,8 @@ def generate_module_sources(manifests, directory: Path):
     module's own sources.
     """
     manifests = list(manifests)
+    names = [manifest.frontend.swift_module for manifest in manifests]
+    validate_swift_module_names([SWIFT_CORE_MODULE, SWIFT_APP_MODULE, *names])
     written = []
     for manifest in manifests:
         path = directory / manifest.frontend.swift_module / BINDING_FILENAME
@@ -145,7 +149,7 @@ def main(argv=None):
     try:
         manifests = [load_manifest(game_id) for game_id in args.game_ids.split(',')]
         generate_module_sources(manifests, Path(args.module_sources))
-    except (ManifestError, OSError) as error:
+    except (ModuleInventoryError, ManifestError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0
