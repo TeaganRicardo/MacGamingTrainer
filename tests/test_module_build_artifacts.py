@@ -46,6 +46,7 @@ def test_shipped_module_lua_paths_are_verified_against_source():
     assert hades2_manifest.requirements.lua_scripts == ("runtime/hades.lua",)
     synthetic = SimpleNamespace(
         id="fixture",
+        backend_source_directory="Modules/fixture/backend",
         requirements=SimpleNamespace(lua_scripts=("custom/resident.lua",)),
     )
 
@@ -57,7 +58,7 @@ def test_shipped_module_lua_paths_are_verified_against_source():
         try:
             for module in (hades_manifest, hades2_manifest, synthetic):
                 for relative in module.requirements.lua_scripts:
-                    source_root = project / getattr(module, "backend_source_directory", f"Backend/games/{module.id}")
+                    source_root = project / module.backend_source_directory
                     source = source_root / relative
                     packaged = project / "package/Backend/games" / module.id / relative
                     source.parent.mkdir(parents=True, exist_ok=True)

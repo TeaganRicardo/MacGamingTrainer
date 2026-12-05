@@ -169,7 +169,7 @@ assert {"apply_world_occurrence", "cancel_world_occurrence"} <= commands
 assert "set_next_occurrence_once" not in commands
 assert "set_next_occurrence_desired" not in commands
 
-runtime = (ROOT / "Backend/games/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+runtime = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text(encoding="utf-8")
 assert 'command == "set_next_occurrence"' not in runtime
 assert 'command == "apply_world_occurrence"' in runtime
 assert 'command == "cancel_world_occurrence"' in runtime

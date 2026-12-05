@@ -6,7 +6,7 @@ from pathlib import Path
 from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT / "Backend/games/hades2/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
 LUA = require_lua52("scene owner availability runtime tests")
 
 HARNESS = r'''

@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reroll-presentation-") as temporary
     fixture.write_text(BASE + PRESENTATION, encoding="utf-8")
     for case in ("door", "npc"):
         completed = subprocess.run(
-            [LUA, str(fixture), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            [LUA, str(fixture), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT), case], capture_output=True, text=True,
         )
         assert completed.returncode == 0, completed.stdout + completed.stderr

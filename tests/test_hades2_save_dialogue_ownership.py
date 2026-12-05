@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-821-dialogue-code-") as tmp:
         next_map_name="F_Opening01",
     )
     (saves / "Profile1.sav").write_bytes(Hades2SaveDocument(header, [doc_root]).to_bytes())
-    manifest = GameModuleManifest.load(ROOT / "Backend/games/hades2/module.json")
+    manifest = GameModuleManifest.load(ROOT / "Modules/hades2/module.json")
     spec = SaveManagementSpec(
         roots=(SaveRootSpec("main", str(saves), ("Profile*.sav", "activeProfile")),),
         provider="games.hades2.save_provider:Hades2SaveProvider",

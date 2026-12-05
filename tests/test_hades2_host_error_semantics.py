@@ -18,7 +18,7 @@ class RouterHarnessAdapter(GameAdapter):
             game_id="hades2",
             display_name="Hades II",
             module_protocol_version=5,
-            module_dir=ROOT / "Backend/games/hades2",
+            module_dir=ROOT / "Modules/hades2",
             public_metadata={},
         ))
         self.state = {"connected": False, "scene": "test"}
@@ -94,7 +94,7 @@ import re as _re
 
 _TABLES = {
     language: _json.loads(
-        (ROOT / f"Sources/Hades2/Presentation/Localization/hades2.{language}.json").read_text(encoding="utf-8")
+        (ROOT / f"Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json").read_text(encoding="utf-8")
     )["entries"]
     for language in ("zh-CN", "en")
 }

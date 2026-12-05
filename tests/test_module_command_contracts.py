@@ -22,7 +22,7 @@ from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_te
 def test_manifests_declare_command_contract_and_generate_parity() -> None:
     generator = ROOT / "Tools/generate_module_commands.py"
     assert generator.is_file(), f"missing generic generator {generator}"
-    assert not (ROOT / "Tools/games/hades2/generate_hades2_command_binding.py").exists()
+    assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 
     discovered = discover_module_ids()
     assert discovered, "expected at least one shipped module"
@@ -121,10 +121,10 @@ precondition(rarityReq.params["multiplier"] == nil)
                 SwiftModule(
                     "Hades2",
                     [
-                        ROOT / "Sources/Hades2/Hades2API.swift",
-                        ROOT / "Sources/Hades2/Hades2Types.swift",
-                        ROOT / "Sources/Hades2/Generated/Hades2Command.generated.swift",
-                        ROOT / "Sources/Hades2/Generated/Hades2Feature.generated.swift",
+                        ROOT / "Modules/hades2/frontend/Hades2API.swift",
+                        ROOT / "Modules/hades2/frontend/Hades2Types.swift",
+                        ROOT / "Modules/hades2/frontend/Generated/Hades2Command.generated.swift",
+                        ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift",
                     ],
                     (SWIFT_CORE_MODULE,),
                 ),

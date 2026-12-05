@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from core import __file__ as CORE_PACKAGE_FILE
 from core.module_manifest import GameModuleManifest
 from core.steam_install import (
     acf_install_dir as _acf_install_dir,
@@ -13,8 +14,12 @@ from core.steam_install import (
     steamapps_candidates as _steamapps_candidates,
 )
 
+BACKEND_ROOT = Path(CORE_PACKAGE_FILE).resolve().parents[1]
 MODULE_DIR = Path(__file__).resolve().parent
-MODULE_MANIFEST = GameModuleManifest.load(MODULE_DIR / 'module.json')
+MODULE_MANIFEST_PATH = MODULE_DIR / 'module.json'
+if not MODULE_MANIFEST_PATH.is_file():
+    MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
+MODULE_MANIFEST = GameModuleManifest.load(MODULE_MANIFEST_PATH)
 
 # Resident Lua source is trusted Trainer-owned code and is substantially larger
 # than a normal dispatch. Keep its input budget bounded, but separate it from
@@ -31,7 +36,10 @@ LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS = 30.0
 HOME = Path.home()
 _INITIAL_HOME = HOME
 STEAMAPPS = HOME / 'Library/Application Support/Steam/steamapps'
-_RAW_MODULE = json.loads((MODULE_DIR / 'module.json').read_text(encoding='utf-8'))
+_RAW_MODULE = json.loads(MODULE_MANIFEST_PATH.read_text(encoding='utf-8'))
+MODULE_NATIVE_DIR = MODULE_DIR / 'native'
+if not MODULE_NATIVE_DIR.is_dir():
+    MODULE_NATIVE_DIR = MODULE_MANIFEST_PATH.parent / 'native'
 STEAM_APP_ID = MODULE_MANIFEST.steam_app_id
 SUPPORTED_BUILD = _RAW_MODULE['supportedBuild']
 if STEAM_APP_ID is None:
@@ -117,4 +125,10 @@ def supported_reference_path(name: str, module_file: Path = Path(__file__)) -> P
                     if isinstance(item, dict) and item.get('source') == '@supportedBuild/' + name]
     if len(destinations) != 1 or not isinstance(destinations[0], str):
         raise LookupError(f'Hades II reference file {name!r} is not a declared supportedBuild app resource.')
-    return MODULE_MANIFEST.module_resource_path(destinations[0], module_dir=Path(module_file).parent)
+    module_dir = Path(module_file).resolve().parent
+    backend_source = _RAW_MODULE.get('backend', {}).get('sourceDirectory')
+    if (backend_source and module_dir.name == backend_source
+            and module_dir.parent.name == MODULE_MANIFEST.id
+            and module_dir.parent.parent.name == 'Modules'):
+        module_dir = module_dir.parent
+    return MODULE_MANIFEST.module_resource_path(destinations[0], module_dir=module_dir)

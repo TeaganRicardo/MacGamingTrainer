@@ -25,7 +25,7 @@ from games.hades2.transport_client import Hades2LuaTransport
 
 def _maximum_subprocess_calls(function):
     """Count bounded commands, including calls hidden in preparation helpers."""
-    tree = ast.parse((ROOT / "Backend/games/hades2/preparation.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "Modules/hades2/backend/preparation.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 
     @lru_cache(None)

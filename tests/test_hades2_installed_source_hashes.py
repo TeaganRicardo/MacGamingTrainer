@@ -22,7 +22,7 @@ from games.hades2.save_workspace import Hades2SaveWorkspace
 from supported_build import supported_reference_directory
 
 NAME = "installed_source_hashes.json"
-MANIFEST = json.loads((ROOT / "Backend/games/hades2/module.json").read_text(encoding="utf-8"))
+MANIFEST = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))
 SNAPSHOT = supported_reference_directory("hades2") / NAME
 OWNERS = json.loads(SNAPSHOT.read_text(encoding="utf-8"))["owners"]
 STORY_HASH = OWNERS["storyReset"]["files"]["StoryResetData.lua"]
@@ -82,9 +82,9 @@ else:
 assert dict(supported_source_hashes("storyReset")) == {"StoryResetData.lua": STORY_HASH}
 assert dict(supported_source_hashes("questRewardOwners")) == REWARD_HASHES
 for consumer in ("save_investigation.py", "save_quest_rewards.py"):
-    source = (ROOT / "Backend/games/hades2" / consumer).read_text(encoding="utf-8")
+    source = (ROOT / "Modules/hades2/backend" / consumer).read_text(encoding="utf-8")
     assert not re.search(r"\b[0-9a-f]{64}\b", source), consumer
-generated = (ROOT / "Backend/games/hades2/save_native_ids.py").read_text(encoding="utf-8")
+generated = (ROOT / "Modules/hades2/backend/save_native_ids.py").read_text(encoding="utf-8")
 assert not hasattr(save_native_ids, "QUEST_REWARD_OWNER_SHA256")
 assert STORY_HASH not in generated
 

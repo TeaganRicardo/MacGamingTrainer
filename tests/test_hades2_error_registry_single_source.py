@@ -109,7 +109,7 @@ assert not error_presentation._unreachable(error_presentation.REGISTRY)
 
 # Every player-facing raise site in Hades II carries a valid key whose
 # placeholder count matches its arguments, and zero raw CJK prose raises exist.
-EN = json.loads((ROOT / "Sources/Hades2/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8"))["entries"]
+EN = json.loads((ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8"))["entries"]
 HOST_EN = {
     match.group(1): match.group(2)
     for raw in (ROOT / "Resources/Localization/en.lproj/Host.strings").read_text(encoding="utf-8").splitlines()
@@ -174,7 +174,7 @@ def _key_and_args(call: ast.Call, fn: str):
 
 raw_cjk_raises = []
 bad_typed_keys = []
-for path in sorted((ROOT / "Backend/games/hades2").glob("*.py")):
+for path in sorted((ROOT / "Modules/hades2/backend").glob("*.py")):
     if path.name == "error_presentation.py":
         continue
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -228,8 +228,8 @@ assert not bad_typed_keys, bad_typed_keys
 hades1_en = json.loads((ROOT / "Modules/hades/frontend/Presentation/Localization/hades.en.json").read_text(encoding="utf-8"))["entries"]
 assert "hades.saveEditor.error" not in hades1_en
 for path in [
-    *sorted((ROOT / "Backend/games/hades").glob("*.py")),
-    *sorted((ROOT / "Sources/Hades").rglob("*.swift")),
+    *sorted((ROOT / "Modules/hades/backend").glob("*.py")),
+    *sorted((ROOT / "Modules/hades/frontend").rglob("*.swift")),
 ]:
     text = path.read_text(encoding="utf-8")
     assert '"hades.saveEditor.error"' not in text and "'hades.saveEditor.error'" not in text, path

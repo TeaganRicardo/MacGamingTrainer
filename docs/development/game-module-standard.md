@@ -32,13 +32,13 @@ Rules are tagged by how they are enforced:
 ## 2. Architecture, Module Boundaries & Core Purity
 
 1. **Strict Module Import Graph (`Tools/product_support.py`)** `[CI-enforced]`
-   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `Modules/<id>/backend/`, or the legacy `Sources/<Game>/` and `Backend/games/<id>/` paths).
+   - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `Modules/<id>/backend/`).
    - Core (`Sources/Core/**`, `Backend/core/**`) extracts shared mechanisms once two modules require them, and **Core never imports or names game-specific mechanics**.
    - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
    - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
-   - Every shipping game module, whether its manifest is at `Modules/<id>/module.json` or legacy `Backend/games/<id>/module.json`, MUST declare `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
+   - Every shipping game module declares its manifest at `Modules/<id>/module.json` and MUST include `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
    - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
@@ -57,10 +57,10 @@ Rules are tagged by how they are enforced:
 1. **Cross-Layer Module Naming (`module.json`, Swift, Localization)** `[Hard review rule]`
    - What is checked automatically:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
-     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/` (single-folder layout) or legacy `Backend/games/<id>/`, with a folder name matching the manifest `id` and no duplicate IDs across roots.
-     - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`) or under legacy `Sources/<Game>/`. The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
+     - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/`, with a folder name matching the manifest `id`.
+     - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`). The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
      - [`Tools/package_app.py`](../../Tools/package_app.py) (`stage-runtime`) stages the runtime backend and resources from the normalized build selection. Backend code goes into `Contents/Resources/Backend/games/<id>/`, omitting build-only `.c`/`.h` sources, entitlements plists, and `__pycache__`. Inside a module's `backend/` package, prefer relative imports (`from .foo import bar`) to keep imports within the package.
-     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Sources/*/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
+     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Modules/*/frontend/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
 
@@ -70,19 +70,19 @@ Rules are tagged by how they are enforced:
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
 | `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `dead_cells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
-| Swift module & folder | `Sources/<PascalCase>/` | `Sources/Hades2/`, `Sources/DeadCells/`, `Sources/AstralAscent/` | `Sources/dead_cells/`, monolithic single file |
+| Swift module & folder | `Modules/<id>/frontend/` | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/dead_cells/frontend/` | `Sources/dead_cells/`, monolithic single file |
 | `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadCells.`, `astralAscent.` | `dead_cells.`, shared prefixes |
 | Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `dead_cells.en.json`, `dead_cells.zh-CN.json` | Scattered ad-hoc JSON paths |
 
 2. **Canonical Directory & File Decomposition** `[Hard review rule]`
    - Never collapse an entire production module into one monolithic `<Game>Module.swift`. Decompose responsibilities cleanly across matching Swift & Python layers:
-     - **Swift frontend (`Modules/<id>/frontend/` or legacy `Sources/<PascalCase>/`)**:
+     - **Swift frontend (`Modules/<id>/frontend/`)**:
        - `Generated/` (`<Prefix>Command.generated.swift`, generated descriptors/feature specs)
        - `<Prefix>Module.swift` (`TrainerGameModule` conformance & catalog/search/management wiring), `<Prefix>Model.swift`, `<Prefix>View.swift` (or `<Prefix>TrainerView.swift`), `<Prefix>Cheats.swift`, `<Prefix>Types.swift`, `<Prefix>CurrentIssues.swift`
        - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json`
        - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
-     - **Python backend (`Modules/<id>/backend/` or legacy `Backend/games/<id>/`)**:
+     - **Python backend (`Modules/<id>/backend/`)**:
        - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
@@ -105,7 +105,7 @@ Rules are tagged by how they are enforced:
 
 ### 3.3 Single-folder checkout
 
-For a new module, copy the Reference template into `Modules/<id>/` and move its manifest to `Modules/<id>/module.json`. Set `frontend.sourceDirectory` to `frontend`, give `frontend.swiftModule` its own name, and make resource sources relative to the module. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. The existing Hades checkouts can use the legacy layout during the migration.
+For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`.
 
 For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
 
@@ -208,7 +208,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 2. **Visible-Order Digit Allocation, Physical QWERTY Mapping & Dedicated Chords (`HotkeyChord.swift`)** `[Regression-tested]` `[Hard review rule]`
    - Hotkeys use physical ANSI QWERTY keycodes (`HotkeyChord.defaultKeys`) across 4 canonical modifier layers in [`HotkeyChord.swift`](../../Sources/Core/Input/HotkeyChord.swift#L47-L120) so shortcuts stay layout-stable even when a CJK IME is active.
    - `TrainerHotkeyLayout.defaultLayout(orderedActions:dedicated:)` assigns non-dedicated actions in visible top-to-bottom order starting with the easiest-to-remember digit layer (**`⌃⌥1`–`⌃⌥9`, `⌃⌥0`**), followed by physical QWERTY letters (`Q`–`M`) — which is why `common` (`常用功能` / `Common Controls`) places the game's most frequently used toggle cheats immediately after `values`.
-   - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Sources/Hades2/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Modules/hades/frontend/HadesTypes.swift#L457-L467).
+   - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Modules/hades2/frontend/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Modules/hades/frontend/HadesTypes.swift#L457-L467).
 
 3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
    - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings.

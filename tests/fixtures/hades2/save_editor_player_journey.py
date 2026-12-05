@@ -14,10 +14,10 @@ from pathlib import Path
 
 from core.adapter import GameAdapter, GameAdapterContext
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_resolution import SaveProviderContext
 from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.command_contract import Hades2CommandContract
+from games.hades2.config import MODULE_MANIFEST
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_provider import Hades2SaveProvider
 
@@ -213,8 +213,8 @@ def main():
  { Id = "Hecate_9999" DisplayName = "A resettable scene" Event = "HecatePostTrueEnding01" }
  { Id = "Legacy_0001" DisplayName = "Boolean speech fixture" Event = "HecateJourney01" }
 ] }''')
-    module = Path(sys.modules[Hades2Adapter.__module__].__file__).parent
-    protocol = json.loads((module / "module.json").read_text())["protocolVersion"]
+    module = MODULE_MANIFEST.source_path.parent
+    protocol = MODULE_MANIFEST.module_protocol_version
     spec = SaveManagementSpec(
         roots=(SaveRootSpec("main", str(saves), ("Profile*.sav", "activeProfile")),),
         provider="games.hades2.save_provider:Hades2SaveProvider",

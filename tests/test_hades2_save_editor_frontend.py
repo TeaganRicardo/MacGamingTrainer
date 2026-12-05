@@ -22,11 +22,11 @@ PYTHON = sys.executable
 if not SWIFTC:
     raise SystemExit("swiftc required")
 
-view_source = (ROOT / "Sources/Hades2/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
+view_source = (ROOT / "Modules/hades2/frontend/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
 if "coldApplyNotice" in view_source:
     raise SystemExit("Save Editor still exposes the stopped-only apply notice")
 for locale in ("hades2.en.json", "hades2.zh-CN.json"):
-    localization = (ROOT / "Sources/Hades2/Presentation/Localization" / locale).read_text(encoding="utf-8")
+    localization = (ROOT / "Modules/hades2/frontend/Presentation/Localization" / locale).read_text(encoding="utf-8")
     if '"hades2.saveEditor.applyOutcome.title"' not in localization:
         raise SystemExit(f"missing Save Editor apply outcome localization: {locale}")
 
@@ -2510,7 +2510,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     binary = td / "save_editor_frontend"
     home = td / "home"
     home.mkdir()
-    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
+    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
 
     for language in ("en", "zh-CN"):

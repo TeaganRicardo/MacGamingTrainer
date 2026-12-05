@@ -1265,13 +1265,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-text-edit-") as temporary:
             defer { RuntimeTextTrace.write("focus-notification:after \(String(describing:field)) active=\(active)") }
             if active { focus.wrappedValue = field }'''),
         ],
-        ROOT / "Sources/Hades2/Views/Hades2ValuesSection.swift": [
+        ROOT / "Modules/hades2/frontend/Views/Hades2ValuesSection.swift": [
             ("    private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {", r'''
     private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {
         RuntimeTextTrace.write("connection:enter money=\(String(describing:snapshot.money)) focus=\(String(describing:focusedField))")
         defer { RuntimeTextTrace.write("connection:exit") }'''),
         ],
-        ROOT / "Sources/Hades2/Views/Hades2ResourcesSection.swift": [
+        ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift": [
             ("    private func applyMaterialChanges(from previous: MaterialSnapshot, to current: MaterialSnapshot) {", r'''
     private func applyMaterialChanges(from previous: MaterialSnapshot, to current: MaterialSnapshot) {
         RuntimeTextTrace.write("catalog:enter \(String(describing:previous)) -> \(String(describing:current))")
@@ -1328,7 +1328,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-text-edit-") as temporary:
     # have already reached the final native editor episode.
     for journey in os.environ.get("MGT_TEXT_EDIT_JOURNEYS", "editing,management,controls,navigation").split(","):
         fixture = td / journey; fixture.mkdir()
-        worker = fixture / "worker.py"; worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"])))
+        worker = fixture / "worker.py"; worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])))
         home = fixture / "home"; home.mkdir()
         env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
         print(f"runtime_text_edit_completion_launch:{journey}", flush=True)

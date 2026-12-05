@@ -112,7 +112,7 @@ func wait(_ predicate: () -> Bool) {
 with tempfile.TemporaryDirectory(prefix='mgt-chaos-gate-frontend-') as directory:
     temp = Path(directory)
     main, worker, binary = temp / 'main.swift', temp / 'worker.py', temp / 'fixture'
-    main.write_text(HARNESS); worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"])))
+    main.write_text(HARNESS); worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])))
     home = temp / 'home'; home.mkdir()
     compile_swift_test(
         games=('hades2',),

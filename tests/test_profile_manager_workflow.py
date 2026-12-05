@@ -233,7 +233,7 @@ print("profile_selection_workflow_ok")
 # compatibility remain at the game boundary; Core never decodes a profile.
 for path, start, end in (
     ("Modules/hades/frontend/HadesManagement.swift", "struct HadesProfileManagerView", "struct HadesDiagnosticsView"),
-    ("Sources/Hades2/Views/Hades2ManagementViews.swift", "struct Hades2ProfileManagerView", "struct Hades2DiagnosticsView"),
+    ("Modules/hades2/frontend/Views/Hades2ManagementViews.swift", "struct Hades2ProfileManagerView", "struct Hades2DiagnosticsView"),
 ):
     source = (ROOT / path).read_text()
     adapter = source[source.index(start):source.index(end)]
@@ -243,7 +243,7 @@ for path, start, end in (
         assert command in adapter
     assert "ManagementError(model, localization: localization)" in adapter
 
-hades2 = (ROOT / "Sources/Hades2/Views/Hades2ManagementViews.swift").read_text()
+hades2 = (ROOT / "Modules/hades2/frontend/Views/Hades2ManagementViews.swift").read_text()
 assert "model.profileShortcutWarning.map" in hades2
 assert ".onDisappear { model.clearProfileShortcutWarning() }" in hades2
 print("profile_manager_module_adapters_ok")

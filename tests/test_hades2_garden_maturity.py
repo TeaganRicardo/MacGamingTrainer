@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-garden-maturity-") as temporary:
     harness.write_text(HARNESS)
     for scenario in ("normal", "presentationFailure", "offMap"):
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            [LUA, str(harness), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT), scenario],
             capture_output=True, text=True, timeout=30,
         )

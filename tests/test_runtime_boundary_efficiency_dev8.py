@@ -16,7 +16,7 @@ from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpContr
 
 base = Path(tempfile.mkdtemp(prefix='mgt-runtime-boundary-dev8-'))
 context = hades2_adapter_context(base)
-runtime_source = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+runtime_source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
 
 
 class FakeTransport:

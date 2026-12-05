@@ -508,7 +508,7 @@ else:
 
 # 3. Hades II catalog validation, profile migration, and bilingual label resolution.
 HADES2_CHEAT_CATALOG.validate_commands(HADES2_COMMAND_SPECS)
-hades2_protocol = json.loads((ROOT / "Backend/games/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"]
+hades2_protocol = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"]
 assert hades2_protocol == 25
 assert HADES2_PROFILE_SCHEMA_VERSION == 7
 
@@ -781,7 +781,7 @@ struct CheatDefinitionHarness {
             ),
             SwiftModule(
                 "Hades2CheatsFixture",
-                [ROOT / "Sources/Hades2/Hades2Cheats.swift"],
+                [ROOT / "Modules/hades2/frontend/Hades2Cheats.swift"],
                 (SWIFT_CORE_MODULE,),
             ),
         ],

@@ -13,7 +13,7 @@ failures=()
 run() { echo "==> $1"; if "${@:2}"; then echo "PASS: $1"; else failures+=("$1"); echo "FAIL: $1" >&2; fi; }
 
 tests="$(python3 Tools/test_platform.py linux)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
-run "Compile backend" python3 -m compileall -q Backend
+run "Compile backend" python3 -m compileall -q Backend Modules
 run "Validate game modules" python3 Tools/validate_game_module.py --all
 for test in $tests; do
   run "$test" python3 "$test"

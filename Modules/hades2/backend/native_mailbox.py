@@ -9,6 +9,7 @@ from core.command_mailbox import (  # noqa: F401 - re-exported install status va
     INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, check_install_status,
 )
 from .native_library import load_native_library
+from .config import MODULE_NATIVE_DIR
 from .operation_budgets import LUA_CLEANUP_TIMEOUT_SECONDS, LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
@@ -34,7 +35,7 @@ class CommandMailboxLibrary:
 
 
 def prepare_command_mailbox(transport, lldb):
-    path = Path(__file__).with_name("native") / "libMGTCommandMailbox.dylib"
+    path = MODULE_NATIVE_DIR / "libMGTCommandMailbox.dylib"
     try:
         library = load_native_library(
             transport, lldb, path, abi_symbol="MGTMailboxABI", abi_version=2,

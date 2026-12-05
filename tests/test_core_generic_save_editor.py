@@ -1222,7 +1222,7 @@ def main() -> None:
             next_map_name="F_Opening01",
         )
         (h2_saves / "Profile1.sav").write_bytes(Hades2SaveDocument(h2_header, [h2_root]).to_bytes())
-        h2_manifest = GameModuleManifest.load(ROOT / "Backend/games/hades2/module.json")
+        h2_manifest = GameModuleManifest.load(ROOT / "Modules/hades2/module.json")
         h2_spec = SaveManagementSpec(
             roots=(SaveRootSpec("main", str(h2_saves), ("Profile*.sav", "activeProfile")),),
             provider="games.hades2.save_provider:Hades2SaveProvider",

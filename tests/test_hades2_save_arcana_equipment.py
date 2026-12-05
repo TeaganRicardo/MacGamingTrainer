@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-arcana-equipment-") as temporary:
         restore_policy="hotPreferred", staged_restore=True,
     )
     service = CoreSaveService("hades2", spec, base / "data", lambda: False,
-        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "no-game")))
+        provider_loader=lambda _target: Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=base / "no-game")))
     editor = Hades2SaveWorkspace.open(service, game_path=base / "no-game")
     rows = {row["id"]: row for row in editor.query(domain="progression", language="en", limit=200)["items"]}
     assert rows["card:ChanneledCast:Equipped"]["editable"], "reliable native equipment Boolean is read-only"

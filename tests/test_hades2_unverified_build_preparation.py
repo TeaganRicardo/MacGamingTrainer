@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-verified-build-") as directory:
             setattr(preparation, name, value)
 
 symbols = __import__("json").loads(
-    (Path(__file__).resolve().parents[1] / "Backend/games/hades2/symbols.json").read_text()
+    (Path(__file__).resolve().parents[1] / "Modules/hades2/backend/symbols.json").read_text()
 )
 assert "uuid" not in symbols, "symbols must not duplicate module supportedBuild identity"
 assert symbols["symbols"]["_ZN3sgg5World6UpdateEf"]["rva"] == 2463044

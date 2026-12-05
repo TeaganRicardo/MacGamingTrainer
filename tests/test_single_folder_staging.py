@@ -40,25 +40,19 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
             capture_output=True,
         )
 
-    legacy = checkout / "Backend/games/legacy_fixture"
-    legacy.mkdir(parents=True)
-    (legacy / "module.json").write_text(json.dumps({"id": "legacy_fixture"}), encoding="utf-8")
-    mixed_layout = discover_ids()
-    assert mixed_layout.returncode == 0 and mixed_layout.stdout.strip() == "legacy_fixture,reference_fixture", (
-        mixed_layout.stdout, mixed_layout.stderr
-    )
+    old_manifest = checkout / "Backend/games/reference_fixture/module.json"
+    old_manifest.parent.mkdir(parents=True)
+    old_manifest.write_text("{}", encoding="utf-8")
+    discovered = discover_ids()
+    assert discovered.returncode == 0 and discovered.stdout.strip() == MODULE_ID, discovered
+    old_manifest.unlink()
 
-    duplicate = checkout / "Backend/games/reference_fixture"
-    duplicate.mkdir()
-    (duplicate / "module.json").write_text(json.dumps({"id": MODULE_ID}), encoding="utf-8")
-    duplicate_layout = discover_ids()
-    assert duplicate_layout.returncode != 0 and "duplicate" in duplicate_layout.stderr.lower(), (
-        duplicate_layout.stdout, duplicate_layout.stderr
-    )
-    (duplicate / "module.json").unlink()
-    duplicate.rmdir()
-    (legacy / "module.json").unlink()
-    legacy.rmdir()
+    misplaced = module / "extra/module.json"
+    misplaced.parent.mkdir()
+    misplaced.write_bytes((module / "module.json").read_bytes())
+    invalid_layout = discover_ids()
+    assert invalid_layout.returncode != 0 and "directly under" in invalid_layout.stderr, invalid_layout
+    misplaced.unlink()
 
     tool(checkout, "generate_module_commands.py", "--check")
 

@@ -5,9 +5,9 @@ from pathlib import Path
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 root = Path(__file__).resolve().parents[1]
-hades_sources = list((root/'Sources/Hades2').rglob('*.swift'))
+hades_sources = list((root/'Modules/hades2/frontend').rglob('*.swift'))
 texts = {path: path.read_text() for path in hades_sources}
-model = texts[root/'Sources/Hades2/Hades2Model.swift']
+model = texts[root/'Modules/hades2/frontend/Hades2Model.swift']
 
 # Repeating timers are a known performance hazard because status/connect can
 # cross the LLDB/Lua boundary. Save restore is now Host-event-driven as well,
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-background-boundary-") as temporary
             SwiftModule(SWIFT_CORE_MODULE, [root / "Sources/Core/Runtime/TrainerDeferredReadinessGate.swift"]),
             SwiftModule(
                 "Hades2",
-                [root / "Sources/Hades2/Services/Hades2RunLogRefreshGate.swift"],
+                [root / "Modules/hades2/frontend/Services/Hades2RunLogRefreshGate.swift"],
                 (SWIFT_CORE_MODULE,),
             ),
         ],

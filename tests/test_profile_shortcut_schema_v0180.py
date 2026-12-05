@@ -108,4 +108,4 @@ print('profile_shortcut_schema_v0180_ok')
 
 # Backend persistence must not mirror Swift's action enum; future shortcut actions
 # should not require a second manual allowlist update.
-assert '_SHORTCUT_ACTIONS = (' not in (root/'Backend/games/hades2/profile_service.py').read_text()
+assert '_SHORTCUT_ACTIONS = (' not in (root/'Modules/hades2/backend/profile_service.py').read_text()

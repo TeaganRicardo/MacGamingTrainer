@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,13 +22,6 @@ def create_project(checkout: Path) -> Path:
 
     module = checkout / "Modules" / MODULE_ID
     shutil.copytree(ROOT / "ContractFixtures/reference_module", module)
-    manifest_path = module / "module.json"
-    (module / "backend/module.json").rename(manifest_path)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["frontend"].update(sourceDirectory="frontend", swiftModule="ReferenceFixture")
-    for item in manifest["appResources"]:
-        item["source"] = "frontend/" + item["source"].split("/", 2)[2]
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     return module
 
 
@@ -45,8 +37,8 @@ def tool(checkout: Path, name: str, *arguments: str | Path, check: bool = True) 
     return completed
 
 
-def stage_project(checkout: Path, resources: Path) -> Path:
+def stage_project(checkout: Path, resources: Path, game_selection: str = MODULE_ID) -> Path:
     selection = checkout / "reference-selection.json"
-    selection.write_text(tool(checkout, "product_support.py", MODULE_ID).stdout, encoding="utf-8")
+    selection.write_text(tool(checkout, "product_support.py", game_selection).stdout, encoding="utf-8")
     tool(checkout, "package_app.py", "stage-runtime", selection, checkout, resources)
     return resources / "Backend"

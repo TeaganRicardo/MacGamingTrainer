@@ -3,6 +3,7 @@ MGT_PLATFORM = "macos"
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from fixture_budgets.multi_game import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from reference_module_project import create_project, stage_project
 import json
 import os
 import shutil
@@ -663,17 +664,13 @@ print("reference_fixture_session_integration_ok")
 """
 
 assert not (ROOT / "Backend/games/reference_fixture").exists()
-assert not (ROOT / "Sources/ReferenceFixture").exists()
+assert not (ROOT / "Modules/reference_fixture").exists()
 
 with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     temp = Path(td)
     project = temp / "project"
-    (project / "Backend/games").mkdir(parents=True)
-    (project / "Sources").mkdir(parents=True)
-
-    shutil.copytree(ROOT / "Backend/core", project / "Backend/core")
-    shutil.copytree(FIXTURE / "backend", project / "Backend/games/reference_fixture")
-    adapter_path = project / "Backend/games/reference_fixture/adapter.py"
+    module = create_project(project)
+    adapter_path = module / "backend/adapter.py"
     adapter_path.write_text(adapter_path.read_text() + r'''
 
 # A test-only barrier holds the actual Profile payload across a Host target change.
@@ -706,17 +703,17 @@ def _held_diagnostics_dispatch(self, command, params, request_id=None):
     return result
 ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
 ''')
-    variant_path = project / "Backend/games/reference_fixture/module.json"
+    variant_path = module / "module.json"
     variant = json.loads(variant_path.read_text())
     variant["targetApplication"] = {"processName": "ReferenceTarget",
         "executablePathSuffix": "Expected/ReferenceTarget"}
     variant_path.write_text(json.dumps(variant))
-    shutil.copytree(ROOT / "Sources/Core", project / "Sources/Core")
-    shutil.copytree(FIXTURE / "frontend", project / "Sources/ReferenceFixture")
+    resources = temp / "Reference.app/Contents/Resources"
+    backend = stage_project(project, resources)
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.
-    model_path = project / "Sources/ReferenceFixture/ReferenceFixtureModule.swift"
+    model_path = module / "frontend/ReferenceFixtureModule.swift"
     model_source = model_path.read_text()
     connected = "    private(set) var connected = false"
     assert model_source.count(connected) == 1
@@ -729,8 +726,6 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
             ROOT / f"Resources/Localization/{language}.lproj",
             project / f"{language}.lproj",
         )
-    shutil.copytree(ROOT / "Tools", project / "Tools")
-    shutil.copy2(ROOT / "Info.plist", project / "Info.plist")
 
     main_swift = project / "main.swift"
     main_swift.write_text(harness + main_actor_entrypoint(journey), encoding="utf-8")
@@ -761,13 +756,13 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
     with subprocess.Popen([str(target)]) as target_process, subprocess.Popen([str(unrelated)]) as unrelated_process:
         try:
             proc = launch_fixture(
-                [str(binary), str(project / "Backend/core/server.py"), FixtureWorker(PYTHON), str(target_process.pid), "session"],
+                [str(binary), str(backend / "core/server.py"), FixtureWorker(PYTHON), str(target_process.pid), "session"],
                 cwd=project, env=env, text=True, capture_output=True,
                 journey="native.reference_fixture_session_integration", budgets=JOURNEY_BUDGETS,
             )
             target_process.terminate()
             target_process.wait(timeout=5)
-            launch_fixture([str(binary), str(project / "Backend/core/server.py"), FixtureWorker(PYTHON), "absent", "identity-only"],
+            launch_fixture([str(binary), str(backend / "core/server.py"), FixtureWorker(PYTHON), "absent", "identity-only"],
                            cwd=project, env=env, check=True, journey="reference_fixture.suffix_identity", budgets=JOURNEY_BUDGETS)
         finally:
             for process in (target_process, unrelated_process):
@@ -787,6 +782,6 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
     )
 
 assert not (ROOT / "Backend/games/reference_fixture").exists()
-assert not (ROOT / "Sources/ReferenceFixture").exists()
+assert not (ROOT / "Modules/reference_fixture").exists()
 
 print("reference_fixture_session_integration_test_ok")

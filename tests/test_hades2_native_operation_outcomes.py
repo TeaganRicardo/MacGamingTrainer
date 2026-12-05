@@ -427,7 +427,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-outcomes-") as temporary:
         harness = Path(temporary) / (name + ".lua")
         harness.write_text(source)
         result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Backend/games/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
+            [LUA, str(harness), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
             capture_output=True,
             text=True,
             timeout=30,

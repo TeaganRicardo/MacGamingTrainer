@@ -145,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-force-enable-rerolls-frontend-') as
     binary = td / 'force-rerolls'
     worker = td / 'worker.py'
     main.write_text(HARNESS)
-    worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Backend/games/hades2/module.json").read_text())["protocolVersion"])))
+    worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])))
     home = td / 'home'
     home.mkdir()
     compile_swift_test(

@@ -3,7 +3,7 @@
 A user-facing failure must be readable in every supported language, but the
 backend does not know the Host language. So a Hades-owned failure carries a
 stable presentation *key* on the wire; the shipped bilingual tables
-(`Sources/Hades2/Presentation/Localization/hades2.<lang>.json`) own the wording and
+(`Modules/hades2/frontend/Presentation/Localization/hades2.<lang>.json`) own the wording and
 the Host resolves the key when it renders the message.
 
 Python raise sites construct `Hades2PresentationError`, `Hades2ValueError`,

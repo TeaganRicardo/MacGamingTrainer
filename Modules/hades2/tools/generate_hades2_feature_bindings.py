@@ -60,7 +60,7 @@ def _validated_multipliers():
 def render_swift():
     rows = _validated_multipliers()
     lines = [
-        "// Generated from Backend/games/hades2/schema.py. Do not edit.",
+        "// Generated from Modules/hades2/backend/schema.py. Do not edit.",
         "import Foundation",
         "",
         "enum Hades2FeatureKey: String, CaseIterable, Hashable {",

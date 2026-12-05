@@ -77,14 +77,14 @@ with tempfile.TemporaryDirectory(prefix='mgt-query-loading-') as temporary:
     assert query._image_uuid(image) == UUID.hex().upper()
     target = Target(Module()); process = Process(target)
     transport = SimpleNamespace(runtime_uuid='supported', known_uuid='supported', target=target, process=process)
-    with patch.object(query, '__file__', str(module_root / 'native_effect_query.py')):
+    with patch.object(query, 'MODULE_NATIVE_DIR', native):
         assert query.prepare_native_query(transport, lldb) == query.NativeQueryLibrary(200, target.game_base)
         assert process.loaded == 0, 'Reconnect reloaded an already matched image'
         assert process.options.StopOthers is True and process.options.TryAllThreads is False
         alias = module_root / 'alias'
         alias.symlink_to(module_root, target_is_directory=True)
         target.canonical_path = image.resolve()
-        with patch.object(query, '__file__', str(alias / 'native_effect_query.py')):
+        with patch.object(query, 'MODULE_NATIVE_DIR', alias / 'native'):
             assert query.prepare_native_query(transport, lldb) == query.NativeQueryLibrary(200, target.game_base)
         assert process.loaded == 0, 'Path alias reloaded the same process-lifetime image'
         target.canonical_path = None

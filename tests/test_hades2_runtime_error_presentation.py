@@ -24,7 +24,7 @@ class RuntimeErrorHarnessAdapter(GameAdapter):
             game_id="hades2",
             display_name="Hades II",
             module_protocol_version=5,
-            module_dir=ROOT / "Backend/games/hades2",
+            module_dir=ROOT / "Modules/hades2/backend",
             public_metadata={},
         ))
         self.state = {"connected": True, "scene": "run"}

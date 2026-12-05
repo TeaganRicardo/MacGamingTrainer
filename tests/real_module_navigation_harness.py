@@ -614,14 +614,14 @@ def run_real_module_navigation(root: Path, *, startup_only: bool = False) -> Non
             localized.mkdir()
             shutil.copy2(root / "Resources/Localization" / f"{language}.lproj/Host.strings", localized / "Host.strings")
         sys.path.insert(0, str(root / "Tools"))
-        from module_support import HOST_PROTOCOL_VERSION
+        from module_support import HOST_PROTOCOL_VERSION, manifest_path
 
         for game in ("hades", "hades2", "startup_early", "startup_late"):
             folder = project / game
             folder.mkdir()
             (folder / "worker.py").write_text(WORKER)
             is_startup_fixture = game.startswith("startup_")
-            manifest = json.loads((root / "Backend/games" / ("hades" if is_startup_fixture else game) / "module.json").read_text())
+            manifest = json.loads(manifest_path("hades" if is_startup_fixture else game).read_text())
             (folder / "fixture.json").write_text(json.dumps({
                 "game": "startup_fixture" if is_startup_fixture else game, "hostProtocolVersion": HOST_PROTOCOL_VERSION,
                 "moduleProtocolVersion": manifest["protocolVersion"],

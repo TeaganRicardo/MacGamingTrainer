@@ -21,12 +21,13 @@ def test_per_module_app_resource_namespacing() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-module-resources-ns-") as tmp:
         root = Path(tmp)
         for mod_id, dest in (("alpha", "Shared.json"), ("beta", "shared.json")):
-            mod_dir = root / "Backend/games" / mod_id
-            mod_dir.mkdir(parents=True)
-            frontend_dir = root / "Sources" / mod_id.capitalize()
-            frontend_dir.mkdir(parents=True)
+            mod_dir = root / "Modules" / mod_id
+            backend = mod_dir / "backend"
+            backend.mkdir(parents=True)
+            (backend / "__init__.py").touch()
+            frontend_dir = mod_dir / "frontend"
+            frontend_dir.mkdir()
             (frontend_dir / "Module.swift").write_text("// stub\n", encoding="utf-8")
-            (root / "Sources" / mod_id).mkdir(parents=True, exist_ok=True)
             res = mod_dir / "resource.json"
             res.write_text("{}\n", encoding="utf-8")
             (mod_dir / "module.json").write_text(
@@ -38,7 +39,8 @@ def test_per_module_app_resource_namespacing() -> None:
                         "protocolVersion": 1,
                         "backend": {"adapter": f"games.{mod_id}.adapter:Adapter"},
                         "frontend": {
-                            "sourceDirectory": f"Sources/{mod_id.capitalize()}",
+                            "sourceDirectory": "frontend",
+                            "swiftModule": mod_id.capitalize(),
                             "moduleType": f"{mod_id.capitalize()}Module",
                             "architectures": ["arm64"],
                             "minimumMacOS": "14.0",
@@ -48,7 +50,7 @@ def test_per_module_app_resource_namespacing() -> None:
                             "bundleIdentifier": f"com.example.{mod_id}",
                         },
                         "appResources": [
-                            {"source": f"Backend/games/{mod_id}/resource.json", "destination": dest}
+                            {"source": "resource.json", "destination": dest}
                         ],
                     }
                 ),
@@ -81,10 +83,10 @@ def test_per_module_app_resource_namespacing() -> None:
         assert destinations == ["Modules/alpha/Shared.json", "Modules/beta/shared.json"], destinations
 
         # Intra-module case-insensitive collision must still fail.
-        dup_manifest = root / "Backend/games/alpha/module.json"
+        dup_manifest = root / "Modules/alpha/module.json"
         dup_data = json.loads(dup_manifest.read_text(encoding="utf-8"))
         dup_data["appResources"].append(
-            {"source": "Backend/games/alpha/resource.json", "destination": "shared.json"}
+            {"source": "resource.json", "destination": "shared.json"}
         )
         dup_manifest.write_text(json.dumps(dup_data), encoding="utf-8")
         dup_result = subprocess.run(

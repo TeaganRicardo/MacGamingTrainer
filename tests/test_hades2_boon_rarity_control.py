@@ -66,6 +66,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-boon-rarity-") as temporary:
     script = Path(temporary) / "rarity.lua"
     script.write_text(harness)
     subprocess.run([require_lua52("boon rarity on/off control"), str(script),
-                    str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+                    str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
                     str(RESIDENT_DISPATCH_CONTRACT)], check=True, timeout=30)
 print("hades2_boon_rarity_control_ok")

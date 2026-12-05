@@ -32,7 +32,7 @@ class FakeAdapter:
         raise AssertionError("diagnostic export must not enumerate private user Profiles")
 
 
-diagnostics_source = (ROOT / "Backend/games/hades2/diagnostics.py").read_text(encoding="utf-8")
+diagnostics_source = (ROOT / "Modules/hades2/backend/diagnostics.py").read_text(encoding="utf-8")
 assert not hasattr(diagnostics, "export_diagnostics"), "Python export_diagnostics ZIP builder must be removed"
 assert "export_diagnostics" not in command_contract.COMMAND_SPECS
 for forbidden in ("zipfile", "current-session.json", "trainer-host.log", "log_dir"):
@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-diagnostics-contract-") as t
     home = Path(td) / "home"
     adapter = FakeAdapter(hades2_adapter_context(home))
     en_entries = json.loads(
-        (ROOT / "Sources/Hades2/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8")
+        (ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.en.json").read_text(encoding="utf-8")
     )["entries"]
     zh_entries = json.loads(
-        (ROOT / "Sources/Hades2/Presentation/Localization/hades2.zh-CN.json").read_text(encoding="utf-8")
+        (ROOT / "Modules/hades2/frontend/Presentation/Localization/hades2.zh-CN.json").read_text(encoding="utf-8")
     )["entries"]
 
     with (

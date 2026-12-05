@@ -12,7 +12,7 @@ from games.hades2.persistence import PersistenceError
 from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
 from swift_test_compiler import SwiftModule, compile_swift_test
 
-model = (ROOT/'Sources/Hades2/Hades2Model.swift').read_text()
+model = (ROOT/'Modules/hades2/frontend/Hades2Model.swift').read_text()
 
 start = model.index('    private func detachForTermination')
 termination = model[start:model.index('\n}\n\nprivate extension Hades2FeatureKey', start)]
@@ -93,9 +93,9 @@ with tempfile.TemporaryDirectory(prefix='mgt-exit-swift-') as temporary:
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files; the harness carries the extracted termination text.
     compile_swift_test(
-        modules=[SwiftModule('Hades2', [ROOT/'Sources/Hades2/Hades2Types.swift',
-                                        ROOT/'Sources/Hades2/Generated/Hades2Feature.generated.swift',
-                                        ROOT/'Sources/Hades2/Generated/Hades2Command.generated.swift'])],
+        modules=[SwiftModule('Hades2', [ROOT/'Modules/hades2/frontend/Hades2Types.swift',
+                                        ROOT/'Modules/hades2/frontend/Generated/Hades2Feature.generated.swift',
+                                        ROOT/'Modules/hades2/frontend/Generated/Hades2Command.generated.swift'])],
         harness_sources=[source], output=executable, cwd=ROOT,
     )
     result = subprocess.run([str(executable)], text=True, capture_output=True)

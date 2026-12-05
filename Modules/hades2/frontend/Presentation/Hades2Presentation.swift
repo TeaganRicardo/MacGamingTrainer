@@ -9,7 +9,7 @@ import TrainerCore
 ///    `TrainerLocalizationStore`; module text stays here.
 /// 2. Native game vocabulary is not retyped. `{term:<registry key>}`
 ///    placeholders resolve through the authoritative terminology registry that
-///    `Backend/games/hades2/terminology.py` also validates, so one native label
+///    `Modules/hades2/backend/terminology.py` also validates, so one native label
 ///    keeps one identity and one target-build provenance.
 ///
 /// The bundled tables are packaged through module `appResources` under

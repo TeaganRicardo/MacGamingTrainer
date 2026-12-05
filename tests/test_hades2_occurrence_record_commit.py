@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-occurrence-record-") as directory:
         [
             LUA,
             str(script),
-            str(ROOT / "Backend/games/hades2/runtime/hades.lua"),
+            str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
             str(RESIDENT_DISPATCH_CONTRACT),
         ],
         capture_output=True,

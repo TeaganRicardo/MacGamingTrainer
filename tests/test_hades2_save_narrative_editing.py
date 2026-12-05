@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-narrative-editing-') as temporary:
         provider='games.hades2.save_provider:Hades2SaveProvider', hot_backup=True,
         restore_policy='hotPreferred', staged_restore=True)
     service = CoreSaveService('hades2', spec, base / 'data', lambda: False,
-        provider_loader=lambda _: Hades2SaveProvider(SaveProviderContext(ROOT / "Backend/games/hades2", game_path=base / "AbsentGame.app")))
+        provider_loader=lambda _: Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=base / "AbsentGame.app")))
     work = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
     work.stage('quest:QuestCatchFish', 'setEnum', 'Unrecorded')
     assert work.review()['actionCount'] == 0, 'absent→unrecorded created a no-op basket that Apply cannot write'

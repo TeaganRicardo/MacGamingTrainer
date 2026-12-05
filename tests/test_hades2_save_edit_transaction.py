@@ -237,7 +237,7 @@ class BusyProvider(DefaultSaveProvider):
         return True
 
 
-busy_provider = BusyProvider(SaveProviderContext(ROOT / "Backend/games/hades2"))
+busy_provider = BusyProvider(SaveProviderContext(ROOT / "Modules/hades2"))
 service, save_path, original, _state, _spec, _data_root = make_environment(
     "provider-busy",
     running=True,

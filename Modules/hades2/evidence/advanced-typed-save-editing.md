@@ -1,6 +1,6 @@
 # Advanced typed Save editing
 
-`Backend/games/hades2/save_advanced.py` owns raw writes by actual Lua type and a
+`Modules/hades2/backend/save_advanced.py` owns raw writes by actual Lua type and a
 unique path; `save_container.py` owns header, main-root structure and extra Lua
 payload edits. Unknown game meaning produces a warning; it does not remove write
 capability. Semantic workflows remain useful owners for recognizable operations

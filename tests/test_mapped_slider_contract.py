@@ -13,9 +13,9 @@ if not SWIFTC:
 mapping = ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"
 component = ROOT / "Sources/Core/UI/Primitives/TrainerMappedSlider.swift"
 time_warp_row = (ROOT / "Sources/Core/UI/Components/TrainerTimeWarpRow.swift").read_text()
-view = (ROOT / "Sources/Hades2/Views/Hades2CommonControlsSection.swift").read_text()
-model = (ROOT / "Sources/Hades2/Hades2Model.swift").read_text()
-snapshots = (ROOT / "Sources/Hades2/Views/Hades2ViewSnapshots.swift").read_text()
+view = (ROOT / "Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift").read_text()
+model = (ROOT / "Modules/hades2/frontend/Hades2Model.swift").read_text()
+snapshots = (ROOT / "Modules/hades2/frontend/Views/Hades2ViewSnapshots.swift").read_text()
 
 assert mapping.is_file()
 assert component.is_file()
@@ -29,7 +29,7 @@ assert "text: gameSpeedInputBinding" in view or "input: gameSpeedInputBinding" i
 assert "gameSpeedSliderValue" in view
 assert "gameSpeedPreview" in view
 assert "onPreviewValue:" in time_warp_row and "onPreviewValue:" in view
-for path in ("Modules/hades/frontend/HadesTrainerView.swift", "Sources/Hades2/Views/Hades2CommonControlsSection.swift"):
+for path in ("Modules/hades/frontend/HadesTrainerView.swift", "Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift"):
     adapter = (ROOT / path).read_text()
     assert "TrainerTimeWarpRow(" in adapter
     assert "onPreviewValue:" in adapter

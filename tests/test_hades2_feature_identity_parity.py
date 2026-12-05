@@ -1,6 +1,6 @@
 """Durable Hades feature schema projection and routing contract.
 
-Backend/games/hades2/schema.py is the only authored identity/default/range source.
+Modules/hades2/backend/schema.py is the only authored identity/default/range source.
 Generated Swift/Lua projections are checked byte-for-byte, while semantic tests
 exercise the Host command and Adapter runtime-owner routes.
 """
@@ -21,9 +21,9 @@ from games.hades2.schema import MULTIPLIER_RULES, TOGGLES
 from hades2_resident_session_fakes import FakeResidentSession, hades2_adapter_context
 from swift_test_compiler import SwiftModule, compile_swift_test
 
-GENERATOR_PATH = ROOT / "Tools/games/hades2/generate_hades2_feature_bindings.py"
-GENERATED_SWIFT = ROOT / "Sources/Hades2/Generated/Hades2Feature.generated.swift"
-LUA_SOURCE = ROOT / "Backend/games/hades2/runtime/hades.lua"
+GENERATOR_PATH = ROOT / "Modules/hades2/tools/generate_hades2_feature_bindings.py"
+GENERATED_SWIFT = ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift"
+LUA_SOURCE = ROOT / "Modules/hades2/backend/runtime/hades.lua"
 
 
 def load_generator():

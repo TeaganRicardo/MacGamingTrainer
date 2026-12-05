@@ -24,7 +24,7 @@ assert {row['group'] for row in rows} == {'olympian', 'pickup', 'special'}
 # Hades II's classification decides each identity the two games share: its
 # Olympian loot table (gods and Hermes) versus its reward table's pickup and
 # character-reward groups.
-resident = (ROOT / 'Backend/games/hades2/runtime/hades.lua').read_text()
+resident = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
 olympian_table = resident.split('catalogs.boonDefinitions = {', 1)[1].split('\n  }', 1)[0]
 reward_table = resident.split('catalogs.rewardDefinitions = {', 1)[1].split('\n  }', 1)[0]
 hades2_groups = {identifier: 'olympian' for identifier in re.findall(r'\bid = "(\w+)"', olympian_table)}
