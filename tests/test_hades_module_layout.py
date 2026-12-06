@@ -26,7 +26,10 @@ for game_id, swift_module, adapter, lua in (
     module = ROOT / "Modules" / game_id
     manifest_path = module / "module.json"
     bridge = ROOT / "Backend/games" / game_id
-    assert not bridge.exists(), "The checkout must not need a per-game import bridge"
+    # A reused checkout may still contain an untracked __pycache__ directory.
+    assert not (bridge / "__init__.py").exists(), "The checkout must not need a per-game import bridge"
+    assert not (bridge / "module.json").exists()
+    assert not (bridge / "native").exists()
     assert not (ROOT / "Sources" / swift_module).exists()
     assert not (ROOT / "Tools/games" / game_id).exists()
     assert not (ROOT / "docs/reference" / game_id).exists()
