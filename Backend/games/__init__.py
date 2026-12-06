@@ -44,17 +44,4 @@ class _ModuleGameFinder(MetaPathFinder):
         return spec
 
 
-def module_manifest_path(package_name: str) -> Path:
-    """Return the manifest selected by the resolver for a loaded game package."""
-    parent, _, game_id = package_name.partition(".")
-    if parent != __name__ or not game_id:
-        raise ImportError(f"Not a game package: {package_name!r}")
-    package = sys.modules.get(f"{parent}.{game_id.split('.')[0]}")
-    spec = getattr(package, "__spec__", None)
-    manifest = getattr(spec, "loader_state", None)
-    if not isinstance(manifest, Path):
-        raise ImportError(f"No resolved module manifest for {package_name!r}")
-    return manifest
-
-
 sys.meta_path.insert(0, _ModuleGameFinder(__path__, Path(__file__).resolve().parents[2] / "Modules"))

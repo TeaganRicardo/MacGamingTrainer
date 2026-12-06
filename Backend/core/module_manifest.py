@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,20 @@ def read_module_manifest(source: Path) -> dict:
     if not isinstance(data, dict):
         raise ManifestError('Game module manifest must be a JSON object.')
     return data
+
+
+def module_manifest_path(package_name: str) -> Path:
+    """Return the manifest selected by the resolver for a loaded game package."""
+    namespace, _, remainder = package_name.partition('.')
+    game_id = remainder.partition('.')[0]
+    if namespace != 'games' or not _ID_RE.fullmatch(game_id):
+        raise ImportError(f'Not a game package: {package_name!r}')
+    package = sys.modules.get(f'{namespace}.{game_id}')
+    spec = getattr(package, '__spec__', None)
+    manifest = getattr(spec, 'loader_state', None)
+    if not isinstance(manifest, Path):
+        raise ImportError(f'No resolved module manifest for {package_name!r}')
+    return manifest
 
 
 def module_backend_directory(manifest: Path, raw: dict) -> Path:

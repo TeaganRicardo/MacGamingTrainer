@@ -8,7 +8,7 @@ import sys
 from typing import Any, Optional
 
 from core.macho import CPU_TYPE_X86_64 as _CPU_TYPE_X86_64, macho_uuid_or_none
-from core.module_manifest import GameModuleManifest
+from core.module_manifest import GameModuleManifest, module_manifest_path
 from core.steam_install import (
     is_complete_app_bundle as _core_is_complete_app_bundle,
     parse_vdf as parse_vdf,
@@ -19,7 +19,6 @@ from core.steam_install import (
     steamapps_candidates as _steamapps_candidates,
 )
 from core.target_probe import bounded_run
-from games import module_manifest_path
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import LLDB_MODULE_PATH_TIMEOUT_SECONDS
 

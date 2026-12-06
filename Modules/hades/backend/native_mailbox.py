@@ -17,8 +17,8 @@ from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module
     MH_MAGIC_64,
     macho_slice_uuid,
 )
+from core.module_manifest import module_manifest_path
 from debugger.expression import expression_options
-from games import module_manifest_path
 from debugger.native_image import load_native_image
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,

@@ -69,12 +69,12 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with (package_dir / "__init__.py").open("a", encoding="utf-8") as stream:
         stream.write(
-            "\nfrom games import module_manifest_path\n"
+            "\nfrom core.module_manifest import module_manifest_path\n"
             "PACKAGE_MANIFEST_PATH = module_manifest_path(__name__)\n"
             "PACKAGE_INITIALIZED = 'fixture'\n"
         )
     (package_dir / "config.py").write_text(
-        "from games import module_manifest_path\n"
+        "from core.module_manifest import module_manifest_path\n"
         "MODULE_MANIFEST_PATH = module_manifest_path(__package__)\n",
         encoding="utf-8",
     )
