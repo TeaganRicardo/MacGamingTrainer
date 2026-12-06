@@ -85,6 +85,7 @@ Rules are tagged by how they are enforced:
      - **Python backend (`Modules/<id>/backend/`)**:
        - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py` and `runtime/` as required by declared capabilities.
      - **Native code (`Modules/<id>/native/`)**: C sources declared in `nativeLibraries` and the generated `SupportedBuildIdentity.h`. The build places each library at `Contents/Resources/Modules/<id>/native/<filename>` in the App.
+     - **Evidence (`Modules/<id>/evidence/`)**: everything recorded about this one game: source research, coverage and audit data, incident write-ups and supported-build snapshots. A record tied to one game build goes in that build's snapshot directory (`supportedBuild.referenceDirectory` while it is the supported build), and tests read it from there. Evidence ships only through a declared `appResources` entry. `docs/` keeps only shared platform material and records that span games or Core.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
 

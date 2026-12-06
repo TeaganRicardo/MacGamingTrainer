@@ -40,9 +40,10 @@ xcrun lldb -P
 - `Modules/hades/backend/` — Hades x86_64 debugger/Lua bridge, gameplay controls, and native save workspace.
 - `Modules/hades2/backend/` — Hades II backend, transport, persistence, catalog, and resident runtime.
 - `ContractFixtures/reference_module/` — executable cross-game module contract fixture.
-- `Modules/hades2/evidence/` — versioned Hades II research/reference data.
+- `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
 - `Modules/hades2/tools/` — Hades II catalog and code generators.
 - `Tools/` and `tests/` — build, validation, and executable contracts.
+- `docs/` — shared platform standards, the supported-build runbook and Core references.
 
 ## Development
 

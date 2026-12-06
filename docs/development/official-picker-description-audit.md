@@ -28,7 +28,7 @@ Audited the captured supported source (game 1.143476, Steam build 25481925;
 snapshot 2026-09-30) without starting the game. The English and Simplified
 Chinese text trees and source scripts were checked against the archive's
 SHA-256 manifest. The exact source hashes used for the resource inventory are
-recorded in hades2-resource-picker-coverage.json.
+recorded in [`resource_picker_coverage.json`](../../Modules/hades2/evidence/1.143476-25481925/resource_picker_coverage.json), kept with that build's evidence snapshot.
 
 Verified both languages for all 25 native Arcana cards, 24 weapon aspects,
 five primary familiar traits, and six chamber facilities with a matching
@@ -39,7 +39,7 @@ Resources (32), Garden (27), Gifts (11), and Fish (27). 96/97 have official
 descriptions in both languages; MysteryResource is the sole confirmed
 no-description exception. No resource leaf has only one language available.
 The full ID-by-ID inventory, exact source hashes, and fixed seed growth values
-are recorded in hades2-resource-picker-coverage.json. Money is handled by the
+are recorded in `resource_picker_coverage.json`. Money is handled by the
 dedicated currency control rather than the material selector, so it is outside
 the 97 inventory leaves.
 
@@ -49,7 +49,7 @@ the 97 inventory leaves.
 | Mounted current-run effects | Runtime-dynamic CurrentRunTraits leaves | Resolve each emitted mounted trait; absent official text remains absent | Same trait identity and fallback rule | Exact mounted trait ID; Arcana owner ID and familiar-derived effect mapping where the native owner supplies the actual card/pet description |
 | Nested current-exit reward choices | Runtime-dynamic reward leaves per exit | Same reward catalog lookup | Same reward catalog lookup | Exact reward leaf ID; room-route and character labels do not inherit reward text |
 | Chamber-facility selector | 6 strategies: Well, Shrine, Purging Pool, Trove, Sigil and Monument | 6 official descriptions | 6 official descriptions | Exact native placement-strategy HelpText IDs |
-| Materials, resources, plants/seeds, gifts and fish | 97 leaves: Resources 32, Garden 27, Gifts 11, Fish 27 | 96 descriptions; MysteryResource has no official description | 96 descriptions; MysteryResource has no official description | ResourceData displayId/stable ID; full per-ID list and source hashes in hades2-resource-picker-coverage.json |
+| Materials, resources, plants/seeds, gifts and fish | 97 leaves: Resources 32, Garden 27, Gifts 11, Fish 27 | 96 descriptions; MysteryResource has no official description | 96 descriptions; MysteryResource has no official description | ResourceData displayId/stable ID; full per-ID list and source hashes in `resource_picker_coverage.json` |
 | Save Editor weapon-aspect selection | 24 aspects | 24 official descriptions | 24 official descriptions | Exact aspect ID |
 | Save Editor familiar selection | 5 familiars | 5 primary familiar descriptions | 5 primary familiar descriptions | Exact primary familiar trait ID; no NPC introduction substituted |
 | Non-content rows | Category headers, rarity, search/filter options, save paths, profiles, placeholders, route categories and application settings | Excluded by design | Excluded by design | No content identity; no tooltip invented |
@@ -71,7 +71,7 @@ recorded alongside those exact IDs. Mounted current-run effects are dynamic
 active TraitData identities (37 source files in the captured build), and
 nested current-exit choices reuse the exact reward-leaf ID. The complete
 static inventories and dynamic identity rules are in
-hades2-resource-picker-coverage.json. The remaining fixed selectors are six
+`resource_picker_coverage.json`. The remaining fixed selectors are six
 chamber-facility strategies, 97 inventory/resource leaves, 24 weapon-aspect
 choices and five familiar selections in Save Editor. Room-route kinds and character/shop
 occurrence targets are route/owner labels, not individual effect leaves.
