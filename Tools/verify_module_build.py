@@ -126,33 +126,38 @@ def _verify_native_library_architectures(path, architectures):
             ) from error
 
 
-def _verify_backend_files(module, packaged_module_dir):
-    expected = {'module.json', *module.backend_files}
+def _packaged_backend(module, module_dir):
+    """The App keeps the backend package where the source module keeps it."""
+    return module_dir / Path(module.backend_source_directory).relative_to(module.module_directory)
+
+
+def _verify_module_files(module, module_dir):
+    packaged_backend = _packaged_backend(module, module_dir)
+    package = packaged_backend.relative_to(module_dir).as_posix()
+    expected = {'module.json', *(f'{package}/{relative}' for relative in module.backend_files)}
     expected.update(f'native/{library.filename}' for library in module.native_libraries)
+    expected.update(resource.destination for resource in module.app_resources)
     actual = set()
-    for item in packaged_module_dir.rglob('*'):
+    for item in module_dir.rglob('*'):
         if item.is_symlink() or item.name == '__pycache__':
-            raise ValueError(f'Unexpected runtime backend path: {item}')
+            raise ValueError(f'Unexpected packaged module path: {item}')
         if item.is_file():
-            actual.add(item.relative_to(packaged_module_dir).as_posix())
+            actual.add(item.relative_to(module_dir).as_posix())
             if stat.S_IMODE(item.stat().st_mode) != 0o644:
-                raise ValueError(f'{module.id}: packaged backend file mode must be 0644: {item}')
+                raise ValueError(f'{module.id}: packaged module file mode must be 0644: {item}')
     if actual != expected:
         raise ValueError(
-            f'{module.id}: backend files differ from the runtime plan '
+            f'{module.id}: packaged module files differ from the runtime plan '
             f'(missing: {sorted(expected - actual)}, extra: {sorted(actual - expected)})'
         )
 
     source_root = ROOT / module.backend_source_directory
     if source_root.is_symlink() or not source_root.is_dir():
         raise ValueError(f'{module.id}: backend source directory is missing or unsafe: {source_root}')
-    generated_native = {Path('native') / library.filename for library in module.native_libraries}
     for relative in module.backend_files:
         relative_path = Path(relative)
-        if relative_path in generated_native:
-            continue
         source = source_root / relative_path
-        packaged = packaged_module_dir / relative_path
+        packaged = packaged_backend / relative_path
         if (
             source.is_symlink()
             or not source.is_file()
@@ -167,18 +172,18 @@ def _verify_backend_files(module, packaged_module_dir):
         source_directories.update(Path(relative).parents)
     for relative in source_directories:
         source = source_root if relative == Path('.') else source_root / relative
-        packaged = packaged_module_dir if relative == Path('.') else packaged_module_dir / relative
+        packaged = packaged_backend if relative == Path('.') else packaged_backend / relative
         if source.is_symlink() or not source.is_dir() or packaged.is_symlink() or not packaged.is_dir():
             raise ValueError(f'{module.id}: packaged backend directory is missing or unsafe: {packaged}')
         if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
             raise ValueError(f'{module.id}: packaged backend directory mode differs from source: {packaged}')
 
 
-def _verify_shipped_runtime(module, games_dir):
+def _verify_shipped_runtime(module, module_dir):
     lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
     for relative in lua_scripts:
         source = ROOT / module.backend_source_directory / relative
-        packaged = games_dir / module.id / relative
+        packaged = _packaged_backend(module, module_dir) / relative
         if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
                 or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
             raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')
@@ -193,7 +198,7 @@ def verify_module_build(game_id, dist_dir):
     resources = contents / 'Resources'
     info_path = contents / 'Info.plist'
     game_marker = resources / 'ACTIVE_GAME_ID'
-    games_dir = resources / 'Backend/games'
+    modules_dir = resources / 'Modules'
     if not info_path.is_file() or not game_marker.is_file():
         raise ValueError(f'Expected app is missing selected module/build metadata: {app}')
     with info_path.open('rb') as stream:
@@ -211,11 +216,13 @@ def verify_module_build(game_id, dist_dir):
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
     if game_marker.read_text(encoding='utf-8').strip() != manifest.selection_id:
         raise ValueError(f'Selected module marker mismatch in {game_marker}')
-    expected_paths = {games_dir / module.id / 'module.json' for module in manifest.modules}
-    if set(games_dir.rglob('module.json')) != expected_paths:
+    if modules_dir.is_symlink() or not modules_dir.is_dir():
+        raise ValueError(f'Packaged module root is missing or unsafe: {modules_dir}')
+    expected_paths = {modules_dir / module.id / 'module.json' for module in manifest.modules}
+    if set(modules_dir.glob('*/module.json')) != expected_paths:
         raise ValueError(f'Expected exactly the selected module manifests in {app}')
     for module in manifest.modules:
-        packaged = games_dir / module.id / 'module.json'
+        packaged = modules_dir / module.id / 'module.json'
         if packaged.is_symlink() or packaged.read_bytes() != module.runtime.source_path.read_bytes():
             raise ValueError(f'Packaged module differs from source: {packaged}')
     marker = resources / 'GAME_MODULES.json'
@@ -262,46 +269,27 @@ def verify_module_build(game_id, dist_dir):
              for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
         raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
     for module in manifest.modules:
-        _verify_shipped_runtime(module, games_dir)
-        _verify_backend_files(module, games_dir / module.id)
+        module_dir = modules_dir / module.id
+        _verify_shipped_runtime(module, module_dir)
+        _verify_module_files(module, module_dir)
         supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
-            native = games_dir / module.id / 'native' / library.filename
+            native = module_dir / 'native' / library.filename
             if not native.is_file() or native.is_symlink():
                 raise ValueError(f'Declared module native library is missing or unsafe: {native}')
             architectures = library.architectures or ((supported_architecture,) if supported_architecture else ())
             _verify_native_library_architectures(native, architectures)
         for resource in module.app_resources:
-            packaged = resources / 'Modules' / module.id / resource.destination
+            packaged = module_dir / resource.destination
             expected_source = ROOT / resource.source
             if not packaged.is_file() or packaged.is_symlink() or packaged.read_bytes() != expected_source.read_bytes():
                 raise ValueError(f'Declared module app resource is missing or differs from source: {packaged}')
             flat_leak = _flat_module_resource(resources, resource.destination)
             if flat_leak is not None and (flat_leak.exists() or flat_leak.is_symlink()):
                 raise ValueError(f'Declared module app resource leaked at flat bundle root: {flat_leak}')
-        if module.app_resources:
-            module_dir = resources / 'Modules' / module.id
-            expected_files = {Path(resource.destination) for resource in module.app_resources}
-            actual_files = {
-                entry.relative_to(module_dir)
-                for entry in module_dir.rglob('*')
-                if entry.is_file() or entry.is_symlink()
-            }
-            if actual_files != expected_files:
-                raise ValueError(
-                    f'Packaged resources for {module.id} differ from declared appResources: '
-                    f'{sorted(str(item) for item in actual_files)}'
-                )
-    modules_resources = resources / 'Modules'
-    if modules_resources.exists():
-        if modules_resources.is_symlink() or not modules_resources.is_dir():
-            raise ValueError(f'Packaged module resource root is unsafe: {modules_resources}')
-        expected_resource_dirs = {module.id for module in manifest.modules if module.app_resources}
-        actual_resource_dirs = {entry.name for entry in modules_resources.iterdir()}
-        if actual_resource_dirs != expected_resource_dirs:
-            raise ValueError(
-                f'Packaged module resource directories differ from selection: {sorted(actual_resource_dirs)}'
-            )
+    actual_module_dirs = {entry.name for entry in modules_dir.iterdir()}
+    if actual_module_dirs != {module.id for module in manifest.modules}:
+        raise ValueError(f'Packaged module directories differ from selection: {sorted(actual_module_dirs)}')
     selected_ids = {module.id for module in manifest.modules}
     other_ids = sorted(set(discover_module_ids(ROOT)) - selected_ids)
     for other_id in other_ids:

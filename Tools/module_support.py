@@ -3,6 +3,7 @@ import math
 import plistlib
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -100,6 +101,36 @@ class BuildManifest:
     def display_name(self): return self.runtime.display_name
     @property
     def module_protocol_version(self): return self.runtime.module_protocol_version
+
+
+def _validate_module_output_paths(manifest: BuildManifest) -> None:
+    """Ensure every file in the unified module layout has exactly one owner."""
+    backend = Path(manifest.backend_source_directory).relative_to(manifest.module_directory)
+    destinations = [
+        ('module.json', 'module manifest'),
+        *(((backend / relative).as_posix(), 'backend file') for relative in manifest.backend_files),
+        *((f'native/{library.filename}', 'native library') for library in manifest.native_libraries),
+        *((resource.destination, 'app resource') for resource in manifest.app_resources),
+    ]
+    owners: dict[str, tuple[str, str]] = {}
+    for path, owner in destinations:
+        key = unicodedata.normalize('NFC', path).casefold()
+        if key in owners:
+            previous_path, previous_owner = owners[key]
+            raise ManifestError(
+                f'{manifest.id}: packaged module path conflict: {path!r} ({owner}) '
+                f'and {previous_path!r} ({previous_owner}).'
+            )
+        owners[key] = (path, owner)
+    for key, (path, owner) in owners.items():
+        for parent in Path(key).parents:
+            previous = owners.get(parent.as_posix())
+            if previous is not None:
+                previous_path, previous_owner = previous
+                raise ManifestError(
+                    f'{manifest.id}: packaged module path conflict: {path!r} ({owner}) '
+                    f'and {previous_path!r} ({previous_owner}).'
+                )
 
 
 def manifest_path(game_id: str) -> Path:
@@ -383,7 +414,7 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError('commandContract.defaultTimeoutSeconds must be a finite positive number.')
         command_contract = CommandContractSpec(metadata, enum_name, float(default_timeout))
 
-    return BuildManifest(
+    manifest = BuildManifest(
         runtime,
         frontend_spec,
         app_spec,
@@ -397,6 +428,8 @@ def load_manifest(game_id: str) -> BuildManifest:
         manifest_relative_path=manifest_relative_path,
         backend_files=_backend_files(backend_dir, entitlement_path),
     )
+    _validate_module_output_paths(manifest)
+    return manifest
 
 
 def normalized_manifest(manifest: BuildManifest) -> dict:

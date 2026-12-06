@@ -40,14 +40,12 @@ for field, value in (('target', ''), ('url', ''), ('sha256', 'invalid')):
 with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
     package = Path(temporary) / 'MacGamingTrainer.app/Contents/Resources'
     backend = package / 'Backend'
-    games = backend / 'games'
-    reference = games / 'reference_fixture'
+    reference = package / 'Modules/reference_fixture'
 
-    reference.parent.mkdir(parents=True)
-
+    (backend / 'games').mkdir(parents=True)
     shutil.copytree(root / 'Backend/core', backend / 'core')
-    shutil.copy2(root / 'Backend/games/__init__.py', games / '__init__.py')
-    shutil.copytree(fixture / 'backend', reference)
+    shutil.copy2(root / 'Backend/games/__init__.py', backend / 'games/__init__.py')
+    shutil.copytree(fixture / 'backend', reference / 'backend')
     shutil.copy2(fixture / 'module.json', reference / 'module.json')
 
     # Repeated importable calls must validate each requested tree. The second

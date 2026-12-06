@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 
+from core.module_manifest import GameModuleManifest
 from games.hades2 import config, save_advanced, save_native_ids, save_quest_rewards
 from games.hades2.save_investigation import NativeDialogueInvestigation, supported_source_hashes
 from games.hades2.save_document import LuaTable
@@ -65,12 +66,13 @@ declared = [item for item in MANIFEST["appResources"] if item["source"] == "@sup
 assert len(declared) == 1, declared
 assert config.supported_reference_path(NAME) == SNAPSHOT.resolve()
 with tempfile.TemporaryDirectory(prefix="mgt-source-hashes-bundle-") as temporary:
-    resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
-    module_file = resources / "Backend/games/hades2/config.py"
-    module_file.parent.mkdir(parents=True)
-    assert config.supported_reference_path(NAME, module_file) == (
-        resources / "Modules" / "hades2" / declared[0]["destination"]
-    ).resolve()
+    module = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources/Modules/hades2"
+    bundled = module / declared[0]["destination"]
+    bundled.parent.mkdir(parents=True)
+    (module / "module.json").write_bytes((ROOT / "Modules/hades2/module.json").read_bytes())
+    bundled.write_bytes(SNAPSHOT.read_bytes())
+    staged = GameModuleManifest.load(module / "module.json")
+    assert staged.module_resource_path(declared[0]["destination"]) == bundled.resolve()
 try:
     config.supported_reference_path("undeclared_reference.json")
 except LookupError:

@@ -1,4 +1,4 @@
-"""The two Hades modules own their source and feed the existing runtime layout."""
+"""The two Hades modules own their source, and the App keeps the same module layout."""
 
 import json
 from pathlib import Path
@@ -70,28 +70,18 @@ assert load_selection("all").ids == ("hades2", "hades")
 with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
     checkout = Path(temp).resolve()
     (checkout / "app.json").touch()
-    games = checkout / "Backend/games"
-    old_manifest = games / "hades2/module.json"
-    old_manifest.parent.mkdir(parents=True)
-    old_manifest.write_text(json.dumps({"id": "hades2"}))
+    # A manifest left in the retired Backend/games/<id>/ layout is never a module.
+    stale_manifest = checkout / "Backend/games/hades2/module.json"
+    stale_manifest.parent.mkdir(parents=True)
+    stale_manifest.write_text(json.dumps({"id": "hades2"}))
     source_manifest = checkout / "Modules/hades/module.json"
     source_manifest.parent.mkdir(parents=True)
     source_manifest.write_bytes((ROOT / "Modules/hades/module.json").read_bytes())
 
-    assert set(discover_manifests(games)) == {"hades"}
+    assert set(discover_manifests(checkout / "Modules")) == {"hades"}
     assert discover_module_ids(checkout) == ("hades",)
     assert find_module_manifest("hades2", checkout) == checkout / "Modules/hades2/module.json"
     source_manifest.unlink()
-    assert not discover_manifests(games)
-
-    resources = checkout / "Trainer.app/Contents/Resources"
-    bundle_games = resources / "Backend/games"
-    packaged_manifest = bundle_games / "hades/module.json"
-    packaged_manifest.parent.mkdir(parents=True)
-    packaged_manifest.write_bytes((ROOT / "Modules/hades/module.json").read_bytes())
-    ordinary_resource = resources / "Modules/hades/module.json"
-    ordinary_resource.parent.mkdir(parents=True)
-    ordinary_resource.write_text("{}")
-    assert discover_manifests(bundle_games)["hades"].source_path == packaged_manifest
+    assert not discover_manifests(checkout / "Modules")
 
 print("single_folder_game_module_layout_ok")

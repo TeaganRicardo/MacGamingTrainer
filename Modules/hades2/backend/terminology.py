@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-def _reference_path(module_file: Path = Path(__file__)) -> Path:
+def _reference_path() -> Path:
     from .config import supported_reference_path
-    return supported_reference_path("ui_terminology.json", module_file)
+    return supported_reference_path("ui_terminology.json")
 
 
 class TermClass(str, Enum):

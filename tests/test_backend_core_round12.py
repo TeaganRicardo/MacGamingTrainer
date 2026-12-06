@@ -114,11 +114,12 @@ router.close(); assert adapter.closed
 # Runtime consumes backend identity and declared app resources. Build and
 # frontend configuration still belong to Tools/ validation.
 project = Path(tempfile.mkdtemp(prefix='mgt-core-module-'))
-backend = project/'Backend'; games = backend/'games'; module_dir = games/'other'
-module_dir.mkdir(parents=True)
-(games/'__init__.py').write_text('')
-(module_dir/'__init__.py').write_text('')
-(module_dir / 'adapter.py').write_text('''
+modules = project/'Modules'; module_dir = modules/'other'
+# The package directory shares the game's name so games.__path__ can expose it below.
+package = module_dir/'other'
+package.mkdir(parents=True)
+(package/'__init__.py').write_text('')
+(package / 'adapter.py').write_text('''
 from core.adapter import GameAdapter
 from core.save_resolution import DefaultSaveProvider
 
@@ -133,12 +134,12 @@ class NameFromModuleDirectory(DefaultSaveProvider):
     def describe_snapshot(self, files, created_at):
         return {"defaultName": (self.context.module_dir / "backup-name.txt").read_text()}
 ''')
-resource_source = project / 'Resources' / 'fixture-manual.txt'
+resource_source = module_dir / 'Resources' / 'fixture-manual.txt'
 resource_source.parent.mkdir()
 resource_source.write_text('Fixture manual', encoding='utf-8')
 (module_dir/'module.json').write_text(json.dumps({
     'id':'other','displayName':'Other Game','protocolVersion':11,
-    'backend':{'adapter':'games.other.adapter:OtherAdapter'},
+    'backend':{'adapter':'games.other.adapter:OtherAdapter','sourceDirectory':'other'},
     'targetApplication':{'processName':'Other Game','bundleIdentifier':'com.example.other.game'},
     'frontend':{'sourceDirectory':'Sources/Other','moduleType':'OtherModule'},
     'app':{'bundleIdentifier':'com.example.other'},
@@ -146,24 +147,24 @@ resource_source.write_text('Fixture manual', encoding='utf-8')
     'appResources':[{'source':'Resources/fixture-manual.txt','destination':'manual.txt'}],
 }))
 manifest = GameModuleManifest.load(module_dir/'module.json')
-manifest.validate_backend_layout(backend)
+manifest.validate_adapter_package()
 assert manifest.public_metadata() == {
     'id':'other','displayName':'Other Game','protocolVersion':11,
     'targetApplication':{'processName':'Other Game','bundleIdentifier':'com.example.other.game'},
 }
 
-# Reuse framework core while importing only the temporary game package.
-sys.path.insert(0, str(backend))
+# Reuse framework core while importing only the temporary game package. A
+# changed games.__path__ bypasses the checkout's Modules/ resolver.
 import games as framework_games
 
-old_path = list(framework_games.__path__); framework_games.__path__.insert(0, str(games))
+old_path = list(framework_games.__path__); framework_games.__path__.insert(0, str(module_dir))
 try:
-    rows = available_games(games)
+    rows = available_games(modules)
     assert rows == [{
         'id':'other','displayName':'Other Game','protocolVersion':11,
         'targetApplication':{'processName':'Other Game','bundleIdentifier':'com.example.other.game'},
     }]
-    other = create_adapter('other', games)
+    other = create_adapter('other', modules)
     assert other.dispatch('ping', {}, 'x') == {'command':'ping'}
     manual = other.context.module_resource_path('manual.txt')
     assert manual == resource_source.resolve()
@@ -174,20 +175,20 @@ try:
 
     # One unreadable sibling must not prevent the explicitly selected healthy
     # worker from starting. Inventory/build validation remains strict.
-    broken = games / "broken"
+    broken = modules / "broken"
     broken.mkdir()
     (broken / "module.json").write_text("{broken JSON")
     diagnostic = io.StringIO()
     handler = logging.StreamHandler(diagnostic)
     logging.getLogger().addHandler(handler)
     try:
-        healthy = create_adapter("other", games)
+        healthy = create_adapter("other", modules)
         assert healthy.dispatch("ping", {}, "isolated") == {"command": "ping"}
         healthy.close()
     finally:
         logging.getLogger().removeHandler(handler)
     assert "broken/module.json" in diagnostic.getvalue(), diagnostic.getvalue()
-    for operation in (lambda: available_games(games), lambda: create_adapter("broken", games)):
+    for operation in (lambda: available_games(modules), lambda: create_adapter("broken", modules)):
         try:
             operation()
         except ManifestError:
@@ -195,18 +196,18 @@ try:
         else:
             raise AssertionError("selected or inventory-wide invalid metadata was ignored")
     try:
-        create_adapter("missing", games)
+        create_adapter("missing", modules)
     except ValueError:
         pass
     else:
         raise AssertionError("unknown module was accepted")
     (broken / "module.json").unlink()
     broken.rmdir()
-    duplicate = games / "duplicate"
+    duplicate = modules / "duplicate"
     duplicate.mkdir()
     (duplicate / "module.json").write_text((module_dir / "module.json").read_text())
     try:
-        create_adapter("other", games)
+        create_adapter("other", modules)
     except ManifestError:
         pass
     else:
@@ -218,13 +219,13 @@ try:
     for invalid in (None, 0, True, "", "0", "１２", "1/2", "12\n"):
         (module_dir / "module.json").write_text(json.dumps({**original, "steamAppId": invalid}))
         try:
-            create_adapter("other", games)
+            create_adapter("other", modules)
         except ManifestError as error:
             assert "steamAppId" in str(error), error
         else:
             raise AssertionError(f"invalid Steam app ID was accepted: {invalid!r}")
     (module_dir / "module.json").write_text(json.dumps({**original, "steamAppId": "2300"}))
-    launched = create_adapter("other", games)
+    launched = create_adapter("other", modules)
     assert launched.context.steam_launch_url == "steam://run/2300"
     assert "steamAppId" not in JsonlRequestRouter(launched).handle({
         "id": "other-hello", "command": "hello",
@@ -241,7 +242,7 @@ try:
     }
     (module_dir / "module.json").write_text(json.dumps(original))
     with_saves = JsonlRequestRouter(
-        create_adapter("other", games, home=project / "home"), target_running_probe=lambda: False
+        create_adapter("other", modules, home=project / "home"), target_running_probe=lambda: False
     )
     created = with_saves.handle({"id": "other-backup", "command": "core.save.backup"})
     assert created["ok"] is True, created
@@ -254,18 +255,17 @@ try:
     with_saves.close()
 finally:
     framework_games.__path__[:] = old_path
-    sys.path.remove(str(backend))
     for key in list(sys.modules):
         if key == 'games.other' or key.startswith('games.other.'):
             sys.modules.pop(key, None)
 
-foreign = games/'foreign'; foreign.mkdir()
+foreign = modules/'foreign'; foreign.mkdir()
 (foreign/'module.json').write_text(json.dumps({
     'id':'foreign','displayName':'Foreign','protocolVersion':1,
     'backend':{'adapter':'outside.adapter:Adapter'},
 }))
 try:
-    GameModuleManifest.load(foreign/'module.json').validate_backend_layout(backend)
+    GameModuleManifest.load(foreign/'module.json').validate_adapter_package()
 except ManifestError: pass
 else: raise AssertionError('runtime manifest accepted adapter outside its game package')
 

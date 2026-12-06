@@ -66,7 +66,7 @@ class Runtime:
         pass
 
 
-context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {})
+context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 with tempfile.TemporaryDirectory(prefix='hades-speed-') as directory:
     path = Path(directory) / 'preferences.json'
     store = HadesPreferenceStore(path)

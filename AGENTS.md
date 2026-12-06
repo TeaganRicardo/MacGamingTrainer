@@ -10,9 +10,9 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Info.plist` | Product version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) |
 | `Sources/App.swift` | App entry point. It sees only the generated game bindings |
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
-| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
+| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App keeps the same shape in `Contents/Resources/Modules/<id>/`, with built `native/` libraries and each resource at its `appResources` destination |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/__init__.py` | Checkout-only resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`. Shipped Apps use ordinary staged Python packages; no per-game bridge files |
+| `Backend/games/__init__.py` | Resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`, in a checkout and in the App; no per-game bridge files |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
@@ -80,7 +80,9 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
 6. Add a macOS behavior test `Modules/<id>/tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
 
-Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` in both the checkout and the built App. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
+When a game package needs its own manifest during import, use `from core.module_manifest import module_manifest_path` and `module_manifest_path(__package__)` (or `__name__` in the package initializer). The resolver supplies the selected manifest; `backend.sourceDirectory` can be nested. Derive module-root paths from that manifest and package-local paths from the package itself.
+
+Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` as the lookup key in both the checkout and the built App. Core resolves the declared source in a checkout and the destination in the App; an extra or missing file never changes that choice. Build validation rejects overlapping output file paths among the module manifest, backend, native libraries and app resources. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
 
 For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 

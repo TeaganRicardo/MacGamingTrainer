@@ -216,7 +216,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     # Native control requests use the real adapter surface without a runtime.
     class NoRuntime:
         def __getattr__(self, name): raise AssertionError('Editor touched native runtime: ' + name)
-    context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {}, save_management=service.spec)
+    context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {}, save_management=service.spec)
     adapter = HadesAdapter(context, runtime=NoRuntime(), preferences=HadesPreferenceStore(base / 'prefs.json'))
     router = JsonlRequestRouter(adapter, save_data_root=base / 'router-data', target_running_probe=lambda: False)
     opened = json.loads(router.handle_encoded({'id': 'open', 'command': 'save_editor_open', 'params': {'source': source}}))
@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
         assert 'arguments' not in err, err
         assert err.get('diagnostic'), err
 
-    unconfigured_context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {})
+    unconfigured_context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
     unconfigured = HadesAdapter(unconfigured_context, runtime=NoRuntime(), preferences=HadesPreferenceStore(base / 'unconfigured-prefs.json'))
     unavail_err = rejects(PresentableError, lambda: unconfigured.dispatch('save_editor_open', {'source': source}, 'unavail'))
     assert unavail_err.presentation == 'hades.saveEditor.error.unavailable'
@@ -331,7 +331,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     assert unavail_err.diagnostic
 
     err_saves, err_service = environment(base / 'typed-errors')
-    err_context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {}, save_management=err_service.spec)
+    err_context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {}, save_management=err_service.spec)
     err_adapter = HadesAdapter(err_context, runtime=NoRuntime(), preferences=HadesPreferenceStore(base / 'err-prefs.json'))
     err_router = JsonlRequestRouter(err_adapter, save_data_root=base / 'err-router-data', target_running_probe=lambda: False)
     (err_saves / 'Profile1.sav').write_bytes(b'NOT_SGB1_FORMAT')

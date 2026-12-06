@@ -1,9 +1,8 @@
-"""Source and staged game packages use the same import identity and relative imports."""
+"""A checkout and the staged App import a game package the same way, from Modules/<id>/."""
 
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -23,14 +22,19 @@ def probe(backend, home, script, *arguments):
 
 
 CHECK = """
+import json
 from pathlib import Path
 import sys
 import games.reference_fixture as package
-from games.reference_fixture import adapter as module
+from games.reference_fixture import adapter as module, config
 from core.registry import create_adapter
 
 expected_package = Path(sys.argv[2])
 expected_resource = Path(sys.argv[3])
+expected_manifest = Path(sys.argv[4]).resolve()
+assert package.PACKAGE_MANIFEST_PATH == expected_manifest
+assert config.MODULE_MANIFEST_PATH == expected_manifest
+assert json.loads(config.MODULE_MANIFEST_PATH.read_text(encoding="utf-8"))["id"] == "reference_fixture"
 assert Path(package.__file__).resolve() == expected_package.resolve() / '__init__.py'
 assert package.PACKAGE_INITIALIZED == 'fixture'
 assert Path(module.__file__).resolve().parent == expected_package.resolve()
@@ -57,43 +61,41 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
 
     manifest_path = module / "module.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    # A custom backend directory must be honored by both import and staging.
-    (module / "backend").rename(module / "python")
-    manifest["backend"]["sourceDirectory"] = "python"
+    # A nested backend directory must be honored by both import and staging.
+    package_dir = module / "python/runtime"
+    package_dir.parent.mkdir()
+    (module / "backend").rename(package_dir)
+    manifest["backend"]["sourceDirectory"] = "python/runtime"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    with (module / "python/__init__.py").open("a", encoding="utf-8") as stream:
-        stream.write("\nPACKAGE_INITIALIZED = 'fixture'\n")
+    with (package_dir / "__init__.py").open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\nfrom core.module_manifest import module_manifest_path\n"
+            "PACKAGE_MANIFEST_PATH = module_manifest_path(__name__)\n"
+            "PACKAGE_INITIALIZED = 'fixture'\n"
+        )
+    (package_dir / "config.py").write_text(
+        "from core.module_manifest import module_manifest_path\n"
+        "MODULE_MANIFEST_PATH = module_manifest_path(__package__)\n",
+        encoding="utf-8",
+    )
 
-    def check(backend_dir, package, resource):
-        result = probe(backend_dir, home, CHECK, package, resource)
+    def check(backend_dir, package, resource, expected_manifest):
+        result = probe(backend_dir, home, CHECK, package, resource, expected_manifest)
         assert result.returncode == 0, result.stdout + result.stderr
 
     # An unrelated invalid module must not prevent a selected module from loading.
     unrelated = checkout / "Modules/unrelated/module.json"
     unrelated.parent.mkdir()
     unrelated.write_text("{}", encoding="utf-8")
-    check(backend, module / "python", module / "frontend/Presentation/Localization/reference_fixture.en.json")
+    check(backend, package_dir, module / "frontend/Presentation/Localization/reference_fixture.en.json", manifest_path)
     unrelated.unlink()
     unrelated.parent.rmdir()
 
     resources = base / "Fixture.app/Contents/Resources"
     staged = stage_project(checkout, resources)
-    check(staged, staged / "games" / MODULE_ID, resources / "Modules" / MODULE_ID / "reference_fixture.en.json")
-
-    # A standalone runtime can also have a resource-only Modules directory.
-    # Without a checkout manifest or app.json it still uses ordinary packages.
-    standalone = base / "standalone"
-    standalone_backend = standalone / "Backend"
-    shutil.copytree(staged, standalone_backend)
-    (standalone / "Modules" / MODULE_ID).mkdir(parents=True)
-    result = probe(
-        standalone_backend, home,
-        "from core.registry import discover_manifests; import games.reference_fixture; "
-        "assert set(discover_manifests()) == {'reference_fixture'}; "
-        "assert games.reference_fixture.PACKAGE_INITIALIZED == 'fixture'",
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
+    staged_module = resources / "Modules" / MODULE_ID
+    assert not (staged / "games" / MODULE_ID).exists()
+    check(staged, staged_module / "python/runtime", staged_module / "reference_fixture.en.json", staged_module / "module.json")
 
     # Missing or invalid source packages fail without accidentally importing
     # a different module. Each probe uses a new interpreter.
@@ -103,7 +105,7 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         result = probe(backend, home, direct_import)
         assert result.returncode != 0 and "backend.sourceDirectory" in result.stderr, result
-    manifest["backend"]["sourceDirectory"] = "python"
+    manifest["backend"]["sourceDirectory"] = "python/runtime"
     manifest["id"] = "wrong_id"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     result = probe(backend, home, direct_import)

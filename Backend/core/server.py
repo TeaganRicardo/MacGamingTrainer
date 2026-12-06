@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Game-agnostic JSONL host. Game behavior lives under Backend/games/<game_id>."""
+"""Game-agnostic JSONL host. Game behavior lives under Modules/<game_id>/."""
 
 import argparse
 import logging

@@ -4,29 +4,20 @@ from pathlib import Path
 from typing import Optional
 
 from core.adapter import GameAdapter, GameAdapterContext
-from core.module_manifest import GameModuleManifest, ManifestError, source_modules_directory
+from core.module_manifest import GameModuleManifest, ManifestError
 
-_ROOT = Path(__file__).resolve().parents[1] / 'games'
+_ROOT = Path(__file__).resolve().parents[2] / 'Modules'
 
 
 def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
     rows = {}
-    root = Path(root)
-    backend_root = root.parent
-    source_modules = source_modules_directory(root)
-    candidates = sorted((source_modules if source_modules is not None else root).glob('*/module.json'))
-    for path in candidates:
+    for path in sorted(Path(root).glob('*/module.json')):
         manifest = None
         try:
             manifest = GameModuleManifest.load(path)
-            # A shipped backend validates its own layout, without requiring
-            # the frontend/build sources omitted from the App bundle.
-            if source_modules is not None:
-                if path.parent.name != manifest.id:
-                    raise ManifestError(f'Game module {manifest.id!r} must live at Modules/{manifest.id}/module.json.')
-                manifest.validate_adapter_package()
-            else:
-                manifest.validate_backend_layout(backend_root)
+            if path.parent.name != manifest.id:
+                raise ManifestError(f'Game module {manifest.id!r} must live at Modules/{manifest.id}/module.json.')
+            manifest.validate_adapter_package()
         except ManifestError:
             if (
                 selected_game_id is None
@@ -36,8 +27,6 @@ def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
                 raise
             logging.warning('Unselected game module is invalid: %s', path, exc_info=True)
             continue
-        if manifest.id in rows:
-            raise ManifestError(f'Duplicate game module id: {manifest.id}')
         rows[manifest.id] = manifest
     return rows
 

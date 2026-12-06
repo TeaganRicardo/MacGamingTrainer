@@ -530,7 +530,7 @@ print('hades_lost_reply_child_cleanup_completes_after_client_exit_ok')
 # and respect running PID mismatch.
 with tempfile.TemporaryDirectory(prefix='hades-adapter-recovery-') as directory:
     root = Path(directory)
-    ctx = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {}, home=root)
+    ctx = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {}, home=root)
     ctx.data_dir.mkdir(parents=True, exist_ok=True)
     journal = HadesRecoveryJournal(ctx.data_dir / 'runtime-request.json')
     prefs = HadesPreferenceStore(ctx.data_dir / 'preferences.json')
@@ -585,7 +585,7 @@ with tempfile.TemporaryDirectory(prefix='hades-rejected-request-') as directory:
 
     sidecar = CommandSidecar()
     client = HadesRuntimeClient(sidecar, recovery=journal, identity=lambda _pid: 'birth-A')
-    ctx = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {}, home=root)
+    ctx = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {}, home=root)
     install = root / 'Game.macOS'
     adapter = HadesAdapter(ctx, runtime=client, locate_process=lambda: (42, str(install)))
     router = JsonlRequestRouter(adapter, save_data_root=root / 'data', target_running_probe=lambda: False)

@@ -140,7 +140,7 @@ class FakeRuntime:
         pass
 
 
-context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {})
+context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 with tempfile.TemporaryDirectory(prefix='hades-connect-speed-') as directory:
     store = HadesPreferenceStore(Path(directory) / 'preferences.json')
     prefs = store.load()

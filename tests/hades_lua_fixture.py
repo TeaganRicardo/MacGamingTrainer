@@ -134,7 +134,7 @@ class WorkerRuntime:
         pass
 
 
-CONTEXT = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Backend/games/hades', {})
+CONTEXT = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 
 
 def adapter_for(directory, game=None):
