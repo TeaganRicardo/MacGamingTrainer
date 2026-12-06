@@ -52,6 +52,33 @@ def test_module_output_path_conflicts():
                 assert invalid.returncode == 2 and "packaged module path conflict" in invalid.stderr, invalid
                 assert repr(destination) in invalid.stderr, invalid.stderr
 
+        # A directory alias must not be normalized away while leaving the
+        # original (unshippable) declaration in module.json.
+        (module / "backend_alias").symlink_to(backend, target_is_directory=True)
+        for declaration in ("backend_alias", "RUNTIME/python"):
+            manifest["backend"]["sourceDirectory"] = declaration
+            manifest["appResources"] = original_resources
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert invalid.returncode == 2 and "backend.sourceDirectory" in invalid.stderr, invalid
+        manifest["backend"]["sourceDirectory"] = "runtime/python"
+
+        # Distinct filenames do not make differing directory spellings safe.
+        for destination, message in (
+            ("RUNTIME/python/unclaimed.json", "directory spelling conflict"),
+            ("runtime/PYTHON/unclaimed.json", "directory spelling conflict"),
+            ("__pycache__/fixture.json", "reserved packaged module path"),
+            ("runtime/python/__PYCACHE__/fixture.json", "reserved packaged module path"),
+            (".DS_Store", "reserved packaged module path"),
+        ):
+            manifest["appResources"] = [
+                *original_resources,
+                {"source": "frontend/resource-fixture.json", "destination": destination},
+            ]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert invalid.returncode == 2 and message in invalid.stderr, invalid
+
         # Sharing a directory is valid when no file destination overlaps.
         manifest["appResources"] = [
             *original_resources,

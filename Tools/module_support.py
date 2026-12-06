@@ -132,6 +132,24 @@ def _validate_module_output_paths(manifest: BuildManifest) -> None:
                     f'and {previous_path!r} ({previous_owner}).'
                 )
 
+    # A directory may have several file owners, but it must have one exact
+    # spelling. On case-insensitive volumes otherwise the first copy wins.
+    directories: dict[str, str] = {}
+    for path, owner in destinations:
+        for part in Path(path).parts:
+            if unicodedata.normalize('NFC', part).casefold() in {'__pycache__', '.ds_store'}:
+                raise ManifestError(f'{manifest.id}: reserved packaged module path: {path!r} ({owner}).')
+        for parent in Path(path).parents:
+            if parent == Path('.'):
+                continue
+            spelling = parent.as_posix()
+            key = unicodedata.normalize('NFC', spelling).casefold()
+            previous = directories.setdefault(key, spelling)
+            if previous != spelling:
+                raise ManifestError(
+                    f'{manifest.id}: packaged module directory spelling conflict: {previous!r} and {spelling!r}.'
+                )
+
 
 def manifest_path(game_id: str) -> Path:
     return find_module_manifest(game_id, root=ROOT)

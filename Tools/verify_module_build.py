@@ -17,7 +17,7 @@ sys.path.insert(0, str(BACKEND))
 
 from core.module_manifest import ManifestError
 from build_module_native import process_time_warp_architectures
-from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest
+from module_inventory import ModuleInventoryError
 from package_app import verify_python_runtime_metadata
 from product_support import load_selection
 
@@ -25,14 +25,6 @@ HOST_RESOURCE_ROOTS = {
     'ACTIVE_GAME_ID', 'GAME_MODULES.json', 'Assets.car', 'AppIcon.icns',
     'Backend', 'Python', 'Modules', 'en.lproj', 'zh-CN.lproj',
 }
-
-
-def _flat_module_resource(resources, destination):
-    # Module-relative names may match a legitimate Host resource. Only other
-    # root paths represent the legacy flat module-resource layout.
-    if Path(destination).parts[0] in HOST_RESOURCE_ROOTS:
-        return None
-    return resources / destination
 
 
 def expected_app_path(game_id, dist_dir):
@@ -229,6 +221,15 @@ def verify_module_build(game_id, dist_dir):
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
     verify_python_runtime(resources, manifest)
+    # This directory is only the manifest-driven namespace resolver. Reject
+    # legacy packages even when no matching source module still exists.
+    games = resources / 'Backend/games'
+    if games.is_symlink() or not games.is_dir() or {entry.name for entry in games.iterdir()} != {'__init__.py'}:
+        raise ValueError(f'Unexpected packaged game backend paths: {games}')
+    resolver = games / '__init__.py'
+    if (resolver.is_symlink() or not resolver.is_file()
+            or resolver.read_bytes() != (ROOT / 'Backend/games/__init__.py').read_bytes()):
+        raise ValueError(f'Packaged game backend resolver differs from source: {resolver}')
     if any(module.requirements.lldb_python for module in manifest.modules):
         source = ROOT / 'Backend/debugger'
         packaged = resources / 'Backend/debugger'
@@ -284,31 +285,14 @@ def verify_module_build(game_id, dist_dir):
             expected_source = ROOT / resource.source
             if not packaged.is_file() or packaged.is_symlink() or packaged.read_bytes() != expected_source.read_bytes():
                 raise ValueError(f'Declared module app resource is missing or differs from source: {packaged}')
-            flat_leak = _flat_module_resource(resources, resource.destination)
-            if flat_leak is not None and (flat_leak.exists() or flat_leak.is_symlink()):
-                raise ValueError(f'Declared module app resource leaked at flat bundle root: {flat_leak}')
     actual_module_dirs = {entry.name for entry in modules_dir.iterdir()}
     if actual_module_dirs != {module.id for module in manifest.modules}:
         raise ValueError(f'Packaged module directories differ from selection: {sorted(actual_module_dirs)}')
-    selected_ids = {module.id for module in manifest.modules}
-    other_ids = sorted(set(discover_module_ids(ROOT)) - selected_ids)
-    for other_id in other_ids:
-        foreign_dir = resources / 'Modules' / other_id
-        if foreign_dir.exists() or foreign_dir.is_symlink():
-            raise ValueError(f'Non-selected module resource directory leaked into package: {foreign_dir}')
-        other_manifest = json.loads(find_module_manifest(other_id, root=ROOT).read_text(encoding='utf-8'))
-        for entry in other_manifest.get('appResources', ()):
-            destination = entry.get('destination', '')
-            if not destination:
-                continue
-            namespaced_leak = resources / 'Modules' / other_id / destination
-            flat_leak = _flat_module_resource(resources, destination)
-            if (
-                namespaced_leak.exists()
-                or namespaced_leak.is_symlink()
-                or (flat_leak is not None and (flat_leak.exists() or flat_leak.is_symlink()))
-            ):
-                raise ValueError(f'Non-selected module resource leaked into package: {other_id}/{destination}')
+    # Check the artifact itself, without loading unselected source manifests.
+    # Any legacy flat resource root is an unexpected output.
+    unexpected_roots = {entry.name for entry in resources.iterdir()} - HOST_RESOURCE_ROOTS
+    if unexpected_roots:
+        raise ValueError(f'Unexpected packaged resource roots: {sorted(unexpected_roots)}')
     return app
 
 

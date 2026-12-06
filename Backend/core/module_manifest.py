@@ -48,10 +48,19 @@ def module_backend_directory(manifest: Path, raw: dict) -> Path:
     if not isinstance(source, str) or not source.strip() or '\\' in source:
         raise ManifestError('backend.sourceDirectory must be relative to the module.')
     relative = Path(source)
-    if relative.is_absolute() or '..' in relative.parts:
+    if not relative.parts or relative.is_absolute() or '..' in relative.parts:
         raise ManifestError('backend.sourceDirectory must be relative to the module.')
-    directory = (module_dir / relative).resolve()
-    if module_dir not in directory.parents or not (directory / '__init__.py').is_file():
+    directory = module_dir
+    for part in relative.parts:
+        # A case-insensitive filesystem may accept a spelling that would stage
+        # differently on Linux. The manifest must name the actual directory.
+        if not directory.is_dir() or part not in {entry.name for entry in directory.iterdir()}:
+            raise ManifestError('backend.sourceDirectory must use the actual directory spelling.')
+        directory /= part
+        if directory.is_symlink():
+            raise ManifestError('backend.sourceDirectory must not use symlinks.')
+    initializer = directory / '__init__.py'
+    if not initializer.is_file() or initializer.is_symlink():
         raise ManifestError('backend.sourceDirectory must be a Python package inside the module.')
     return directory
 
