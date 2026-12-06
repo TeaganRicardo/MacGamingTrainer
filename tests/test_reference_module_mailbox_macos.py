@@ -26,6 +26,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from core.adapter import AdapterError  # noqa: E402
 from core.command_mailbox import INSTALL_SUCCESS  # noqa: E402
 from core.macho import macho_slice_uuid  # noqa: E402
+from core.module_location import ModuleLocation, use_module_location  # noqa: E402
+from core.module_manifest import module_manifest_path  # noqa: E402
 
 TARGET_SOURCE = ROOT / "tests/fixtures/reference_fixture/mailbox_target.c"
 LIBRARY = "libMGTReferenceFixtureCommandMailbox.dylib"
@@ -150,8 +152,14 @@ def main():
         target_sha256 = hashlib.sha256(executable.read_bytes()).hexdigest()
         backend, library = build_library(base / "supported", target_uuid, architecture, target_sha256)
         _, other = build_library(base / "other", "00000000-0000-0000-0000-000000000001", architecture, target_sha256)
+        # The harness already imported source Core for the target build. Bind its
+        # shared resolver explicitly to the supported fixture's staged module root.
+        location = ModuleLocation(backend.parent / "Modules", "packaged")
+        cleanup.enter_context(use_module_location(location))
         sys.path.insert(0, str(backend))
+        cleanup.callback(sys.path.remove, str(backend))
         from games.reference_fixture.mailbox import ReferenceFixtureCommandMailbox, check_install
+        assert module_manifest_path(f"games.{MODULE_ID}") == location.root / MODULE_ID / "module.json"
 
         # Hard rule 4: the consumer installs only into the exact image its identity names.
         wrong = cleanup.enter_context(Target(executable, other))

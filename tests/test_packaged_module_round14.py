@@ -45,6 +45,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
     (backend / 'games').mkdir(parents=True)
     shutil.copytree(root / 'Backend/core', backend / 'core')
     shutil.copy2(root / 'Backend/games/__init__.py', backend / 'games/__init__.py')
+    (backend / 'MODULE_LAYOUT').write_bytes(b'packaged\n')
     shutil.copytree(fixture / 'backend', reference / 'backend')
     shutil.copy2(fixture / 'module.json', reference / 'module.json')
 
@@ -61,13 +62,19 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
         else:
             raise AssertionError('empty staged backend reused the preceding adapter imports')
 
+    # An inherited checkout must not win merely because the correct backend
+    # already occurs later on PYTHONPATH.
+    shadow = Path(temporary) / 'shadow/core'
+    shadow.mkdir(parents=True)
+    (shadow / '__init__.py').write_text('raise RuntimeError("unexpected shadow core")\n')
     proc = subprocess.Popen(
         [sys.executable, '-u', str(backend / 'core/server.py'), '--game', 'reference_fixture'],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env={**os.environ, 'HOME': str(package.parent.parent.parent / 'home')},
+        env={**os.environ, 'HOME': str(package.parent.parent.parent / 'home'),
+             'PYTHONPATH': os.pathsep.join((str(shadow.parent), str(backend.resolve())))},
     )
     try:
         assert proc.stdin and proc.stdout

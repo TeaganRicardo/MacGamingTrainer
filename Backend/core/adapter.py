@@ -48,6 +48,7 @@ class GameAdapterContext:
     executable_path_suffix: str = ''
     steam_launch_url: Optional[str] = None
     home: Path = field(default_factory=Path.home)
+    module_layout: str = 'source'
 
     @classmethod
     def from_manifest(cls, manifest: GameModuleManifest, *, home: Optional[Path] = None) -> 'GameAdapterContext':
@@ -62,6 +63,7 @@ class GameAdapterContext:
             executable_path_suffix=manifest.executable_path_suffix,
             steam_launch_url=manifest.steam_launch_url,
             home=Path.home() if home is None else home,
+            module_layout=manifest.layout,
         )
 
     @property
@@ -76,7 +78,9 @@ class GameAdapterContext:
 
     def module_resource_path(self, destination: str) -> Path:
         """Resolve an app resource by its declared packaged destination."""
-        return GameModuleManifest.load(self.module_dir / 'module.json').module_resource_path(destination)
+        return GameModuleManifest.load(self.module_dir / 'module.json', layout=self.module_layout).module_resource_path(
+            destination
+        )
 
 
 class GameAdapter(ABC):

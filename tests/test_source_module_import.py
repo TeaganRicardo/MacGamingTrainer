@@ -52,7 +52,8 @@ finally:
 
 with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     base = Path(temporary).resolve()
-    checkout = base / "checkout"
+    # A source checkout can have an App-like directory name.
+    checkout = base / "source/Contents/Resources"
     home = base / "home"
     home.mkdir()
     module = create_project(checkout)
@@ -96,6 +97,28 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     staged_module = resources / "Modules" / MODULE_ID
     assert not (staged / "games" / MODULE_ID).exists()
     check(staged, staged_module / "python/runtime", staged_module / "reference_fixture.en.json", staged_module / "module.json")
+
+    alternate = create_project(base / "alternate")
+    result = probe(backend, home, """
+from pathlib import Path
+import sys
+from core.registry import create_adapter
+from core.module_manifest import module_manifest_path, ManifestError
+root = Path(sys.argv[2])
+adapter = create_adapter('reference_fixture', root)
+try:
+    assert adapter.context.module_dir == root / 'reference_fixture'
+    assert module_manifest_path('games.reference_fixture') == adapter.context.module_dir / 'module.json'
+finally:
+    adapter.close()
+try:
+    create_adapter('reference_fixture')
+except ManifestError as error:
+    assert 'another module root' in str(error)
+else:
+    raise AssertionError('cached adapter from another root was accepted')
+""", alternate.parent)
+    assert result.returncode == 0, result.stdout + result.stderr
 
     # Missing or invalid source packages fail without accidentally importing
     # a different module. Each probe uses a new interpreter.

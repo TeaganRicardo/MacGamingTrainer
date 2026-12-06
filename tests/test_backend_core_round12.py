@@ -153,11 +153,7 @@ assert manifest.public_metadata() == {
     'targetApplication':{'processName':'Other Game','bundleIdentifier':'com.example.other.game'},
 }
 
-# Reuse framework core while importing only the temporary game package. A
-# changed games.__path__ bypasses the checkout's Modules/ resolver.
-import games as framework_games
-
-old_path = list(framework_games.__path__); framework_games.__path__.insert(0, str(module_dir))
+# The explicit fixture module root is shared by discovery and imports.
 try:
     rows = available_games(modules)
     assert rows == [{
@@ -254,7 +250,6 @@ try:
     assert (snapshot_dir / "files/main/slot.sav").read_bytes() == b"synthetic save"
     with_saves.close()
 finally:
-    framework_games.__path__[:] = old_path
     for key in list(sys.modules):
         if key == 'games.other' or key.startswith('games.other.'):
             sys.modules.pop(key, None)
@@ -279,6 +274,6 @@ for token in ('Hades II','WeaponCast','CurrentRun','TraitData','1145350','import
 from dataclasses import fields
 assert {field.name for field in fields(GameModuleManifest)} == {
     'id', 'display_name', 'module_protocol_version', 'adapter', 'process_name',
-    'bundle_identifier', 'source_path', 'save_management', 'executable_path_suffix', 'steam_app_id', 'app_resources',
+    'bundle_identifier', 'source_path', 'save_management', 'executable_path_suffix', 'steam_app_id', 'app_resources', 'layout',
 }
 print('backend_core_round12_ok')

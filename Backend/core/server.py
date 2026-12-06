@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
+# Always put the worker's own backend first, even when PYTHONPATH already
+# contains it behind another checkout.
+sys.path.insert(0, str(BACKEND_ROOT))
 
 # Direct script execution needs the Backend path before importing core.
 from core.operation_profile import correlation, operation, record  # noqa: E402
