@@ -105,7 +105,7 @@ Rules are tagged by how they are enforced:
 
 ### 3.3 Single-folder checkout
 
-For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`.
+For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. Source-checkout imports use the manifest to resolve `games.<id>` directly, including relative imports within the module. Do not add per-game bridges under `Backend/games/`. Staged Apps retain ordinary Python packages and do not install the checkout resolver.
 
 For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
 

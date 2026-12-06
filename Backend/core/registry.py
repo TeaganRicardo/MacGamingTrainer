@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from core.adapter import GameAdapter, GameAdapterContext
-from core.module_manifest import GameModuleManifest, ManifestError
+from core.module_manifest import GameModuleManifest, ManifestError, source_modules_directory
 
 _ROOT = Path(__file__).resolve().parents[1] / 'games'
 
@@ -13,23 +13,15 @@ def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
     rows = {}
     root = Path(root)
     backend_root = root.parent
-    resource_root = backend_root.parent
-    packaged = resource_root.name == 'Resources' and resource_root.parent.name == 'Contents'
-    if packaged:
-        candidates = sorted(root.glob('*/module.json'))
-        source_checkout = False
-    else:
-        candidates = sorted((resource_root / 'Modules').glob('*/module.json'))
-        source_checkout = bool(candidates) or (resource_root / 'app.json').is_file()
-        if not source_checkout:
-            candidates = sorted(root.glob('*/module.json'))
+    source_modules = source_modules_directory(root)
+    candidates = sorted((source_modules if source_modules is not None else root).glob('*/module.json'))
     for path in candidates:
         manifest = None
         try:
             manifest = GameModuleManifest.load(path)
             # A shipped backend validates its own layout, without requiring
             # the frontend/build sources omitted from the App bundle.
-            if source_checkout:
+            if source_modules is not None:
                 if path.parent.name != manifest.id:
                     raise ManifestError(f'Game module {manifest.id!r} must live at Modules/{manifest.id}/module.json.')
                 manifest.validate_adapter_package()
