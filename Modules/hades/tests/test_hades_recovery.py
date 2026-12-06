@@ -20,7 +20,10 @@ from games.hades.client import HadesRuntimeClient
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.recovery import HadesRecoveryJournal, process_identity
 
-assert HadesRuntimeClient._new_sidecar().child_owns_cleanup
+time_warp_sidecar = HadesRuntimeClient._new_sidecar()
+assert time_warp_sidecar.child_owns_cleanup
+# The worker imports games.hades through the shared backend root in a checkout and in the App.
+assert time_warp_sidecar.cwd == time_warp_sidecar.env['PYTHONPATH'] == str(ROOT / 'Backend')
 
 
 class Sidecar:
