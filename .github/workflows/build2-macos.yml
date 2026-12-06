@@ -6,11 +6,13 @@ name: Build 2 macOS
 on:
   # Run on main to seed shared caches for subsequent PRs.
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
 env:
-  MGT_CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && '1' || '0' }}
+  MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
@@ -25,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      diagnostics: ${{ steps.scope.outputs.diagnostics }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -33,20 +36,25 @@ jobs:
       - name: Decide what to run
         id: scope
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A pull_request checkout is the merge commit, so HEAD^1 is the base.
-          # --no-renames: a rename must list its old path too (c.py -> c.md is a code change).
           run=true
-          changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"
-          if [ "$MGT_CI_FULL" != 1 ] && ! grep -qv '\.md$' <<< "$changed"; then
-            run=false
-            echo "Only Markdown changed; nothing to build."
-            echo 'Markdown-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
+          base=HEAD
+          diagnostics='[]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull_request checkout is the merge commit, so HEAD^1 is the base.
+            base=HEAD^1
+            changed="$(git diff --no-renames --name-only "$base" HEAD)"
+            if [ "$MGT_CI_FULL" != 1 ] && ! grep -qv '\.md$' <<< "$changed"; then
+              run=false
+              echo "Only Markdown changed; nothing to build."
+              echo 'Markdown-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [ "$run" = true ]; then
+            diagnostics="$(python3 Tools/ci_scope.py --base "$base" --diagnostics)"
+            echo "Diagnostic modules: $diagnostics" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
 
   app:
     needs: scope
@@ -63,14 +71,10 @@ jobs:
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Build and verify Hades diagnostic App
-        run: |
-          ./build.sh hades
-          diagnostic="$(python3 Tools/verify_module_build.py hades --print-app)"
-          codesign --verify --deep --strict "$diagnostic"
-
       - name: Build the App
         run: |
+          started=$SECONDS
+          trap 'echo "Unified App build and verification: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh --all
           app="$(python3 Tools/verify_module_build.py all --print-app)"
           codesign --verify --deep --strict "$app"
@@ -81,6 +85,34 @@ jobs:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip
           retention-days: 14
+
+  diagnostics:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: ./.github/actions/macos-python
+
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
+
+      - name: Build and verify diagnostic App
+        run: |
+          started=$SECONDS
+          trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          ./build.sh "$MGT_DIAGNOSTIC_GAME"
+          diagnostic="$(python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --print-app)"
+          codesign --verify --deep --strict "$diagnostic"
 
   tests:
     needs: scope
@@ -114,6 +146,7 @@ jobs:
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift test modules
+        id: swift-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
@@ -123,6 +156,7 @@ jobs:
             mgt-swift-tests-v2-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.shard }}-
 
       - name: Restore Lua 5.2
+        id: lua-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/ci-prerequisites
@@ -133,13 +167,25 @@ jobs:
 
       - name: Run macOS tests
         env:
-          MGT_CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
-        run: bash Tools/run_macos_checks.sh --skip-foreground --shard ${{ matrix.shard }}/2
+          MGT_CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          started=$SECONDS
+          trap 'echo "macOS test shard duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          bash Tools/run_macos_checks.sh --skip-foreground --shard ${{ matrix.shard }}/2
 
-  # The required check. It passes only when the App build and both test halves
-  # passed, or when a PR changes only Markdown.
+      - name: Report test cache restores
+        if: always()
+        env:
+          SWIFT_HIT: ${{ steps.swift-restore.outputs.cache-hit }}
+          LUA_HIT: ${{ steps.lua-restore.outputs.cache-hit }}
+        run: |
+          echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
+
+  # The required check. It passes only when the unified and selected diagnostic
+  # builds and both test halves passed, or when a PR changes only Markdown.
   build:
-    needs: [scope, app, tests]
+    needs: [scope, app, diagnostics, tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -150,8 +196,9 @@ jobs:
           RUN: ${{ needs.scope.outputs.run }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
+          DIAGNOSTICS: ${{ needs.diagnostics.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP tests=$TESTS"
+          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
           [ "$RUN" = true ] || { echo "Only Markdown changed; nothing to build."; exit 0; }
-          [ "$APP" = success ] && [ "$TESTS" = success ]
+          [ "$APP" = success ] && [ "$DIAGNOSTICS" = success ] && [ "$TESTS" = success ]
