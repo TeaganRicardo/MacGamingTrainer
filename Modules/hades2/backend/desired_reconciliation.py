@@ -4,6 +4,7 @@ The caller supplies canonical durable desired state and a real pre-projection
 runtime observation. This module owns the resident-backed diff policy, one-batch
 execution and post-batch confirmation. It never mutates or persists desired state.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -47,9 +48,8 @@ def _boon_rarity_equal(observed, desired):
         return False
     if not _number_equal(observed.get("multiplier"), desired.get("multiplier")):
         return False
-    return (
-        observed.get("forceLegendary") is desired.get("forceLegendary")
-        and observed.get("forceDuo") is desired.get("forceDuo")
+    return observed.get("forceLegendary") is desired.get("forceLegendary") and observed.get("forceDuo") is desired.get(
+        "forceDuo"
     )
 
 
@@ -60,11 +60,7 @@ def _mapping(value):
 def _rows_by_id(value):
     if not isinstance(value, list):
         return {}
-    return {
-        row["id"]: row
-        for row in value
-        if isinstance(row, dict) and isinstance(row.get("id"), str)
-    }
+    return {row["id"]: row for row in value if isinstance(row, dict) and isinstance(row.get("id"), str)}
 
 
 class Hades2DesiredStateReconciler:
@@ -72,18 +68,16 @@ class Hades2DesiredStateReconciler:
 
     def __init__(self, resident_session, request_id_factory=None):
         self._resident_session = resident_session
-        self._request_id_factory = request_id_factory or (
-            lambda: f"replay-{uuid.uuid4().hex}"
-        )
+        self._request_id_factory = request_id_factory or (lambda: f"replay-{uuid.uuid4().hex}")
 
     def reconcile(self, desired, observed, *, force_full=False):
         desired_snapshot = copy.deepcopy(desired) if isinstance(desired, dict) else {}
         observed_snapshot = copy.deepcopy(observed) if isinstance(observed, dict) else {}
 
         actions = [
-            action for action in self._diff(
-                desired_snapshot, observed_snapshot, force_full=bool(force_full)
-            ) if self._owner_available(action, observed_snapshot)
+            action
+            for action in self._diff(desired_snapshot, observed_snapshot, force_full=bool(force_full))
+            if self._owner_available(action, observed_snapshot)
         ]
         reply = None
         after = observed_snapshot
@@ -124,8 +118,11 @@ class Hades2DesiredStateReconciler:
     def _owner_available(cls, action, observed):
         command, params = action.command, action.params
         if command in (
-            "stage_desired_locks", "set_feature", "set_boon_rarity",
-            "set_gathering_probabilities", "set_chaos_gate_probability",
+            "stage_desired_locks",
+            "set_feature",
+            "set_boon_rarity",
+            "set_gathering_probabilities",
+            "set_chaos_gate_probability",
         ):
             return cls._capability(observed, "setFeature")
         if command == "set_stat":
@@ -135,9 +132,14 @@ class Hades2DesiredStateReconciler:
         if command == "lock_biome_time":
             return cls._capability(observed, "setFeature")
         if command in ("set_vital", "lock_vital"):
-            return cls._capability(observed, {
-                "health": "setHealth", "mana": "setMana", "armor": "setArmor",
-            }[params["vital"]])
+            return cls._capability(
+                observed,
+                {
+                    "health": "setHealth",
+                    "mana": "setMana",
+                    "armor": "setArmor",
+                }[params["vital"]],
+            )
         if command in ("set_resource", "lock_resource"):
             return cls._capability(observed, "setResource")
         if command in ("set_rerolls", "lock_rerolls"):
@@ -173,17 +175,8 @@ class Hades2DesiredStateReconciler:
             "mana": "setMana",
             "armor": "setArmor",
         }
-        missing = any(
-            not (
-                cls._capability(observed, "setStats")
-                and stats.get(stat) is True
-            )
-            for stat in held_stats
-        )
-        missing = missing or any(
-            not cls._capability(observed, vital_capabilities[vital])
-            for vital in held_vitals
-        )
+        missing = any(not (cls._capability(observed, "setStats") and stats.get(stat) is True) for stat in held_stats)
+        missing = missing or any(not cls._capability(observed, vital_capabilities[vital]) for vital in held_vitals)
         missing = missing or (held_resources and not cls._capability(observed, "setResource"))
         missing = missing or (held_elements and not cls._capability(observed, "setElements"))
         missing = missing or (held_rerolls and not cls._capability(observed, "setRerolls"))
@@ -234,9 +227,7 @@ class Hades2DesiredStateReconciler:
                 )
 
         wanted_rarity = _mapping(desired.get("boonRarity"))
-        if force_full or not _boon_rarity_equal(
-            observed.get("boonRarity"), wanted_rarity
-        ):
+        if force_full or not _boon_rarity_equal(observed.get("boonRarity"), wanted_rarity):
             actions.append(
                 _Action(
                     "set_boon_rarity",
@@ -258,11 +249,7 @@ class Hades2DesiredStateReconciler:
 
         wanted_chaos = desired.get("chaosGateProbability")
         observed_chaos = observed.get("chaosGateProbability")
-        chaos_matches = (
-            observed_chaos is None
-            if wanted_chaos is None
-            else _number_equal(observed_chaos, wanted_chaos)
-        )
+        chaos_matches = observed_chaos is None if wanted_chaos is None else _number_equal(observed_chaos, wanted_chaos)
         if force_full or not chaos_matches:
             actions.append(
                 _Action(
@@ -274,11 +261,7 @@ class Hades2DesiredStateReconciler:
 
         observed_stats = _mapping(observed.get("stats"))
         wanted_stats = _mapping(desired.get("statLocks"))
-        locked_stats = {
-            key
-            for key, row in observed_stats.items()
-            if isinstance(row, dict) and row.get("locked")
-        }
+        locked_stats = {key for key, row in observed_stats.items() if isinstance(row, dict) and row.get("locked")}
         for stat in sorted(locked_stats - set(wanted_stats)):
             lock_releases.append(
                 _Action(
@@ -289,11 +272,7 @@ class Hades2DesiredStateReconciler:
             )
         for stat, value in wanted_stats.items():
             row = observed_stats.get(stat)
-            matches = (
-                isinstance(row, dict)
-                and bool(row.get("locked"))
-                and _number_equal(row.get("target"), value)
-            )
+            matches = isinstance(row, dict) and bool(row.get("locked")) and _number_equal(row.get("target"), value)
             if force_full or not matches:
                 lock_updates.append(
                     _Action(
@@ -340,11 +319,7 @@ class Hades2DesiredStateReconciler:
 
         resource_rows = _rows_by_id(observed.get("resources"))
         wanted_resources = _mapping(desired.get("resourceLocks"))
-        locked_resources = {
-            key
-            for key, row in resource_rows.items()
-            if bool(row.get("locked"))
-        }
+        locked_resources = {key for key, row in resource_rows.items() if bool(row.get("locked"))}
         if observed.get("moneyLocked"):
             locked_resources.add("Money")
         for resource in sorted(locked_resources - set(wanted_resources)):
@@ -358,9 +333,7 @@ class Hades2DesiredStateReconciler:
             )
         for resource, amount in wanted_resources.items():
             observed_amount = (
-                observed.get("money")
-                if resource == "Money"
-                else _mapping(resource_rows.get(resource)).get("count")
+                observed.get("money") if resource == "Money" else _mapping(resource_rows.get(resource)).get("count")
             )
             observed_locked = (
                 bool(observed.get("moneyLocked"))
@@ -389,10 +362,14 @@ class Hades2DesiredStateReconciler:
         wanted_frozen = desired.get("biomeTimerFrozen") is True
         if observed.get("biomeTimeLocked", False) is not wanted_frozen:
             action = _Action(
-                "lock_biome_time", {"locked": wanted_frozen}, "biomeTimer",
+                "lock_biome_time",
+                {"locked": wanted_frozen},
+                "biomeTimer",
             )
-            if wanted_frozen: lock_updates.append(action)
-            else: lock_releases.append(action)
+            if wanted_frozen:
+                lock_updates.append(action)
+            else:
+                lock_releases.append(action)
 
         wanted_rerolls = desired.get("rerollsLock")
         observed_rerolls_locked = bool(observed.get("rerollsLocked"))
@@ -407,9 +384,7 @@ class Hades2DesiredStateReconciler:
                     )
                 )
         else:
-            if force_full or not _number_equal(
-                observed.get("rerolls"), wanted_rerolls
-            ):
+            if force_full or not _number_equal(observed.get("rerolls"), wanted_rerolls):
                 lock_updates.append(
                     _Action(
                         "set_rerolls",
@@ -430,11 +405,7 @@ class Hades2DesiredStateReconciler:
 
         element_rows = _rows_by_id(observed.get("elements"))
         wanted_elements = _mapping(desired.get("elementLocks"))
-        locked_elements = {
-            key
-            for key, row in element_rows.items()
-            if bool(row.get("locked"))
-        }
+        locked_elements = {key for key, row in element_rows.items() if bool(row.get("locked"))}
         for element in sorted(locked_elements - set(wanted_elements)):
             lock_releases.append(
                 _Action(

@@ -325,11 +325,7 @@ def to_runtime_features(values: Mapping[str, Any], allowed_keys: Collection[str]
     """Build a resident-Lua feature dict from canonical feature preferences."""
 
     allowed = set(allowed_keys)
-    return {
-        to_runtime_feature(name): value
-        for name, value in values.items()
-        if name in allowed
-    }
+    return {to_runtime_feature(name): value for name, value in values.items() if name in allowed}
 
 
 def from_runtime_feature_map(values: Mapping[str, Any], allowed_keys: Collection[str]) -> dict[str, Any]:

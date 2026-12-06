@@ -1,4 +1,5 @@
 """Install the game-thread mailbox once, behind the Hades debugger boundary."""
+
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +7,10 @@ from pathlib import Path
 from core.adapter import AdapterError
 from debugger.expression import expression_options
 from core.command_mailbox import (  # noqa: F401 - re-exported install status values
-    INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, check_install_status,
+    INSTALL_FAILURE,
+    INSTALL_RESTART_REQUIRED,
+    INSTALL_SUCCESS,
+    check_install_status,
 )
 from .native_library import load_native_library
 from .config import MODULE_NATIVE_DIR
@@ -14,16 +18,24 @@ from .operation_budgets import LUA_CLEANUP_TIMEOUT_SECONDS, LUA_EXPRESSION_TIMEO
 
 
 def _check_install_status(status, message, mailbox, transport):
-    check_install_status(status, message, mailbox, transport,
-                         restart_required_key="hades2.error.restartRequired",
-                         refused_key="hades2.error.commandConnectionUnavailable")
+    check_install_status(
+        status,
+        message,
+        mailbox,
+        transport,
+        restart_required_key="hades2.error.restartRequired",
+        refused_key="hades2.error.commandConnectionUnavailable",
+    )
 
 
 def _raise_install_unreturned(error, mailbox, transport):
     mailbox.poison()
     transport.tainted = True
-    raise AdapterError("restart_required", "hades2.error.restartRequired",
-                       diagnostic="Mailbox installation did not return: " + str(error))
+    raise AdapterError(
+        "restart_required",
+        "hades2.error.restartRequired",
+        diagnostic="Mailbox installation did not return: " + str(error),
+    )
 
 
 @dataclass(frozen=True)
@@ -38,7 +50,11 @@ def prepare_command_mailbox(transport, lldb):
     path = MODULE_NATIVE_DIR / "libMGTCommandMailbox.dylib"
     try:
         library = load_native_library(
-            transport, lldb, path, abi_symbol="MGTMailboxABI", abi_version=2,
+            transport,
+            lldb,
+            path,
+            abi_symbol="MGTMailboxABI",
+            abi_version=2,
             exports=("MGTCommandMailboxInstall",),
         )
         # This entry runs before the game's focus/paused-world checks. The
@@ -46,7 +62,8 @@ def prepare_command_mailbox(transport, lldb):
         # Do not put its original prefix in the ordinary symbol manifest: the
         # process-lifetime hook is legitimately present on a later attachment.
         matches = transport.target.GetModuleAtIndex(0).FindSymbols(
-            "_ZN3sgg3App6UpdateEf", lldb.eSymbolTypeCode,
+            "_ZN3sgg3App6UpdateEf",
+            lldb.eSymbolTypeCode,
         )
         addresses = set()
         for index in range(matches.GetSize()):
@@ -61,11 +78,16 @@ def prepare_command_mailbox(transport, lldb):
         # the native trampoline resumes. The debugger lease must retain its
         # stop-reason identity through expression unwind, without overlapping
         # the bytes installed by the process-lifetime hook.
-        return CommandMailboxLibrary(library.path, library.target_header_base,
-                                     library.addresses["MGTCommandMailboxInstall"], addresses.pop() + 16)
+        return CommandMailboxLibrary(
+            library.path,
+            library.target_header_base,
+            library.addresses["MGTCommandMailboxInstall"],
+            addresses.pop() + 16,
+        )
     except (OSError, ValueError) as error:
-        raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable",
-                           diagnostic=str(error)) from error
+        raise AdapterError(
+            "incompatible", "hades2.error.commandConnectionUnavailable", diagnostic=str(error)
+        ) from error
 
 
 def install_command_mailbox(transport, lldb, mailbox, library):
@@ -85,7 +107,9 @@ def install_command_mailbox(transport, lldb, mailbox, library):
         capacity = 4096
         error = lldb.SBError()
         scratch = transport.process.AllocateMemory(
-            len(path) + capacity, lldb.ePermissionsReadable | lldb.ePermissionsWritable, error,
+            len(path) + capacity,
+            lldb.ePermissionsReadable | lldb.ePermissionsWritable,
+            error,
         )
         if error.Fail() or not scratch:
             raise AdapterError("memory_error", "hades2.error.commandConnectionUnavailable", diagnostic=str(error))

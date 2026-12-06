@@ -30,41 +30,66 @@ class _SingleRequestCodec:
             method = pending['method']
             outcome = pending['outcome']
             receipt = pending['receipt']
-            if (type(pid) is not int or pid <= 0
-                    or (identity is not None and not isinstance(identity, str))
-                    or not isinstance(method, str) or not method
-                    or outcome not in ('unknown', 'confirmed')
-                    or (receipt is not None and not isinstance(receipt, dict))):
+            if (
+                type(pid) is not int
+                or pid <= 0
+                or (identity is not None and not isinstance(identity, str))
+                or not isinstance(method, str)
+                or not method
+                or outcome not in ('unknown', 'confirmed')
+                or (receipt is not None and not isinstance(receipt, dict))
+            ):
                 raise ValueError('Invalid runtime recovery document')
-            return RecoveryDocument(ProcessLifetime(pid, identity), [{
-                'id': method, 'method': method,
-                'requestId': receipt.get('requestId') if isinstance(receipt, dict) else None,
-                'outcome': outcome, 'receipt': receipt,
-            }])
+            return RecoveryDocument(
+                ProcessLifetime(pid, identity),
+                [
+                    {
+                        'id': method,
+                        'method': method,
+                        'requestId': receipt.get('requestId') if isinstance(receipt, dict) else None,
+                        'outcome': outcome,
+                        'receipt': receipt,
+                    }
+                ],
+            )
         if set(pending) != {'pid', 'identity', 'method'}:
             raise ValueError('Invalid runtime recovery document')
-        return RecoveryDocument(ProcessLifetime(pending['pid'], pending['identity']), [{
-            'id': pending['method'], 'method': pending['method'],
-            'requestId': None, 'outcome': 'unknown', 'receipt': None,
-        }])
+        return RecoveryDocument(
+            ProcessLifetime(pending['pid'], pending['identity']),
+            [
+                {
+                    'id': pending['method'],
+                    'method': pending['method'],
+                    'requestId': None,
+                    'outcome': 'unknown',
+                    'receipt': None,
+                }
+            ],
+        )
 
     def encode(self, document):
         row = document.requests[0]
         outcome = row.get('outcome', 'unknown')
         receipt = row.get('receipt')
         if outcome == 'unknown' and receipt is None:
-            return json.dumps({
-                'pid': document.lifetime.pid, 'identity': document.lifetime.identity,
+            return json.dumps(
+                {
+                    'pid': document.lifetime.pid,
+                    'identity': document.lifetime.identity,
+                    'method': row['method'],
+                }
+            )
+        return json.dumps(
+            {
+                'schemaVersion': RECOVERY_SCHEMA_VERSION,
+                'pid': document.lifetime.pid,
+                'identity': document.lifetime.identity,
                 'method': row['method'],
-            })
-        return json.dumps({
-            'schemaVersion': RECOVERY_SCHEMA_VERSION,
-            'pid': document.lifetime.pid,
-            'identity': document.lifetime.identity,
-            'method': row['method'],
-            'outcome': outcome,
-            'receipt': receipt,
-        }, sort_keys=True)
+                'outcome': outcome,
+                'receipt': receipt,
+            },
+            sort_keys=True,
+        )
 
 
 def _recovery_error(reason, detail=None):

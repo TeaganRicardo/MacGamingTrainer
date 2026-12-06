@@ -1,4 +1,5 @@
 """Hades command semantics; debugger lifetime is isolated in its own sidecar."""
+
 from functools import partial
 from pathlib import Path
 
@@ -17,14 +18,29 @@ from . import config
 from .catalog import catalog, get_entry, resource_catalog, trait_names, extra_trait_descriptions
 from .preferences import HadesPreferenceStore
 from .recovery import HadesRecoveryJournal
-from .world import WORLD_COMMANDS, mutation_params as world_mutation_params, reward_catalog, world_terms, world_descriptions
+from .world import (
+    mutation_params as world_mutation_params,
+    reward_catalog,
+    world_terms,
+    world_descriptions,
+)
 from .cheats import from_runtime_feature_map, to_runtime_feature, to_runtime_features
 from .profiles import HadesProfileStore
 from .diagnostics import build_diagnostics
 from .operation_budgets import LAUNCH_TIMEOUT_SECONDS, PROCESS_QUERY_TIMEOUT_SECONDS
 from .save_document import HadesSaveValueError
-from .schema import (DEFAULT_FEATURES, LOCK_FIELDS, ONE_SHOT_COMMANDS,
-                     RESOURCE_IDS, default_preferences, feature_value, preference_value, invalid_value, number)
+from .schema import (
+    DEFAULT_FEATURES,
+    LOCK_FIELDS,
+    ONE_SHOT_COMMANDS,
+    RESOURCE_IDS,
+    WORLD_COMMANDS,
+    default_preferences,
+    feature_value,
+    preference_value,
+    invalid_value,
+    number,
+)
 
 
 def _rarity_params(features):
@@ -52,6 +68,7 @@ class HadesAdapter(GameAdapter):
         super().__init__(context)
         if runtime is None:
             from .client import HadesRuntimeClient
+
             recovery = recovery or HadesRecoveryJournal(context.data_dir / 'runtime-request.json')
             runtime = HadesRuntimeClient(recovery=recovery)
         self.runtime = runtime
@@ -117,11 +134,13 @@ class HadesAdapter(GameAdapter):
     @staticmethod
     def _hades_save_inventory(save_service, snapshot_id=None):
         from .save_workspace import HadesSaveWorkspace
+
         return HadesSaveWorkspace.inventory(save_service, snapshot_id)
 
     @staticmethod
     def _hades_save_open(save_service, *, snapshot_id=None, source=None, target=None):
         from .save_workspace import HadesSaveWorkspace
+
         return HadesSaveWorkspace.open(save_service, snapshot_id=snapshot_id, source=source, target=target)
 
     def dispatch(self, command, params, request_id):
@@ -129,13 +148,15 @@ class HadesAdapter(GameAdapter):
             self._load_preferences()
             return self._observe({**self._offline(), 'features': self.features})
         if command.startswith('save_editor_'):
-            return self._save_editor(command[len('save_editor_'):], params)
+            return self._save_editor(command[len('save_editor_') :], params)
         if command == 'list_profiles':
             return {'profiles': self.profiles.list()}
         if command == 'manage_newer_profile':
             return self.profiles.manage_newer(params.get('action'), params.get('profileId'), params.get('name'))
         if command == 'save_profile':
-            return {'profiles': self.profiles.save(params.get('name'), self.preferences.load(), params.get('shortcuts'))}
+            return {
+                'profiles': self.profiles.save(params.get('name'), self.preferences.load(), params.get('shortcuts'))
+            }
         if command == 'delete_profile':
             return {'profiles': self.profiles.delete(params.get('name'))}
         if command == 'load_profile':
@@ -168,10 +189,15 @@ class HadesAdapter(GameAdapter):
         if command == 'catalog':
             try:
                 language = params.get('language', 'zh-CN')
-                return {'catalog': catalog(language, params.get('query', ''), params.get('kind', 'all')),
-                        'resourceCatalog': resource_catalog(language), 'traitNames': trait_names(),
-                        'worldRewards': reward_catalog(), 'worldTerms': world_terms(),
-                        'worldDescriptions': world_descriptions(), 'traitDescriptions': extra_trait_descriptions()}
+                return {
+                    'catalog': catalog(language, params.get('query', ''), params.get('kind', 'all')),
+                    'resourceCatalog': resource_catalog(language),
+                    'traitNames': trait_names(),
+                    'worldRewards': reward_catalog(),
+                    'worldTerms': world_terms(),
+                    'worldDescriptions': world_descriptions(),
+                    'traitDescriptions': extra_trait_descriptions(),
+                }
             except ValueError as error:
                 raise invalid_value() from error
         if command == 'launch':
@@ -256,7 +282,11 @@ class HadesAdapter(GameAdapter):
         if command == 'set_feature':
             self._require_known_desired_state()
             name = params.get('feature')
-            value = preference_value(name, params.get('value')) if name == 'gameSpeed' else feature_value(name, params.get('value'))
+            value = (
+                preference_value(name, params.get('value'))
+                if name == 'gameSpeed'
+                else feature_value(name, params.get('value'))
+            )
             candidate = {**self.features, name: value}
             if name == 'infiniteMoney' and value:
                 candidate['moneyLock'] = None
@@ -278,9 +308,7 @@ class HadesAdapter(GameAdapter):
                 return self._observe(self.runtime.status())
             if not self.connected:
                 return self._observe({**self._offline(), 'features': self.features})
-            return self._observe(
-                self.runtime.command(command, {'feature': to_runtime_feature(name), 'value': value})
-            )
+            return self._observe(self.runtime.command(command, {'feature': to_runtime_feature(name), 'value': value}))
         if command in ('lock_vital', 'lock_resource', 'lock_rerolls'):
             if not self.connected:
                 raise AdapterError('not_connected', 'hades.error.notConnected')
@@ -387,8 +415,10 @@ class HadesAdapter(GameAdapter):
                 raise AdapterError('stale_target', 'hades.error.staleTarget')
             mutation_input = dict(params)
             if command in (
-                'apply_world_exit', 'cancel_world_exit',
-                'apply_world_occurrence', 'cancel_world_occurrence',
+                'apply_world_exit',
+                'cancel_world_exit',
+                'apply_world_occurrence',
+                'cancel_world_occurrence',
             ):
                 mutation_input['requestId'] = request_id
             values = self._mutation_params(command, mutation_input)
@@ -444,9 +474,7 @@ class HadesAdapter(GameAdapter):
                         )
                     except AdapterError as error:
                         self._rollback_runtime_locks(previous)
-                        raise AdapterError(
-                            'debugger_protocol', 'hades.error.debuggerProtocol'
-                        ) from error
+                        raise AdapterError('debugger_protocol', 'hades.error.debuggerProtocol') from error
                     try:
                         self.preferences.save(candidate)
                     except AdapterError:
@@ -462,8 +490,9 @@ class HadesAdapter(GameAdapter):
         except PresentableError:
             raise
         except (ValueError, KeyError, TypeError, OSError) as error:
-            raise AdapterError('save_editor_invalid', 'hades.saveEditor.error.operationFailed',
-                               diagnostic=str(error)) from error
+            raise AdapterError(
+                'save_editor_invalid', 'hades.saveEditor.error.operationFailed', diagnostic=str(error)
+            ) from error
 
     @staticmethod
     def _mutation_params(command, params):
@@ -475,8 +504,10 @@ class HadesAdapter(GameAdapter):
             field = params.get('field')
             if field not in ('health', 'maxHealth', 'money', 'rerolls', 'godGauge'):
                 raise invalid_value()
-            return {'field': field, 'value': number(params.get('value'),
-                    1 if field in ('health', 'maxHealth') else 0, integer=True)}
+            return {
+                'field': field,
+                'value': number(params.get('value'), 1 if field in ('health', 'maxHealth') else 0, integer=True),
+            }
         if command == 'set_resource':
             resource = params.get('resource')
             if not isinstance(resource, str) or resource not in RESOURCE_IDS:
@@ -498,11 +529,20 @@ class HadesAdapter(GameAdapter):
             blessing, curse = params.get('blessing'), params.get('curse')
             entry = get_entry(blessing) if isinstance(blessing, str) else None
             curse_entry = get_entry(curse) if isinstance(curse, str) else None
-            if (entry is None or entry['kind'] != 'chaos' or curse_entry is None
-                    or curse_entry['kind'] != 'curse' or params.get('rarity') not in entry['rarities']):
+            if (
+                entry is None
+                or entry['kind'] != 'chaos'
+                or curse_entry is None
+                or curse_entry['kind'] != 'curse'
+                or params.get('rarity') not in entry['rarities']
+            ):
                 raise invalid_value()
-            return {'blessing': blessing, 'curse': curse, 'rarity': params['rarity'],
-                    'encounters': number(params.get('encounters'), 1, 100, integer=True)}
+            return {
+                'blessing': blessing,
+                'curse': curse,
+                'rarity': params['rarity'],
+                'encounters': number(params.get('encounters'), 1, 100, integer=True),
+            }
         identifier = params.get('instanceId')
         if not isinstance(identifier, str) or not identifier:
             raise invalid_value()
@@ -533,8 +573,7 @@ class HadesAdapter(GameAdapter):
 
     @staticmethod
     def _observed_locks(state):
-        base = tuple(state.get(value) if state.get(flag) is True else None
-                     for flag, value in LOCK_FIELDS)
+        base = tuple(state.get(value) if state.get(flag) is True else None for flag, value in LOCK_FIELDS)
         raw_res = state.get('resourceLocks')
         res = dict(raw_res) if isinstance(raw_res, dict) else {}
         return (*base, res)
@@ -553,12 +592,15 @@ class HadesAdapter(GameAdapter):
 
     def _rollback_runtime_locks(self, preferences):
         try:
-            self.runtime.command('configure_locks', {
-                'health': preferences.get('healthLock'),
-                'money': preferences.get('moneyLock'),
-                'rerolls': preferences.get('rerollsLock'),
-                'resourceLocks': dict(preferences.get('resourceLocks') or {}),
-            })
+            self.runtime.command(
+                'configure_locks',
+                {
+                    'health': preferences.get('healthLock'),
+                    'money': preferences.get('moneyLock'),
+                    'rerolls': preferences.get('rerollsLock'),
+                    'resourceLocks': dict(preferences.get('resourceLocks') or {}),
+                },
+            )
         except AdapterError:
             # The original persistence/protocol failure remains authoritative.
             # Recovery on reconnect will replay the durable document.
@@ -615,11 +657,7 @@ class HadesAdapter(GameAdapter):
 
     def _project_features(self, state):
         observed = state.get('features')
-        features = (
-            from_runtime_feature_map(observed, DEFAULT_FEATURES)
-            if isinstance(observed, dict)
-            else {}
-        )
+        features = from_runtime_feature_map(observed, DEFAULT_FEATURES) if isinstance(observed, dict) else {}
         features['gameSpeed'] = self._game_speed_projection()
         state['features'] = features
         # A live resident reply reports what it actually enforces; only a
@@ -627,16 +665,12 @@ class HadesAdapter(GameAdapter):
         live = state.get('connected') is True
         active = state.get('activeFeatures')
         if isinstance(active, dict):
-            state['activeFeatures'] = (
-                from_runtime_feature_map(active, DEFAULT_FEATURES) if live else {}
-            )
+            state['activeFeatures'] = from_runtime_feature_map(active, DEFAULT_FEATURES) if live else {}
         # Dormancy is the resident's observation of a desired intent waiting
         # for its native environment. A detached projection observes none.
         dormant = state.get('dormantFeatures')
         state['dormantFeatures'] = (
-            from_runtime_feature_map(dormant, DEFAULT_FEATURES)
-            if live and isinstance(dormant, dict)
-            else {}
+            from_runtime_feature_map(dormant, DEFAULT_FEATURES) if live and isinstance(dormant, dict) else {}
         )
         for flag, value in LOCK_FIELDS:
             if live and type(state.get(flag)) is bool:
@@ -748,19 +782,35 @@ class HadesAdapter(GameAdapter):
             status = 'restart_required'
         elif observed.get('connected') or status == 'restart_required':
             status = 'disconnected'
-        state = self._project_features({
-            **self._offline(), 'features': self.features, 'pid': pid, 'status': status, 'recovery': recovery,
-            'version': observed.get('version', ''), 'scene': 'unknown', 'roomName': None, 'runtimeRevision': None,
-            'releaseMetadataWarnings': observed.get('releaseMetadataWarnings', []),
-        })
+        state = self._project_features(
+            {
+                **self._offline(),
+                'features': self.features,
+                'pid': pid,
+                'status': status,
+                'recovery': recovery,
+                'version': observed.get('version', ''),
+                'scene': 'unknown',
+                'roomName': None,
+                'runtimeRevision': None,
+                'releaseMetadataWarnings': observed.get('releaseMetadataWarnings', []),
+            }
+        )
         if observed.get('connected'):
             state['features']['gameSpeed'].update(actual=None, active=None)
         return state
 
     @staticmethod
     def _offline():
-        return {'connected': False, 'heroReady': False, 'invincible': False,
-                'health': 0, 'maxHealth': 0, 'money': 0, 'pid': None}
+        return {
+            'connected': False,
+            'heroReady': False,
+            'invincible': False,
+            'health': 0,
+            'maxHealth': 0,
+            'money': 0,
+            'pid': None,
+        }
 
     def close(self):
         self.save_workspaces.clear()

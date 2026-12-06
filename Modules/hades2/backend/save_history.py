@@ -4,6 +4,7 @@ Each semantic scalar owns its exact unique Lua path. Changing one statistic does
 not fabricate a completed run, alter another aggregate or mutate CurrentRun.
 Unknown records remain lossless and technically editable through Advanced.
 """
+
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
 from .save_document import AmbiguousLuaKeyError, LuaTable, _lua_key_identity
@@ -34,23 +35,32 @@ _TRAIT_MEASURES = {
     "HighestShrinePointsSurface": ("地表最高恐惧值", "Highest Surface Fear"),
 }
 _GATHERING = {
-    "fishing": (("垂钓记录", "Fishing history"), {
-        "FishingSuccesses": ("成功次数", "Successes"),
-        "FishingSuccessesManual": ("亲自成功次数", "Manual successes"),
-        "FishingSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-        "FishingFails": ("失败次数", "Failures"),
-    }),
-    "exorcism": (("引魂记录", "Shade pacification history"), {
-        "ExorcismSuccesses": ("成功次数", "Successes"),
-        "ExorcismSuccessesManual": ("亲自成功次数", "Manual successes"),
-        "ExorcismSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-        "ExorcismFails": ("失败次数", "Failures"),
-    }),
-    "harvest": (("采集记录", "Harvest history"), {
-        "HarvestSuccesses": ("成功次数", "Successes"),
-        "HarvestSuccessesManual": ("亲自成功次数", "Manual successes"),
-        "HarvestSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-    }),
+    "fishing": (
+        ("垂钓记录", "Fishing history"),
+        {
+            "FishingSuccesses": ("成功次数", "Successes"),
+            "FishingSuccessesManual": ("亲自成功次数", "Manual successes"),
+            "FishingSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
+            "FishingFails": ("失败次数", "Failures"),
+        },
+    ),
+    "exorcism": (
+        ("引魂记录", "Shade pacification history"),
+        {
+            "ExorcismSuccesses": ("成功次数", "Successes"),
+            "ExorcismSuccessesManual": ("亲自成功次数", "Manual successes"),
+            "ExorcismSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
+            "ExorcismFails": ("失败次数", "Failures"),
+        },
+    ),
+    "harvest": (
+        ("采集记录", "Harvest history"),
+        {
+            "HarvestSuccesses": ("成功次数", "Successes"),
+            "HarvestSuccessesManual": ("亲自成功次数", "Manual successes"),
+            "HarvestSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
+        },
+    ),
 }
 
 
@@ -59,6 +69,7 @@ _AMBIGUOUS = object()
 
 class _HistoryLookup:
     """Index physical keys once per projection; never retain an index after a request."""
+
     def __init__(self):
         self._tables = {}
 
@@ -110,14 +121,23 @@ def _number(value):
 def _row(lookup, root, entity, title, key, label, value, path, language, *, kind="integer", terms=()):
     zh = language == "zh-CN"
     row = {
-        "id": entity + ":" + key, "entityId": entity, "entityName": title,
-        "domain": "history", "rawId": key, "path": path,
-        "name": label[0 if zh else 1], "englishName": label[1],
-        "value": value, "valueType": kind, "editable": False,
-        "mutationKinds": [], "choices": [],
+        "id": entity + ":" + key,
+        "entityId": entity,
+        "entityName": title,
+        "domain": "history",
+        "rawId": key,
+        "path": path,
+        "name": label[0 if zh else 1],
+        "englishName": label[1],
+        "value": value,
+        "valueType": kind,
+        "editable": False,
+        "mutationKinds": [],
+        "choices": [],
         "group": "历史与统计" if zh else "History and statistics",
         # Keep complete history entities visible, including an observed zero.
-        "_browseReadOnly": True, "_search": tuple(terms),
+        "_browseReadOnly": True,
+        "_search": tuple(terms),
     }
     try:
         owner = lookup.resolve(root, path[:-1])
@@ -136,10 +156,15 @@ def _row(lookup, root, entity, title, key, label, value, path, language, *, kind
             raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "history measure is not a scalar")
         if actual_kind != "number" or kind not in ("integer", "number", "enum"):
             kind = actual_kind
-        row.update(value=save_advanced.json_value(actual), valueType=kind,
-                   editable=True, mutationKinds=["setEnum" if kind == "enum" else "set"],
-                   beforePresent=present, ownerState="observed" if present else "absent",
-                   reasonCode="editable" if present else "editableAbsent")
+        row.update(
+            value=save_advanced.json_value(actual),
+            valueType=kind,
+            editable=True,
+            mutationKinds=["setEnum" if kind == "enum" else "set"],
+            beforePresent=present,
+            ownerState="observed" if present else "absent",
+            reasonCode="editable" if present else "editableAbsent",
+        )
         if kind in ("number", "integer"):
             row["constraints"] = {"min": 0, "integer": kind == "integer"}
         if kind == "enum":
@@ -147,21 +172,45 @@ def _row(lookup, root, entity, title, key, label, value, path, language, *, kind
             if actual not in choices:
                 choices.append(actual)
             row["choices"] = [str(int(item)) for item in choices]
-            row["choiceNames"] = {str(int(item)): (_RESULTS[item][0 if zh else 1]
-                if item in _RESULTS else ("未识别结果 · " if zh else "Unidentified result · ") + str(item))
-                for item in choices}
-        row["reason"] = (("只修改此已存储统计，不重放挑战或生成其他历史事件。" if zh else
-                         "Edit this stored statistic only; no run or historical event is replayed.") if present else
-                         ("尚未记录；原生缺省值为 0，设置数值会创建此统计。" if zh else
-                          "Not recorded; its native default is zero. Setting a value creates this statistic."))
+            row["choiceNames"] = {
+                str(int(item)): (
+                    _RESULTS[item][0 if zh else 1]
+                    if item in _RESULTS
+                    else ("未识别结果 · " if zh else "Unidentified result · ") + str(item)
+                )
+                for item in choices
+            }
+        row["reason"] = (
+            (
+                "只修改此已存储统计，不重放挑战或生成其他历史事件。"
+                if zh
+                else "Edit this stored statistic only; no run or historical event is replayed."
+            )
+            if present
+            else (
+                "尚未记录；原生缺省值为 0，设置数值会创建此统计。"
+                if zh
+                else "Not recorded; its native default is zero. Setting a value creates this statistic."
+            )
+        )
     except (ValueError, KeyError, TypeError) as error:
         ambiguous = isinstance(error, AmbiguousLuaKeyError)
-        row.update(value=None, reasonCode="ambiguousHistoryPath" if ambiguous else "unsupportedHistoryValue",
-                   reason=("此 Lua 路径含重复键，不能唯一确定写入目标。" if zh else
-                           "This Lua path contains duplicate keys and has no unique write target.") if ambiguous else
-                          ("此来源不是支持的有限 Lua 标量；可在高级视图检查保留的原始记录。" if zh else
-                           "This source is not a supported finite Lua scalar; inspect its preserved record in Advanced."),
-                   reasonDiagnostic=str(error))
+        row.update(
+            value=None,
+            reasonCode="ambiguousHistoryPath" if ambiguous else "unsupportedHistoryValue",
+            reason=(
+                "此 Lua 路径含重复键，不能唯一确定写入目标。"
+                if zh
+                else "This Lua path contains duplicate keys and has no unique write target."
+            )
+            if ambiguous
+            else (
+                "此来源不是支持的有限 Lua 标量；可在高级视图检查保留的原始记录。"
+                if zh
+                else "This source is not a supported finite Lua scalar; inspect its preserved record in Advanced."
+            ),
+            reasonDiagnostic=str(error),
+        )
     return row
 
 
@@ -169,17 +218,38 @@ def _unavailable(owner, path, language, error):
     zh = language == "zh-CN"
     label = ("历史来源不可用", "History source unavailable")
     ambiguous = isinstance(error, AmbiguousLuaKeyError)
-    return {"id": "history:unavailable:" + owner, "entityId": "history:unavailable:" + owner,
-            "entityName": label[0 if zh else 1], "domain": "history", "rawId": owner, "path": path,
-            "name": label[0 if zh else 1], "englishName": label[1], "value": None,
-            "valueType": "string", "editable": False, "mutationKinds": [], "choices": [],
-            "reasonCode": "ambiguousHistoryPath" if ambiguous else "unsupportedHistoryOwner",
-            "reasonDiagnostic": str(error),
-            "reason": (("此历史来源含重复 Lua 键，无法唯一定位；原始内容保留在高级视图。" if zh else
-                        "This history source contains duplicate Lua keys and cannot be uniquely addressed; its content remains in Advanced.") if ambiguous else
-                       ("此来源不是预期的历史表；原始内容保留在高级视图。" if zh else
-                        "This source is not the expected history table; its original content remains in Advanced.")),
-            "_browseReadOnly": True, "_search": (owner,)}
+    return {
+        "id": "history:unavailable:" + owner,
+        "entityId": "history:unavailable:" + owner,
+        "entityName": label[0 if zh else 1],
+        "domain": "history",
+        "rawId": owner,
+        "path": path,
+        "name": label[0 if zh else 1],
+        "englishName": label[1],
+        "value": None,
+        "valueType": "string",
+        "editable": False,
+        "mutationKinds": [],
+        "choices": [],
+        "reasonCode": "ambiguousHistoryPath" if ambiguous else "unsupportedHistoryOwner",
+        "reasonDiagnostic": str(error),
+        "reason": (
+            (
+                "此历史来源含重复 Lua 键，无法唯一定位；原始内容保留在高级视图。"
+                if zh
+                else "This history source contains duplicate Lua keys and cannot be uniquely addressed; its content remains in Advanced."
+            )
+            if ambiguous
+            else (
+                "此来源不是预期的历史表；原始内容保留在高级视图。"
+                if zh
+                else "This source is not the expected history table; its original content remains in Advanced."
+            )
+        ),
+        "_browseReadOnly": True,
+        "_search": (owner,),
+    }
 
 
 def _selection(entry_id):
@@ -187,7 +257,7 @@ def _selection(entry_id):
     if not isinstance(entry_id, str):
         return None
     if entry_id.startswith("history:run:"):
-        index, separator, key = entry_id[len("history:run:"):].partition(":")
+        index, separator, key = entry_id[len("history:run:") :].partition(":")
         try:
             number = int(index)
         except ValueError:
@@ -195,19 +265,19 @@ def _selection(entry_id):
         if separator and number >= 1 and str(number) == index:
             return "RunHistory", number, key
     elif entry_id.startswith("history:trait:"):
-        identity, separator, key = entry_id[len("history:trait:"):].rpartition(":")
+        identity, separator, key = entry_id[len("history:trait:") :].rpartition(":")
         if separator:
             return "LifetimeTraitStats", identity, key
     elif entry_id.startswith("history:collection:"):
-        owner, separator, identity = entry_id[len("history:collection:"):].partition(":")
+        owner, separator, identity = entry_id[len("history:collection:") :].partition(":")
         if separator and owner in ("FishCaught", "ExorcisedNames"):
             return owner, identity, identity
     elif entry_id.startswith("history:gathering:"):
-        family, separator, key = entry_id[len("history:gathering:"):].partition(":")
+        family, separator, key = entry_id[len("history:gathering:") :].partition(":")
         if separator and family in _GATHERING and key in _GATHERING[family][1]:
             return key, family, key
     elif entry_id.startswith("history:unavailable:"):
-        return entry_id[len("history:unavailable:"):], None, None
+        return entry_id[len("history:unavailable:") :], None, None
     return None
 
 
@@ -252,16 +322,35 @@ def _rows(root, language, game_path, entry_id=None):
             entity = "history:run:" + str(index)
             title = ("第 {} 次挑战" if zh else "Run {}").format(index)
             path = ["GameState", "RunHistory", index]
+
             def add(key, label, value, kind="integer", terms=(), field_path=None):
                 if selected is None or selected_key == key:
-                    projected.append(_row(lookup, root, entity, title, key, label, value, field_path or path + [key],
-                                          language, kind=kind, terms=terms))
+                    projected.append(
+                        _row(
+                            lookup,
+                            root,
+                            entity,
+                            title,
+                            key,
+                            label,
+                            value,
+                            field_path or path + [key],
+                            language,
+                            kind=kind,
+                            terms=terms,
+                        )
+                    )
+
             outcome = _get(lookup, run, "RunResult")
             labels = _RESULTS.get(outcome) if type(outcome) in (int, float) else None
             if outcome is not None:
-                add("RunResult", ("结果", "Result"), outcome,
+                add(
+                    "RunResult",
+                    ("结果", "Result"),
+                    outcome,
                     "enum" if _number(outcome) and float(outcome).is_integer() else "number",
-                    (str(outcome), *(labels or ())))
+                    (str(outcome), *(labels or ())),
+                )
             for key, label in (
                 ("GameplayTime", ("挑战时间（秒）", "Run time (seconds)")),
                 ("ShrinePointsCache", ("恐惧值", "Fear")),
@@ -269,8 +358,7 @@ def _rows(root, language, game_path, entry_id=None):
                 value = _get(lookup, run, key)
                 if value is not None:
                     add(key, label, value, "number" if key == "GameplayTime" else "integer")
-            for key, label in (("EndingRoomName", ("终点", "Destination")),
-                               ("ActiveBounty", ("试炼", "Bounty"))):
+            for key, label in (("EndingRoomName", ("终点", "Destination")), ("ActiveBounty", ("试炼", "Bounty"))):
                 if selected is not None and selected_key != key:
                     continue
                 identity = _get(lookup, run, key)
@@ -282,8 +370,11 @@ def _rows(root, language, game_path, entry_id=None):
             traits = _get(lookup, run, "TraitCache")
             if isinstance(traits, LuaTable):
                 seen_traits = set()
-                identifiers = [key for key, _ in traits.entries() if isinstance(key, str)
-                               and (selected is None or selected_key == "trait:" + key)]
+                identifiers = [
+                    key
+                    for key, _ in traits.entries()
+                    if isinstance(key, str) and (selected is None or selected_key == "trait:" + key)
+                ]
                 names = official_display_names(identifiers, language, game_path=game_path)
                 english = names if not zh else official_display_names(identifiers, "en", game_path=game_path)
                 for identifier, count in traits.entries():
@@ -296,16 +387,22 @@ def _rows(root, language, game_path, entry_id=None):
                         continue
                     name = names.get(identifier) or identifier
                     en = english.get(identifier) or identifier
-                    add("trait:" + identifier, ("祝福 · " + name, "Trait · " + en), count,
-                        terms=(identifier, name, en), field_path=path + ["TraitCache", identifier])
+                    add(
+                        "trait:" + identifier,
+                        ("祝福 · " + name, "Trait · " + en),
+                        count,
+                        terms=(identifier, name, en),
+                        field_path=path + ["TraitCache", identifier],
+                    )
                     if identifier not in names:
                         projected[-1]["rawTyped"] = True
         return projected
 
     def lifetime(stats):
         projected, seen = [], set()
-        identities = [key for key, _ in stats.entries() if isinstance(key, str)
-                      and (selected is None or selected_identity == key)]
+        identities = [
+            key for key, _ in stats.entries() if isinstance(key, str) and (selected is None or selected_identity == key)
+        ]
         names = official_display_names(identities, language, game_path=game_path)
         for identity, record in stats.entries():
             if not isinstance(identity, str) or not isinstance(record, LuaTable):
@@ -322,9 +419,21 @@ def _rows(root, language, game_path, entry_id=None):
                     continue
                 value = _get(lookup, record, key)
                 if value is not None:
-                    projected.append(_row(lookup, root, "history:trait:" + identity, title, key, label, value,
-                        ["GameState", "LifetimeTraitStats", identity, key], language,
-                        kind="number" if key.startswith("FastestTime") else "integer", terms=(identity, names.get(identity))))
+                    projected.append(
+                        _row(
+                            lookup,
+                            root,
+                            "history:trait:" + identity,
+                            title,
+                            key,
+                            label,
+                            value,
+                            ["GameState", "LifetimeTraitStats", identity, key],
+                            language,
+                            kind="number" if key.startswith("FastestTime") else "integer",
+                            terms=(identity, names.get(identity)),
+                        )
+                    )
                     if identity not in names:
                         projected[-1]["rawTyped"] = True
         return projected
@@ -341,14 +450,31 @@ def _rows(root, language, game_path, entry_id=None):
                 result.append(_unavailable(key, ["GameState", key], language, error))
                 continue
             if value is not None or key == "FishingFails":
-                result.append(_row(lookup, root, "history:gathering:" + family, titles[0 if zh else 1],
-                    key, label, value, ["GameState", key], language))
-    for owner_name, titles in (("FishCaught", ("鱼类记录", "Fish caught")),
-                              ("ExorcisedNames", ("引魂对象记录", "Pacified shades"))):
+                result.append(
+                    _row(
+                        lookup,
+                        root,
+                        "history:gathering:" + family,
+                        titles[0 if zh else 1],
+                        key,
+                        label,
+                        value,
+                        ["GameState", key],
+                        language,
+                    )
+                )
+    for owner_name, titles in (
+        ("FishCaught", ("鱼类记录", "Fish caught")),
+        ("ExorcisedNames", ("引魂对象记录", "Pacified shades")),
+    ):
+
         def counts(records):
             projected, seen = [], set()
-            identities = [key for key, _ in records.entries() if isinstance(key, str)
-                          and (selected is None or selected_identity == key)]
+            identities = [
+                key
+                for key, _ in records.entries()
+                if isinstance(key, str) and (selected is None or selected_identity == key)
+            ]
             names = official_display_names(identities, language, game_path=game_path)
             english = names if not zh else official_display_names(identities, "en", game_path=game_path)
             for key, count in records.entries():
@@ -360,11 +486,24 @@ def _rows(root, language, game_path, entry_id=None):
                 if isinstance(key, str) and count is not None:
                     name = names.get(key) or key
                     en = english.get(key) or key
-                    projected.append(_row(lookup, root, "history:collection:" + owner_name, titles[0 if zh else 1],
-                        key, (name, en), count, ["GameState", owner_name, key], language, terms=(key,)))
+                    projected.append(
+                        _row(
+                            lookup,
+                            root,
+                            "history:collection:" + owner_name,
+                            titles[0 if zh else 1],
+                            key,
+                            (name, en),
+                            count,
+                            ["GameState", owner_name, key],
+                            language,
+                            terms=(key,),
+                        )
+                    )
                     if key not in names:
                         projected[-1]["rawTyped"] = True
             return projected
+
         owner(owner_name, counts)
     return result
 
@@ -388,17 +527,26 @@ def descriptor(root, entry_id, game_path=None):
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", row.get("reasonDiagnostic") or row["reason"])
     # Both projections check typed physical identity; absence is permitted only
     # for the named native default. Application resolves the path afresh.
-    return {"id": entry_id, "domain": "history", "rawId": row["rawId"],
-            "path": row["path"], "before": row["value"],
-            "beforePresent": row["beforePresent"], "valueType": row["valueType"],
-            "mutationKinds": tuple(row["mutationKinds"]),
-            "constraints": row.get("constraints", {}), "choices": row["choices"]}
+    return {
+        "id": entry_id,
+        "domain": "history",
+        "rawId": row["rawId"],
+        "path": row["path"],
+        "before": row["value"],
+        "beforePresent": row["beforePresent"],
+        "valueType": row["valueType"],
+        "mutationKinds": tuple(row["mutationKinds"]),
+        "constraints": row.get("constraints", {}),
+        "choices": row["choices"],
+    }
 
 
 def validate(info, operation, value):
     kind = info["valueType"]
     if operation not in info["mutationKinds"]:
-        raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor history operation is not supported.")
+        raise Hades2ValueError(
+            "hades2.saveEditor.error.invalidMutation", "Save Editor history operation is not supported."
+        )
     if kind == "enum":
         if isinstance(value, str) and value in info["choices"]:
             value = int(value)

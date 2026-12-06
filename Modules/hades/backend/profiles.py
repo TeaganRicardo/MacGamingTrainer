@@ -1,4 +1,5 @@
 """Hades-owned preset storage over the shared Core ProfileStore."""
+
 import json
 from pathlib import Path
 

@@ -3,6 +3,7 @@
 Direct saved records are editable by their reliable type and physical owner.
 Native event resets retain their distinct verified companion-owner operation.
 """
+
 from . import save_advanced
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
@@ -96,8 +97,7 @@ def _dialogue_authority(root):
     lines = _dialogue_unique_value(state, "TextLinesRecord")
     gift_history = _dialogue_unique_value(state, "GiftTextLinesOrderRecord")
     choice_history = _dialogue_unique_value(state, "TextLinesChoiceRecord")
-    if not all(isinstance(owner, LuaTable)
-               for owner in (lines, gift_history, choice_history)):
+    if not all(isinstance(owner, LuaTable) for owner in (lines, gift_history, choice_history)):
         raise DialogueWriteBlocked("companionMissing", "Save Editor dialogue companion history is unavailable.")
     gifted_ids = set()
     seen_people = set()
@@ -109,8 +109,7 @@ def _dialogue_authority(root):
         seen_people.add(person)
         seen_indexes = set()
         for index, line in history.entries():
-            if (type(index) not in (int, float) or index < 1 or
-                    not float(index).is_integer() or type(line) is not str):
+            if type(index) not in (int, float) or index < 1 or not float(index).is_integer() or type(line) is not str:
                 raise DialogueWriteBlocked("giftHistory", "Save Editor gift dialogue history is malformed.")
             # Lua numeric keys share one identity for 1 and 1.0.
             numeric_key = float(index)
@@ -238,26 +237,40 @@ def _direct_descriptor(root, entry_id):
         completed = _read(root, ['GameState', 'QuestsCompleted', name])
         if completed is not None:
             save_advanced.validate_scalar(completed, 'boolean')
-    return {'id': entry_id, 'domain': domain, 'rawId': name, 'path': path,
-            'before': before, 'mutationKinds': ('setEnum',) if kind == 'enum' else ('set',),
-            'valueType': kind, 'choices': choices,
-            'constraints': {'min': 0, 'max': _MAX_INTEGER, 'integer': True} if kind == 'integer' else {}}
+    return {
+        'id': entry_id,
+        'domain': domain,
+        'rawId': name,
+        'path': path,
+        'before': before,
+        'mutationKinds': ('setEnum',) if kind == 'enum' else ('set',),
+        'valueType': kind,
+        'choices': choices,
+        'constraints': {'min': 0, 'max': _MAX_INTEGER, 'integer': True} if kind == 'integer' else {},
+    }
 
 
 def reset_descriptor(root, name):
     """Native reset is distinct from directly editing a playback record."""
     before = _read(root, ['GameState', 'TextLinesRecord', name])
     _validated_dialogue_owners(root, name, _dialogue_authority(root))
-    return {'id': 'dialogueReset:' + name, 'domain': 'dialogue', 'rawId': name,
-            'path': ['GameState', 'TextLinesRecord', name], 'before': before,
-            'mutationKinds': ('set',), 'valueType': 'boolean', 'choices': (False,)}
+    return {
+        'id': 'dialogueReset:' + name,
+        'domain': 'dialogue',
+        'rawId': name,
+        'path': ['GameState', 'TextLinesRecord', name],
+        'before': before,
+        'mutationKinds': ('set',),
+        'valueType': 'boolean',
+        'choices': (False,),
+    }
 
 
 def descriptor(root, entry_id, game_path=None):
     if not isinstance(entry_id, str):
         return None
     if entry_id.startswith('dialogueReset:'):
-        return reset_descriptor(root, entry_id[len('dialogueReset:'):])
+        return reset_descriptor(root, entry_id[len('dialogueReset:') :])
     return _direct_descriptor(root, entry_id)
 
 
@@ -276,18 +289,28 @@ def entry_row(root, entry_id, language='zh-CN', game_path=None):
             owner, _, name = name.partition(':')
             path, kind, domain = ['GameState', owner, name], 'boolean', 'questObservation'
         else:
-            fields = {'flag': ('Flags', 'boolean', 'flags'),
-                      'dialogue': ('TextLinesRecord', 'boolean', 'dialogue'),
-                      'dialogueReset': ('TextLinesRecord', 'boolean', 'dialogue'),
-                      'dialogueChoice': ('TextLinesChoiceRecord', 'string', 'dialogue'),
-                      'speech': ('SpeechRecord', 'integer', 'speechHistory'),
-                      'quest': ('QuestStatus', 'enum', 'progression')}
+            fields = {
+                'flag': ('Flags', 'boolean', 'flags'),
+                'dialogue': ('TextLinesRecord', 'boolean', 'dialogue'),
+                'dialogueReset': ('TextLinesRecord', 'boolean', 'dialogue'),
+                'dialogueChoice': ('TextLinesChoiceRecord', 'string', 'dialogue'),
+                'speech': ('SpeechRecord', 'integer', 'speechHistory'),
+                'quest': ('QuestStatus', 'enum', 'progression'),
+            }
             if prefix not in fields:
                 return None
             owner, kind, domain = fields[prefix]
             path = ['GameState', owner, name]
-        item = {'id': entry_id, 'domain': domain, 'rawId': name, 'path': path,
-                'before': None, 'valueType': kind, 'mutationKinds': (), 'choices': ()}
+        item = {
+            'id': entry_id,
+            'domain': domain,
+            'rawId': name,
+            'path': path,
+            'before': None,
+            'valueType': kind,
+            'mutationKinds': (),
+            'choices': (),
+        }
     name = item['rawId']
     label = name
     en = name
@@ -309,18 +332,27 @@ def entry_row(root, entry_id, language='zh-CN', game_path=None):
             labels = _QUEST_COMPANIONS[item['path'][1]]
             label, en = labels[0 if zh else 1], labels[1]
     else:
-        labels = {'dialogue': ('已播放记录', 'Playback record'),
-                  'dialogueReset': ('重置剧情事件', 'Reset narrative event'),
-                  'dialogueChoice': ('选择记录', 'Choice record'),
-                  'speech': ('语音计数', 'Speech count')}
+        labels = {
+            'dialogue': ('已播放记录', 'Playback record'),
+            'dialogueReset': ('重置剧情事件', 'Reset narrative event'),
+            'dialogueChoice': ('选择记录', 'Choice record'),
+            'speech': ('语音计数', 'Speech count'),
+        }
         chinese, english = labels[prefix]
         label, en = (chinese if zh else english) + ' · ' + name, english + ' · ' + name
         if prefix in ('dialogue', 'dialogueChoice'):
             entity, entity_name = 'scene:' + name, name
-    result = {**item, 'name': label, 'englishName': en, 'value': item['before'],
-              'editable': block is None and bool(item['mutationKinds']),
-              'mutationKinds': list(item['mutationKinds']), 'choices': list(item['choices']),
-              'group': group, 'reasonCode': 'editable'}
+    result = {
+        **item,
+        'name': label,
+        'englishName': en,
+        'value': item['before'],
+        'editable': block is None and bool(item['mutationKinds']),
+        'mutationKinds': list(item['mutationKinds']),
+        'choices': list(item['choices']),
+        'group': group,
+        'reasonCode': 'editable',
+    }
     result.pop('before', None)
     if entity:
         result.update(entityId=entity, entityName=entity_name)
@@ -329,20 +361,33 @@ def entry_row(root, entry_id, language='zh-CN', game_path=None):
     if item['valueType'] == 'boolean':
         result['choices'] = [False, True] if prefix != 'dialogueReset' else [False]
     if prefix == 'quest':
-        result['choiceNames'] = dict(zip(('Unrecorded', 'Unlocked', 'Complete', 'CashedOut'),
-            ('状态未记录', '已解锁', '已完成', '已领取奖励') if zh else
-            ('Status unrecorded', 'Unlocked', 'Complete', 'Reward claimed')))
-        result['reason'] = ('直接修改任务状态和完成记录；不发放或收回奖励资源。' if zh else
-                            'Edits the status and completion record; does not grant or reclaim reward resources.')
+        result['choiceNames'] = dict(
+            zip(
+                ('Unrecorded', 'Unlocked', 'Complete', 'CashedOut'),
+                ('状态未记录', '已解锁', '已完成', '已领取奖励')
+                if zh
+                else ('Status unrecorded', 'Unlocked', 'Complete', 'Reward claimed'),
+            )
+        )
+        result['reason'] = (
+            '直接修改任务状态和完成记录；不发放或收回奖励资源。'
+            if zh
+            else 'Edits the status and completion record; does not grant or reclaim reward resources.'
+        )
     if block:
-        result.update(reasonCode='ambiguousOwner' if isinstance(block, AmbiguousLuaKeyError) else 'unsupportedOwner',
-                      blockReasonCode='ambiguousOwner' if isinstance(block, AmbiguousLuaKeyError) else 'unsupportedOwner',
-                      ownerState='ambiguous' if isinstance(block, AmbiguousLuaKeyError) else 'unsupported',
-                      reason=('目标路径重复，无法确定唯一记录。' if zh else 'The target path has duplicate physical records.')
-                      if isinstance(block, AmbiguousLuaKeyError) else
-                      ('此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。' if zh else
-                       'The saved type differs from this field type; edit its actual type in Advanced.'),
-                      blockReasonDiagnostic=str(block))
+        result.update(
+            reasonCode='ambiguousOwner' if isinstance(block, AmbiguousLuaKeyError) else 'unsupportedOwner',
+            blockReasonCode='ambiguousOwner' if isinstance(block, AmbiguousLuaKeyError) else 'unsupportedOwner',
+            ownerState='ambiguous' if isinstance(block, AmbiguousLuaKeyError) else 'unsupported',
+            reason=('目标路径重复，无法确定唯一记录。' if zh else 'The target path has duplicate physical records.')
+            if isinstance(block, AmbiguousLuaKeyError)
+            else (
+                '此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。'
+                if zh
+                else 'The saved type differs from this field type; edit its actual type in Advanced.'
+            ),
+            blockReasonDiagnostic=str(block),
+        )
     return result
 
 
@@ -368,17 +413,28 @@ def rows(root, domain, language='zh-CN', game_path=None):
             if isinstance(owner, LuaTable):
                 names = set()
                 for index, key, value, ambiguous in owner.physical_entries():
-                    if type(key) is str and key and save_advanced.display_key(key) == key \
-                            and (type(value) is not str or not save_advanced.typed_value(value).get("encoding")):
+                    if (
+                        type(key) is str
+                        and key
+                        and save_advanced.display_key(key) == key
+                        and (type(value) is not str or not save_advanced.typed_value(value).get("encoding"))
+                    ):
                         names.add(key)
                     else:
-                        typed_rows.append(save_advanced.row_from_entry(
-                            root, ["GameState", field], index, key, value, ambiguous, language))
+                        typed_rows.append(
+                            save_advanced.row_from_entry(
+                                root, ["GameState", field], index, key, value, ambiguous, language
+                            )
+                        )
                 identities.extend(prefix + name for name in sorted(names))
     elif domain == 'progression':
         try:
             statuses = state.get('QuestStatus')
-            names = {key for key, _ in statuses.entries() if type(key) is str and key in QUEST_IDS} if isinstance(statuses, LuaTable) else set()
+            names = (
+                {key for key, _ in statuses.entries() if type(key) is str and key in QUEST_IDS}
+                if isinstance(statuses, LuaTable)
+                else set()
+            )
         except AmbiguousLuaKeyError:
             names = set(QUEST_IDS)
         identities.extend('quest:' + name for name in sorted(names))
@@ -397,7 +453,11 @@ def reset_decisions(root):
         try:
             reset_descriptor(root, name)
         except (ValueError, KeyError) as error:
-            decisions[name] = {'allowed': False, 'code': getattr(error, 'code', 'invalidOwner'), 'diagnostic': str(error)}
+            decisions[name] = {
+                'allowed': False,
+                'code': getattr(error, 'code', 'invalidOwner'),
+                'diagnostic': str(error),
+            }
         else:
             decisions[name] = {'allowed': True, 'code': None, 'diagnostic': None}
     return decisions
@@ -463,18 +523,39 @@ def linked_changes(root, intents):
             before = _read(root, ['GameState', 'QuestsCompleted', name])
             after = True if intent['after'] in ('Complete', 'CashedOut') else None
             if before != after and 'questObservation:QuestsCompleted:' + name not in explicit:
-                changes.append({'id': 'linked:quest:' + name, 'domain': 'progression', 'rawId': name,
-                    'name': 'Quest completion history · ' + name, 'operation': 'set' if after else 'unset',
-                    'before': before, 'after': after})
+                changes.append(
+                    {
+                        'id': 'linked:quest:' + name,
+                        'domain': 'progression',
+                        'rawId': name,
+                        'name': 'Quest completion history · ' + name,
+                        'operation': 'set' if after else 'unset',
+                        'before': before,
+                        'after': after,
+                    }
+                )
         if intent['id'].startswith('dialogueReset:'):
             owners = _validated_dialogue_owners(root, name, _dialogue_authority(root))
             for owner_name, record, _expected_type in owners:
                 before = record.get(name)
                 if before is None:
                     continue
-                identity = 'linked:dialogue:' + ('' if owner_name == 'GameState.TextLinesChoiceRecord' else owner_name + ':') + name
-                changes.append({'id': identity, 'domain': 'dialogue', 'rawId': name,
-                    'name': owner_name + ' · ' + name, 'operation': 'unset', 'before': before, 'after': None})
+                identity = (
+                    'linked:dialogue:'
+                    + ('' if owner_name == 'GameState.TextLinesChoiceRecord' else owner_name + ':')
+                    + name
+                )
+                changes.append(
+                    {
+                        'id': identity,
+                        'domain': 'dialogue',
+                        'rawId': name,
+                        'name': owner_name + ' · ' + name,
+                        'operation': 'unset',
+                        'before': before,
+                        'after': None,
+                    }
+                )
     return changes
 
 
@@ -482,14 +563,27 @@ def validate_batch(root, intents):
     for intent in intents:
         if intent['domain'] not in ('flags', 'dialogue', 'progression', 'questObservation', 'speechHistory'):
             continue
-        if not intent['id'].startswith(('flag:', 'dialogue:', 'dialogueReset:', 'dialogueChoice:', 'quest:', 'questObservation:', 'speech:')):
+        if not intent['id'].startswith(
+            ('flag:', 'dialogue:', 'dialogueReset:', 'dialogueChoice:', 'quest:', 'questObservation:', 'speech:')
+        ):
             continue
-        expected = None if (intent['id'].startswith('dialogueReset:') or
-                            intent['id'].startswith('quest:') and intent['after'] == 'Unrecorded') else intent['after']
+        expected = (
+            None
+            if (
+                intent['id'].startswith('dialogueReset:')
+                or intent['id'].startswith('quest:')
+                and intent['after'] == 'Unrecorded'
+            )
+            else intent['after']
+        )
         if intent['id'].startswith('quest:'):
             completion = _read(root, ['GameState', 'QuestsCompleted', intent['rawId']])
             expected_completion = True if intent['after'] in ('Complete', 'CashedOut') else None
             if completion != expected_completion:
-                raise save_advanced.AdvancedMutationError('Save Editor quest status conflicts with its explicit completion record.', conflict=True)
+                raise save_advanced.AdvancedMutationError(
+                    'Save Editor quest status conflicts with its explicit completion record.', conflict=True
+                )
         if _read(root, intent['path']) != expected:
-            raise save_advanced.AdvancedMutationError('Save Editor staged narrative records conflict at ' + repr(intent['path']), conflict=True)
+            raise save_advanced.AdvancedMutationError(
+                'Save Editor staged narrative records conflict at ' + repr(intent['path']), conflict=True
+            )

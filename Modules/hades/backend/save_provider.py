@@ -1,9 +1,15 @@
 """Hades I save membership and profile naming over Core's save transactions."""
+
 import re
 import struct
 from pathlib import Path
 
-from core.save_resolution import LocalizedSnapshotDescription, ResolvedSaveFile, DefaultSaveProvider, SnapshotDescription
+from core.save_resolution import (
+    LocalizedSnapshotDescription,
+    ResolvedSaveFile,
+    DefaultSaveProvider,
+    SnapshotDescription,
+)
 
 
 _PROFILE_FILE = re.compile(r'^(Profile[0-9]+)((?:_[A-Za-z0-9_-]+|[.][A-Za-z0-9_-]+)?)\.sav$')
@@ -20,8 +26,9 @@ def editor_files(files):
         identity = profile_file_identity(item.relative_path)
         if identity is not None:
             profile, variant = identity
-            rows.append({'rootId': item.root_id, 'relativePath': item.relative_path,
-                         'profile': profile, 'variant': variant})
+            rows.append(
+                {'rootId': item.root_id, 'relativePath': item.relative_path, 'profile': profile, 'variant': variant}
+            )
     return rows
 
 
@@ -31,7 +38,7 @@ def active_profile_bytes(raw):
     size = struct.unpack_from('<I', raw, 4)[0]
     if not 1 <= size <= 64 or len(raw) < 8 + size:
         return None
-    match = re.fullmatch(rb'Profile([0-9]+)', raw[8:8 + size])
+    match = re.fullmatch(rb'Profile([0-9]+)', raw[8 : 8 + size])
     return match[0].decode('ascii') if match is not None else None
 
 
@@ -48,13 +55,14 @@ class HadesSaveProvider(DefaultSaveProvider):
         profile = active_profile_bytes(raw)
         if profile is None:
             return {'defaultName': None, 'nameDetails': []}
-        number = profile[len('Profile'):]
+        number = profile[len('Profile') :]
         timestamp = created_at.replace('T', ' ')[:16]
         labels = {'zh-CN': f'存档 {number}', 'en': f'Save Slot {number}'}
         localized: dict[str, LocalizedSnapshotDescription] = {
-            language: {'name': f'{timestamp} · {label}', 'details': [label]}
-            for language, label in labels.items()
+            language: {'name': f'{timestamp} · {label}', 'details': [label]} for language, label in labels.items()
         }
-        return {'defaultName': localized['zh-CN']['name'],
-                'nameDetails': localized['zh-CN']['details'],
-                'localizedPresentation': localized}
+        return {
+            'defaultName': localized['zh-CN']['name'],
+            'nameDetails': localized['zh-CN']['details'],
+            'localizedPresentation': localized,
+        }

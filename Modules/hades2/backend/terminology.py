@@ -10,6 +10,7 @@ from typing import Any, Mapping
 
 def _reference_path() -> Path:
     from .config import supported_reference_path
+
     return supported_reference_path("ui_terminology.json")
 
 
@@ -77,7 +78,7 @@ def _parse_policy(term_class: TermClass, row: Mapping[str, Any]) -> _ClassPolicy
 
 def _source_family(path: str, language: str) -> str:
     suffix = f".{language}.sjson"
-    return path[:-len(suffix)] if path.endswith(suffix) else ""
+    return path[: -len(suffix)] if path.endswith(suffix) else ""
 
 
 class TerminologyRegistry:
@@ -286,7 +287,8 @@ class TerminologyRegistry:
                     english=row.get("englishValue", value),
                     user_facing=False,
                     alias_of=row.get("canonicalTerm"),
-                    reason=row.get("reason") or (
+                    reason=row.get("reason")
+                    or (
                         "Legacy/shorthand form retained only as a compatibility boundary; "
                         "forbidden in canonical product surfaces."
                     ),

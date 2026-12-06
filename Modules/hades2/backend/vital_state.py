@@ -1,4 +1,5 @@
 """Canonical Hades vital lock snapshots and native normalization confirmation."""
+
 import math
 
 from .schema import MAX_AMOUNT, VITALS

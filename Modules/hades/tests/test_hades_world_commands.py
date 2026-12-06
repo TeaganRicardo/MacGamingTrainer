@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import AdapterError
 from games.hades.adapter import HadesAdapter
-from games.hades.schema import DEFAULT_PREFERENCES, ONE_SHOT_COMMANDS
-from games.hades.world import WORLD_COMMANDS, mutation_params, reward_catalog, runtime_definitions
+from games.hades.schema import DEFAULT_PREFERENCES, ONE_SHOT_COMMANDS, WORLD_COMMANDS
+from games.hades.world import mutation_params, reward_catalog, runtime_definitions
 
 assert WORLD_COMMANDS <= ONE_SHOT_COMMANDS
 assert WORLD_COMMANDS.isdisjoint(DEFAULT_PREFERENCES)

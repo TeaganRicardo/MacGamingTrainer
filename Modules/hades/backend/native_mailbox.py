@@ -1,4 +1,5 @@
 """Load and install the universal x86_64/arm64 Hades I command mailbox."""
+
 from dataclasses import dataclass
 from pathlib import Path
 import sys
@@ -6,7 +7,10 @@ import time
 
 from core.adapter import AdapterError
 from core.command_mailbox import (  # noqa: F401 - re-exported install status values
-    INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, check_install_status,
+    INSTALL_FAILURE,
+    INSTALL_RESTART_REQUIRED,
+    INSTALL_SUCCESS,
+    check_install_status,
 )
 from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module tests
     CPU_TYPE_ARM64,
@@ -41,9 +45,14 @@ def slice_uuid(path, *, target_cputype=CPU_TYPE_X86_64):
 
 
 def _check_install_status(status, message, mailbox, transport):
-    check_install_status(status, message, mailbox, transport,
-                         restart_required_key='hades.error.restartRequired',
-                         refused_key='hades.error.unsupportedBuild')
+    check_install_status(
+        status,
+        message,
+        mailbox,
+        transport,
+        restart_required_key='hades.error.restartRequired',
+        refused_key='hades.error.unsupportedBuild',
+    )
 
 
 def _raise_install_unreturned(error, mailbox, transport, *, phase_bytes, phase_read_failed):
@@ -52,11 +61,13 @@ def _raise_install_unreturned(error, mailbox, transport, *, phase_bytes, phase_r
     if phase_read_failed or phase_bytes not in (b'\x00', b'\x02'):
         transport._unsafe_vm_pid = transport.pid
         raise AdapterError(
-            'outcome_unknown', 'hades.error.luaInterrupted',
+            'outcome_unknown',
+            'hades.error.luaInterrupted',
             diagnostic='Mailbox installation interrupted inside Lua: ' + str(error),
         )
     raise AdapterError(
-        'restart_required', 'hades.error.restartRequired',
+        'restart_required',
+        'hades.error.restartRequired',
         diagnostic='Mailbox installation did not return: ' + str(error),
     )
 
@@ -79,17 +90,28 @@ def prepare_command_mailbox(transport, lldb):
     path = command_mailbox_library_path().resolve(strict=True)
     try:
         image = load_native_image(
-            transport.target, transport.process, lldb, path,
-            game_uuid=transport.supported_build['uuid'], cputype=CPU_TYPE_X86_64, allow_fat=True,
-            abi_symbol='MGTMailboxABI', exports=('MGTCommandMailboxInstall',),
+            transport.target,
+            transport.process,
+            lldb,
+            path,
+            game_uuid=transport.supported_build['uuid'],
+            cputype=CPU_TYPE_X86_64,
+            allow_fat=True,
+            abi_symbol='MGTMailboxABI',
+            exports=('MGTCommandMailboxInstall',),
         )
         update_entry = transport.addresses['_ZN3sgg8HadesApp6UpdateEf'] + HADES_APP_UPDATE_RENDEZVOUS_OFFSET
         return CommandMailboxLibrary(
-            path, image.target_header_base, image.addresses['MGTCommandMailboxInstall'], update_entry,
+            path,
+            image.target_header_base,
+            image.addresses['MGTCommandMailboxInstall'],
+            update_entry,
         )
     except (OSError, ValueError, KeyError) as error:
         raise AdapterError(
-            'incompatible', 'hades.error.unsupportedBuild', diagnostic=str(error),
+            'incompatible',
+            'hades.error.unsupportedBuild',
+            diagnostic=str(error),
         ) from error
 
 
@@ -128,14 +150,18 @@ def install_command_mailbox(transport, lldb, mailbox, library):
             f'(volatile unsigned char*){phase_addr},(char*){out_addr},{capacity})'
         )
         result = thread.GetFrameAtIndex(0).EvaluateExpression(
-            expression, expression_options(lldb, EXPRESSION_TIMEOUT_MICROSECONDS),
+            expression,
+            expression_options(lldb, EXPRESSION_TIMEOUT_MICROSECONDS),
         )
         if result.GetError().Fail():
             phase_error = lldb.SBError()
             observed_phase = transport.process.ReadMemory(phase_addr, 1, phase_error)
             _raise_install_unreturned(
-                result.GetError(), mailbox, transport,
-                phase_bytes=observed_phase, phase_read_failed=phase_error.Fail(),
+                result.GetError(),
+                mailbox,
+                transport,
+                phase_bytes=observed_phase,
+                phase_read_failed=phase_error.Fail(),
             )
         status = result.GetValueAsSigned()
         message = ''

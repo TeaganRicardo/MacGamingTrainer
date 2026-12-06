@@ -1,11 +1,17 @@
 """Public reply snapshots and change-aware mutation patches for Hades."""
+
 import copy
 import time
 
 from core.operation_profile import record
 
 ACTION_RESULT_FIELDS = (
-    "requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId",
+    "requestId",
+    "duplicate",
+    "applied",
+    "actionOutcome",
+    "actionError",
+    "lootObjectId",
 )
 
 
@@ -50,6 +56,10 @@ class Hades2ReplyProjection:
         self._previous = retained
         full = kind == "snapshot" or previous is None
         result = reply if full else changes
-        record("backend.public_projection", time.perf_counter() - started,
-               response_kind="full" if full else "patch", field_count=len(result))
+        record(
+            "backend.public_projection",
+            time.perf_counter() - started,
+            response_kind="full" if full else "patch",
+            field_count=len(result),
+        )
         return result

@@ -17,7 +17,16 @@ PROFILE_SCHEMA_VERSION = 7
 PROFILE_COMPATIBILITY_FLOOR = 3
 _LEGACY_V3_SHORTCUT_MODIFIERS = (1 << 11) | (1 << 12)
 _LEGACY_V3_DIGIT_KEYCODES = {
-    0:29, 1:18, 2:19, 3:20, 4:21, 5:23, 6:22, 7:26, 8:28, 9:25,
+    0: 29,
+    1: 18,
+    2: 19,
+    3: 20,
+    4: 21,
+    5: 23,
+    6: 22,
+    7: 26,
+    8: 28,
+    9: 25,
 }
 _SHORTCUT_ACTION_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,63}$')
 _RETIRED_SHORTCUT_ACTIONS = HADES2_CHEAT_CATALOG.retired_ids | frozenset(HADES2_CHEAT_CATALOG.alias_map())
@@ -30,43 +39,45 @@ def _normalize_shortcuts(raw):
 
 def _migrate_v3_shortcuts(raw):
     """Translate the released 0.1 integer digit layout to chord payloads."""
-    if not isinstance(raw,dict):return {}
-    migrated={}
+    if not isinstance(raw, dict):
+        return {}
+    migrated = {}
     for action in sorted(raw):
-        digit=raw.get(action)
-        if not isinstance(action,str) or not _SHORTCUT_ACTION_RE.fullmatch(action):continue
-        if type(digit) is not int or digit not in _LEGACY_V3_DIGIT_KEYCODES:continue
-        migrated[action]={
-            'keyCode':_LEGACY_V3_DIGIT_KEYCODES[digit],
-            'modifiers':_LEGACY_V3_SHORTCUT_MODIFIERS,
-            'keyLabel':str(digit),
+        digit = raw.get(action)
+        if not isinstance(action, str) or not _SHORTCUT_ACTION_RE.fullmatch(action):
+            continue
+        if type(digit) is not int or digit not in _LEGACY_V3_DIGIT_KEYCODES:
+            continue
+        migrated[action] = {
+            'keyCode': _LEGACY_V3_DIGIT_KEYCODES[digit],
+            'modifiers': _LEGACY_V3_SHORTCUT_MODIFIERS,
+            'keyLabel': str(digit),
         }
     return migrated
 
 
 def _migrate_legacy_shortcut_identity(raw):
     """Rename legacy shortcut action IDs only while upgrading historical Profiles."""
-    if not isinstance(raw,dict):return raw
+    if not isinstance(raw, dict):
+        return raw
     return HADES2_CHEAT_CATALOG.migrate_shortcut_payload(raw)
 
 
 def _migrate_profile_payload(payload, version):
     """Upgrade supported historical envelopes in memory without rewriting them."""
-    result=dict(payload)
-    desired=result.get('desired')
-    if version==3:
-        result['desiredSchemaVersion']=3
+    result = dict(payload)
+    desired = result.get('desired')
+    if version == 3:
+        result['desiredSchemaVersion'] = 3
         if 'shortcuts' in result:
-            result['shortcuts']=_migrate_v3_shortcuts(result.get('shortcuts'))
-    elif version==4:
+            result['shortcuts'] = _migrate_v3_shortcuts(result.get('shortcuts'))
+    elif version == 4:
         # Profile v4 spans the desired-state v3 -> v4 transition. v4 desired
         # documents always carry nextRoomRewardToken (including null); v3 did not.
-        result['desiredSchemaVersion']=(
-            4 if isinstance(desired,dict) and 'nextRoomRewardToken' in desired else 3
-        )
-    if version<PROFILE_SCHEMA_VERSION and 'shortcuts' in result:
-        result['shortcuts']=_migrate_legacy_shortcut_identity(result.get('shortcuts'))
-    result['schemaVersion']=PROFILE_SCHEMA_VERSION
+        result['desiredSchemaVersion'] = 4 if isinstance(desired, dict) and 'nextRoomRewardToken' in desired else 3
+    if version < PROFILE_SCHEMA_VERSION and 'shortcuts' in result:
+        result['shortcuts'] = _migrate_legacy_shortcut_identity(result.get('shortcuts'))
+    result['schemaVersion'] = PROFILE_SCHEMA_VERSION
     return result
 
 
@@ -86,6 +97,7 @@ def _invalid_payload_input_error(reason):
 
 class Hades2ProfileService:
     """Versioned Profile file I/O over Core ProfileStore."""
+
     def __init__(self, root):
         self.root = Path(root)
         self._store = ProfileStore(
@@ -98,7 +110,7 @@ class Hades2ProfileService:
             payload_version_key='desiredSchemaVersion',
             payload_schema_version=DESIRED_STATE_SCHEMA_VERSION,
             slug_length=24,
-            serialize=lambda doc: json.dumps(doc,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False)+'\n',
+            serialize=lambda doc: json.dumps(doc, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + '\n',
             timestamp=lambda: time.strftime('%Y-%m-%dT%H:%M:%S%z'),
             quarantine_corrupt=True,
             create_root_dir=True,
@@ -106,9 +118,12 @@ class Hades2ProfileService:
             retired_shortcut_actions=_RETIRED_SHORTCUT_ACTIONS,
             include_shortcuts_in_list=True,
             invalid_name_error=_invalid_name_error,
-            corrupt_error=lambda _reason, exc=None: Hades2ValueError('hades2.error.profileCorrupt', 'Profile 文件已损坏。'),
+            corrupt_error=lambda _reason, exc=None: Hades2ValueError(
+                'hades2.error.profileCorrupt', 'Profile 文件已损坏。'
+            ),
             read_error=lambda error: PersistenceError(
-                str(error), presentation='hades2.error.profileReadFailed',
+                str(error),
+                presentation='hades2.error.profileReadFailed',
             ),
             not_found_error=lambda _name: Hades2ValueError('hades2.error.profileNotFound', '未找到该 Profile。'),
             newer_schema_error=lambda found, supported: UnsupportedSchemaVersionError('Profile', found, supported),
@@ -117,7 +132,9 @@ class Hades2ProfileService:
                 'Profile desired-state', found, supported
             ),
             invalid_payload_input_error=_invalid_payload_input_error,
-            write_error=lambda error: error if isinstance(error, PersistenceError) else PersistenceError('无法安全写入本地配置。'),
+            write_error=lambda error: (
+                error if isinstance(error, PersistenceError) else PersistenceError('无法安全写入本地配置。')
+            ),
         )
 
     @staticmethod
@@ -135,11 +152,11 @@ class Hades2ProfileService:
 
     def save(self, name, preferences, shortcuts=None):
         profiles = self._store.save(name, preferences, shortcuts)
-        return {'saved':True,'name':self.sanitize_name(name),'profiles':profiles}
+        return {'saved': True, 'name': self.sanitize_name(name), 'profiles': profiles}
 
     def load(self, name):
         return self._store.load(name)
 
     def delete(self, name):
         safe_name, profiles = self._store.delete(name)
-        return {'deleted':True,'name':safe_name,'profiles':profiles}
+        return {'deleted': True, 'name': safe_name, 'profiles': profiles}

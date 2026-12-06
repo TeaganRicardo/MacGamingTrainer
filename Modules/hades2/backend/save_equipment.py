@@ -14,7 +14,12 @@ from .save_document import clone_lua_value, AmbiguousLuaKeyError, LuaTable
 _WEAPONS = {
     "WeaponStaffSwing": ("BaseStaffAspect", "StaffClearCastAspect", "StaffSelfHitAspect", "StaffRaiseDeadAspect"),
     "WeaponDagger": ("DaggerBackstabAspect", "DaggerBlockAspect", "DaggerHomingThrowAspect", "DaggerTripleAspect"),
-    "WeaponTorch": ("TorchSpecialDurationAspect", "TorchDetonateAspect", "TorchSprintRecallAspect", "TorchAutofireAspect"),
+    "WeaponTorch": (
+        "TorchSpecialDurationAspect",
+        "TorchDetonateAspect",
+        "TorchSprintRecallAspect",
+        "TorchAutofireAspect",
+    ),
     "WeaponAxe": ("AxeRecoveryAspect", "AxeArmCastAspect", "AxePerfectCriticalAspect", "AxeRallyAspect"),
     "WeaponLob": ("LobAmmoBoostAspect", "LobCloseAttackAspect", "LobImpulseAspect", "LobGunAspect"),
     "WeaponSuit": ("BaseSuitAspect", "SuitHexAspect", "SuitMarkCritAspect", "SuitComboAspect"),
@@ -32,8 +37,10 @@ _FAMILIAR_UPGRADE_PARENT = {
     upgrade: familiar for familiar, upgrades in _FAMILIAR_UPGRADES.items() for upgrade in upgrades
 }
 _FAMILIAR_TOOLS = {
-    "FrogFamiliar": "ToolExorcismBook", "CatFamiliar": "ToolFishingRod",
-    "RavenFamiliar": "ToolPickaxe", "HoundFamiliar": "ToolShovel",
+    "FrogFamiliar": "ToolExorcismBook",
+    "CatFamiliar": "ToolFishingRod",
+    "RavenFamiliar": "ToolPickaxe",
+    "HoundFamiliar": "ToolShovel",
     "PolecatFamiliar": "ToolHarvest",
 }
 _ASPECT_PARENT = {aspect: weapon for weapon, aspects in _WEAPONS.items() for aspect in aspects}
@@ -50,48 +57,42 @@ class SaveEquipmentBatchValidationError(SaveBatchValidationError):
 
 def _action_ids(own, related):
     related = set(related)
-    return tuple(sorted(
-        intent["id"] for intent in own if intent["id"] in related
-    ))
+    return tuple(sorted(intent["id"] for intent in own if intent["id"] in related))
 
 
 def _conflicting_action_ids(entry, own):
     """Identify staged equipment actions sharing the overwritten owner."""
     related = {entry}
     if entry.startswith("weapon:"):
-        weapon = entry[len("weapon:"):]
+        weapon = entry[len("weapon:") :]
         related.add("aspectSelection:" + weapon)
         related.update("aspect:" + aspect for aspect in _WEAPONS.get(weapon, ()))
     elif entry.startswith("aspect:"):
-        aspect = entry[len("aspect:"):]
+        aspect = entry[len("aspect:") :]
         weapon = _ASPECT_PARENT.get(aspect)
         if weapon:
             related.update(("weapon:" + weapon, "aspectSelection:" + weapon))
     elif entry.startswith("aspectSelection:"):
-        weapon = entry[len("aspectSelection:"):]
+        weapon = entry[len("aspectSelection:") :]
         related.add("weapon:" + weapon)
-        selected = next(
-            (intent["after"] for intent in own if intent["id"] == entry), None
-        )
+        selected = next((intent["after"] for intent in own if intent["id"] == entry), None)
         if selected:
             related.add("aspect:" + selected)
     elif entry == "familiarSelection":
         related.update("familiarSelected:" + familiar for familiar in _FAMILIARS)
-        selected = next(
-            (intent["after"] for intent in own if intent["id"] == entry), None
-        )
+        selected = next((intent["after"] for intent in own if intent["id"] == entry), None)
         if selected:
             related.add("familiar:" + selected)
     elif entry.startswith("familiar:"):
-        familiar = entry[len("familiar:"):]
+        familiar = entry[len("familiar:") :]
         related.update(("familiarSelection", "familiarSelected:" + familiar))
         related.update("familiarUpgrade:" + upgrade for upgrade in _FAMILIAR_UPGRADES.get(familiar, ()))
     elif entry.startswith("familiarUpgrade:"):
-        familiar = _FAMILIAR_UPGRADE_PARENT.get(entry[len("familiarUpgrade:"):])
+        familiar = _FAMILIAR_UPGRADE_PARENT.get(entry[len("familiarUpgrade:") :])
         if familiar:
             related.update(("familiar:" + familiar, "familiarSelected:" + familiar, "familiarSelection"))
     elif entry.startswith("familiarSelected:"):
-        familiar = entry[len("familiarSelected:"):]
+        familiar = entry[len("familiarSelected:") :]
         related.update(("familiarSelection", "familiar:" + familiar))
         related.update("familiarSelected:" + name for name in _FAMILIARS)
     return _action_ids(own, related)
@@ -231,8 +232,7 @@ def _familiar_rank_write_state(state, upgrade):
     try:
         _familiar_rank(state, upgrade)
         _flag(_table(state, "FamiliarsUnlocked"), _FAMILIAR_UPGRADE_PARENT[upgrade])
-        owners = tuple(_table(state, field) for field in
-                       ("FamiliarUpgrades", "WorldUpgrades", "WorldUpgradesAdded"))
+        owners = tuple(_table(state, field) for field in ("FamiliarUpgrades", "WorldUpgrades", "WorldUpgradesAdded"))
         for key in _familiar_upgrade_keys(upgrade):
             for owner in owners:
                 _flag(owner, key)
@@ -294,24 +294,44 @@ def _names(ids, language, game_path):
     return native, en
 
 
-def _row(entry_id, key, path, name, english, value, kind, group,
-         *, editable=True, maximum=None, choices=(), choice_names=None,
-         block_reason_code=None, owner_state=None,
-         entity_id=None, entity_name=None):
+def _row(
+    entry_id,
+    key,
+    path,
+    name,
+    english,
+    value,
+    kind,
+    group,
+    *,
+    editable=True,
+    maximum=None,
+    choices=(),
+    choice_names=None,
+    block_reason_code=None,
+    owner_state=None,
+    entity_id=None,
+    entity_name=None,
+):
     row = {
-        "id": entry_id, "domain": "weapons", "rawId": key,
-        "path": path, "name": name, "englishName": english,
-        "value": value, "valueType": kind, "editable": editable,
-        "mutationKinds": ["setEnum"] if kind == "enum" and editable else
-                         ["set"] if editable else [],
-        "group": group, "choices": list(choices),
+        "id": entry_id,
+        "domain": "weapons",
+        "rawId": key,
+        "path": path,
+        "name": name,
+        "englishName": english,
+        "value": value,
+        "valueType": kind,
+        "editable": editable,
+        "mutationKinds": ["setEnum"] if kind == "enum" and editable else ["set"] if editable else [],
+        "group": group,
+        "choices": list(choices),
     }
     if entity_id is not None:
         row["entityId"] = entity_id
         row["entityName"] = entity_name
     if maximum is not None:
-        row["constraints"] = {"min": 0,
-                             "max": maximum, "integer": True}
+        row["constraints"] = {"min": 0, "max": maximum, "integer": True}
     if choice_names is not None:
         row["choiceNames"] = choice_names
     if block_reason_code:
@@ -325,9 +345,9 @@ def rows(root, language="zh-CN", game_path=None):
     state = _state(root)
     zh = language == "zh-CN"
     native, en = _names(
-        set(_WEAPONS) | set(_ASPECT_PARENT) | set(_TOOLS) | set(_FAMILIARS)
-        | set(_FAMILIAR_UPGRADE_PARENT),
-        language, game_path,
+        set(_WEAPONS) | set(_ASPECT_PARENT) | set(_TOOLS) | set(_FAMILIARS) | set(_FAMILIAR_UPGRADE_PARENT),
+        language,
+        game_path,
     )
     result = []
     world_group = "武器解锁" if zh else "Weapon unlocks"
@@ -358,19 +378,30 @@ def rows(root, language="zh-CN", game_path=None):
                 selection_state,
             )
         weapon_editable = weapon_owner_state is None
-        result.append(_row(
-            "weapon:" + weapon, weapon, ["GameState", "WeaponsUnlocked", weapon],
-            title, english, owned, "boolean", world_group,
-            editable=weapon_editable,
-            choices=(False, True),
-            block_reason_code=(
-                "ambiguousOwner" if weapon_owner_state == "ambiguous"
-                else "unsupportedOwner" if weapon_owner_state == "unsupported"
-                else None
-            ),
-            owner_state=weapon_owner_state,
-            entity_id="weapon:" + weapon, entity_name=title,
-        ))
+        result.append(
+            _row(
+                "weapon:" + weapon,
+                weapon,
+                ["GameState", "WeaponsUnlocked", weapon],
+                title,
+                english,
+                owned,
+                "boolean",
+                world_group,
+                editable=weapon_editable,
+                choices=(False, True),
+                block_reason_code=(
+                    "ambiguousOwner"
+                    if weapon_owner_state == "ambiguous"
+                    else "unsupportedOwner"
+                    if weapon_owner_state == "unsupported"
+                    else None
+                ),
+                owner_state=weapon_owner_state,
+                entity_id="weapon:" + weapon,
+                entity_name=title,
+            )
+        )
 
         for aspect in aspects:
             aspect_owner_state = None
@@ -387,29 +418,38 @@ def rows(root, language="zh-CN", game_path=None):
                 marker_keys = list(_aspect_tier_keys(aspect))
                 if owned is False:
                     marker_keys.append(weapon)
-                selection_state = (
-                    _selection_write_state(state, weapon)
-                    if aspect not in _DEFAULT_ASPECTS else None
-                )
+                selection_state = _selection_write_state(state, weapon) if aspect not in _DEFAULT_ASPECTS else None
                 aspect_owner_state = _merge_owner_state(
                     _marker_write_state(state, marker_keys),
                     selection_state,
                 )
             aspect_editable = aspect_owner_state is None
-            result.append(_row(
-                "aspect:" + aspect, aspect, ["GameState", "WeaponsUnlocked", aspect],
-                title + " · " + name + (" · 等级" if zh else " · Rank"),
-                english + " · " + english_name + " · Rank", level, "integer", aspect_group,
-                editable=aspect_editable, maximum=5,
-                block_reason_code=(
-                    "ambiguousOwner" if aspect_owner_state == "ambiguous"
-                    else "unsupportedOwner" if aspect_owner_state == "unsupported"
-                    else None if aspect_editable
-                    else "baseWeaponRequired"
-                ),
-                owner_state=aspect_owner_state,
-                entity_id="weapon:" + weapon, entity_name=title,
-            ))
+            result.append(
+                _row(
+                    "aspect:" + aspect,
+                    aspect,
+                    ["GameState", "WeaponsUnlocked", aspect],
+                    title + " · " + name + (" · 等级" if zh else " · Rank"),
+                    english + " · " + english_name + " · Rank",
+                    level,
+                    "integer",
+                    aspect_group,
+                    editable=aspect_editable,
+                    maximum=5,
+                    block_reason_code=(
+                        "ambiguousOwner"
+                        if aspect_owner_state == "ambiguous"
+                        else "unsupportedOwner"
+                        if aspect_owner_state == "unsupported"
+                        else None
+                        if aspect_editable
+                        else "baseWeaponRequired"
+                    ),
+                    owner_state=aspect_owner_state,
+                    entity_id="weapon:" + weapon,
+                    entity_name=title,
+                )
+            )
 
         if weapon_owner_state is None:
             selection_owner_state = None
@@ -422,25 +462,32 @@ def rows(root, language="zh-CN", game_path=None):
                 selection_owner_state = "unsupported"
             choices = ("", *aspects)
             choice_names = {"": "默认形态" if zh else "Default aspect"}
-            choice_names.update({
-                aspect: native.get(aspect) or aspect
-                for aspect in aspects
-            })
-            result.append(_row(
-                "aspectSelection:" + weapon, weapon,
-                ["GameState", "LastWeaponUpgradeName", weapon],
-                title + (" · 装备形态" if zh else " · Selected aspect"),
-                english + " · Selected aspect", chosen, "enum", aspect_group,
-                editable=selection_owner_state is None,
-                choices=choices, choice_names=choice_names,
-                block_reason_code=(
-                    "ambiguousOwner" if selection_owner_state == "ambiguous"
-                    else "unsupportedOwner" if selection_owner_state == "unsupported"
-                    else None
-                ),
-                owner_state=selection_owner_state,
-                entity_id="weapon:" + weapon, entity_name=title,
-            ))
+            choice_names.update({aspect: native.get(aspect) or aspect for aspect in aspects})
+            result.append(
+                _row(
+                    "aspectSelection:" + weapon,
+                    weapon,
+                    ["GameState", "LastWeaponUpgradeName", weapon],
+                    title + (" · 装备形态" if zh else " · Selected aspect"),
+                    english + " · Selected aspect",
+                    chosen,
+                    "enum",
+                    aspect_group,
+                    editable=selection_owner_state is None,
+                    choices=choices,
+                    choice_names=choice_names,
+                    block_reason_code=(
+                        "ambiguousOwner"
+                        if selection_owner_state == "ambiguous"
+                        else "unsupportedOwner"
+                        if selection_owner_state == "unsupported"
+                        else None
+                    ),
+                    owner_state=selection_owner_state,
+                    entity_id="weapon:" + weapon,
+                    entity_name=title,
+                )
+            )
 
     for tool in _TOOLS:
         tool_owner_state = None
@@ -452,24 +499,33 @@ def rows(root, language="zh-CN", game_path=None):
         except ValueError:
             tool_owner_state = "unsupported"
         if tool_owner_state is None:
-            tool_owner_state = _marker_write_state(
-                state, (tool, tool + "2")
-            )
+            tool_owner_state = _marker_write_state(state, (tool, tool + "2"))
         name = native.get(tool) or tool
         english = en.get(tool) or tool
-        result.append(_row(
-            "tool:" + tool, tool, ["GameState", "WeaponsUnlocked", tool],
-            name + (" · 等级" if zh else " · Level"),
-            english + " · Level", level, "integer", tool_group, maximum=2,
-            editable=tool_owner_state is None,
-            block_reason_code=(
-                "ambiguousOwner" if tool_owner_state == "ambiguous"
-                else "unsupportedOwner" if tool_owner_state == "unsupported"
-                else None
-            ),
-            owner_state=tool_owner_state,
-            entity_id="tool:" + tool, entity_name=name,
-        ))
+        result.append(
+            _row(
+                "tool:" + tool,
+                tool,
+                ["GameState", "WeaponsUnlocked", tool],
+                name + (" · 等级" if zh else " · Level"),
+                english + " · Level",
+                level,
+                "integer",
+                tool_group,
+                maximum=2,
+                editable=tool_owner_state is None,
+                block_reason_code=(
+                    "ambiguousOwner"
+                    if tool_owner_state == "ambiguous"
+                    else "unsupportedOwner"
+                    if tool_owner_state == "unsupported"
+                    else None
+                ),
+                owner_state=tool_owner_state,
+                entity_id="tool:" + tool,
+                entity_name=name,
+            )
+        )
 
         access_owner_state = None
         access = None
@@ -486,19 +542,30 @@ def rows(root, language="zh-CN", game_path=None):
         except ValueError:
             access_owner_state = "unsupported"
         access_row = _row(
-            "toolSelection:" + tool, tool, ["GameState", "WeaponsUnlocked", tool],
-            name + (" · 可使用" if zh else " · Available"), english + " · Available",
-            access, "boolean", tool_group, editable=False,
+            "toolSelection:" + tool,
+            tool,
+            ["GameState", "WeaponsUnlocked", tool],
+            name + (" · 可使用" if zh else " · Available"),
+            english + " · Available",
+            access,
+            "boolean",
+            tool_group,
+            editable=False,
             block_reason_code=(
-                "ambiguousOwner" if access_owner_state == "ambiguous"
-                else "unsupportedOwner" if access_owner_state == "unsupported"
+                "ambiguousOwner"
+                if access_owner_state == "ambiguous"
+                else "unsupportedOwner"
+                if access_owner_state == "unsupported"
                 else "noIndependentToolSelection"
             ),
-            owner_state=access_owner_state, entity_id="tool:" + tool, entity_name=name,
+            owner_state=access_owner_state,
+            entity_id="tool:" + tool,
+            entity_name=name,
         )
         access_row["blockReasonDiagnostic"] = (
             "已解锁的工具均可使用，携带的魔宠也可能提供工具；此版本没有独立的工具装备选择。"
-            if zh else "Unlocked tools are available together; the selected Familiar may also provide access. This version has no independent tool equipment selection."
+            if zh
+            else "Unlocked tools are available together; the selected Familiar may also provide access. This version has no independent tool equipment selection."
         )
         result.append(access_row)
 
@@ -511,10 +578,7 @@ def rows(root, language="zh-CN", game_path=None):
         familiar_unlocks = None
         familiar_owner_state = "unsupported"
     else:
-        familiar_owner_state = (
-            None if isinstance(familiar_unlocks, LuaTable)
-            else "unsupported"
-        )
+        familiar_owner_state = None if isinstance(familiar_unlocks, LuaTable) else "unsupported"
 
     if isinstance(familiar_unlocks, LuaTable) or familiar_owner_state is not None:
         for familiar in _FAMILIARS:
@@ -534,27 +598,35 @@ def rows(root, language="zh-CN", game_path=None):
                     owner_state = "ambiguous"
                 else:
                     if has_upgrades:
-                        owner_state = _merge_owner_state(*(
-                            _familiar_rank_write_state(state, upgrade)
-                            for upgrade in _FAMILIAR_UPGRADES[familiar]
-                        ))
+                        owner_state = _merge_owner_state(
+                            *(_familiar_rank_write_state(state, upgrade) for upgrade in _FAMILIAR_UPGRADES[familiar])
+                        )
             name = native.get(familiar) or familiar
             english = en.get(familiar) or familiar
-            result.append(_row(
-                "familiar:" + familiar, familiar,
-                ["GameState", "FamiliarsUnlocked", familiar],
-                name + (" · 已解锁" if zh else " · Unlocked"), english + " · Unlocked",
-                owned, "boolean", familiar_group,
-                editable=owner_state is None,
-                choices=(False, True),
-                block_reason_code=(
-                    "ambiguousOwner" if owner_state == "ambiguous"
-                    else "unsupportedOwner" if owner_state == "unsupported"
-                    else None
-                ),
-                owner_state=owner_state,
-                entity_id="familiar:" + familiar, entity_name=name,
-            ))
+            result.append(
+                _row(
+                    "familiar:" + familiar,
+                    familiar,
+                    ["GameState", "FamiliarsUnlocked", familiar],
+                    name + (" · 已解锁" if zh else " · Unlocked"),
+                    english + " · Unlocked",
+                    owned,
+                    "boolean",
+                    familiar_group,
+                    editable=owner_state is None,
+                    choices=(False, True),
+                    block_reason_code=(
+                        "ambiguousOwner"
+                        if owner_state == "ambiguous"
+                        else "unsupportedOwner"
+                        if owner_state == "unsupported"
+                        else None
+                    ),
+                    owner_state=owner_state,
+                    entity_id="familiar:" + familiar,
+                    entity_name=name,
+                )
+            )
 
         selection_owner_state = familiar_owner_state
         chosen = None
@@ -566,7 +638,11 @@ def rows(root, language="zh-CN", game_path=None):
             else:
                 if isinstance(chosen, LuaTable):
                     chosen = None
-        choices = ("", *_FAMILIARS, *((chosen,) if isinstance(chosen, str) and chosen not in _FAMILIARS and chosen else ()))
+        choices = (
+            "",
+            *_FAMILIARS,
+            *((chosen,) if isinstance(chosen, str) and chosen not in _FAMILIARS and chosen else ()),
+        )
         choice_names = {"": "不携带" if zh else "None"}
         choice_names.update({f: native.get(f) or f for f in _FAMILIARS})
         for familiar in _FAMILIARS:
@@ -579,16 +655,30 @@ def rows(root, language="zh-CN", game_path=None):
                     selected_owner_state = "ambiguous"
                 except ValueError:
                     selected_owner_state = "unsupported"
-            result.append(_row(
-                "familiarSelected:" + familiar, familiar, ["GameState", "EquippedFamiliar"],
-                name + (" · 携带" if zh else " · Selected"), english + " · Selected",
-                chosen == familiar if selected_owner_state is None else None,
-                "boolean", familiar_group, editable=selected_owner_state is None,
-                choices=(False, True),
-                block_reason_code=("ambiguousOwner" if selected_owner_state == "ambiguous"
-                                   else "unsupportedOwner" if selected_owner_state else None),
-                owner_state=selected_owner_state, entity_id="familiar:" + familiar, entity_name=name,
-            ))
+            result.append(
+                _row(
+                    "familiarSelected:" + familiar,
+                    familiar,
+                    ["GameState", "EquippedFamiliar"],
+                    name + (" · 携带" if zh else " · Selected"),
+                    english + " · Selected",
+                    chosen == familiar if selected_owner_state is None else None,
+                    "boolean",
+                    familiar_group,
+                    editable=selected_owner_state is None,
+                    choices=(False, True),
+                    block_reason_code=(
+                        "ambiguousOwner"
+                        if selected_owner_state == "ambiguous"
+                        else "unsupportedOwner"
+                        if selected_owner_state
+                        else None
+                    ),
+                    owner_state=selected_owner_state,
+                    entity_id="familiar:" + familiar,
+                    entity_name=name,
+                )
+            )
             for upgrade in _FAMILIAR_UPGRADES[familiar]:
                 upgrade_state = _familiar_rank_write_state(state, upgrade)
                 rank = None
@@ -597,33 +687,51 @@ def rows(root, language="zh-CN", game_path=None):
                 except (AmbiguousLuaKeyError, ValueError):
                     pass
                 row = _row(
-                    "familiarUpgrade:" + upgrade, upgrade,
+                    "familiarUpgrade:" + upgrade,
+                    upgrade,
                     ["GameState", "FamiliarUpgrades", upgrade],
                     (native.get(upgrade) or upgrade) + (" · 已购等级" if zh else " · Purchased rank"),
                     (en.get(upgrade) or upgrade) + " · Purchased rank",
-                    rank, "integer", familiar_group, maximum=len(_familiar_upgrade_keys(upgrade)),
+                    rank,
+                    "integer",
+                    familiar_group,
+                    maximum=len(_familiar_upgrade_keys(upgrade)),
                     editable=upgrade_state is None,
                     block_reason_code=(
-                        "ambiguousOwner" if upgrade_state == "ambiguous"
-                        else "familiarUpgradeOwnerUnsupported" if upgrade_state else None
+                        "ambiguousOwner"
+                        if upgrade_state == "ambiguous"
+                        else "familiarUpgradeOwnerUnsupported"
+                        if upgrade_state
+                        else None
                     ),
-                    owner_state=upgrade_state, entity_id="familiar:" + familiar, entity_name=name,
+                    owner_state=upgrade_state,
+                    entity_id="familiar:" + familiar,
+                    entity_name=name,
                 )
                 result.append(row)
-        result.append(_row(
-            "familiarSelection", "EquippedFamiliar",
-            ["GameState", "EquippedFamiliar"],
-            "当前魔宠" if zh else "Equipped Familiar",
-            "Equipped Familiar", chosen or "", "enum", familiar_group,
-            editable=selection_owner_state is None,
-            choices=choices, choice_names=choice_names,
-            block_reason_code=(
-                "ambiguousOwner" if selection_owner_state == "ambiguous"
-                else "unsupportedOwner" if selection_owner_state == "unsupported"
-                else None
-            ),
-            owner_state=selection_owner_state,
-        ))
+        result.append(
+            _row(
+                "familiarSelection",
+                "EquippedFamiliar",
+                ["GameState", "EquippedFamiliar"],
+                "当前魔宠" if zh else "Equipped Familiar",
+                "Equipped Familiar",
+                chosen or "",
+                "enum",
+                familiar_group,
+                editable=selection_owner_state is None,
+                choices=choices,
+                choice_names=choice_names,
+                block_reason_code=(
+                    "ambiguousOwner"
+                    if selection_owner_state == "ambiguous"
+                    else "unsupportedOwner"
+                    if selection_owner_state == "unsupported"
+                    else None
+                ),
+                owner_state=selection_owner_state,
+            )
+        )
     # FamiliarData.TraitNames places its player-facing tooltip trait first.
     # The familiar owner IDs themselves provide only the pet name in HelpText.
     familiar_description_ids = {
@@ -634,15 +742,17 @@ def rows(root, language="zh-CN", game_path=None):
         "PolecatFamiliar": "DodgeFamiliar",
     }
     equipment_choices = [
-        row for row in result
-        if row["id"].startswith("aspectSelection:") or row["id"] == "familiarSelection"
+        row for row in result if row["id"].startswith("aspectSelection:") or row["id"] == "familiarSelection"
     ]
     identities = {value for row in equipment_choices for value in row["choices"] if isinstance(value, str) and value}
-    text_ids = identities | {familiar_description_ids[value] for value in identities if value in familiar_description_ids}
-    descriptions = {
-        locale: official_descriptions(text_ids, locale, game_path=game_path)
-        for locale in ("en", "zh-CN")
-    } if identities else {}
+    text_ids = identities | {
+        familiar_description_ids[value] for value in identities if value in familiar_description_ids
+    }
+    descriptions = (
+        {locale: official_descriptions(text_ids, locale, game_path=game_path) for locale in ("en", "zh-CN")}
+        if identities
+        else {}
+    )
     for row in equipment_choices:
         annotated = {}
         for value in row["choices"]:
@@ -657,26 +767,29 @@ def rows(root, language="zh-CN", game_path=None):
 
 def descriptor(root, entry_id, game_path=None):
     if not isinstance(entry_id, str) or not (
-        entry_id.startswith(("weapon:", "aspect:", "aspectSelection:", "tool:", "familiar:",
-                             "familiarUpgrade:", "familiarSelected:"))
+        entry_id.startswith(
+            ("weapon:", "aspect:", "aspectSelection:", "tool:", "familiar:", "familiarUpgrade:", "familiarSelected:")
+        )
         or entry_id == "familiarSelection"
     ):
         return None
     for row in rows(root, "en", game_path=game_path):
         if row["id"] == entry_id:
             if row.get("ownerState") == "ambiguous":
-                raise AmbiguousLuaKeyError(
-                    "Save Editor semantic owner is ambiguous."
-                )
+                raise AmbiguousLuaKeyError("Save Editor semantic owner is ambiguous.")
             if row.get("ownerState") == "unsupported":
                 raise Hades2ValueError(
                     "hades2.saveEditor.error.invalidMutation",
                     "Save Editor semantic owner is unsupported.",
                 )
             return {
-                "id": entry_id, "domain": "weapons", "rawId": row["rawId"],
-                "path": row["path"], "before": row["value"],
-                "valueType": row["valueType"], "mutationKinds": tuple(row["mutationKinds"]),
+                "id": entry_id,
+                "domain": "weapons",
+                "rawId": row["rawId"],
+                "path": row["path"],
+                "before": row["value"],
+                "valueType": row["valueType"],
+                "mutationKinds": tuple(row["mutationKinds"]),
                 "constraints": row.get("constraints", {}),
                 "choices": row["choices"],
             }
@@ -698,8 +811,7 @@ def validate(descriptor_value, operation, value):
             )
     elif kind == "integer":
         limits = descriptor_value["constraints"]
-        if (operation != "set" or type(value) is not int or
-                not limits["min"] <= value <= limits["max"]):
+        if operation != "set" or type(value) is not int or not limits["min"] <= value <= limits["max"]:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
                 "Save Editor equipment rank is out of range.",
@@ -722,7 +834,7 @@ def apply_intent(root, intent):
     entry_id = intent["id"]
     after = intent["after"]
     if entry_id.startswith("weapon:"):
-        weapon = entry_id[len("weapon:"):]
+        weapon = entry_id[len("weapon:") :]
         if weapon not in _WEAPONS:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -735,7 +847,7 @@ def apply_intent(root, intent):
             _table(state, "LastWeaponUpgradeName", create=True).pop(weapon, None)
         return
     if entry_id.startswith("aspect:"):
-        aspect = entry_id[len("aspect:"):]
+        aspect = entry_id[len("aspect:") :]
         if aspect not in _ASPECT_PARENT:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -759,7 +871,7 @@ def apply_intent(root, intent):
                 selected.pop(_ASPECT_PARENT[aspect], None)
         return
     if entry_id.startswith("aspectSelection:"):
-        weapon = entry_id[len("aspectSelection:"):]
+        weapon = entry_id[len("aspectSelection:") :]
         if weapon not in _WEAPONS or (after and after not in _WEAPONS[weapon]):
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -775,7 +887,7 @@ def apply_intent(root, intent):
             owner.pop(weapon, None)
         return
     if entry_id.startswith("tool:"):
-        tool = entry_id[len("tool:"):]
+        tool = entry_id[len("tool:") :]
         if tool not in _TOOLS:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -785,7 +897,7 @@ def apply_intent(root, intent):
         _set_owned(state, tool + "2", after == 2)
         return
     if entry_id.startswith("familiar:"):
-        familiar = entry_id[len("familiar:"):]
+        familiar = entry_id[len("familiar:") :]
         if familiar not in _FAMILIARS:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -803,7 +915,7 @@ def apply_intent(root, intent):
                     _set_familiar_rank(state, upgrade, 0)
         return
     if entry_id.startswith("familiarUpgrade:"):
-        upgrade = entry_id[len("familiarUpgrade:"):]
+        upgrade = entry_id[len("familiarUpgrade:") :]
         if upgrade not in _FAMILIAR_UPGRADE_PARENT:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -812,7 +924,7 @@ def apply_intent(root, intent):
         _set_familiar_rank(state, upgrade, after)
         return
     if entry_id.startswith("familiarSelected:"):
-        familiar = entry_id[len("familiarSelected:"):]
+        familiar = entry_id[len("familiarSelected:") :]
         if familiar not in _FAMILIARS:
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidMutation",
@@ -905,11 +1017,17 @@ def linked_changes(root, intents):
         if key.startswith("familiarSelected:") and not entity_selection:
             continue
         if key not in edited and before[key] != after[key]:
-            changes.append({
-                "id": "linked:" + key, "domain": "weapons", "rawId": key,
-                "name": english_labels.get(key, key), "operation": "set",
-                "before": before[key], "after": after[key],
-            })
+            changes.append(
+                {
+                    "id": "linked:" + key,
+                    "domain": "weapons",
+                    "rawId": key,
+                    "name": english_labels.get(key, key),
+                    "operation": "set",
+                    "before": before[key],
+                    "after": after[key],
+                }
+            )
     return changes
 
 
@@ -924,8 +1042,11 @@ def validate_batch(root, intents):
     for intent in own:
         entry = intent["id"]
         if current.get(entry) != intent["after"]:
-            if (entry.startswith("familiar:") and intent["after"] is False
-                    and current.get("familiarSelection") == entry[len("familiar:"):]):
+            if (
+                entry.startswith("familiar:")
+                and intent["after"] is False
+                and current.get("familiarSelection") == entry[len("familiar:") :]
+            ):
                 raise SaveEquipmentBatchValidationError(
                     "hades2.saveEditor.error.equippedFamiliarMustBeUnlocked",
                     "Save Editor equipped familiar must be unlocked.",
@@ -938,11 +1059,11 @@ def validate_batch(root, intents):
                 _conflicting_action_ids(entry, own),
             )
         if entry.startswith("weapon:"):
-            affected_weapons.add(entry[len("weapon:"):])
+            affected_weapons.add(entry[len("weapon:") :])
         elif entry.startswith("aspect:"):
-            affected_weapons.add(_ASPECT_PARENT[entry[len("aspect:"):]])
+            affected_weapons.add(_ASPECT_PARENT[entry[len("aspect:") :]])
         elif entry.startswith("aspectSelection:"):
-            affected_weapons.add(entry[len("aspectSelection:"):])
+            affected_weapons.add(entry[len("aspectSelection:") :])
         elif entry.startswith(("familiar:", "familiarSelected:", "familiarUpgrade:")) or entry == "familiarSelection":
             familiars_changed = True
 

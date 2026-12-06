@@ -35,9 +35,7 @@ class _ModuleGameFinder(MetaPathFinder):
             directory = module_backend_directory(manifest, raw)
         except ManifestError as error:
             raise ImportError(f"Cannot load {fullname}: {error}", name=fullname) from error
-        spec = spec_from_file_location(
-            fullname, directory / "__init__.py", submodule_search_locations=[str(directory)]
-        )
+        spec = spec_from_file_location(fullname, directory / "__init__.py", submodule_search_locations=[str(directory)])
         if spec is None:
             raise ImportError(f"Cannot create package spec for {fullname}", name=fullname)
         spec.loader_state = manifest

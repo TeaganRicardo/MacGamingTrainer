@@ -10,8 +10,12 @@ from .error_presentation import Hades2ValueError
 from .save_mutation_utils import owner as lua_owner
 from .localization import official_display_names
 from .save_document import AmbiguousLuaKeyError, LuaTable
-from .save_native_ids import (NPC_INTERACTION_IDS, OBJECTIVE_IDS,
-                             SPECIAL_INTERACTION_FUNCTIONS, OBJECTIVE_LOCALIZATION_IDS)
+from .save_native_ids import (
+    NPC_INTERACTION_IDS,
+    OBJECTIVE_IDS,
+    SPECIAL_INTERACTION_FUNCTIONS,
+    OBJECTIVE_LOCALIZATION_IDS,
+)
 
 _MAX = 9_007_199_254_740_991
 
@@ -132,9 +136,7 @@ def _table(state, field):
 
 
 def _integer(value):
-    return (type(value) in (float, int) and
-            0 <= value <= _MAX and
-            float(value).is_integer())
+    return type(value) in (float, int) and 0 <= value <= _MAX and float(value).is_integer()
 
 
 def _display(ids, language, game_path):
@@ -148,24 +150,51 @@ def _npc_person(native_id):
         return {"HermesUpgrade": "Hermes", "SpellDrop": "Selene", "TrialUpgrade": "Chaos"}[native_id]
     if not native_id.startswith("NPC_"):
         return native_id
-    name = native_id[len("NPC_"):]
+    name = native_id[len("NPC_") :]
     for variant in (
-        "_Story_01", "_Field_01", "_Home_01", "_Past_01",
-        "_DreamRun", "_01", "_02", "_03", "_04",
+        "_Story_01",
+        "_Field_01",
+        "_Home_01",
+        "_Past_01",
+        "_DreamRun",
+        "_01",
+        "_02",
+        "_03",
+        "_04",
     ):
         if name.endswith(variant):
-            return name[:-len(variant)]
+            return name[: -len(variant)]
     return name
 
 
-def _row(entry_id, domain, raw_id, path, label, en, value, value_type,
-         *, group, editable=True, maximum=_MAX,
-         block_reason_code=None, owner_state=None,
-         entity_id=None, entity_name=None):
+def _row(
+    entry_id,
+    domain,
+    raw_id,
+    path,
+    label,
+    en,
+    value,
+    value_type,
+    *,
+    group,
+    editable=True,
+    maximum=_MAX,
+    block_reason_code=None,
+    owner_state=None,
+    entity_id=None,
+    entity_name=None,
+):
     result = {
-        "id": entry_id, "domain": domain, "rawId": raw_id, "path": path,
-        "name": label, "englishName": en, "value": value,
-        "valueType": value_type, "editable": editable,
+        "id": entry_id,
+        "domain": domain,
+        "rawId": raw_id,
+        "path": path,
+        "name": label,
+        "englishName": en,
+        "value": value,
+        "valueType": value_type,
+        "editable": editable,
         "mutationKinds": ["set"] if editable else [],
         "group": group,
         "choices": [False, True] if value_type == "boolean" else [],
@@ -174,8 +203,7 @@ def _row(entry_id, domain, raw_id, path, label, en, value, value_type,
         result["entityId"] = entity_id
         result["entityName"] = entity_name
     if value_type == "integer":
-        result["constraints"] = {"min": 0 if not entry_id.startswith("card:") else 1,
-                                 "max": maximum, "integer": True}
+        result["constraints"] = {"min": 0 if not entry_id.startswith("card:") else 1, "max": maximum, "integer": True}
     if block_reason_code:
         result["blockReasonCode"] = block_reason_code
     if owner_state:
@@ -239,18 +267,29 @@ def _counter_rows(state, field, prefix, known, domain, language, game_path, chin
         if prefix == "specialInteraction":
             chinese_label = _special_label(name, language, game_path)
             english_label = _special_label(name, "en", game_path)
-        entity = "person:" + _npc_person(name) if person and (name.startswith("NPC_") or name in ("HermesUpgrade", "SpellDrop", "TrialUpgrade")) else (
-            "familiar:" + name if person and name.endswith("Familiar") else
-            "object:" + name if person else None)
-        row = _row(prefix + ":" + name, domain, name, ["GameState", field, name],
+        entity = (
+            "person:" + _npc_person(name)
+            if person and (name.startswith("NPC_") or name in ("HermesUpgrade", "SpellDrop", "TrialUpgrade"))
+            else ("familiar:" + name if person and name.endswith("Familiar") else "object:" + name if person else None)
+        )
+        row = _row(
+            prefix + ":" + name,
+            domain,
+            name,
+            ["GameState", field, name],
             (chinese_label if language == "zh-CN" else english_label) + " · " + title,
-            english_label + " · " + (en.get(name) or name), value, kind,
-            group=("角色互动" if language == "zh-CN" else "Character interactions") if person else
-                  ("目标统计" if language == "zh-CN" else "Objective counters"),
-            editable=issue is None, owner_state=issue,
+            english_label + " · " + (en.get(name) or name),
+            value,
+            kind,
+            group=("角色互动" if language == "zh-CN" else "Character interactions")
+            if person
+            else ("目标统计" if language == "zh-CN" else "Objective counters"),
+            editable=issue is None,
+            owner_state=issue,
             block_reason_code="ambiguousOwner" if issue == "ambiguous" else "unsupportedOwner" if issue else None,
             entity_id=entity,
-            entity_name=(title if title != name else _npc_person(name)) if person else None)
+            entity_name=(title if title != name else _npc_person(name)) if person else None,
+        )
         if person and name in _INTERACTION_CONTEXTS:
             identity, chinese_context, english_context = _INTERACTION_CONTEXTS[name]
             labels = official_display_names((identity,), language, game_path=game_path) if identity else {}
@@ -258,8 +297,11 @@ def _counter_rows(state, field, prefix, known, domain, language, game_path, chin
             row["hostName"] = labels.get(identity) or (chinese_context if language == "zh-CN" else english_context)
         if name not in known:
             row["rawTyped"] = True
-            row["reason"] = ("此已保存字段用途未编目；按实际类型修改，不重放互动事件。" if language == "zh-CN" else
-                             "This saved field is not catalogued; edit its actual type without replaying interaction events.")
+            row["reason"] = (
+                "此已保存字段用途未编目；按实际类型修改，不重放互动事件。"
+                if language == "zh-CN"
+                else "This saved field is not catalogued; edit its actual type without replaying interaction events."
+            )
             if issue is None:
                 row["warning"] = row["reason"]
         result.append(row)
@@ -270,18 +312,53 @@ def rows(root, domain, language="zh-CN", game_path=None, *, include_absent=False
     state = _state(root)
     result = []
     if domain == "relationships":
-        result.extend(_counter_rows(state, "NPCInteractions", "interaction", _CONVERSATION_HOSTS,
-            domain, language, game_path, "对话次数", "Conversations", person=True))
-        result.extend(_counter_rows(state, "SpecialInteractRecord", "specialInteraction", SPECIAL_INTERACTION_FUNCTIONS,
-            domain, language, game_path, "SpecialInteractRecord", "SpecialInteractRecord", person=True))
+        result.extend(
+            _counter_rows(
+                state,
+                "NPCInteractions",
+                "interaction",
+                _CONVERSATION_HOSTS,
+                domain,
+                language,
+                game_path,
+                "对话次数",
+                "Conversations",
+                person=True,
+            )
+        )
+        result.extend(
+            _counter_rows(
+                state,
+                "SpecialInteractRecord",
+                "specialInteraction",
+                SPECIAL_INTERACTION_FUNCTIONS,
+                domain,
+                language,
+                game_path,
+                "SpecialInteractRecord",
+                "SpecialInteractRecord",
+                person=True,
+            )
+        )
 
         result.extend(save_relationships.rows(root, language, game_path))
 
     if domain == "progression":
         result.extend(save_arcana.rows(root, language, game_path=game_path, include_absent=include_absent))
 
-        result.extend(_counter_rows(state, "ObjectivesCompleted", "objective", OBJECTIVE_IDS,
-            domain, language, game_path, "目标完成次数", "Objective completions"))
+        result.extend(
+            _counter_rows(
+                state,
+                "ObjectivesCompleted",
+                "objective",
+                OBJECTIVE_IDS,
+                domain,
+                language,
+                game_path,
+                "目标完成次数",
+                "Objective completions",
+            )
+        )
     return result
 
 
@@ -290,24 +367,30 @@ def descriptor(root, entry_id, game_path=None):
         return None
     if entry_id.startswith("gift:"):
         return save_relationships.descriptor(root, entry_id)
-    domain = ("relationships" if entry_id.startswith(("interaction:", "specialInteraction:"))
-              else "progression" if entry_id.startswith(("card:", "objective:")) else None)
+    domain = (
+        "relationships"
+        if entry_id.startswith(("interaction:", "specialInteraction:"))
+        else "progression"
+        if entry_id.startswith(("card:", "objective:"))
+        else None
+    )
     if domain is None:
         return None
     for row in rows(root, domain, "en", game_path=game_path, include_absent=entry_id.startswith("card:")):
         if row["id"] == entry_id:
             if row.get("ownerState") == "ambiguous":
-                raise AmbiguousLuaKeyError(
-                    "Save Editor semantic owner is ambiguous."
-                )
+                raise AmbiguousLuaKeyError("Save Editor semantic owner is ambiguous.")
             if row.get("ownerState") == "unsupported":
                 raise Hades2ValueError(
                     "hades2.saveEditor.error.invalidMutation",
                     "Save Editor semantic owner is unsupported.",
                 )
             return {
-                "id": row["id"], "domain": domain, "rawId": row["rawId"],
-                "path": row["path"], "before": row["value"],
+                "id": row["id"],
+                "domain": domain,
+                "rawId": row["rawId"],
+                "path": row["path"],
+                "before": row["value"],
                 "valueType": row["valueType"],
                 "mutationKinds": tuple(row["mutationKinds"]),
                 "constraints": row.get("constraints", {}),
@@ -356,7 +439,7 @@ def apply_intent(root, intent, *, arcana_paths=None):
     after = intent["after"]
     if entry_id.startswith(("interaction:", "specialInteraction:")):
         special = entry_id.startswith("specialInteraction:")
-        name = entry_id[len("specialInteraction:"):] if special else entry_id[len("interaction:"):]
+        name = entry_id[len("specialInteraction:") :] if special else entry_id[len("interaction:") :]
         owner = lua_owner(root, ["GameState", "SpecialInteractRecord" if special else "NPCInteractions"], create=True)
         if name not in (SPECIAL_INTERACTION_FUNCTIONS if special else NPC_INTERACTION_IDS):
             owner[name] = after
@@ -369,7 +452,7 @@ def apply_intent(root, intent, *, arcana_paths=None):
     if entry_id.startswith("card:"):
         return save_arcana.apply_intent(root, intent, owned_paths=arcana_paths)
     if entry_id.startswith("objective:"):
-        name = entry_id[len("objective:"):]
+        name = entry_id[len("objective:") :]
         owner = lua_owner(root, ["GameState", "ObjectivesCompleted"], create=True)
         if name not in OBJECTIVE_IDS:
             owner[name] = after

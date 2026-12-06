@@ -4,6 +4,7 @@ Semantic owners can reuse the unique-path and scalar checks. Unknown game
 meaning is a warning; only an unaddressable path or unsupported codec value
 prevents a raw mutation.
 """
+
 import base64
 import json
 import math
@@ -13,8 +14,11 @@ from string import hexdigits
 from core.errors import PresentableError
 
 from .save_document import (
-    AmbiguousLuaKeyError, LuaTable,
-    _MAX_LUABINS_DEPTH, _encode_luabins, _same_lua_key,
+    AmbiguousLuaKeyError,
+    LuaTable,
+    _MAX_LUABINS_DEPTH,
+    _encode_luabins,
+    _same_lua_key,
 )
 
 _NONFINITE_NUMBERS = {"nan": float("nan"), "inf": float("inf"), "-inf": -float("inf")}
@@ -71,15 +75,21 @@ def value_type(value):
 def typed_value(value):
     kind = value_type(value)
     if kind == "table":
-        return {"luaType": kind, "arraySize": value.array_size, "hashSize": value.hash_size,
-                "entries": [{"key": typed_value(key), "value": typed_value(item)}
-                            for key, item in value.entries()]}
+        return {
+            "luaType": kind,
+            "arraySize": value.array_size,
+            "hashSize": value.hash_size,
+            "entries": [{"key": typed_value(key), "value": typed_value(item)} for key, item in value.entries()],
+        }
     if kind == "string":
         try:
             value.encode("utf-8")
         except UnicodeError:
-            return {"luaType": kind, "encoding": "base64",
-                    "value": base64.b64encode(value.encode("utf-8", errors="surrogateescape")).decode("ascii")}
+            return {
+                "luaType": kind,
+                "encoding": "base64",
+                "value": base64.b64encode(value.encode("utf-8", errors="surrogateescape")).decode("ascii"),
+            }
     if kind == "number" and value == 0 and math.copysign(1.0, value) < 0:
         return {"luaType": kind, "encoding": "ieee754", "value": "0000000000000080"}
     if kind == "number" and not math.isfinite(value):
@@ -111,7 +121,12 @@ def value_from_typed(node, depth=0, *, max_depth=_MAX_LUABINS_DEPTH):
             decoded.append((key, value_from_typed(entry["value"], depth + 1, max_depth=max_depth)))
         array = node.get("arraySize", 0)
         hashed = node.get("hashSize", len(decoded) - array if type(array) is int else -1)
-        if type(array) is not int or type(hashed) is not int or min(array, hashed) < 0 or array + hashed != len(decoded):
+        if (
+            type(array) is not int
+            or type(hashed) is not int
+            or min(array, hashed) < 0
+            or array + hashed != len(decoded)
+        ):
             raise AdvancedMutationError("Save Editor typed table allocation sizes do not match its entries.")
         return LuaTable(array, hashed, decoded)
     value = node.get("value")
@@ -156,14 +171,16 @@ def resolve_path(root, path):
 
 def entry_id(path, index):
     encoded = [typed_value(key) if type(key) is float and math.isinf(key) else key for key in path]
-    return "advanced:" + json.dumps(encoded, ensure_ascii=True, separators=(",", ":"), allow_nan=False) + ":" + str(index)
+    return (
+        "advanced:" + json.dumps(encoded, ensure_ascii=True, separators=(",", ":"), allow_nan=False) + ":" + str(index)
+    )
 
 
 def parse_id(identifier):
     if not isinstance(identifier, str) or not identifier.startswith("advanced:"):
         raise AdvancedMutationError("Save Editor Advanced identity is invalid.")
     try:
-        text, suffix = identifier[len("advanced:"):].rsplit(":", 1)
+        text, suffix = identifier[len("advanced:") :].rsplit(":", 1)
         # Bare JSON Infinity/NaN has no supported wire representation. Only
         # the explicit tagged encoding can identify an infinite Lua key.
         path = json.loads(text, parse_constant=lambda _value: None)
@@ -182,8 +199,7 @@ def descriptor(root, identifier, *, include_value=True):
     owner = resolve_path(root, path[:-1])
     if not isinstance(owner, LuaTable):
         raise AdvancedMutationError("Save Editor Advanced field owner is not a table.")
-    matches = [(index, value) for index, key, value, _ in owner.physical_entries()
-               if _same_lua_key(key, path[-1])]
+    matches = [(index, value) for index, key, value, _ in owner.physical_entries() if _same_lua_key(key, path[-1])]
     if len(matches) > 1:
         raise AmbiguousLuaKeyError("Save Editor Advanced path has duplicate physical keys.")
     if suffix == "new":
@@ -197,10 +213,18 @@ def descriptor(root, identifier, *, include_value=True):
     kind = value_type(value)
     if present and kind != "table" and not (kind == "number" and not math.isfinite(value)):
         validate_scalar(value, kind)
-    result = {"id": identifier, "domain": "advanced", "rawId": display_key(path[-1]),
-            "path": path, "beforePresent": present, "valueType": kind,
-            "mutationKinds": (["set", "unset", "addMembership", "removeMembership"]
-                              if kind == "table" else ["set", "unset"]), "constraints": {}}
+    result = {
+        "id": identifier,
+        "domain": "advanced",
+        "rawId": display_key(path[-1]),
+        "path": path,
+        "beforePresent": present,
+        "valueType": kind,
+        "mutationKinds": (
+            ["set", "unset", "addMembership", "removeMembership"] if kind == "table" else ["set", "unset"]
+        ),
+        "constraints": {},
+    }
     if include_value:
         result.update(before=json_value(value), typedBefore=typed_value(value))
     return result
@@ -227,26 +251,44 @@ def decode_path(path):
 
 
 def wire_path(path):
-    return [typed_value(key) if ((isinstance(key, str) and typed_value(key).get("encoding"))
-            or (type(key) is float and math.isinf(key))) else key for key in path]
+    return [
+        typed_value(key)
+        if ((isinstance(key, str) and typed_value(key).get("encoding")) or (type(key) is float and math.isinf(key)))
+        else key
+        for key in path
+    ]
 
 
 def row_from_entry(root, path, index, key, value, ambiguous, language):
     """Materialize one already-enumerated physical entry without rescanning its owner."""
     identifier = entry_id([*path, key], index)
     raw_id = display_key(key)
-    result = {"id": identifier, "domain": "advanced", "rawId": raw_id,
-              "name": raw_id, "englishName": raw_id,
-              "path": wire_path([*path, key]), "editable": False, "mutationKinds": [],
-              "warning": warning(language), "reason": warning(language)}
+    result = {
+        "id": identifier,
+        "domain": "advanced",
+        "rawId": raw_id,
+        "name": raw_id,
+        "englishName": raw_id,
+        "path": wire_path([*path, key]),
+        "editable": False,
+        "mutationKinds": [],
+        "warning": warning(language),
+        "reason": warning(language),
+    }
     kind = value_type(value)
     if ambiguous:
-        reason = ("此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
-                  if language == "zh-CN" else
-                  "This path contains duplicate physical Lua keys, so its write target is ambiguous.")
-        result.update(pathAmbiguous=True, readOnlyReason=reason,
-                      readOnlyReasonDiagnostic="Save Editor Advanced path has duplicate physical keys.",
-                      value=None, valueType=kind)
+        reason = (
+            "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
+            if language == "zh-CN"
+            else "This path contains duplicate physical Lua keys, so its write target is ambiguous."
+        )
+        result.update(
+            pathAmbiguous=True,
+            readOnlyReason=reason,
+            readOnlyReasonDiagnostic="Save Editor Advanced path has duplicate physical keys.",
+            value=None,
+            valueType=kind,
+        )
         if isinstance(value, LuaTable):
             result["childCount"] = len(value)
         elif kind != "number":
@@ -257,10 +299,12 @@ def row_from_entry(root, path, index, key, value, ambiguous, language):
             validate_scalar(value, kind)
     except (ValueError, TypeError):
         return row(root, identifier, language)
-    result.update(valueType=kind, editable=True,
-                  mutationKinds=(["set", "unset", "addMembership", "removeMembership"]
-                                 if kind == "table" else ["set", "unset"]),
-                  pathAmbiguous=False)
+    result.update(
+        valueType=kind,
+        editable=True,
+        mutationKinds=(["set", "unset", "addMembership", "removeMembership"] if kind == "table" else ["set", "unset"]),
+        pathAmbiguous=False,
+    )
     if isinstance(value, LuaTable):
         result.update(value=None, childCount=len(value))
     else:
@@ -275,21 +319,42 @@ def row_from_entry(root, path, index, key, value, ambiguous, language):
 
 def row(root, identifier, language):
     path, suffix = parse_id(identifier)
-    result = {"id": identifier, "domain": "advanced", "rawId": display_key(path[-1]),
-              "name": display_key(path[-1]), "englishName": display_key(path[-1]),
-              "path": wire_path(path), "editable": False, "mutationKinds": [],
-              "warning": warning(language), "reason": warning(language)}
+    result = {
+        "id": identifier,
+        "domain": "advanced",
+        "rawId": display_key(path[-1]),
+        "name": display_key(path[-1]),
+        "englishName": display_key(path[-1]),
+        "path": wire_path(path),
+        "editable": False,
+        "mutationKinds": [],
+        "warning": warning(language),
+        "reason": warning(language),
+    }
     try:
         info = descriptor(root, identifier, include_value=False)
     except (ValueError, KeyError, TypeError) as error:
         ambiguous = isinstance(error, AmbiguousLuaKeyError)
-        reason = (("此路径包含重复的物理 Lua 键，无法唯一确定写入目标。" if ambiguous else
-                   "此值或路径不能按当前 Lua 编码可靠写回；请查看技术原因。")
-                  if language == "zh-CN" else
-                  ("This path contains duplicate physical Lua keys, so its write target is ambiguous." if ambiguous else
-                   "This value or path cannot be written reliably using the supported Lua encoding; inspect the technical reason."))
-        result.update(pathAmbiguous=isinstance(error, AmbiguousLuaKeyError),
-                      readOnlyReason=reason, readOnlyReasonDiagnostic=str(error), value=None, valueType="unknown")
+        reason = (
+            (
+                "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
+                if ambiguous
+                else "此值或路径不能按当前 Lua 编码可靠写回；请查看技术原因。"
+            )
+            if language == "zh-CN"
+            else (
+                "This path contains duplicate physical Lua keys, so its write target is ambiguous."
+                if ambiguous
+                else "This value or path cannot be written reliably using the supported Lua encoding; inspect the technical reason."
+            )
+        )
+        result.update(
+            pathAmbiguous=isinstance(error, AmbiguousLuaKeyError),
+            readOnlyReason=reason,
+            readOnlyReasonDiagnostic=str(error),
+            value=None,
+            valueType="unknown",
+        )
         # Inspection retains the physical occurrence even when key lookup is
         # ambiguous. It never turns that index into mutation authority.
         owner = resolve_path(root, path[:-1])
@@ -303,8 +368,7 @@ def row(root, identifier, language):
                 result["value"] = json_value(item)
         return result
     value = resolve_path(root, path) if info["beforePresent"] else None
-    result.update(valueType=info["valueType"], editable=True,
-                  mutationKinds=info["mutationKinds"], pathAmbiguous=False)
+    result.update(valueType=info["valueType"], editable=True, mutationKinds=info["mutationKinds"], pathAmbiguous=False)
     if isinstance(value, LuaTable):
         result.update(value=None, childCount=len(value))
     else:
@@ -335,8 +399,7 @@ def member_descriptor(root, info, operation, value):
     key = value_from_typed(value["key"])
     validate_key(key)
     table = resolve_path(root, info["path"])
-    matches = [(index, item) for index, candidate, item, _ in table.physical_entries()
-               if _same_lua_key(candidate, key)]
+    matches = [(index, item) for index, candidate, item, _ in table.physical_entries() if _same_lua_key(candidate, key)]
     if len(matches) > 1:
         raise AmbiguousLuaKeyError("Save Editor member has duplicate physical keys.")
     if operation == "addMembership":
@@ -364,14 +427,16 @@ def paths_overlap(left, right):
 def same_typed_value(before, after, *, container=False):
     # Container views add two synthetic layers above actual encoded values.
     max_depth = _MAX_LUABINS_DEPTH + (2 if container else 0)
-    return _encode_luabins([value_from_typed(before, max_depth=max_depth)], max_depth=max_depth) == \
-        _encode_luabins([value_from_typed(after, max_depth=max_depth)], max_depth=max_depth)
+    return _encode_luabins([value_from_typed(before, max_depth=max_depth)], max_depth=max_depth) == _encode_luabins(
+        [value_from_typed(after, max_depth=max_depth)], max_depth=max_depth
+    )
 
 
 def changed_paths(before, after, path=()):
     if isinstance(before, LuaTable) and isinstance(after, LuaTable):
-        if len(before) == len(after) and all(_same_lua_key(a[0], b[0])
-                for a, b in zip(before.entries(), after.entries())):
+        if len(before) == len(after) and all(
+            _same_lua_key(a[0], b[0]) for a, b in zip(before.entries(), after.entries())
+        ):
             paths = []
             for (key, left), (_, right) in zip(before.entries(), after.entries()):
                 paths.extend(changed_paths(left, right, (*path, key)))
@@ -397,6 +462,8 @@ def changed_paths(before, after, path=()):
 
 
 def warning(language):
-    return ("这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
-            if language == "zh-CN" else
-            "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects.")
+    return (
+        "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
+        if language == "zh-CN"
+        else "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects."
+    )

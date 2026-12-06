@@ -4,7 +4,6 @@ from pathlib import Path
 from core.adapter import AdapterError
 from core.persistence import VersionedDocumentStore
 from .schema import (
-    DEFAULT_PREFERENCES,
     PREFERENCE_SCHEMA_VERSION,
     default_preferences,
     persisted_preference_document,

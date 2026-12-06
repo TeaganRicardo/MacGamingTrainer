@@ -1,4 +1,5 @@
 """Hades-only methods over the generic Core sidecar framing contract."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -14,11 +15,22 @@ from .cheats import HADES_CHEAT_CATALOG, to_runtime_feature, to_runtime_features
 from .lldb_diagnostics import expression_context, request_context
 from .mailbox import KNOWN_LUA_REFUSAL_KEYS
 from .operation_budgets import PROCESS_CONTROL_TIMEOUT_SECONDS
-from .schema import (DEFAULT_FEATURES, DEFERRED_TRAIT_COMMANDS, DEFERRED_WORLD_COMMANDS, LOCK_FIELDS,
-                     MUTATING_COMMANDS, ONE_SHOT_COMMANDS, RESOURCE_IDS, WORLD_COMMANDS,
-                     boon_rarity_target, feature_value, invalid_value, preference_value, spawn_chance)
-from .world import (mutation_params as world_mutation_params, runtime_definitions,
-                    runtime_definitions_identity)
+from .schema import (
+    DEFAULT_FEATURES,
+    DEFERRED_TRAIT_COMMANDS,
+    DEFERRED_WORLD_COMMANDS,
+    LOCK_FIELDS,
+    MUTATING_COMMANDS,
+    ONE_SHOT_COMMANDS,
+    RESOURCE_IDS,
+    WORLD_COMMANDS,
+    boon_rarity_target,
+    feature_value,
+    invalid_value,
+    preference_value,
+    spawn_chance,
+)
+from .world import mutation_params as world_mutation_params, runtime_definitions, runtime_definitions_identity
 
 _RUNTIME_FEATURE_DEFAULTS = to_runtime_features(DEFAULT_FEATURES, DEFAULT_FEATURES)
 
@@ -58,11 +70,16 @@ def lua_literal(value):
     if type(value) in (int, float):
         return json.dumps(value, allow_nan=False)
     if isinstance(value, str):
-        return '"' + ''.join(chr(byte) if 32 <= byte < 127 and byte not in (34, 92)
-                              else '\\' + str(byte).zfill(3) for byte in value.encode('utf-8')) + '"'
+        return (
+            '"'
+            + ''.join(
+                chr(byte) if 32 <= byte < 127 and byte not in (34, 92) else '\\' + str(byte).zfill(3)
+                for byte in value.encode('utf-8')
+            )
+            + '"'
+        )
     if isinstance(value, dict):
-        return '{' + ','.join('[' + lua_literal(key) + ']=' + lua_literal(item)
-                              for key, item in value.items()) + '}'
+        return '{' + ','.join('[' + lua_literal(key) + ']=' + lua_literal(item) for key, item in value.items()) + '}'
     raise ValueError('Unsupported Hades Lua argument.')
 
 
@@ -70,6 +87,7 @@ class HadesLLDBWorker:
     def __init__(self, transport=None):
         if transport is None:
             from .transport import HadesLuaTransport
+
             transport = HadesLuaTransport()
         self.transport = transport
         raw_source = Path(__file__).with_name('runtime.lua').read_text()
@@ -183,8 +201,21 @@ class HadesLLDBWorker:
             command_id = uuid.uuid4().hex
             values = {index + 1: value for index, value in enumerate(arguments)}
             values['n'] = len(arguments)
-            call_src = ('return ' + owner + '.json(' + owner + '.' + submit_cmd + '(' + lua_literal(command_id)
-                        + ',' + lua_literal(method) + ',' + lua_literal(values) + '))')
+            call_src = (
+                'return '
+                + owner
+                + '.json('
+                + owner
+                + '.'
+                + submit_cmd
+                + '('
+                + lua_literal(command_id)
+                + ','
+                + lua_literal(method)
+                + ','
+                + lua_literal(values)
+                + '))'
+            )
             return command_id, result_cmd, cancel_cmd, call_src
         if not isinstance(method, str) or not method.isidentifier() or not method.isascii():
             raise ValueError('Unsupported Hades Lua method: ' + str(method))
@@ -203,7 +234,10 @@ class HadesLLDBWorker:
         literal_def = lua_literal(definitions_identity)
         command_id, result_cmd, cancel_cmd, call_src = self._build_call('runtime', method, arguments)
         sentinel = (
-            '{"__mgtReceipt":{"id":' + json.dumps(command_id) + ',"method":' + json.dumps(method)
+            '{"__mgtReceipt":{"id":'
+            + json.dumps(command_id)
+            + ',"method":'
+            + json.dumps(method)
             + '},"needsBootstrap":true}'
         )
         sentinel_literal = lua_literal(sentinel)
@@ -211,23 +245,32 @@ class HadesLLDBWorker:
             'local runtime=rawget(_G,"MacGamingTrainerHades")\n'
             'if type(runtime)~="table" then return ' + sentinel_literal + ' end\n'
             'if runtime.revision~=' + literal_rev + ' then error("hades.error.restartRequired") end\n'
-            'if runtime.worldDefinitions then assert(runtime.worldDefinitionsIdentity==' + literal_def
+            'if runtime.worldDefinitions then assert(runtime.worldDefinitionsIdentity=='
+            + literal_def
             + ',"hades.error.restartRequired") end\n'
             'if not runtime.bootstrapId or not runtime.worldDefinitions then return ' + sentinel_literal + ' end\n'
         )
         if target is not None:
-            source += 'assert(runtime.status().heroId==' + lua_literal(target['heroId']) + ',"hades.error.staleTarget")\n'
+            source += (
+                'assert(runtime.status().heroId==' + lua_literal(target['heroId']) + ',"hades.error.staleTarget")\n'
+            )
         source += call_src
         if result_cmd is not None:
             return command_id, self._deferred_command(
-                source, command_id,
-                result_cmd=result_cmd, cancel_cmd=cancel_cmd,
-                method=method, allow_bootstrap=True,
+                source,
+                command_id,
+                result_cmd=result_cmd,
+                cancel_cmd=cancel_cmd,
+                method=method,
+                allow_bootstrap=True,
             )
         raw = self._execute(source, command_id, method, 'call', mutating=True)
         try:
             payload = self._unwrap_direct_receipt(
-                raw, command_id=command_id, method=method, allow_bootstrap=True,
+                raw,
+                command_id=command_id,
+                method=method,
+                allow_bootstrap=True,
             )
             if payload is None:
                 self._acknowledge_transport()
@@ -250,16 +293,21 @@ class HadesLLDBWorker:
         try:
             if self._bootstrapped == transport_key and transport_key[1] is not None:
                 call_id, result = self._invoke_fast(
-                    method, arguments, definitions_identity=definitions_identity, target=target,
+                    method,
+                    arguments,
+                    definitions_identity=definitions_identity,
+                    target=target,
                 )
                 if not result.get('needsBootstrap'):
                     try:
                         self._remember(result)
-                        result.update({
-                            'connected': True,
-                            'pid': self.transport.pid,
-                            'runtimeRevision': self.revision,
-                        })
+                        result.update(
+                            {
+                                'connected': True,
+                                'pid': self.transport.pid,
+                                'runtimeRevision': self.revision,
+                            }
+                        )
                         result['target'] = {'heroId': result.get('heroId', '')}
                         if self._has_pending_acknowledgement():
                             self._pending_ack_method = rpc_method or method
@@ -278,41 +326,65 @@ class HadesLLDBWorker:
 
             literal_identity = lua_literal(definitions_identity)
             source = 'local runtime = (function()\n' + self.source + '\nend)()\n'
-            source += ('if runtime.worldDefinitions then assert(runtime.worldDefinitionsIdentity=='
-                       + literal_identity + ',"hades.error.restartRequired") else '
-                       + 'runtime.worldDefinitions=' + lua_literal(definitions)
-                       + ';runtime.worldDefinitionsIdentity=' + literal_identity + ' end\n')
+            source += (
+                'if runtime.worldDefinitions then assert(runtime.worldDefinitionsIdentity=='
+                + literal_identity
+                + ',"hades.error.restartRequired") else '
+                + 'runtime.worldDefinitions='
+                + lua_literal(definitions)
+                + ';runtime.worldDefinitionsIdentity='
+                + literal_identity
+                + ' end\n'
+            )
             replay = 'runtime.configure(' + lua_literal(self.features) + ')'
             if any(lock is not None for lock in self.locks[:3]) or bool(self.locks[3]):
                 replay += ';runtime.configure_locks(' + ','.join(map(lua_literal, self.locks)) + ')'
             if self.boon_rarity_target != 'Heroic' or self.boon_force_legendary or self.boon_force_duo:
-                replay += ';runtime.set_boon_rarity(' + ','.join((
-                    lua_literal(self.boon_rarity_target),
-                    lua_literal(self.boon_force_legendary),
-                    lua_literal(self.boon_force_duo),
-                )) + ')'
+                replay += (
+                    ';runtime.set_boon_rarity('
+                    + ','.join(
+                        (
+                            lua_literal(self.boon_rarity_target),
+                            lua_literal(self.boon_force_legendary),
+                            lua_literal(self.boon_force_duo),
+                        )
+                    )
+                    + ')'
+                )
             if self.fishing_chance is not None:
                 replay += ';runtime.set_fishing_chance(' + lua_literal(self.fishing_chance) + ')'
             if self.chaos_gate_chance is not None:
                 replay += ';runtime.set_chaos_gate_chance(' + lua_literal(self.chaos_gate_chance) + ')'
-            source += ('if not runtime.bootstrapId then runtime.bootstrapId=' + lua_literal(uuid.uuid4().hex)
-                       + ';runtime.generationId=runtime.bootstrapId;' + replay + ' end\n')
+            source += (
+                'if not runtime.bootstrapId then runtime.bootstrapId='
+                + lua_literal(uuid.uuid4().hex)
+                + ';runtime.generationId=runtime.bootstrapId;'
+                + replay
+                + ' end\n'
+            )
             if target is not None:
-                source += ('assert(runtime.status().heroId==' + lua_literal(target['heroId'])
-                           + ',"hades.error.staleTarget")\n')
+                source += (
+                    'assert(runtime.status().heroId==' + lua_literal(target['heroId']) + ',"hades.error.staleTarget")\n'
+                )
             command_id, result_cmd, cancel_cmd, call_src = self._build_call('runtime', method, arguments)
             source += call_src
             if result_cmd is not None:
                 result = self._deferred_command(
-                    source, command_id,
-                    result_cmd=result_cmd, cancel_cmd=cancel_cmd,
-                    method=method, allow_bootstrap=False,
+                    source,
+                    command_id,
+                    result_cmd=result_cmd,
+                    cancel_cmd=cancel_cmd,
+                    method=method,
+                    allow_bootstrap=False,
                 )
             else:
                 raw = self._execute(source, command_id, method, 'bootstrap', mutating=True)
                 try:
                     result = self._unwrap_direct_receipt(
-                        raw, command_id=command_id, method=method, allow_bootstrap=False,
+                        raw,
+                        command_id=command_id,
+                        method=method,
+                        allow_bootstrap=False,
                     )
                 except Exception as error:
                     self._taint_transport()
@@ -326,11 +398,13 @@ class HadesLLDBWorker:
             try:
                 self._bootstrapped = transport_key
                 self._remember(result)
-                result.update({
-                    'connected': True,
-                    'pid': self.transport.pid,
-                    'runtimeRevision': self.revision,
-                })
+                result.update(
+                    {
+                        'connected': True,
+                        'pid': self.transport.pid,
+                        'runtimeRevision': self.revision,
+                    }
+                )
                 result['target'] = {'heroId': result.get('heroId', '')}
                 if self._has_pending_acknowledgement():
                     self._pending_ack_method = rpc_method or method
@@ -350,7 +424,11 @@ class HadesLLDBWorker:
                 self._bootstrapped = None
                 if method == 'status' and target is None and not _generation_retried:
                     return self._invoke(
-                        method, arguments, target=target, rpc_method=rpc_method, _generation_retried=True,
+                        method,
+                        arguments,
+                        target=target,
+                        rpc_method=rpc_method,
+                        _generation_retried=True,
                     )
                 presentation = 'hades.error.staleTarget' if target is not None else 'hades.error.runtimeNotReady'
                 raise AdapterError('runtime_not_ready', presentation, diagnostic=error.diagnostic) from error
@@ -362,17 +440,25 @@ class HadesLLDBWorker:
 
     def _trait_command(self, source, command_id):
         return self._deferred_command(
-            source, command_id,
-            result_cmd='trait_command_result', cancel_cmd='cancel_trait_command',
+            source,
+            command_id,
+            result_cmd='trait_command_result',
+            cancel_cmd='cancel_trait_command',
         )
 
     def _deferred_command(self, source, command_id, *, result_cmd, cancel_cmd, method=None, allow_bootstrap=False):
         deadline = time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS
         receipt = self._execute(source, command_id, method, 'submit', mutating=True)
-        if allow_bootstrap and method is not None and isinstance(receipt, dict) and receipt == {
-            '__mgtReceipt': {'id': command_id, 'method': method},
-            'needsBootstrap': True,
-        }:
+        if (
+            allow_bootstrap
+            and method is not None
+            and isinstance(receipt, dict)
+            and receipt
+            == {
+                '__mgtReceipt': {'id': command_id, 'method': method},
+                'needsBootstrap': True,
+            }
+        ):
             try:
                 self._acknowledge_transport()
             except Exception as error:
@@ -385,7 +471,13 @@ class HadesLLDBWorker:
                     diagnostic=getattr(error, 'diagnostic', None) or str(error),
                 ) from error
             return {'needsBootstrap': True}
-        if isinstance(receipt, dict) and receipt.get('needsBootstrap') is True and '__mgtReceipt' not in receipt and allow_bootstrap and method is None:
+        if (
+            isinstance(receipt, dict)
+            and receipt.get('needsBootstrap') is True
+            and '__mgtReceipt' not in receipt
+            and allow_bootstrap
+            and method is None
+        ):
             self._acknowledge_transport()
             return {'needsBootstrap': True}
 
@@ -416,8 +508,9 @@ class HadesLLDBWorker:
                 self._taint_transport()
                 if error.code == 'outcome_unknown':
                     raise
-                raise AdapterError('outcome_unknown', 'hades.error.outcomeUnknown',
-                                   diagnostic=error.diagnostic or str(error)) from error
+                raise AdapterError(
+                    'outcome_unknown', 'hades.error.outcomeUnknown', diagnostic=error.diagnostic or str(error)
+                ) from error
             except Exception as error:
                 self._taint_transport()
                 raise AdapterError('outcome_unknown', 'hades.error.outcomeUnknown', diagnostic=str(error)) from error
@@ -466,8 +559,11 @@ class HadesLLDBWorker:
                     diagnostic='Native command reported cancelled after mutation started.',
                 )
             self._acknowledge_transport()
-            raise AdapterError('runtime_not_ready', 'hades.error.runtimeNotReady',
-                               diagnostic='Native command did not start; close the pause menu and try again.')
+            raise AdapterError(
+                'runtime_not_ready',
+                'hades.error.runtimeNotReady',
+                diagnostic='Native command did not start; close the pause menu and try again.',
+            )
         if state == 'error' and receipt.get('mutationStarted') is False:
             detail = receipt.get('error')
             if isinstance(detail, str):
@@ -480,7 +576,9 @@ class HadesLLDBWorker:
         raise AdapterError(
             'outcome_unknown',
             'hades.error.outcomeUnknown',
-            diagnostic=error_detail if isinstance(error_detail, str) and error_detail else 'Native command completion was not confirmed.',
+            diagnostic=error_detail
+            if isinstance(error_detail, str) and error_detail
+            else 'Native command completion was not confirmed.',
         )
 
     def _remember(self, result):
@@ -518,9 +616,11 @@ class HadesLLDBWorker:
                 pending_seq = getattr(mailbox, '_pending_sequence', None) if mailbox is not None else None
                 if pending_seq is None:
                     pending_seq = getattr(self.transport, 'pending_acknowledgement_sequence', None)
-                if (params.get('sequence') != pending_seq
-                        or params.get('ackId') != self._pending_ack_id
-                        or params.get('method') != self._pending_ack_method):
+                if (
+                    params.get('sequence') != pending_seq
+                    or params.get('ackId') != self._pending_ack_id
+                    or params.get('method') != self._pending_ack_method
+                ):
                     self._taint_transport()
                     raise AdapterError(
                         'restart_required',
@@ -560,9 +660,11 @@ class HadesLLDBWorker:
             try:
                 return self._invoke('configure', (self.features,), rpc_method='connect')
             except Exception as error:
-                if (not getattr(self.transport, 'tainted', False)
-                        and not getattr(self.transport, 'vm_interrupted', False)
-                        and not getattr(self.transport, 'cleanup_pending', False)):
+                if (
+                    not getattr(self.transport, 'tainted', False)
+                    and not getattr(self.transport, 'vm_interrupted', False)
+                    and not getattr(self.transport, 'cleanup_pending', False)
+                ):
                     rollback = getattr(self.transport, '_rollback_failed_attach', None)
                     if callable(rollback):
                         rollback(error)
@@ -618,10 +720,15 @@ class HadesLLDBWorker:
                 self.features = values
                 return result
             if method == 'configure_locks':
-                return self._invoke(method, (
-                    params.get('health'), params.get('money'), params.get('rerolls'),
-                    params.get('resourceLocks') or {},
-                ))
+                return self._invoke(
+                    method,
+                    (
+                        params.get('health'),
+                        params.get('money'),
+                        params.get('rerolls'),
+                        params.get('resourceLocks') or {},
+                    ),
+                )
             if method == 'lock_vital':
                 return self._invoke(method, (params.get('vital'), params.get('locked')), target=target)
             if method == 'lock_resource':
@@ -644,7 +751,12 @@ class HadesLLDBWorker:
                 'set_trait_uses': (params.get('instanceId'), params.get('uses')),
                 'expire_trait': (params.get('instanceId'),),
                 'refresh_trait': (params.get('instanceId'),),
-                'add_chaos_pair': (params.get('blessing'), params.get('curse'), params.get('rarity'), params.get('encounters')),
+                'add_chaos_pair': (
+                    params.get('blessing'),
+                    params.get('curse'),
+                    params.get('rarity'),
+                    params.get('encounters'),
+                ),
                 'open_sell_traits': (),
             }[method]
             result = self._invoke(method, arguments, target=target)
@@ -660,16 +772,24 @@ class HadesLLDBWorker:
         else:
             raise ValueError('unsupported Hades worker method: ' + method)
         from .adapter import HadesAdapter
+
         return HadesAdapter._offline()
 
 
 def error_payload(error):
     if isinstance(error, AdapterError):
-        return {'code': error.code, 'presentation': error.presentation,
-                'diagnostic': error.diagnostic, 'arguments': error.arguments}
-    return {'code': 'debugger_internal', 'presentation': 'hades.error.debuggerCall',
-            'diagnostic': ''.join(traceback.format_exception(type(error), error, error.__traceback__)),
-            'arguments': []}
+        return {
+            'code': error.code,
+            'presentation': error.presentation,
+            'diagnostic': error.diagnostic,
+            'arguments': error.arguments,
+        }
+    return {
+        'code': 'debugger_internal',
+        'presentation': 'hades.error.debuggerCall',
+        'diagnostic': ''.join(traceback.format_exception(type(error), error, error.__traceback__)),
+        'arguments': [],
+    }
 
 
 def close_worker(worker):

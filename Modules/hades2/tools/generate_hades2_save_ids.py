@@ -2,7 +2,8 @@
 
 Usage: python3 Modules/hades2/tools/generate_hades2_save_ids.py PATH/TO/Content/Scripts
 Prints the native identity module to stdout. Re-run against the supported game
-build, inspect the diff, then replace save_native_ids.py.
+build, inspect the diff, then replace save_native_ids.py and format it with
+`python3 Tools/python_static_checks.py --format`.
 """
 
 import argparse

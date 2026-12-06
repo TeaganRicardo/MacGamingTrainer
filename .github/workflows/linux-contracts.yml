@@ -54,13 +54,15 @@ jobs:
         with:
           python-version: ${{ steps.python-runtime.outputs.version }}
 
+      - name: Install LLDB-version Python
+        if: steps.scope.outputs.run == 'true'
+        run: bash Tools/ci_prerequisites/lldb_python.sh
+
       - name: Lint and type-check
         if: steps.scope.outputs.run == 'true'
         run: |
           python3 -m pip install --disable-pip-version-check -r Tools/python_static_requirements.txt
-          python3 -m ruff check
-          python3 -m ruff format --check
-          python3 -m mypy
+          python3 Tools/python_static_checks.py
 
       - name: Install Lua 5.2
         if: steps.scope.outputs.run == 'true'

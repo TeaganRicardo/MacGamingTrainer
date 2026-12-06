@@ -4,6 +4,7 @@ This module is launched only by transport_client under /usr/bin/xcrun python3.
 It keeps LLDB's Python ABI isolated from the bundled application backend and
 exposes a small JSONL RPC surface over stdio.
 """
+
 from __future__ import annotations
 
 import logging
@@ -33,9 +34,7 @@ def _error_payload(error):
     return {
         "code": "debugger_worker_internal",
         "presentation": "hades2.error.debuggerInternal",
-        "diagnostic": "".join(
-            traceback.format_exception(type(error), error, error.__traceback__)
-        ),
+        "diagnostic": "".join(traceback.format_exception(type(error), error, error.__traceback__)),
         "arguments": [],
     }
 
@@ -44,6 +43,7 @@ class Hades2LLDBWorker:
     def __init__(self, transport=None, time_warp_factory=None):
         if transport is None:
             from .transport import Hades2LuaTransport
+
             transport = Hades2LuaTransport()
         self.transport = transport
         self.time_warp = None
@@ -65,15 +65,9 @@ class Hades2LLDBWorker:
             "cleanupPending": bool(getattr(self.transport, "cleanup_pending", False)),
             "pendingResumePid": getattr(self.transport, "pending_resume_pid", None),
             "lastDuration": float(getattr(self.transport, "last_duration", 0.0) or 0.0),
-            "lastExpressionDuration": float(
-                getattr(self.transport, "last_expression_duration", 0.0) or 0.0
-            ),
-            "lastAttachProfile": dict(
-                getattr(self.transport, "last_attach_profile", {}) or {}
-            ),
-            "lastMailboxProfile": dict(
-                getattr(self.transport, "last_mailbox_profile", {}) or {}
-            ),
+            "lastExpressionDuration": float(getattr(self.transport, "last_expression_duration", 0.0) or 0.0),
+            "lastAttachProfile": dict(getattr(self.transport, "last_attach_profile", {}) or {}),
+            "lastMailboxProfile": dict(getattr(self.transport, "last_mailbox_profile", {}) or {}),
         }
 
     @staticmethod

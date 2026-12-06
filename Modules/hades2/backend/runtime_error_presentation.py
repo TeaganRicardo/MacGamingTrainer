@@ -4,6 +4,7 @@ The resident runtime and transport keep technical error detail for diagnostics.
 Known player-action failures resolve through the Hades-owned declarative registry
 so Core remains game-agnostic and this boundary carries no second mapping table.
 """
+
 import logging
 import re
 
@@ -17,13 +18,10 @@ _LUA_SOURCE_PREFIX = re.compile(r'^\[string "[^"]*"\]:\d+:\s*')
 def present_runtime_error(command, error):
     if not isinstance(error, AdapterError) or error.code != 'lua_error':
         return error
-    if (
-        isinstance(error, Hades2PresentationError)
-        or (
-            isinstance(error.presentation, str)
-            and error.presentation.startswith(('host.', 'hades2.'))
-            and ' ' not in error.presentation
-        )
+    if isinstance(error, Hades2PresentationError) or (
+        isinstance(error.presentation, str)
+        and error.presentation.startswith(('host.', 'hades2.'))
+        and ' ' not in error.presentation
     ):
         return error
 

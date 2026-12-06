@@ -1,8 +1,9 @@
 """Load the persistent, exact-build Hades native query before Lua sampling."""
+
 from dataclasses import dataclass
 
 from core.adapter import AdapterError
-from .native_library import image_uuid as _image_uuid, load_native_library
+from .native_library import load_native_library
 from .config import MODULE_NATIVE_DIR
 
 
@@ -19,8 +20,11 @@ def prepare_native_query(transport, lldb):
     path = MODULE_NATIVE_DIR / 'libMGTNativeEffectQuery.dylib'
     try:
         loaded = load_native_library(
-            transport, lldb, path,
-            abi_symbol='MGTNativeEffectQueryABI', abi_version=3,
+            transport,
+            lldb,
+            path,
+            abi_symbol='MGTNativeEffectQueryABI',
+            abi_version=3,
             exports=('MGTNativeEffectQueryInstall',),
         )
         return NativeQueryLibrary(loaded.addresses['MGTNativeEffectQueryInstall'], loaded.target_header_base)

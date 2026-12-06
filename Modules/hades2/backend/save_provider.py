@@ -2,7 +2,12 @@ import struct
 import re
 from pathlib import Path
 
-from core.save_resolution import LocalizedSnapshotDescription, ResolvedSaveFile, DefaultSaveProvider, SnapshotDescription
+from core.save_resolution import (
+    LocalizedSnapshotDescription,
+    ResolvedSaveFile,
+    DefaultSaveProvider,
+    SnapshotDescription,
+)
 
 from .localization import official_display_names
 from .error_presentation import Hades2ValueError
@@ -34,8 +39,14 @@ def editor_files(files, *, source_bytes=None):
                 Hades2SaveDocument.from_bytes(source_bytes(file))
             except (HadesSaveError, OSError, ValueError):
                 continue
-        rows.append({'rootId': file.root_id, 'relativePath': file.relative_path,
-            'profile': profile, 'variant': 'temp' if variant == '_Temp' else 'variant' if variant else 'profile'})
+        rows.append(
+            {
+                'rootId': file.root_id,
+                'relativePath': file.relative_path,
+                'profile': profile,
+                'variant': 'temp' if variant == '_Temp' else 'variant' if variant else 'profile',
+            }
+        )
     return rows
 
 
@@ -59,7 +70,7 @@ def _active_profile(path):
         size = struct.unpack_from('<I', data, 4)[0]
         if size < 1 or size > 64 or 8 + size > len(data):
             return None
-        value = data[8:8 + size].decode('utf-8', errors='strict')
+        value = data[8 : 8 + size].decode('utf-8', errors='strict')
     except (OSError, UnicodeDecodeError, struct.error):
         return None
     if not value.startswith('Profile') or not value[7:].isdigit():
@@ -91,8 +102,7 @@ def resolve_active_profile_save(files):
         )
     if temporary in by_path and validation in by_path:
         try:
-            if (by_path[validation].stat().st_mtime_ns >
-                    by_path[persistent].stat().st_mtime_ns):
+            if by_path[validation].stat().st_mtime_ns > by_path[persistent].stat().st_mtime_ns:
                 return profile, temporary
         except OSError as error:
             raise Hades2ValueError(
@@ -140,10 +150,7 @@ class Hades2SaveProvider(DefaultSaveProvider):
                 'details': details,
             }
 
-        localized = {
-            language: presentation(language)
-            for language in ('zh-CN', 'en')
-        }
+        localized = {language: presentation(language) for language in ('zh-CN', 'en')}
         default = localized['zh-CN']
         return {
             'defaultName': default['name'],
