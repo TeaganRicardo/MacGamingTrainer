@@ -34,10 +34,11 @@ def _sibling_app_identities(selected, executable):
 
 def _validate(game_ids, *, strict=True):
     manifests = [load_manifest(game_id) for game_id in game_ids]
+    selected_ids = {manifest.id for manifest in manifests}
     identities = [(manifest.id, manifest.app) for manifest in manifests]
     executable = manifests[0].app.executable if manifests else None
     if not strict and executable is not None:
-        identities.extend(_sibling_app_identities(set(game_ids), executable))
+        identities.extend(_sibling_app_identities(selected_ids, executable))
     product = load_product_declaration(required=False)
     product_app = (product_app_spec(product, executable)
                    if product is not None and executable is not None else None)
@@ -49,13 +50,17 @@ def _validate(game_ids, *, strict=True):
         for game_id, app in identities:
             value = getattr(app, field)
             identity = unicodedata.normalize('NFC', value).casefold()
-            if identity in owners:
+            # Siblings are only compared against selected modules. In full
+            # validation every module is selected, so every pair is checked.
+            selected = game_id in selected_ids
+            if identity in owners and (selected or owners[identity] in selected_ids):
                 spelling = 'displayName' if field == 'display_name' else 'bundleIdentifier'
                 raise ManifestError(
                     f'app.{spelling} {value!r} is claimed by both {owners[identity]} and {game_id}; '
                     'selected module app output identities must be unique.'
                 )
-            owners[identity] = game_id
+            if selected:
+                owners[identity] = game_id
     return manifests
 
 
