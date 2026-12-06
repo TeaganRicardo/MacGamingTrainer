@@ -1708,22 +1708,24 @@ if __MacGamingTrainerV1 == nil then
     local function releaseRadius()
       local record = M.statRuntime.castRadius
       if record == nil then return end
+      local ownerStillCurrent = sameCastOwner(record) and radiusAvailable()
+      if ownerStillCurrent then
+        -- Clear the temporary multiplier before asking the native derivation
+        -- path for its current result, avoiding ambiguity with the locked value.
+        writeRadius(record.hero, record.baseRadius)
+      end
       M.statRuntime.castRadius = nil
       M.releaseProjectilePropertyRefreshIfUnused()
       M.weaponStats.releaseIndependentWeaponProjectilesIfUnused()
       releaseDerivedPropertyChangesIfUnused()
-      if sameCastOwner(record) and radiusAvailable() and radiusSupported() then
-        -- Restore the live native result, including trait changes made while locked.
+      if ownerStillCurrent and radiusSupported() then
         local derived = GetDerivedPropertyChangeValues({
           Type = "Projectile", WeaponName = "WeaponCast", ProjectileName = "ProjectileCast",
         })
         local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
           and derived.PropertyChanges or {}
-        local restored = record.baseRadius
-        local derivedRadius = changes.DamageRadius
-        if finite(derivedRadius) and not radiusMatches(derivedRadius, record.appliedRadius) then
-          restored = derivedRadius
-        end
+        local restored = changes.DamageRadius
+        if not finite(restored) then restored = record.baseRadius or baseRadius() end
         if finite(restored) and restored > 0 then writeRadius(record.hero, restored) end
       end
     end
