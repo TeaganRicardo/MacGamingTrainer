@@ -15,6 +15,41 @@ class ManifestError(ValueError):
     pass
 
 
+def read_module_manifest(source: Path) -> dict:
+    try:
+        data = json.loads(source.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise ManifestError(f'Cannot read game module manifest: {source}') from error
+    if not isinstance(data, dict):
+        raise ManifestError('Game module manifest must be a JSON object.')
+    return data
+
+
+def source_modules_directory(games_dir: Path) -> Optional[Path]:
+    """Locate checkout manifests; staged App resources are not source modules."""
+    root = games_dir.parent.parent
+    if root.name == 'Resources' and root.parent.name == 'Contents':
+        return None
+    modules = root / 'Modules'
+    return modules if modules.is_dir() or (root / 'app.json').is_file() else None
+
+
+def module_backend_directory(manifest: Path, raw: dict) -> Path:
+    """Resolve the source Python package relative to its manifest."""
+    module_dir = manifest.parent.resolve()
+    backend = raw.get('backend')
+    source = backend.get('sourceDirectory', 'backend') if isinstance(backend, dict) else None
+    if not isinstance(source, str) or not source.strip() or '\\' in source:
+        raise ManifestError('backend.sourceDirectory must be relative to the module.')
+    relative = Path(source)
+    if relative.is_absolute() or '..' in relative.parts:
+        raise ManifestError('backend.sourceDirectory must be relative to the module.')
+    directory = (module_dir / relative).resolve()
+    if module_dir not in directory.parents or not (directory / '__init__.py').is_file():
+        raise ManifestError('backend.sourceDirectory must be a Python package inside the module.')
+    return directory
+
+
 @dataclass(frozen=True)
 class AppResource:
     source: str
@@ -178,12 +213,7 @@ class GameModuleManifest:
     @classmethod
     def load(cls, path: Union[str, Path]) -> 'GameModuleManifest':
         source = Path(path)
-        try:
-            data = json.loads(source.read_text(encoding='utf-8'))
-        except (OSError, ValueError) as error:
-            raise ManifestError(f'Cannot read game module manifest: {source}') from error
-        if not isinstance(data, dict):
-            raise ManifestError('Game module manifest must be a JSON object.')
+        data = read_module_manifest(source)
 
         game_id = data.get('id')
         if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id):
