@@ -31,7 +31,7 @@ def source_modules_directory(games_dir: Path) -> Optional[Path]:
     if root.name == 'Resources' and root.parent.name == 'Contents':
         return None
     modules = root / 'Modules'
-    return modules if modules.is_dir() or (root / 'app.json').is_file() else None
+    return modules if (root / 'app.json').is_file() or any(modules.glob('*/module.json')) else None
 
 
 def module_backend_directory(manifest: Path, raw: dict) -> Path:
