@@ -6,6 +6,8 @@ Resources, NPC rewards, exits and rooms have a separate [capability map](rooms_r
 
 ## Common
 
+Hero-owned controls follow the playable Hero, not its `IsDead` marker. `DeathLoop.lua` `HandleDeath` sets `CurrentRun.Hero.IsDead`, and the Hero keeps it through the House and Courtyard; `RoomManager.lua` sets it again on every DeathArea load. `DeathAreaRoomTransition` publishes `CurrentDeathAreaRoom` in the same call whose `SetupHeroObject` binds the playable unit, and `StartOver` clears it before `StartNewRun`. These controls therefore apply and report active in the House and Courtyard, and stay waiting while a Hero dies in a run. `Modules/hades/tests/test_hades_house_hero_ownership.py` covers that journey.
+
 | Visible control | Implementation and native owner | Coverage |
 | --- | --- | --- |
 | Life, maximum life, Heal Fully | Absolute current life and native `Heal`; maximum life uses processed `RoomRewardEmptyMaxHealthTrait`, `GetMaxHealthUpgradeIncrement` and `ValidateMaxHealth`, preserving native multipliers. `TraitScripts.lua`, `Powers.lua`, `UIScripts.lua`. | Existing paths retained. Maximum life is an intentional run-state mutation. |
