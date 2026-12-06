@@ -18,7 +18,8 @@ logging.disable(logging.CRITICAL)
 
 from core.adapter import AdapterError  # noqa: E402
 from games.hades2.adapter import Hades2Adapter  # noqa: E402
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context  # noqa: E402
+from hades2_resident_session_fakes import FakeResidentSession  # noqa: E402
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context  # noqa: E402
 
 CAPABILITIES = {name: True for name in (
     'setFeature', 'setHealth', 'setMana', 'setArmor', 'setResource', 'setRerolls',

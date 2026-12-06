@@ -9,12 +9,12 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from hades2_debugserver_owner import (
+from debugserver_owner import (
     _AuditToken, _ProcessIdentity, DarwinProcesses, DebugserverOwner,
     debugserver_executable,
 )
-from hades2_lldb_worker_support import worker_failure_output
-import hades2_lldb_worker_support as worker_support
+from lldb_worker_support import worker_failure_output
+import lldb_worker_support as worker_support
 
 
 class Function:
@@ -112,7 +112,7 @@ else:
 
 # System executables may have restricted macOS flags that a temporary copy
 # cannot acquire. Metadata-copy refusal must not prevent owning native bytes.
-with patch('hades2_debugserver_owner.shutil.copystat',
+with patch('debugserver_owner.shutil.copystat',
            side_effect=PermissionError(errno.EPERM, 'restricted source flags')):
     owner = DebugserverOwner(sys.executable, processes=processes)
 kernel.rows[201] = (11, owner.executable)

@@ -1,4 +1,4 @@
-"""Resolve the Lua interpreter required by Hades II resident tests.
+"""Resolve the Lua interpreter required by resident Lua tests.
 
 Resident behavior fixtures execute the shipped Lua source under the game's ABI,
 so they need a real Lua 5.2. The compile gate parses that same source to catch
@@ -11,14 +11,6 @@ import os
 import shutil
 from pathlib import Path
 from typing import Optional
-
-ROOT = Path(__file__).resolve().parents[1]
-
-# Shared guard that routes every harness dispatch through the production JSON
-# boundary (see the file header for the defect it closes).
-RESIDENT_DISPATCH_CONTRACT = (
-    ROOT / "tests/fixtures/hades2/resident_dispatch_contract.lua"
-)
 
 _BARE_NAMES = ("lua5.2",)
 
@@ -67,23 +59,3 @@ def require_lua52(subject: str) -> str:
             "or set MGT_LUA52 to the interpreter path"
         )
     return resolved
-
-
-def terminal_case_sources(source, ranges, success_marker):
-    """Run each terminal fault in a fresh Lua process with its normal preconditions.
-
-    A fault permanently closes resident trust. Keep the successful scenarios
-    together, then run each fault after its preceding successful scenarios;
-    never reset production trust flags to continue a fixture.
-    """
-    spans = [(source.index(start), source.index(end)) for start, end in ranges]
-    spans.sort()
-    pieces, previous = [], 0
-    cases = []
-    for start, end in spans:
-        assert previous <= start < end
-        pieces.append(source[previous:start])
-        cases.append(''.join(pieces) + source[start:end] + '\nprint(' + repr(success_marker) + ')\n')
-        previous = end
-    pieces.append(source[previous:])
-    return [''.join(pieces), *cases]

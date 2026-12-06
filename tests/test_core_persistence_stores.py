@@ -1,8 +1,11 @@
 """Contract and behavior tests for Core VersionedDocumentStore, ProfileStore, and Hades I D4 shortcuts."""
 
+from base64 import b64decode
+import fcntl
 import io
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +16,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError, GameAdapterContext
 from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map
+from core.protocol import JsonlRequestRouter
 from games.hades.adapter import HadesAdapter
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES, PREFERENCE_SCHEMA_VERSION
@@ -52,6 +56,68 @@ class _FakeHadesRuntime:
 def _chord(code: int, label: str, modifiers: int = 6144) -> dict:
     return {"keyCode": code, "modifiers": modifiers, "keyLabel": label}
 
+
+# Empty/invalid shortcut patches remain empty and current schema accepts chord
+# objects only. Legacy integer digit layouts are deliberately not Profile-compatible.
+assert normalize_shortcut_map(None) == {}
+assert normalize_shortcut_map({}) == {}
+assert normalize_shortcut_map({'knownAction': 1, 'toggleAction': 0}) == {}
+future = {'futureFeature': _chord(18, '1')}
+assert normalize_shortcut_map(future) == future
+future_collision = {
+    'aaaFutureFeature': _chord(18, '1'),
+    'knownAction': _chord(18, '1'),
+}
+assert normalize_shortcut_map(future_collision) == future_collision, (
+    'backend preserves forward-compatible IDs and leaves shortcut ordering to the Swift action registry'
+)
+many_future = {
+    f'futureFeature{i}': _chord(100 + i, f'K{i}')
+    for i in range(70)
+}
+assert normalize_shortcut_map(many_future) == many_future, (
+    'normalization must not silently truncate forward-compatible action IDs'
+)
+assert normalize_shortcut_map({'bad action': _chord(18, '1')}) == {}
+assert normalize_shortcut_map({'../escape': _chord(18, '1')}) == {}
+
+valid = {
+    'knownAction': _chord(18, '1'),
+    'otherAction': _chord(19, '2'),
+    'thirdAction': _chord(5, 'G'),
+}
+assert normalize_shortcut_map(valid) == valid
+versioned = {"_layoutVersion": 1, **valid}
+assert normalize_shortcut_map(versioned) == versioned
+future_layout_version = {"_layoutVersion": 2, **valid}
+assert normalize_shortcut_map(future_layout_version) == future_layout_version, (
+    "preserve a future shortcut-layout marker so the frontend can report that it left shortcuts unchanged"
+)
+assert normalize_shortcut_map({"_layoutVersion": True, **valid}) == valid
+
+
+# Backend preserves duplicate assignments instead of making UI-order decisions.
+# The current Swift shortcut store owns conflict resolution for action IDs it knows;
+# this also prevents an unknown future action from deleting a current assignment.
+duplicated = {
+    'knownAction': _chord(18, '1'),
+    'otherAction': _chord(18, '1'),
+    'toggleAction': _chord(29, '0'),
+}
+assert normalize_shortcut_map(duplicated) == duplicated
+
+# Chord envelope is deliberately strict. Legacy integers, unknown modifier
+# bits, booleans masquerading as ints, control characters and out-of-range
+# values are not persisted.
+invalid = {
+    'knownAction': {'keyCode': True, 'modifiers': 6144, 'keyLabel': '1'},
+    'otherAction': {'keyCode': 19, 'modifiers': -1, 'keyLabel': '2'},
+    'invalidModifiers': {'keyCode': 8, 'modifiers': 1, 'keyLabel': 'C'},
+    'invalidLabel': {'keyCode': 20, 'modifiers': 6144, 'keyLabel': '\n'},
+    'invalidCode': {'keyCode': 70000, 'modifiers': 6144, 'keyLabel': '4'},
+    'extraKey': {'keyCode': 23, 'modifiers': 6144, 'keyLabel': '5', 'extra': 1},
+}
+assert normalize_shortcut_map(invalid) == {}
 
 with tempfile.TemporaryDirectory(prefix="mgt-core-stores-") as temporary:
     root = Path(temporary)
@@ -152,6 +218,55 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-stores-") as temporary:
     loaded_profile = profiles.load("Run Build")
     assert loaded_profile["settings"] == {"x": 42}
     assert loaded_profile["shortcuts"] == {"_layoutVersion": 1, "invincibility": _chord(18, "1")}
+
+    # Future profiles remain opaque, safe to display, and protected by the same writer lock.
+    invalid_display_path = profiles.path("future-display")
+    invalid_display_bytes = json.dumps({
+        "schemaVersion": profiles.schema_version + 1,
+        "name": chr(0xD800),
+        "updatedAt": chr(0xDC00),
+        "settings": {"future": True},
+    }).encode("utf-8")
+    invalid_display_path.write_bytes(invalid_display_bytes)
+    wire_rows = profiles.list()
+    untrusted_row = next(row for row in wire_rows if row["id"] == invalid_display_path.stem)
+    assert untrusted_row["name"] == invalid_display_path.stem and untrusted_row["updatedAt"] == ""
+    JsonlRequestRouter.encode_reply({"profiles": wire_rows})
+    exported = profiles.manage_newer("export", invalid_display_path.stem)
+    assert b64decode(exported["profileBytes"]) == invalid_display_bytes
+
+    original_replace = os.replace
+    original_link = os.link
+    mutations = []
+
+
+    def check_lock(func, kind):
+        def write(source, target):
+            with (profiles.root / ".profiles.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    mutations.append(kind)
+                else:
+                    raise AssertionError(f"{kind} published outside the common profile writer lock")
+            return func(source, target)
+        return write
+
+
+    with patch("core.persistence.os.replace", side_effect=check_lock(original_replace, "save")), patch(
+        "core.persistence.os.link", side_effect=check_lock(original_link, "copy"),
+    ):
+        profiles.save("locked-publication", {"x": 1})
+        profiles.manage_newer("copy", invalid_display_path.stem, "opaque-publication")
+    assert mutations == ["save", "copy"]
+    copied_path = profiles.path("opaque-publication")
+    copied_bytes = copied_path.read_bytes()
+    try:
+        profiles.save("opaque-publication", {"x": 1})
+    except CustomSchemaError:
+        assert copied_path.read_bytes() == copied_bytes
+    else:
+        raise AssertionError("ordinary save overwrote a published future copy")
 
     # Runtime faults in a module normalizer say nothing about the file's data.
     # Preserve the original path and surface that fault without quarantining it.

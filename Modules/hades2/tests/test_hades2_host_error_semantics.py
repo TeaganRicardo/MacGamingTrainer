@@ -103,7 +103,8 @@ _TABLES = {
 from unittest.mock import patch as _patch
 import subprocess as _subprocess
 import games.hades2.adapter as _hades2_adapter_module
-from hades2_resident_session_fakes import FakeResidentSession as _FakeResidentSession, FakeTimeWarpController as _FakeTimeWarpController, hades2_adapter_context as _hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession as _FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController as _FakeTimeWarpController, hades2_adapter_context as _hades2_adapter_context
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-error-probes-") as _probe_dir:
     _probe_adapter = Hades2Adapter(

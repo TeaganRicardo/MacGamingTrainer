@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from games.hades2.schema import MULTIPLIER_RULES, TOGGLES
-from hades2_resident_session_fakes import FakeResidentSession, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import hades2_adapter_context
 from swift_test_compiler import SwiftModule, compile_swift_test
 
 GENERATOR_PATH = ROOT / "Modules/hades2/tools/generate_hades2_feature_bindings.py"

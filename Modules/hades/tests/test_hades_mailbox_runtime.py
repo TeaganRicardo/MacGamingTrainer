@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-runtime-") as tempora
     subprocess.run([
         compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-I", str(ROOT / "Modules/hades/native"), "-I", str(ROOT / "Native/CommandMailbox"),
-        str(ROOT / "tests/fixtures/hades/mailbox_runtime.c"), *lua_flags,
+        str(Path(__file__).resolve().parent / "fixtures/mailbox_runtime.c"), *lua_flags,
         "-lm", *(["-ldl"] if sys.platform.startswith("linux") else []),
         "-o", str(executable),
     ], check=True)

@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 logging.disable(logging.WARNING)
 
 from games.hades2.adapter import Hades2Adapter  # noqa: E402
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context  # noqa: E402
+from hades2_resident_session_fakes import FakeResidentSession  # noqa: E402
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context  # noqa: E402
 
 MISSING_NATIVE = '[string "MGTHades2Runtime"]:812: Unsupported infinite ammo: missing SetAmmo'
 UNKNOWN_FAILURE = '[string "MGTHades2Runtime"]:901: attempt to index a nil value'

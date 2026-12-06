@@ -5,11 +5,12 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 LUA = require_lua52('gathering generation native owner')
-PREFIX = (ROOT / 'tests/fixtures/hades2/gathering_room_model.lua').read_text()
+PREFIX = (Path(__file__).resolve().parent / 'fixtures/gathering_room_model.lua').read_text()
 HARNESS = PREFIX + r'''
 GameState.WeaponsUnlocked = { ToolPickaxe = true, ToolShovel = true, ToolExorcismBook = true, ToolFishingRod = true }
 ResourceData = { PlantFMoly = {}, OreFSilver = {}, SeedMystery = {}, MemPointsCommon = {}, FishFCommon = {} }

@@ -18,7 +18,7 @@ from games.hades2.adapter import Hades2Adapter
 from games.hades2.recovery import Hades2RecoveryJournal
 from games.hades2.resident_session import Hades2ResidentSession
 from hades2_lua_observation_fixture import LuaObservationTransport
-from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 from test_hades2_action_observation import MailboxTransport
 
 

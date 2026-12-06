@@ -13,7 +13,7 @@ from core.sidecar import SidecarTerminalError
 from games.hades.client import HadesRuntimeClient
 from games.hades.recovery import HadesRecoveryJournal
 from games.hades2.adapter import Hades2Adapter
-from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 class BackendExit(BaseException):

@@ -5,12 +5,14 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 LUA = require_lua52('Chaos Gate native room lifecycle')
-PREFIX = (ROOT / 'tests/fixtures/hades2/gathering_room_model.lua').read_text().split('local nativeCreate = CreateRoom')[0]
-PREFIX += (ROOT / 'tests/fixtures/hades2/chaos_gate_room_model.lua').read_text()
+PREFIX = (FIXTURES / 'gathering_room_model.lua').read_text().split('local nativeCreate = CreateRoom')[0]
+PREFIX += (FIXTURES / 'chaos_gate_room_model.lua').read_text()
 
 
 def run(code):

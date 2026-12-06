@@ -18,7 +18,7 @@ from games.hades2.adapter import Hades2Adapter
 from games.hades2.lldb_worker import Hades2LLDBWorker, serve_requests
 from games.hades2.persistence import PersistenceError
 from games.hades2.transport_client import Hades2LuaTransport, _LLDBWorkerClient
-from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 class NativeTransport:

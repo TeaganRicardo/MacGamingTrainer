@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_save import JOURNEY_BUDGETS
+from hades2_save_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Native Save workbench journeys against real temporary Save transactions."""
 import hashlib
@@ -20,6 +20,7 @@ if sys.platform != "darwin":
     raise SystemExit("macOS-only Hades2 Save Editor player journey test")
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SWIFTC = shutil.which("swiftc")
 if not SWIFTC:
     raise SystemExit("swiftc required")
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-player-journey-") as temporary
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            ROOT / "tests/fixtures/swift/SaveEditorPlayerJourney.swift",
+            FIXTURES / "SaveEditorPlayerJourney.swift",
         ],
         output=binary,
         swiftc=SWIFTC,
@@ -52,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-player-journey-") as temporary
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                PYTHONPATH=str(ROOT / "Backend"), MGT_SAVE_JOURNEY_FIXTURE=str(base))
     result = launch_fixture(
-        [str(binary), FixtureWorker(sys.executable), str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
+        [str(binary), FixtureWorker(sys.executable), str(FIXTURES / "save_editor_player_journey.py")],
         check=False, cwd=ROOT, env=env, text=True, capture_output=True, journey='native.hades2_save_editor_player_journey', budgets=JOURNEY_BUDGETS,
     )
     if result.returncode:

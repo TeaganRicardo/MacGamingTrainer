@@ -5,12 +5,13 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 LUA = require_lua52('gathering probability room owner')
 
-HARNESS = (ROOT / 'tests/fixtures/hades2/gathering_room_model.lua').read_text() + r'''set({ mining = 0 })
+HARNESS = (Path(__file__).resolve().parent / 'fixtures/gathering_room_model.lua').read_text() + r'''set({ mining = 0 })
 local result = CreateRoom({ Name = 'Zero', HasPickaxePoint = true }, {})
 assert(not result.PickaxePointSuccess, 'controlled zero leaked through native inclusive draw==0')
 print('gathering_probability_ok')

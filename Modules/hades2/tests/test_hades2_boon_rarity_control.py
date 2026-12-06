@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -22,7 +23,7 @@ for multiplier in (0, 25, 1000):
     assert normalized == dict(defaults, target="Rare", forceLegendary=True, forceDuo=True), normalized
 
 # Reuse the native room fixture's basic game tables, before its gathering model.
-bootstrap = (ROOT / "tests/fixtures/hades2/gathering_room_model.lua").read_text().split("local function copy(value)")[0]
+bootstrap = (Path(__file__).resolve().parent / "fixtures/gathering_room_model.lua").read_text().split("local function copy(value)")[0]
 harness = bootstrap + r'''
 TraitData = {
  Normal = { RarityLevels = { Common={}, Rare={}, Epic={}, Heroic={} } },

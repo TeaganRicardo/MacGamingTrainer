@@ -15,7 +15,7 @@ from disclosure_ui_harness import DISCLOSURE_JOURNEY
 from search_ui_harness import SEARCH_JOURNEY
 from native_picker_harness import NATIVE_PICKER
 from macos_fixture_policy import FixtureWatchdogExpired, launch_fixture, FixtureWorker
-from fixture_budgets.hades import JOURNEY_BUDGETS
+from hades_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import shutil
 import subprocess

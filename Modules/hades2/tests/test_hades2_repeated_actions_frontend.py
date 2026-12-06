@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_panels import JOURNEY_BUDGETS
+from hades2_panels_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 import json
 """Exercise the Hades input admission seam without starting or attaching to the game."""
