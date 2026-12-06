@@ -10,13 +10,13 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Info.plist` | Product version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) |
 | `Sources/App.swift` | App entry point. It sees only the generated game bindings |
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
-| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
+| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
 | `Backend/games/__init__.py` | Checkout-only resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`. Shipped Apps use ordinary staged Python packages; no per-game bridge files |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
-| `tests/` | Behavior tests, named `test_<subject>.py` |
+| `tests/` | Shared and cross-game behavior tests, named `test_<subject>.py`, and the helpers and fixtures that game tests share |
 
 Game meaning stays in the game's module: commands, names, rules and save fields. Core gets a mechanism once two games need it, and it never learns game words such as "boon". Core cannot import a game, and games cannot import each other; the Swift module graph (`Tools/product_support.py`) enforces both.
 
@@ -42,7 +42,7 @@ python3 Tools/supported_build.py
 
 - Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
 - Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `ruff check`, `ruff format --check` and `mypy` from the repo root.
-- Place game-local tests under `Modules/<id>/tests/` or set `MGT_TEST_OWNER = "<id>"` on a game-only test in `tests/`. Leave shared and cross-game tests unmarked. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
+- A test's folder decides which game owns it. Put a game's own tests in `Modules/<id>/tests/`, and keep shared and cross-game tests in `tests/`. A module test puts `tests/` on `sys.path` before importing a shared helper. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
 - A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Every other test runs in the portable lane.
 - A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`.
@@ -78,7 +78,7 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
 4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
-6. Add a macOS behavior test `tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
+6. Add a macOS behavior test `Modules/<id>/tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
 
 Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` in both the checkout and the built App. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
 

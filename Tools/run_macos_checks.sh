@@ -8,7 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-FOREGROUND="tests/test_hades2_view_state_flow.py tests/test_multi_game_contexts.py tests/test_runtime_text_edit_completion.py"
+FOREGROUND="Modules/hades2/tests/test_hades2_view_state_flow.py tests/test_multi_game_contexts.py tests/test_runtime_text_edit_completion.py"
 usage() { echo "usage: run_macos_checks.sh [--skip-foreground | --foreground-only] [--shard K/N]" >&2; exit 2; }
 foreground=include
 selection=()

@@ -1,5 +1,4 @@
 """Hades I native save members use generic verified hot backup and restore."""
-MGT_TEST_OWNER = "hades"
 
 from dataclasses import replace
 from pathlib import Path
