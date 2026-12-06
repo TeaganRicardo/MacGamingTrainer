@@ -264,7 +264,8 @@ class GameModuleManifest:
         """Resolve a declared resource by its destination, in a checkout or the App.
 
         The App copies each resource to its destination in the module folder, where
-        the Host reads it. A checkout keeps it at its source in the same folder.
+        the Host reads it. A checkout uses the declared source. File presence must
+        not decide which location is authoritative.
         """
         destination = _app_resource_relative_path(destination, 'Module resource destination')
         resource = next((resource for resource in self.app_resources if destination == resource.destination), None)
@@ -272,12 +273,16 @@ class GameModuleManifest:
             raise LookupError(f'{self.id}: undeclared appResources destination {destination!r}.')
 
         module_dir = self.source_path.parent.resolve()
-        for relative in (resource.destination, resource.source):
-            target = (module_dir / relative).resolve()
-            if module_dir not in target.parents:
-                raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
-            if target.is_file():
-                break
+        resources_dir = module_dir.parent.parent
+        packaged = (
+            module_dir.parent.name == 'Modules'
+            and resources_dir.name == 'Resources'
+            and resources_dir.parent.name == 'Contents'
+        )
+        relative = resource.destination if packaged else resource.source
+        target = (module_dir / relative).resolve()
+        if module_dir not in target.parents:
+            raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
         return target
 
     @property

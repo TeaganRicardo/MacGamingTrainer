@@ -12,6 +12,62 @@ from tempfile import TemporaryDirectory
 from reference_module_project import MODULE_ID, create_project, stage_project, tool
 
 
+def test_module_output_path_conflicts():
+    with TemporaryDirectory(prefix="mgt-module-output-conflicts-") as temporary:
+        checkout = Path(temporary) / "checkout"
+        module = create_project(checkout)
+        manifest_path = module / "module.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        backend = module / "runtime/python"
+        backend.parent.mkdir()
+        (module / "backend").rename(backend)
+        manifest["backend"]["sourceDirectory"] = "runtime/python"
+        (backend / "payload.json").write_text('{"backend":true}', encoding="utf-8")
+        (backend / "caf\u00e9.json").write_text("{}", encoding="utf-8")
+        (module / "frontend/resource-fixture.json").write_text('{"resource":true}', encoding="utf-8")
+        manifest["nativeLibraries"] = [{
+            "source": "native/CommandMailbox.c",
+            "filename": "libFixture.dylib",
+            "architectures": ["arm64"],
+        }]
+        original_resources = list(manifest["appResources"])
+        for destination in (
+            "runtime/python/payload.json",
+            "RUNTIME/PYTHON/PAYLOAD.JSON",
+            "runtime/python/cafe\u0301.json",
+            "runtime",
+            "runtime/python/payload.json/child",
+            "module.json",
+            "module.json/child",
+            "native/libFixture.dylib",
+            "native",
+        ):
+            manifest["appResources"] = [
+                *original_resources,
+                {"source": "frontend/resource-fixture.json", "destination": destination},
+            ]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            for script in ("validate_game_module.py", "product_support.py"):
+                invalid = tool(checkout, script, MODULE_ID, check=False)
+                assert invalid.returncode == 2 and "packaged module path conflict" in invalid.stderr, invalid
+                assert repr(destination) in invalid.stderr, invalid.stderr
+
+        # Sharing a directory is valid when no file destination overlaps.
+        manifest["appResources"] = [
+            *original_resources,
+            {"source": "frontend/resource-fixture.json", "destination": "runtime/python/unclaimed.json"},
+        ]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        resources = Path(temporary) / "Fixture.app/Contents/Resources"
+        stage_project(checkout, resources)
+        packaged = resources / "Modules" / MODULE_ID / "runtime/python"
+        assert (packaged / "payload.json").read_text(encoding="utf-8") == '{"backend":true}'
+        assert (packaged / "unclaimed.json").read_text(encoding="utf-8") == '{"resource":true}'
+
+
+test_module_output_path_conflicts()
+
 with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     base = Path(temporary)
     checkout = base / "checkout"

@@ -44,7 +44,7 @@ def test_time_warp_target_slices():
 
 
 def _staged_reference(resources, bundled_text):
-    """Stage the Hades II module in its App shape with both reference copies present."""
+    """Place both Hades II reference copies under a checkout or App resources root."""
     module = resources / "Modules/hades2"
     source_reference = module / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
     bundled_reference = module / "ui_terminology.json"
@@ -70,6 +70,15 @@ def test_development_execution_falls_back_to_source_reference():
     selected = _reference_path()
     assert selected == SOURCE_REFERENCE.resolve()
     assert TerminologyRegistry.load(selected).target["steamBuild"] == SUPPORTED_BUILD["steamBuildID"]
+
+
+def test_development_execution_ignores_stale_packaged_reference():
+    with tempfile.TemporaryDirectory(prefix="mgt-terminology-source-") as temporary:
+        checkout = Path(temporary)
+        selected, bundled_reference = _staged_reference(checkout, "{invalid")
+        source_reference = bundled_reference.parent / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+        assert selected == source_reference.resolve()
+        assert TerminologyRegistry.load(selected).target["steamBuild"] == SUPPORTED_BUILD["steamBuildID"]
 
 
 def test_present_but_invalid_bundle_is_not_hidden_by_source_fallback():
@@ -303,6 +312,7 @@ for _test in (
     test_time_warp_target_slices,
     test_bundled_resource_wins_over_source_tree_fallback,
     test_development_execution_falls_back_to_source_reference,
+    test_development_execution_ignores_stale_packaged_reference,
     test_present_but_invalid_bundle_is_not_hidden_by_source_fallback,
     test_product_contains_hades_resources_and_isolated_modules_exclude_them,
 ):

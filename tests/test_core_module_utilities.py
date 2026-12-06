@@ -283,11 +283,20 @@ def test_context_resource_path() -> None:
             declaration.write_text(json.dumps(declarations), encoding="utf-8")
             ctx = GameAdapterContext.from_manifest(GameModuleManifest.load(declaration), home=project)
             for destination, source in source_files.items():
-                expected = source if declaration.parent == module else bundle / "Modules/fixture" / destination
+                declared_source = declaration.parent / source.relative_to(module)
+                declared_destination = declaration.parent / destination
+                expected = declared_source if declaration.parent == module else declared_destination
+                alternative = declared_destination if declaration.parent == module else declared_source
+                alternative.parent.mkdir(parents=True, exist_ok=True)
+                alternative.write_text("wrong resource", encoding="utf-8")
                 expected.parent.mkdir(parents=True, exist_ok=True)
                 expected.write_text(destination, encoding="utf-8")
                 assert ctx.module_resource_path(destination) == expected.resolve()
                 assert ctx.module_resource_path(destination).read_text(encoding="utf-8") == destination
+                # A missing authoritative file must not silently select the other copy.
+                expected.unlink()
+                assert ctx.module_resource_path(destination) == expected.resolve()
+                assert not ctx.module_resource_path(destination).exists()
             for bad in ("", "../outside", "/abs/path"):
                 try:
                     ctx.module_resource_path(bad)
