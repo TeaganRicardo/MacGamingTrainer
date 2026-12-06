@@ -74,7 +74,7 @@ jobs:
       - name: Build the App
         run: |
           started=$SECONDS
-          trap 'echo "Unified App build and verification: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          trap 'echo "Unified App build, verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh --all
           app="$(python3 Tools/verify_module_build.py all --print-app)"
           codesign --verify --deep --strict "$app"
@@ -167,7 +167,7 @@ jobs:
 
       - name: Run macOS tests
         env:
-          MGT_CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          MGT_CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}
         run: |
           started=$SECONDS
           trap 'echo "macOS test shard duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
