@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 
+from core.module_manifest import GameModuleManifest
 from games.hades2.terminology import TerminologyRegistry, _reference_path
 from supported_build import resolved_resource_source
 
@@ -42,54 +43,42 @@ def test_time_warp_target_slices():
     assert native.process_time_warp_architectures(selection) == ['x86_64', 'arm64']
 
 
+def _staged_reference(resources, bundled_text):
+    """Stage the Hades II module in its App shape with both reference copies present."""
+    module = resources / "Modules/hades2"
+    source_reference = module / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
+    bundled_reference = module / "ui_terminology.json"
+    source_reference.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "Modules/hades2/module.json", module / "module.json")
+    shutil.copyfile(SOURCE_REFERENCE, source_reference)
+    bundled_reference.write_text(bundled_text, encoding="utf-8")
+    selected = GameModuleManifest.load(module / "module.json").module_resource_path("ui_terminology.json")
+    return selected, bundled_reference
+
+
 def test_bundled_resource_wins_over_source_tree_fallback():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-bundle-") as temporary:
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
-        module_file = resources / "Backend/games/hades2/terminology.py"
-        source_reference = resources / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
-        bundled_reference = resources / "Modules/hades2/ui_terminology.json"
-        module_file.parent.mkdir(parents=True)
-        source_reference.parent.mkdir(parents=True)
-        bundled_reference.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SOURCE_REFERENCE, source_reference)
         bundled_data = json.loads(SOURCE_REFERENCE.read_text(encoding="utf-8"))
         bundled_data["target"]["steamBuild"] = "bundled-resource"
-        bundled_reference.write_text(json.dumps(bundled_data), encoding="utf-8")
-
-        selected = _reference_path(module_file)
+        selected, bundled_reference = _staged_reference(resources, json.dumps(bundled_data))
         assert selected == bundled_reference.resolve()
         assert TerminologyRegistry.load(selected).target["steamBuild"] == "bundled-resource"
 
 
 def test_development_execution_falls_back_to_source_reference():
-    with tempfile.TemporaryDirectory(prefix="mgt-terminology-source-") as temporary:
-        repository = Path(temporary)
-        module_file = repository / "Modules/hades2/backend/terminology.py"
-        source_reference = repository / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
-        module_file.parent.mkdir(parents=True)
-        source_reference.parent.mkdir(parents=True)
-        shutil.copyfile(SOURCE_REFERENCE, source_reference)
-
-        selected = _reference_path(module_file)
-        assert selected == source_reference.resolve()
-        assert TerminologyRegistry.load(selected).target["steamBuild"] == SUPPORTED_BUILD["steamBuildID"]
+    selected = _reference_path()
+    assert selected == SOURCE_REFERENCE.resolve()
+    assert TerminologyRegistry.load(selected).target["steamBuild"] == SUPPORTED_BUILD["steamBuildID"]
 
 
 def test_present_but_invalid_bundle_is_not_hidden_by_source_fallback():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-invalid-bundle-") as temporary:
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
-        module_file = resources / "Backend/games/hades2/terminology.py"
-        bundled_reference = resources / "Modules/hades2/ui_terminology.json"
-        source_reference = resources / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
-        module_file.parent.mkdir(parents=True)
-        source_reference.parent.mkdir(parents=True)
-        bundled_reference.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SOURCE_REFERENCE, source_reference)
-        bundled_reference.write_text("{invalid", encoding="utf-8")
-
-        assert _reference_path(module_file) == bundled_reference.resolve()
+        selected, bundled_reference = _staged_reference(resources, "{invalid")
+        assert selected == bundled_reference.resolve()
         try:
-            TerminologyRegistry.load(_reference_path(module_file))
+            TerminologyRegistry.load(selected)
         except json.JSONDecodeError:
             pass
         else:
@@ -171,7 +160,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             norm_manifest = project / "hades.normalized.json"
             norm_manifest.write_text(json.dumps(hades_selection.normalized()), encoding="utf-8")
             for lib in hades_mod.native_libraries:
-                native = res_dir / "Backend/games/hades/native" / lib.filename
+                native = res_dir / "Modules/hades/native" / lib.filename
                 native.parent.mkdir(parents=True, exist_ok=True)
                 native.write_bytes(b"stub")
             exe = app_path / "Contents/MacOS" / hades_mod.app.executable
@@ -225,7 +214,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             selected = json.loads(selected_original)
             selected['buildRequirements']['processTimeWarp'] = True
             selected_manifest.write_text(json.dumps(selected))
-            packaged_manifest = res_dir / 'Backend/games/hades/module.json'
+            packaged_manifest = res_dir / 'Modules/hades/module.json'
             shutil.copy2(selected_manifest, packaged_manifest)
             license_relative = Path('Native/ProcessTimeWarp/vendor/fishhook/LICENSE')
             (project / license_relative).parent.mkdir(parents=True)
@@ -280,7 +269,7 @@ def test_product_contains_hades_resources_and_isolated_modules_exclude_them():
             selected = json.loads(selected_manifest.read_text())
             selected['appResources'].append({**selected['appResources'][0], 'destination': 'ACTIVE_GAME_ID'})
             selected_manifest.write_text(json.dumps(selected))
-            shutil.copy2(selected_manifest, res_dir / 'Backend/games/hades/module.json')
+            shutil.copy2(selected_manifest, res_dir / 'Modules/hades/module.json')
             norm_manifest.write_text(json.dumps(product_support.load_selection('hades').normalized()))
             package_app.package_app_resources(norm_manifest, project, res_dir)
             assert verify_module_build.verify_module_build('hades', dist) == app_path.resolve()

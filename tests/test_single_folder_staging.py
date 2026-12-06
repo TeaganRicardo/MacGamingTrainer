@@ -98,8 +98,10 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
         ):
             subprocess.run(["/usr/bin/xattr", "-w", "org.mgt.fixture", "preserved", original], check=True)
     resources = base / "Fixture.app/Contents/Resources"
-    backend = stage_project(checkout, resources)
-    game = backend / "games" / MODULE_ID
+    stage_project(checkout, resources)
+    # The App keeps the source module's shape: module.json beside its backend package.
+    game = resources / "Modules" / MODULE_ID / "backend"
+    assert (game.parent / "module.json").read_bytes() == manifest_path.read_bytes()
     assert not (game / entitlement.name).exists()
     assert (game / "symbols.json").is_file()
     assert stat.S_IMODE(game.stat().st_mode) == source_directory_mode

@@ -69,12 +69,8 @@ class CommandMailboxLibrary:
 
 
 def command_mailbox_library_path() -> Path:
-    """Locate the built mailbox in an App package or the module-owned source tree."""
-    module_dir = Path(__file__).resolve().parent
-    packaged_native = module_dir / 'native'
-    source_native = module_dir.parent / 'native'
-    native_dir = packaged_native if packaged_native.is_dir() else source_native
-    return native_dir / 'libMGTHadesCommandMailbox.dylib'
+    """Locate the built mailbox in the module's native folder."""
+    return Path(__file__).resolve().parents[1] / 'native' / 'libMGTHadesCommandMailbox.dylib'
 
 
 def prepare_command_mailbox(transport, lldb):

@@ -1,4 +1,4 @@
-"""Game packages use the same import names in the checkout and shipped App."""
+"""Resolve `games.<id>` to Modules/<id>/ beside Backend/, in a checkout and in the App."""
 
 from importlib.abc import MetaPathFinder
 from importlib.util import spec_from_file_location
@@ -6,16 +6,11 @@ from pathlib import Path
 import re
 import sys
 
-from core.module_manifest import (
-    ManifestError,
-    module_backend_directory,
-    read_module_manifest,
-    source_modules_directory,
-)
+from core.module_manifest import ManifestError, module_backend_directory, read_module_manifest
 
 
-class _SourceGameFinder(MetaPathFinder):
-    """Resolve direct children of this checkout's games package on demand."""
+class _ModuleGameFinder(MetaPathFinder):
+    """Resolve direct children of the games package on demand."""
 
     def __init__(self, package_path, modules):
         self.package_path = tuple(package_path)
@@ -45,8 +40,4 @@ class _SourceGameFinder(MetaPathFinder):
         )
 
 
-# A staged or standalone runtime has ordinary Python packages under games/.
-# Install a resolver only for a source checkout; no per-game registration.
-_modules = source_modules_directory(Path(__file__).resolve().parent)
-if _modules is not None:
-    sys.meta_path.insert(0, _SourceGameFinder(__path__, _modules))
+sys.meta_path.insert(0, _ModuleGameFinder(__path__, Path(__file__).resolve().parents[2] / "Modules"))

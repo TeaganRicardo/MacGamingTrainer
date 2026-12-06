@@ -61,7 +61,7 @@ def build_library(project, uuid, architecture, target_sha256):
     native_plan.write_text(
         tool(checkout, "validate_game_module.py", MODULE_ID, "--json").stdout, encoding="utf-8",
     )
-    staged_native = backend / "games" / MODULE_ID / "native"
+    staged_native = resources / "Modules" / MODULE_ID / "native"
     staging = project / "native-build"
     staging.mkdir()
     tool(

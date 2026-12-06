@@ -59,7 +59,7 @@ Rules are tagged by how they are enforced:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
      - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/`, with a folder name matching the manifest `id`.
      - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` (with explicit `frontend.swiftModule`, module-relative `appResources`/`entitlements`, and `backend.sourceDirectory`). The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
-     - [`Tools/package_app.py`](../../Tools/package_app.py) (`stage-runtime`) stages the runtime backend and resources from the normalized build selection. Backend code goes into `Contents/Resources/Backend/games/<id>/`, omitting build-only `.c`/`.h` sources, entitlements plists, and `__pycache__`. Inside a module's `backend/` package, prefer relative imports (`from .foo import bar`) to keep imports within the package.
+     - [`Tools/package_app.py`](../../Tools/package_app.py) (`stage-runtime`) stages the runtime backend and resources from the normalized build selection. The App keeps each module's shape in `Contents/Resources/Modules/<id>/`: `module.json`, the backend package without entitlements plists or `__pycache__`, built libraries in `native/`, and each `appResources` file at its destination. Inside a module's `backend/` package, prefer relative imports (`from .foo import bar`) to keep imports within the package.
      - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Modules/*/frontend/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
@@ -84,7 +84,7 @@ Rules are tagged by how they are enforced:
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
      - **Python backend (`Modules/<id>/backend/`)**:
        - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py` and `runtime/` as required by declared capabilities.
-     - **Native code (`Modules/<id>/native/`)**: C sources declared in `nativeLibraries` and the generated `SupportedBuildIdentity.h`. The build places each library at `Contents/Resources/Backend/games/<id>/native/<filename>` in the App.
+     - **Native code (`Modules/<id>/native/`)**: C sources declared in `nativeLibraries` and the generated `SupportedBuildIdentity.h`. The build places each library at `Contents/Resources/Modules/<id>/native/<filename>` in the App.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
 
@@ -106,7 +106,7 @@ Rules are tagged by how they are enforced:
 
 ### 3.3 Single-folder checkout
 
-For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. Source-checkout imports use the manifest to resolve `games.<id>` directly, including relative imports within the module. Do not add per-game bridges under `Backend/games/`. Staged Apps retain ordinary Python packages and do not install the checkout resolver.
+For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. A checkout and the App both resolve `games.<id>` through the manifest in `Modules/<id>/`, including relative imports within the module. Do not add per-game bridges under `Backend/games/`.
 
 For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App. The generated UUID header goes under `native/`.
 

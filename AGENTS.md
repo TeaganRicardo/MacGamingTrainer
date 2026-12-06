@@ -10,9 +10,9 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Info.plist` | Product version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) |
 | `Sources/App.swift` | App entry point. It sees only the generated game bindings |
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
-| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
+| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App keeps the same shape in `Contents/Resources/Modules/<id>/`, with built `native/` libraries and each resource at its `appResources` destination |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/__init__.py` | Checkout-only resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`. Shipped Apps use ordinary staged Python packages; no per-game bridge files |
+| `Backend/games/__init__.py` | Resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`, in a checkout and in the App; no per-game bridge files |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |

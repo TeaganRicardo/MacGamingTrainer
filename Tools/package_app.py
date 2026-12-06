@@ -240,14 +240,16 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     games = backend / "games"
     _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
     for module in selection["modules"]:
-        game = games / module["id"]
-        if game.parent != games:
-            raise ValueError(f"Invalid runtime module directory: {game}")
+        # Each module keeps its source shape: Modules/<id>/module.json beside its backend package.
+        module_dir = modules_resources / module["id"]
+        if module_dir.parent != modules_resources:
+            raise ValueError(f"Invalid runtime module directory: {module_dir}")
         source = _runtime_source(root, module["backend"]["sourceDirectory"])
+        package = module_dir / source.relative_to(_runtime_source(root, module["moduleDirectory"]))
         for relative in module["backend"]["files"]:
-            _copy_runtime_file(_runtime_source(source, relative), game / relative)
-        _copy_runtime_file(_runtime_source(root, module["manifestPath"]), game / "module.json")
-        _copy_directory_metadata(source, game)
+            _copy_runtime_file(_runtime_source(source, relative), package / relative)
+        _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")
+        _copy_directory_metadata(source, package)
     _package_app_resources(selection, root, resources)
 
 

@@ -16,9 +16,7 @@ from core.steam_install import (
 
 BACKEND_ROOT = Path(CORE_PACKAGE_FILE).resolve().parents[1]
 MODULE_DIR = Path(__file__).resolve().parent
-MODULE_MANIFEST_PATH = MODULE_DIR / 'module.json'
-if not MODULE_MANIFEST_PATH.is_file():
-    MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
+MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
 MODULE_MANIFEST = GameModuleManifest.load(MODULE_MANIFEST_PATH)
 
 # Resident Lua source is trusted Trainer-owned code and is substantially larger
@@ -37,9 +35,7 @@ HOME = Path.home()
 _INITIAL_HOME = HOME
 STEAMAPPS = HOME / 'Library/Application Support/Steam/steamapps'
 _RAW_MODULE = json.loads(MODULE_MANIFEST_PATH.read_text(encoding='utf-8'))
-MODULE_NATIVE_DIR = MODULE_DIR / 'native'
-if not MODULE_NATIVE_DIR.is_dir():
-    MODULE_NATIVE_DIR = MODULE_MANIFEST_PATH.parent / 'native'
+MODULE_NATIVE_DIR = MODULE_MANIFEST_PATH.parent / 'native'
 STEAM_APP_ID = MODULE_MANIFEST.steam_app_id
 SUPPORTED_BUILD = _RAW_MODULE['supportedBuild']
 if STEAM_APP_ID is None:
@@ -114,21 +110,14 @@ def resolve_game_install(
     )
 
 
-def supported_reference_path(name: str, module_file: Path = Path(__file__)) -> Path:
-    """Locate a supported-build reference file declared as a packaged app resource.
+def supported_reference_path(name: str) -> Path:
+    """Locate a supported-build reference file declared as an app resource.
 
-    Only `@supportedBuild/<name>` appResources reach the packaged app, at their
-    declared destination; development execution reads the module-declared
-    reference directory. An undeclared file is never read in either mode.
+    Only `@supportedBuild/<name>` appResources reach the App. An undeclared file
+    is never read, in a checkout or in the App.
     """
     destinations = [item.get('destination') for item in _RAW_MODULE.get('appResources', ())
                     if isinstance(item, dict) and item.get('source') == '@supportedBuild/' + name]
     if len(destinations) != 1 or not isinstance(destinations[0], str):
         raise LookupError(f'Hades II reference file {name!r} is not a declared supportedBuild app resource.')
-    module_dir = Path(module_file).resolve().parent
-    backend_source = _RAW_MODULE.get('backend', {}).get('sourceDirectory')
-    if (backend_source and module_dir.name == backend_source
-            and module_dir.parent.name == MODULE_MANIFEST.id
-            and module_dir.parent.parent.name == 'Modules'):
-        module_dir = module_dir.parent
-    return MODULE_MANIFEST.module_resource_path(destinations[0], module_dir=module_dir)
+    return MODULE_MANIFEST.module_resource_path(destinations[0])

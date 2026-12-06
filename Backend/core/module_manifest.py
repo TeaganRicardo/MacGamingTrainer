@@ -25,15 +25,6 @@ def read_module_manifest(source: Path) -> dict:
     return data
 
 
-def source_modules_directory(games_dir: Path) -> Optional[Path]:
-    """Locate checkout manifests; staged App resources are not source modules."""
-    root = games_dir.parent.parent
-    if root.name == 'Resources' and root.parent.name == 'Contents':
-        return None
-    modules = root / 'Modules'
-    return modules if (root / 'app.json').is_file() or any(modules.glob('*/module.json')) else None
-
-
 def module_backend_directory(manifest: Path, raw: dict) -> Path:
     """Resolve the source Python package relative to its manifest."""
     module_dir = manifest.parent.resolve()
@@ -269,28 +260,24 @@ class GameModuleManifest:
             app_resources=_parse_app_resources(data),
         )
 
-    def module_resource_path(self, destination: str, *, module_dir: Optional[Path] = None) -> Path:
-        """Resolve a declared resource by packaged destination in a checkout or app bundle."""
+    def module_resource_path(self, destination: str) -> Path:
+        """Resolve a declared resource by its destination, in a checkout or the App.
+
+        The App copies each resource to its destination in the module folder, where
+        the Host reads it. A checkout keeps it at its source in the same folder.
+        """
         destination = _app_resource_relative_path(destination, 'Module resource destination')
         resource = next((resource for resource in self.app_resources if destination == resource.destination), None)
         if resource is None:
             raise LookupError(f'{self.id}: undeclared appResources destination {destination!r}.')
 
-        module_dir = (module_dir if module_dir is not None else self.source_path.parent).resolve()
-        # Source modules keep their resources beside the module in
-        # Modules/<id>. The staged App keeps the runtime package under
-        # Backend/games/<id> and places resources under Resources/Modules/<id>.
-        if module_dir.parent.name == 'Modules' and module_dir.name == self.id:
-            base = module_dir
-            relative = resource.source
-        else:
-            root = module_dir.parents[2]
-            packaged = root.name == 'Resources' and root.parent.name == 'Contents'
-            base = root / 'Modules' / self.id if packaged else root
-            relative = resource.destination if packaged else resource.source
-        target = (base / relative).resolve()
-        if base not in target.parents:
-            raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
+        module_dir = self.source_path.parent.resolve()
+        for relative in (resource.destination, resource.source):
+            target = (module_dir / relative).resolve()
+            if module_dir not in target.parents:
+                raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')
+            if target.is_file():
+                break
         return target
 
     @property
@@ -319,13 +306,6 @@ class GameModuleManifest:
                 'stagedRestore': self.save_management.staged_restore,
             }
         return metadata
-
-    def validate_backend_layout(self, backend_root: Union[str, Path]) -> None:
-        backend_root = Path(backend_root).resolve()
-        expected_module_dir = (backend_root / 'games' / self.id).resolve()
-        if self.source_path.parent.resolve() != expected_module_dir:
-            raise ManifestError(f'Game module {self.id!r} must live at Backend/games/{self.id}/module.json.')
-        self.validate_adapter_package()
 
     def validate_adapter_package(self) -> None:
         required_adapter_prefix = f'games.{self.id}.'
