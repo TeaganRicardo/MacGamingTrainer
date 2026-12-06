@@ -1,7 +1,7 @@
 """Hosted macOS outer watchdog budgets for Hades II view and model flow journeys."""
 
 JOURNEY_BUDGETS: dict[str, float] = {
-    # Hades II native journeys (tests/test_hades2_view_state_flow.py & test_hades2_model_flow.py).
+    # Hades II native journeys (Modules/hades2/tests/test_hades2_view_state_flow.py & test_hades2_model_flow.py).
     # Shares exerciseVisualHierarchy and exerciseRoomPickerAlignment with Hades I.
     # The hosted runner slowed after Dec 3 morning: de30032b, which passed then,
     # failed the same way when re-run on Dec 4. A budget below is 1.5x the

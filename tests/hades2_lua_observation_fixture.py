@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class LuaObservationTransport:
     def __init__(self):
-        tree = ast.parse((ROOT / "tests/test_hades2_force_enable_rerolls.py").read_text())
+        tree = ast.parse((ROOT / "Modules/hades2/tests/test_hades2_force_enable_rerolls.py").read_text())
         fixture = next(ast.literal_eval(node.value) for node in tree.body
                        if isinstance(node, ast.Assign)
                        and any(isinstance(target, ast.Name) and target.id == 'HARNESS'

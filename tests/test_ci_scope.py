@@ -12,10 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 from ci_scope import compare_test_run, diagnostic_modules, proposed_tests, scheduled_tests
 from test_platform import platform_for_test, tracked_tests
 
-ALPHA = "tests/test_alpha.py"
-BETA = "tests/test_beta.py"
+ALPHA = "Modules/alpha/tests/test_alpha.py"
+BETA = "Modules/beta/tests/test_beta.py"
 SHARED = "tests/test_shared.py"
-UNKNOWN = "tests/test_unknown.py"
+# A folder without a module manifest is not a module, so its tests are shared.
+UNKNOWN = "Modules/future_game/tests/test_unknown.py"
 ALPHA_ONLY = [ALPHA, SHARED, UNKNOWN]
 FULL = [ALPHA, BETA, SHARED, UNKNOWN]
 
@@ -34,124 +35,73 @@ def check_scenarios(root: Path) -> None:
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
         return git("rev-parse", "HEAD")
 
+    def diagnostics(base: str) -> list[str]:
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            return diagnostic_modules(base, root)
+
     git("init", "-q")
     for module in ("alpha", "beta"):
         write(f"Modules/{module}/module.json", json.dumps({"id": module}))
         write(f"Modules/{module}/backend/code.py", "value = 1\n")
     write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
-    write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
-    write(BETA, "MGT_TEST_OWNER = 'beta'\n")
-    write(SHARED, "pass\n")
-    write(UNKNOWN, "MGT_TEST_OWNER = 'future_game'\n")
+    for test in FULL:
+        write(test, "pass\n")
     write("tests/fixtures/shared.py", "value = 1\n")
     base = commit()
 
+    # A change inside one module runs that module's tests and the shared ones.
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
     assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(base, root) == ["alpha"]
-        assert diagnostic_modules(alpha_change, root) == ["alpha", "beta"]
+    assert diagnostics(base) == ["alpha"]
+    assert diagnostics(alpha_change) == ["alpha", "beta"], "an empty diff builds every product module"
     with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
         assert diagnostic_modules(base, root) == ["alpha", "beta"]
-
-    write("Modules/beta/backend/code.py", "value = 2\n")
-    beta_change = commit()
-    assert proposed_tests(alpha_change, FULL, root)[0] == [BETA, SHARED, UNKNOWN]
+        assert scheduled_tests(base, FULL, root) == FULL
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(alpha_change, root) == ["beta"]
-        assert diagnostic_modules(base, root) == ["alpha", "beta"]
+        assert scheduled_tests(base, FULL, root) == ALPHA_ONLY
 
+    write(BETA, "assert True\n")
+    beta_test_change = commit()
+    assert proposed_tests(alpha_change, FULL, root)[0] == [BETA, SHARED, UNKNOWN]
+    assert diagnostics(alpha_change) == ["beta"]
+
+    # Shared files, both modules at once, or a folder that is not a module run everything.
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
-    assert proposed_tests(base, FULL, root)[0] == FULL
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(beta_change, root) == ["alpha", "beta"]
+    assert proposed_tests(beta_test_change, FULL, root)[0] == FULL
+    assert diagnostics(beta_test_change) == ["alpha", "beta"]
 
+    write("Modules/alpha/backend/code.py", "value = 3\n")
+    write("Modules/beta/backend/code.py", "value = 3\n")
+    mixed_change = commit()
+    assert proposed_tests(shared_change, FULL, root)[0] == FULL
+    assert diagnostics(shared_change) == ["alpha", "beta"]
+
+    write(UNKNOWN, "assert True\n")
+    unknown_change = commit()
+    assert proposed_tests(mixed_change, FULL, root)[0] == FULL
+
+    # Deleting or renaming inside one module stays scoped to it.
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
-    assert proposed_tests(shared_change, FULL, root)[0] == ALPHA_ONLY
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(shared_change, root) == ["alpha"]
+    assert proposed_tests(unknown_change, FULL, root)[0] == ALPHA_ONLY
+    assert diagnostics(unknown_change) == ["alpha"]
 
-    (root / ALPHA).rename(root / "tests/test_alpha_renamed.py")
-    renamed = commit()
-    renamed_alpha = ["tests/test_alpha_renamed.py", BETA, SHARED, UNKNOWN]
-    assert proposed_tests(module_deletion, renamed_alpha, root)[0] == [renamed_alpha[0], SHARED, UNKNOWN]
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(module_deletion, root) == ["alpha"]
+    renamed = "Modules/alpha/tests/test_alpha_renamed.py"
+    (root / ALPHA).rename(root / renamed)
+    alpha_rename = commit()
+    renamed_full = [renamed, BETA, SHARED, UNKNOWN]
+    assert proposed_tests(module_deletion, renamed_full, root)[0] == [renamed, SHARED, UNKNOWN]
 
-    (root / "tests/test_alpha_renamed.py").rename(root / "tests/fixtures/alpha.py")
-    moved_to_fixture = commit()
-    after_delete = [BETA, SHARED, UNKNOWN]
-    assert proposed_tests(renamed, after_delete, root)[0] == after_delete
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(renamed, root) == ["alpha", "beta"]
-
-    write(ALPHA, "MGT_TEST_OWNER = 'beta'\n")
-    cross_owner_add = commit()
-    assert proposed_tests(moved_to_fixture, FULL, root)[0] == FULL
-
-    write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
-    ownership_change = commit()
-    assert proposed_tests(cross_owner_add, FULL, root)[0] == FULL
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert diagnostic_modules(cross_owner_add, root) == ["alpha", "beta"]
-
-    (root / ALPHA).unlink()
-    test_deletion = commit()
-    assert proposed_tests(ownership_change, after_delete, root)[0] == [SHARED, UNKNOWN]
-
-    write(UNKNOWN, "MGT_TEST_OWNER = 'future_game'\npass\n")
+    # Moving a test between a module and tests/ touches a shared path.
+    (root / renamed).rename(root / "tests/test_alpha_moved.py")
     commit()
-    assert proposed_tests(test_deletion, after_delete, root)[0] == after_delete
+    moved_full = ["tests/test_alpha_moved.py", BETA, SHARED, UNKNOWN]
+    assert proposed_tests(alpha_rename, moved_full, root)[0] == moved_full
 
-    assert proposed_tests(alpha_change, FULL, root)[0] == FULL
-
-    before_local = git("rev-parse", "HEAD")
-    alpha_local = "Modules/alpha/tests/test_local.py"
-    beta_local = "Modules/beta/tests/test_local.py"
-    write(alpha_local, "pass\n")
-    commit()
-    write(beta_local, "pass\n")
-    before_module_change = commit()
-    write(alpha_local, "assert True\n")
-    commit()
-    local_full = [alpha_local, beta_local, *after_delete]
-    assert proposed_tests(before_local, local_full, root)[0] == local_full
-    local_scope = [alpha_local, SHARED, UNKNOWN]
-    assert proposed_tests(before_module_change, local_full, root)[0] == local_scope
-    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        assert scheduled_tests(before_module_change, local_full, root) == local_full
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert scheduled_tests(before_module_change, local_full, root) == local_scope
-
-    run = compare_test_run(local_full, local_scope, {path: "pass" for path in local_scope}, local_scope)
+    run = compare_test_run(FULL, ALPHA_ONLY, {path: "pass" for path in ALPHA_ONLY}, ALPHA_ONLY)
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
-
-    conflicting = "Modules/alpha/tests/test_conflicting_owner.py"
-    malformed = "Modules/alpha/tests/test_malformed_owner.py"
-    undeclared = "Modules/unknown/tests/test_undeclared_module.py"
-    write(conflicting, "MGT_TEST_OWNER = 'beta'\n")
-    write(malformed, "MGT_TEST_OWNER = guest\n")
-    write(undeclared, "MGT_TEST_OWNER = 'alpha'\n")
-    ambiguous_base = commit()
-    expanded = [*local_full, conflicting, malformed, undeclared]
-    write(beta_local, "assert True\n")
-    assert_beta = commit()
-    assert proposed_tests(ambiguous_base, expanded, root)[0] == [
-        beta_local, BETA, SHARED, UNKNOWN, conflicting, malformed, undeclared,
-    ]
-
-    for path, marker in (
-        (conflicting, "MGT_TEST_OWNER = 'beta'"),
-        (malformed, "MGT_TEST_OWNER = guest"),
-        (undeclared, "MGT_TEST_OWNER = 'alpha'"),
-    ):
-        write(path, marker + "\npass\n")
-        previous = assert_beta
-        assert_beta = commit()
-        assert proposed_tests(previous, expanded, root)[0] == expanded
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:

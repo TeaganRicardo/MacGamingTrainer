@@ -37,7 +37,7 @@ def calls(source: str, opener: str) -> list[str]:
 # A fixture that deletes a preference domain mutates the user's tree, races
 # with any concurrent run of the same fixture, and hides a missing injection.
 # This contract is the only file allowed to name the retired mechanism.
-for path in sorted(TESTS.glob("*.py")):
+for path in sorted([*TESTS.glob("*.py"), *ROOT.glob("Modules/*/tests/*.py")]):
     if path.name == Path(__file__).name:
         continue
     text = path.read_text(encoding="utf-8")
@@ -48,13 +48,14 @@ for path in sorted(TESTS.glob("*.py")):
         f"{path.name}: a fixture must not mutate a global preference domain"
     )
 
-view_state = (TESTS / "test_hades2_view_state_flow.py").read_text(encoding="utf-8")
+HADES2_TESTS = ROOT / "Modules/hades2/tests"
+view_state = (HADES2_TESTS / "test_hades2_view_state_flow.py").read_text(encoding="utf-8")
 
 # Every store that would otherwise reach cfprefsd is given memory-backed
 # defaults. The model's own default is `.standard`, so an omission here is a
 # real leak, not a style issue.
 for name in ("test_hades2_view_state_flow.py", "test_hades2_model_flow.py"):
-    source = (TESTS / name).read_text(encoding="utf-8")
+    source = (HADES2_TESTS / name).read_text(encoding="utf-8")
     models = calls(source, "Hades2TrainerModel(")
     assert models, f"{name}: fixture no longer exercises a model"
     for call in models:

@@ -1,7 +1,7 @@
 """Hosted macOS outer watchdog budgets for Hades I native journeys."""
 
 JOURNEY_BUDGETS: dict[str, float] = {
-    # Hades I native journeys (tests/test_hades_frontend.py).
+    # Hades I native journeys (Modules/hades/tests/test_hades_frontend.py).
     # Five hosted observations span 40.1s to 54.0s. A gate must clear the
     # observed maximum by at least one observed spread (13.9s), and 65s did not.
     "hades.save_editor": 80.0,

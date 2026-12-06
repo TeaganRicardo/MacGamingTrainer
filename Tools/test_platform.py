@@ -14,27 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 # here counts DEFAULT_SECONDS, so a stale table makes parts uneven, never
 # skips a test. Refresh it from the per-test times that run_macos_checks.sh prints.
 HOSTED_SECONDS = {
-    'tests/test_hades_frontend.py': 182,
+    'Modules/hades/tests/test_hades_frontend.py': 182,
     'tests/test_viewport_feedback.py': 52,
     'tests/test_trainer_text_field_appearance.py': 35,
-    'tests/test_hades2_save_editor_frontend.py': 31,
+    'Modules/hades2/tests/test_hades2_save_editor_frontend.py': 31,
     'tests/test_core_host_lifecycle_macos.py': 30,
     'tests/test_backend_stderr_liveness.py': 29,
     'tests/test_cross_module_geometry_macos.py': 29,
-    'tests/test_hades2_lldb_breakpoint_lifetime.py': 28,
+    'Modules/hades2/tests/test_hades2_lldb_breakpoint_lifetime.py': 28,
     'tests/test_multi_game_context_state.py': 26,
-    'tests/test_hades2_advanced_save_frontend.py': 26,
+    'Modules/hades2/tests/test_hades2_advanced_save_frontend.py': 26,
     'tests/test_reference_fixture_session_integration.py': 25,
     'tests/test_core_generic_save_editor_macos.py': 24,
-    'tests/test_hades2_repeated_actions_frontend.py': 20,
+    'Modules/hades2/tests/test_hades2_repeated_actions_frontend.py': 20,
     'tests/test_core_save_manager_lifecycle_u01_u02.py': 17,
-    'tests/test_hades2_save_container_frontend.py': 16,
-    'tests/test_hades2_save_record_frontend.py': 15,
+    'Modules/hades2/tests/test_hades2_save_container_frontend.py': 16,
+    'Modules/hades2/tests/test_hades2_save_record_frontend.py': 15,
     'tests/test_macos_fixture_worker_ownership.py': 14,
-    'tests/test_hades_save_editor_frontend.py': 13,
-    'tests/test_hades2_backend_state_cleanup.py': 13,
-    'tests/test_hades2_model_flow.py': 11,
-    'tests/test_hades2_save_editor_player_journey.py': 10,
+    'Modules/hades/tests/test_hades_save_editor_frontend.py': 13,
+    'Modules/hades2/tests/test_hades2_backend_state_cleanup.py': 13,
+    'Modules/hades2/tests/test_hades2_model_flow.py': 11,
+    'Modules/hades2/tests/test_hades2_save_editor_player_journey.py': 10,
 }
 DEFAULT_SECONDS = 5
 

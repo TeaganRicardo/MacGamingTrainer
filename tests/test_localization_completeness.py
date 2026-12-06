@@ -112,6 +112,8 @@ for root in ("Sources", "Modules", "Backend", "ContractFixtures"):
     for path in sorted((ROOT / root).rglob("*")):
         if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
             continue
+        if root == "Modules" and path.relative_to(ROOT / root).parts[1] == "tests":
+            continue  # a module's tests name fixtures and suites, not player-visible keys
         for token in literals(path):
             match = KEY.match(token)
             if not match or FILE_NAME.search(token):
