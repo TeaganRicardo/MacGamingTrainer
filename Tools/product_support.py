@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from build_inputs import source_tree_entries
 from generate_game_binding import generate_module_sources
 from module_inventory import ModuleInventoryError
 from module_support import (
@@ -113,7 +114,7 @@ def swift_module_sources(modules, root, generated):
     """Each of ``modules`` (``swift_layout`` order) with the Swift files it compiles.
 
     A module compiles its declared sources under ``root`` (a directory
-    contributes every ``*.swift`` file below it) plus the binding generator's
+    contributes indexed ``*.swift`` files below it) plus the binding generator's
     files for it under ``generated/<module>``. The product build and the Swift
     test harnesses both take their source lists from here.
     """
@@ -130,7 +131,9 @@ def swift_module_sources(modules, root, generated):
             path = Path(root) / relative
             if path.is_dir():
                 source_root = path.resolve()
-                for source in sorted(path.rglob('*.swift')):
+                for source in source_tree_entries(root, path):
+                    if source.suffix != '.swift':
+                        continue
                     if source_root not in source.resolve().parents or not source.is_file():
                         raise ManifestError(f'Swift source for {name} must be a file inside {relative}: {source}')
                     sources.append(source)

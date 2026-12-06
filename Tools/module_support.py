@@ -18,6 +18,7 @@ from core.protocol import HOST_PROTOCOL_VERSION
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
+from build_inputs import source_tree_entries
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -167,11 +168,11 @@ def _safe_relative_path(value, field):
 def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str, ...]:
     """List the files allowed in the runtime backend, excluding build inputs."""
     files = []
-    for entry in sorted(backend_dir.rglob('*')):
+    for entry in source_tree_entries(ROOT, backend_dir):
         relative = entry.relative_to(backend_dir)
         if '__pycache__' in relative.parts:
             continue
-        if entry.is_symlink():
+        if entry.is_symlink() or entry.resolve() != entry:
             raise ManifestError(f'Backend path must not use a symlink: {relative}')
         if entry.is_dir():
             continue

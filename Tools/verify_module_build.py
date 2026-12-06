@@ -16,6 +16,7 @@ sys.path.insert(0, str(TOOLS_DIR))
 sys.path.insert(0, str(BACKEND))
 
 from core.module_manifest import ManifestError
+from build_inputs import runtime_source_files
 from build_module_native import process_time_warp_architectures
 from module_inventory import ModuleInventoryError
 from package_app import verify_python_runtime_metadata
@@ -233,7 +234,8 @@ def verify_module_build(game_id, dist_dir):
     if any(module.requirements.lldb_python for module in manifest.modules):
         source = ROOT / 'Backend/debugger'
         packaged = resources / 'Backend/debugger'
-        expected = {path.relative_to(source): path for path in source.rglob('*.py')}
+        expected = {path.relative_to(source): path for path in runtime_source_files(ROOT, source)
+                    if path.suffix == '.py'}
         actual = {path.relative_to(packaged): path for path in packaged.rglob('*.py')}
         if packaged.is_symlink() or not expected or actual.keys() != expected.keys():
             raise ValueError(f'Packaged debugger backend is missing or differs from source: {packaged}')

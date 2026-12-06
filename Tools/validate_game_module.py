@@ -6,13 +6,27 @@ import unicodedata
 
 from module_inventory import ModuleInventoryError, discover_module_ids
 from module_support import (
-    ManifestError, load_manifest, load_product_declaration, normalized_manifest,
+    ROOT, ManifestError, load_manifest, load_product_declaration, normalized_manifest,
     product_app_spec,
 )
 
 
-def _validate(game_ids):
-    all_manifests = [load_manifest(game_id) for game_id in discover_module_ids()]
+def _validate(game_ids, *, strict=True):
+    if strict:
+        all_manifests = [load_manifest(game_id) for game_id in discover_module_ids()]
+    else:
+        # A selected diagnostic validates its own declaration strictly. Valid
+        # siblings still participate in identity checks; malformed unselected
+        # modules remain the responsibility of the full inventory gate.
+        all_manifests = [load_manifest(game_id) for game_id in game_ids]
+        for path in sorted((ROOT / "Modules").glob("*/module.json")):
+            if path.parent.name in game_ids:
+                continue
+            try:
+                sibling = load_manifest(path.parent.name)
+            except (ManifestError, ModuleInventoryError, OSError, ValueError):
+                continue
+            all_manifests.append(sibling)
     # app.json owns the unified product identity. A diagnostic App must never
     # share it, or its output, preferences and target lease would be indistinguishable.
     product = load_product_declaration(required=False)
@@ -52,7 +66,7 @@ def main(argv=None):
 
     try:
         game_ids = discover_module_ids() if args.all_modules else (args.game_id,)
-        manifests = _validate(game_ids)
+        manifests = _validate(game_ids, strict=args.all_modules)
     except (ManifestError, ModuleInventoryError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2

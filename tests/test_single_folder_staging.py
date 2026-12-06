@@ -217,4 +217,45 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
     assert invalid.returncode == 2 and "must not use a symlink" in invalid.stderr, invalid.stderr
 
+def test_tracked_inputs_and_diagnostic_isolation():
+    with TemporaryDirectory(prefix="mgt-tracked-inputs-") as temporary:
+        base = Path(temporary).resolve()
+        checkout = base / "checkout"
+        module = create_project(checkout)
+        malformed = checkout / "Modules/broken/module.json"
+        malformed.parent.mkdir()
+        malformed.write_text("{", encoding="utf-8")
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        assert tool(checkout, "validate_game_module.py", "--all", check=False).returncode == 2
+        malformed.unlink()
+        malformed.parent.rmdir()
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+        scratch = (
+            module / "backend/Scratch.py",
+            checkout / "Backend/core/Scratch.py",
+            module / "frontend/Scratch.swift",
+            checkout / "Resources/Assets.xcassets/Scratch.json",
+        )
+        for path in scratch:
+            path.write_text("scratch", encoding="utf-8")
+        resources = base / "Fixture.app/Contents/Resources"
+        stage_project(checkout, resources)
+        assert not (resources / "Modules" / MODULE_ID / "backend/Scratch.py").exists()
+        assert not (resources / "Backend/core/Scratch.py").exists()
+        assert (resources / "Backend/core/server.py").is_file()
+        generated = base / "generated"
+        generated.mkdir()
+        lists = base / "lists"
+        tool(checkout, "package_app.py", "prepare-swift-inputs",
+             checkout / "reference-selection.json", checkout, generated, lists)
+        assert all("Scratch.swift" not in path.read_text() for path in lists.glob("*.txt"))
+        assets = base / "Assets.xcassets"
+        tool(checkout, "package_app.py", "stage-source-tree", checkout,
+             checkout / "Resources/Assets.xcassets", assets)
+        assert (assets / "Contents.json").is_file()
+        assert not (assets / "Scratch.json").exists()
+
+
+test_tracked_inputs_and_diagnostic_isolation()
 print("single_folder_staging_ok")
