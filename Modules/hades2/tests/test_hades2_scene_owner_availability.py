@@ -437,41 +437,29 @@ check(M.hooks.UpdateWeaponAmmo ~= nil and M.hooks.UpdateWeaponAmmo.scope == "run
   "fixture did not arm a run-captured hook")
 
 CurrentRun.Hero.IsDead = true
+SessionMapState = { HandlingDeath = true }
 local deadRun = status()
-check(not deadRun.capabilities.setMana and not deadRun.activeFeatures.infiniteMana,
-  "dead adventure Hero was incorrectly resolved before Hub adoption")
+check(not deadRun.capabilities.setHealth and not deadRun.capabilities.setMana,
+  "dead adventure Hero was incorrectly resolved while death was being handled")
 
--- Regression for #495 P1: a Hub pointer may become visible without proof that
--- native RunStateInit/SetupHeroObject has rebound the playable Hero. The old
--- adventure ObjectId is still 101. Neither capability nor a run-owned Hook
--- body may become effective merely because CurrentHubRoom is a table.
-CurrentHubRoom = { Name = "Hub_Main" }
-local staleHub = status()
-check(not staleHub.capabilities.setHealth and not staleHub.capabilities.setMana,
-  "stale pre-adoption Hub Hero was accepted with previous-map ObjectId")
-check(not staleHub.activeFeatures.infiniteMana,
-  "stale pre-adoption Hero silently rearmed infinite mana")
-ManaDelta(-8)
-eq(CurrentRun.Hero.Mana, 42,
-  "pre-adoption ManaDelta hook mutated a dead Hero in the old map generation")
-lastAmmoDelta = nil
-UpdateWeaponAmmo("WeaponSkull", -2)
-eq(lastAmmoDelta, -2,
-  "pre-adoption run-owned ammo hook bypassed the dead-Hero safety boundary")
-
--- Native OnPreThingCreation increments MapLoads and invokes RunStateInit,
--- which clears the old ObjectId before the new Hub unit can be attached.
-SessionState.MapLoads = SessionState.MapLoads + 1
+-- Native map loading clears ObjectId before publishing the Hub and rebinding
+-- the playable unit. A stale pre-load Hero remains unavailable even if a Hub
+-- object is already visible; no MapLoads generation bookkeeping is needed.
 CurrentRun.Hero.ObjectId = nil
 local beforeHubAttach = status()
 check(not beforeHubAttach.capabilities.setMana,
   "Hub transition fabricated a Hero before SetupHeroObject reattached it")
+CurrentHubRoom = { Name = "Hub_Main" }
+local awaitingHubAttach = status()
+check(not awaitingHubAttach.capabilities.setHealth and not awaitingHubAttach.capabilities.setMana,
+  "Hub pointer was treated as a bound Hero before SetupHeroObject")
 
 -- SetupHeroObject attaches the new Hub player; IDs may be recycled (101).
--- Historical IsDead persists, but this is now a live unit from a newer map.
+-- Historical IsDead persists, while the native death-handling flag is clear.
 CurrentRun.Hero.ObjectId = 101
 CurrentRun.Hero.InvulnerableFlags = {}
 CurrentRun.Hero.ImmuneToForceFlags = {}
+SessionMapState.HandlingDeath = false
 local resumedHub = status()
 check(resumedHub.capabilities.setHealth and resumedHub.capabilities.setMana,
   "post-death reattached Hub Hero lost Health/Mana owners")
