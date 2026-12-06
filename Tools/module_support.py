@@ -132,7 +132,7 @@ def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str
             continue
         if relative == Path('module.json'):
             raise ManifestError('Place module.json beside the backend directory.')
-        if entry.suffix not in {'.c', '.h', '.pyc', '.pyo'}:
+        if entry.suffix not in {'.pyc', '.pyo'}:
             files.append(relative.as_posix())
     return tuple(files)
 

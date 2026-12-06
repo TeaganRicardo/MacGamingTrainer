@@ -101,7 +101,6 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     backend = stage_project(checkout, resources)
     game = backend / "games" / MODULE_ID
     assert not (game / entitlement.name).exists()
-    assert not (game / "native/CommandMailbox.c").exists()
     assert (game / "symbols.json").is_file()
     assert stat.S_IMODE(game.stat().st_mode) == source_directory_mode
     assert stat.S_IMODE((game / "adapter.py").stat().st_mode) == source_file_mode

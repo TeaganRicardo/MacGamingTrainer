@@ -39,8 +39,6 @@ def build_library(project, uuid, architecture, target_sha256):
     checkout = project / "checkout"
     module = create_project(checkout)
     (module / "evidence").mkdir()
-    (module / "native").mkdir()
-    (module / "backend/native/CommandMailbox.c").rename(module / "native/CommandMailbox.c")
     manifest_path = module / "module.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["supportedBuild"] = {
