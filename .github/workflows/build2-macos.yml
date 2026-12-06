@@ -6,8 +6,6 @@ name: Build 2 macOS
 on:
   # Run on main to seed shared caches for subsequent PRs.
   workflow_dispatch:
-  schedule:
-    - cron: '0 3 * * 1'
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
