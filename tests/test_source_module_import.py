@@ -24,11 +24,14 @@ def probe(backend, home, script, *arguments):
 CHECK = """
 from pathlib import Path
 import sys
+import games.reference_fixture as package
 from games.reference_fixture import adapter as module
 from core.registry import create_adapter
 
 expected_package = Path(sys.argv[2])
 expected_resource = Path(sys.argv[3])
+assert Path(package.__file__).resolve() == expected_package.resolve() / '__init__.py'
+assert package.PACKAGE_INITIALIZED == 'fixture'
 assert Path(module.__file__).resolve().parent == expected_package.resolve()
 assert module.__package__ == 'games.reference_fixture'
 adapter = create_adapter('reference_fixture', home=Path.home())
@@ -57,6 +60,8 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     (module / "backend").rename(module / "python")
     manifest["backend"]["sourceDirectory"] = "python"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with (module / "python/__init__.py").open("a", encoding="utf-8") as stream:
+        stream.write("\nPACKAGE_INITIALIZED = 'fixture'\n")
 
     def check(backend_dir, package, resource):
         result = probe(backend_dir, home, CHECK, package, resource)
