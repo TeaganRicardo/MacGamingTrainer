@@ -67,7 +67,7 @@ jobs:
 
       - name: Run portable tests
         env:
-          MGT_CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          MGT_CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}
         if: steps.scope.outputs.run == 'true'
         run: |
           started=$SECONDS
