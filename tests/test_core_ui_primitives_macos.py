@@ -1054,26 +1054,44 @@ private func exercisePopupDescriptionMenuPerformance() {
                 check(hitP95MS < (1000.0 / 60.0),
                       "large-menu accessibility hit-test exceeded one 60 Hz frame")
 
-                // Use native keyboard navigation while the real shared popup is
-                // tracking. This scrolls the menu viewport without activating a leaf.
+                // Deliver real keyboard events to this fixture's tracking menu,
+                // even when its accessory application is not the foreground app.
+                let pid = ProcessInfo.processInfo.processIdentifier
+                let phase = withDescriptions ? "described" : "baseline"
                 for _ in 0..<48 {
                     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true),
                           let up = CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: false) else {
                         fatalError("could not create native menu navigation events")
                     }
-                    down.post(tap: .cghidEventTap)
-                    up.post(tap: .cghidEventTap)
+                    down.postToPid(pid)
+                    up.postToPid(pid)
                 }
 
-                let scrollTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
+                // Event delivery and the native viewport update are asynchronous.
+                // Keep tracking until the observed rows advance, or fail within
+                // a narrow semantic deadline (independent of the outer watchdog).
+                let scrollStarted = ProcessInfo.processInfo.systemUptime
+                let scrollTimer = Timer(timeInterval: 0.25, repeats: true) { timer in
                     MainActor.assumeIsolated {
                         let after = visibleRows(menu)
                         lastVisible = after.first?.0
-                        check(lastVisible != nil && lastVisible != firstVisible,
-                              "native menu did not advance its visible rows after keyboard scrolling")
-                        check(selected.isEmpty, "browsing the large menu invoked a selection action")
-                        completed = true
-                        menu.cancelTracking()
+                        let elapsed = ProcessInfo.processInfo.systemUptime - scrollStarted
+                        check(selected.isEmpty, "\(phase): browsing the large menu invoked a selection action")
+                        if let first = firstVisible, let last = lastVisible, last > first {
+                            timer.invalidate()
+                            print("popup_keyboard_scroll phase=\(phase) posted_pairs=48 " +
+                                  "from=\(first) to=\(last) elapsed_ms=\(Int(elapsed * 1000)) " +
+                                  "active=\(NSApp.isActive) key_window=\(window.isKeyWindow)")
+                            completed = true
+                            menu.cancelTracking()
+                        } else if elapsed >= 2.0 {
+                            timer.invalidate()
+                            let highlighted = menu.highlightedItem.flatMap { menu.items.firstIndex(of: $0) } ?? -1
+                            fatalError("core UI primitives: \(phase) native menu did not advance its visible rows " +
+                                       "after keyboard scrolling (posted_pairs=48 first=\(firstVisible ?? -1) " +
+                                       "last=\(lastVisible ?? -1) highlighted=\(highlighted) " +
+                                       "active=\(NSApp.isActive) key_window=\(window.isKeyWindow))")
+                        }
                     }
                 }
                 RunLoop.main.add(scrollTimer, forMode: .eventTracking)
@@ -1081,7 +1099,8 @@ private func exercisePopupDescriptionMenuPerformance() {
         }
         RunLoop.main.add(openTimer, forMode: .eventTracking)
         button.performClick(nil)
-        check(completed, "large-menu performance fixture did not finish native scrolling")
+        check(completed, "\(withDescriptions ? "described" : "baseline"): large-menu performance fixture did not finish native scrolling")
+        check(selected.isEmpty, "browsing the large menu invoked a selection action")
         return (readyMS, hitP95MS, samples, firstVisible ?? -1, lastVisible ?? -1)
     }
 
