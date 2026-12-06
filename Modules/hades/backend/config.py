@@ -135,10 +135,7 @@ def inspect_install(
         if steam_build and expected_steam_build and steam_build != expected_steam_build:
             release_metadata_warnings.append(f'steamBuildID {steam_build} != {expected_steam_build}')
 
-    compatible = (
-        installed
-        and (not expected_uuid or image_uuid == expected_uuid)
-    )
+    compatible = installed and (not expected_uuid or image_uuid == expected_uuid)
     return {
         'gameApp': game_app,
         'executable': executable,

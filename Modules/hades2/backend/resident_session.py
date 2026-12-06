@@ -4,6 +4,7 @@ Callers express semantic resident operations here. Raw Lua construction, bootstr
 state, debugger budgets, transaction ledger, Trait Tray handoff, decode trust and
 resident-generation recovery stay behind this interface.
 """
+
 from dataclasses import dataclass, replace
 import json
 import logging
@@ -75,9 +76,7 @@ class ResidentReply:
 class ResidentSessionError(AdapterError):
     """Semantic resident-session failure with transaction diagnostics."""
 
-    def __init__(
-        self, code, presentation, metrics, *, diagnostic=None, arguments=()
-    ):
+    def __init__(self, code, presentation, metrics, *, diagnostic=None, arguments=()):
         super().__init__(
             code,
             presentation,
@@ -119,15 +118,13 @@ def lua_value(value):
             raise Hades2ValueError("hades2.error.statFinite", "必须输入有限数值。")
         return str(value)
     if isinstance(value, str):
-        return '"' + "".join(
-            ("\\%03d" % ord(char)) if ord(char) < 32 or char in ('"', "\\") else char
-            for char in value
-        ) + '"'
+        return (
+            '"'
+            + "".join(("\\%03d" % ord(char)) if ord(char) < 32 or char in ('"', "\\") else char for char in value)
+            + '"'
+        )
     if isinstance(value, dict):
-        return "{" + ",".join(
-            "[" + lua_value(key) + "]=" + lua_value(item)
-            for key, item in value.items()
-        ) + "}"
+        return "{" + ",".join("[" + lua_value(key) + "]=" + lua_value(item) for key, item in value.items()) + "}"
     raise Hades2ValueError("hades2.error.invalidParamsObject", "参数类型不支持。")
 
 
@@ -222,23 +219,27 @@ class Hades2ResidentSession:
         return self._execute(command, params or {}, replay=False, read_only=False, batch=None)
 
     def reconcile(self, calls):
-        return self._execute(
-            "replay_preferences", {}, replay=True, read_only=False, batch=list(calls)
-        )
+        return self._execute("replay_preferences", {}, replay=True, read_only=False, batch=list(calls))
 
     @staticmethod
     def _runtime_generation_missing(error):
         message = str(error)
-        return (error.code == "resident_generation_missing"
-                or (error.code == "lua_error" and "__MacGamingTrainerV1" in message and "nil value" in message))
+        return error.code == "resident_generation_missing" or (
+            error.code == "lua_error" and "__MacGamingTrainerV1" in message and "nil value" in message
+        )
 
     def _acknowledge_result(self, reply, *, handoff=False):
         if self._recovery is not None:
             self._recovery.require_current(reply.recovery_request, self.pid)
-            receipt = {'actionOutcome': 'not_executed'} if handoff else {
-                key: reply.payload[key] for key in ('requestId', 'actionOutcome', 'applied', 'lastAction')
-                if key in reply.payload
-            }
+            receipt = (
+                {'actionOutcome': 'not_executed'}
+                if handoff
+                else {
+                    key: reply.payload[key]
+                    for key in ('requestId', 'actionOutcome', 'applied', 'lastAction')
+                    if key in reply.payload
+                }
+            )
             # Persist the decoded receipt before releasing the transport. A
             # crash or failed ACK must never relabel a known action as unknown.
             self._recovery.confirm(reply.recovery_request, receipt)
@@ -252,8 +253,9 @@ class Hades2ResidentSession:
             # issue another command merely to report the failed release.
             self._connection_error = ResidentConnectionError(
                 "restart_required",
-                "hades2.error.commandNotExecutedConnectionLost" if handoff else
-                "hades2.error.commandResultConnectionLost",
+                "hades2.error.commandNotExecutedConnectionLost"
+                if handoff
+                else "hades2.error.commandResultConnectionLost",
                 reply.metrics,
                 diagnostic=getattr(error, "diagnostic", None) or str(error),
             )
@@ -274,9 +276,7 @@ class Hades2ResidentSession:
         generation_reset = False
         while True:
             try:
-                reply = self._execute(
-                    "status", runtime_params, replay=False, read_only=read_only, batch=None
-                )
+                reply = self._execute("status", runtime_params, replay=False, read_only=read_only, batch=None)
                 if generation_reset:
                     return replace(reply, generation_reset=True)
                 return reply
@@ -295,9 +295,7 @@ class Hades2ResidentSession:
                     raise
                 recovered_generation = True
                 generation_reset = True
-                logging.info(
-                    "Lua runtime generation reset detected; re-bootstrap status in same debugger attachment"
-                )
+                logging.info("Lua runtime generation reset detected; re-bootstrap status in same debugger attachment")
 
     def _execute(self, command, params, *, replay, read_only, batch):
         if self._connection_error is not None:
@@ -317,8 +315,7 @@ class Hades2ResidentSession:
         while True:
             if (
                 trait_tray_started is not None
-                and time.monotonic() - trait_tray_started
-                >= _TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
+                and time.monotonic() - trait_tray_started >= _TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS
             ):
                 raise TransportError(
                     "waiting",
@@ -328,9 +325,7 @@ class Hades2ResidentSession:
 
             observation = self._observation_source(command, runtime_params, batch)
             if command == "status":
-                dispatch = (
-                    f"return __MacGamingTrainerV1.encodeStatus({observation},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
-                )
+                dispatch = f"return __MacGamingTrainerV1.encodeStatus({observation},{LUA_TRANSPORT_RESULT_LIMIT_BYTES})"
             else:
                 observation = self._mutation_handoff_source(observation)
                 dispatch = "return __MacGamingTrainerV1.encodeObservation(" + observation + ")"
@@ -343,9 +338,7 @@ class Hades2ResidentSession:
                     code,
                     replay=replay,
                     read_only=read_only,
-                    expression_timeout_seconds=(
-                        _REPLAY_EXPRESSION_TIMEOUT_SECONDS if batch is not None else None
-                    ),
+                    expression_timeout_seconds=(_REPLAY_EXPRESSION_TIMEOUT_SECONDS if batch is not None else None),
                     request_id=runtime_params.get('requestId'),
                 )
             except TransportError as error:
@@ -363,11 +356,7 @@ class Hades2ResidentSession:
                     raise ResidentGenerationInvalidated(error) from error
                 raise
 
-            handoff = (
-                reply.payload.get(_TRAIT_TRAY_HANDOFF_KEY)
-                if isinstance(reply.payload, dict)
-                else None
-            )
+            handoff = reply.payload.get(_TRAIT_TRAY_HANDOFF_KEY) if isinstance(reply.payload, dict) else None
             if handoff is None:
                 break
             connection_error = self._acknowledge_result(reply, handoff=True)
@@ -413,20 +402,14 @@ class Hades2ResidentSession:
         self._generation_ready = True
 
         last_action = reply.payload.get("lastAction") if isinstance(reply.payload, dict) else None
-        outcome_unknown = (
-            reply.payload.get("runtimeOutcomeUnknown") is True
-            or (isinstance(last_action, dict)
-                and last_action.get("outcome") == "outcome_unknown")
+        outcome_unknown = reply.payload.get("runtimeOutcomeUnknown") is True or (
+            isinstance(last_action, dict) and last_action.get("outcome") == "outcome_unknown"
         )
         if outcome_unknown:
             if self._recovery is not None:
                 self._recovery.unknown(reply.recovery_request, last_action)
             self._transport.tainted = True
-        if (
-            isinstance(last_action, dict)
-            and last_action.get("outcome") == "failed"
-            and last_action.get("error")
-        ):
+        if isinstance(last_action, dict) and last_action.get("outcome") == "failed" and last_action.get("error"):
             logging.warning(
                 "LuaAction command=%s requestId=%s outcome=failed raw=%s",
                 last_action.get("command"),
@@ -448,23 +431,29 @@ class Hades2ResidentSession:
                 + lua_value(command)
                 + ","
                 + lua_value(params)
-                + "," + install_nonce + "," + acknowledged_revision + ")"
+                + ","
+                + install_nonce
+                + ","
+                + acknowledged_revision
+                + ")"
             )
         else:
             calls = []
             for batch_command, batch_params in batch:
                 item_params = dict(batch_params or {})
                 item_params["includeCatalogs"] = False
-                calls.append(
-                    '{["command"]='
-                    + lua_value(batch_command)
-                    + ',["params"]='
-                    + lua_value(item_params)
-                    + "}"
-                )
-            dispatch_value = ("__MacGamingTrainerV1.observeBatch({" + ",".join(calls) + "},"
-                              + lua_value(params.get("includeCatalogs") is True) + "," + install_nonce
-                              + "," + acknowledged_revision + ")")
+                calls.append('{["command"]=' + lua_value(batch_command) + ',["params"]=' + lua_value(item_params) + "}")
+            dispatch_value = (
+                "__MacGamingTrainerV1.observeBatch({"
+                + ",".join(calls)
+                + "},"
+                + lua_value(params.get("includeCatalogs") is True)
+                + ","
+                + install_nonce
+                + ","
+                + acknowledged_revision
+                + ")"
+            )
         return dispatch_value
 
     def _localize_observation(self, payload):
@@ -483,19 +472,21 @@ class Hades2ResidentSession:
         generation = metadata.get("generation")
         revision = metadata.get("revision")
         retained = metadata.get("retained")
-        if (not isinstance(generation, str) or not generation
-                or type(revision) is not int or revision <= 0
-                or not isinstance(retained, list)):
+        if (
+            not isinstance(generation, str)
+            or not generation
+            or type(revision) is not int
+            or revision <= 0
+            or not isinstance(retained, list)
+        ):
             raise ValueError("Invalid resident observation identity")
-        if any(not isinstance(key, str) or key not in _OBSERVATION_COLLECTIONS
-               or key in payload for key in retained):
+        if any(not isinstance(key, str) or key not in _OBSERVATION_COLLECTIONS or key in payload for key in retained):
             raise ValueError("Invalid retained resident collection")
         same_generation = generation == self._observation_generation
         previous = self._observation_collections if same_generation else {}
         if any(key not in previous for key in retained):
             raise ValueError("Resident collection baseline is unavailable")
-        if (same_generation and self._observation_revision is not None
-                and revision <= self._observation_revision):
+        if same_generation and self._observation_revision is not None and revision <= self._observation_revision:
             raise ValueError("Resident observation revision did not advance")
         generation_reset = self._observation_generation is not None and not same_generation
         if not same_generation:
@@ -525,14 +516,9 @@ class Hades2ResidentSession:
             'local __mgtScreen=(type(ActiveScreens)=="table") and ActiveScreens.TraitTrayScreen or nil;'
             'if __mgtScreen~=nil then '
             'if type(thread)~="function" or type(TraitTrayScreenClose)~="function" then '
-            'return {["'
-            + _TRAIT_TRAY_HANDOFF_KEY
-            + '"]="unsupported"} end;'
+            'return {["' + _TRAIT_TRAY_HANDOFF_KEY + '"]="unsupported"} end;'
             'if not __mgtScreen.Closing then thread(TraitTrayScreenClose,__mgtScreen) end;'
-            'return {["'
-            + _TRAIT_TRAY_HANDOFF_KEY
-            + '"]="closing"} end;'
-            + 'return ' + observation + ' end)()'
+            'return {["' + _TRAIT_TRAY_HANDOFF_KEY + '"]="closing"} end;' + 'return ' + observation + ' end)()'
         )
 
     @property
@@ -541,7 +527,12 @@ class Hades2ResidentSession:
 
     def catalog(self, generation):
         """Read a catalog independently of the action-recovery journal."""
-        if not isinstance(generation, str) or not generation or generation != self.catalog_generation or not self.has_attachment:
+        if (
+            not isinstance(generation, str)
+            or not generation
+            or generation != self.catalog_generation
+            or not self.has_attachment
+        ):
             return None
         encoded_generation = lua_value(generation)
         limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
@@ -552,11 +543,15 @@ class Hades2ResidentSession:
             payload = json.loads(raw)
             if isinstance(payload, dict) and _STATUS_PAGE_KEY in payload:
                 payload = json.loads(self._read_snapshot_pages(payload, None, catalog_generation=generation))
-            if (not isinstance(payload, dict)
-                    or payload.get("catalogGeneration") != generation
-                    or generation != self.catalog_generation
-                    or any(not isinstance(payload.get(key), list) for key in
-                           ("boons", "rewards", "nativeRarityOrder", "occurrenceTargets"))):
+            if (
+                not isinstance(payload, dict)
+                or payload.get("catalogGeneration") != generation
+                or generation != self.catalog_generation
+                or any(
+                    not isinstance(payload.get(key), list)
+                    for key in ("boons", "rewards", "nativeRarityOrder", "occurrenceTargets")
+                )
+            ):
                 return None
             if self._game_path is not None:
                 return localize_catalog(payload, game_path=self._game_path)
@@ -577,9 +572,13 @@ class Hades2ResidentSession:
         fragments = []
         deadline = time.monotonic() + LUA_EXPRESSION_TIMEOUT_SECONDS
         while True:
-            if (not isinstance(page, dict) or type(page.get("offset")) is not int
-                    or page.get("offset") != offset or type(page.get("totalBytes")) is not int
-                    or page.get("totalBytes") != total):
+            if (
+                not isinstance(page, dict)
+                or type(page.get("offset")) is not int
+                or page.get("offset") != offset
+                or type(page.get("totalBytes")) is not int
+                or page.get("totalBytes") != total
+            ):
                 raise ValueError("Unexpected resident snapshot page")
             fragment = page.get(_STATUS_PAGE_KEY)
             if not isinstance(fragment, str) or not fragment:
@@ -589,8 +588,12 @@ class Hades2ResidentSession:
                 raise ValueError("Resident status exceeds its declared length")
             fragments.append(fragment)
             if offset == total:
-                logging.info("Lua%s replyBytes=%d pages=%d",
-                             "Catalog" if catalog_generation is not None else "Status", total, len(fragments))
+                logging.info(
+                    "Lua%s replyBytes=%d pages=%d",
+                    "Catalog" if catalog_generation is not None else "Status",
+                    total,
+                    len(fragments),
+                )
                 return "".join(fragments)
             if time.monotonic() >= deadline:
                 raise TimeoutError("Timed out receiving resident status")
@@ -649,12 +652,17 @@ class Hades2ResidentSession:
                 observation_error = payload.pop(_ACTION_OBSERVATION_ERROR_KEY)
                 receipt = payload.get("lastAction")
                 outcome = payload.get("actionOutcome")
-                if (not isinstance(observation_error, str) or not isinstance(request_id, str)
-                        or not isinstance(receipt, dict) or receipt.get("command") != command
-                        or receipt.get("requestId") != request_id or payload.get("requestId") != request_id
-                        or outcome not in ("completed", "opened", "accepted", "failed", "outcome_unknown")
-                        or receipt.get("outcome") != outcome
-                        or payload.get("applied") is not (outcome in ("completed", "opened"))):
+                if (
+                    not isinstance(observation_error, str)
+                    or not isinstance(request_id, str)
+                    or not isinstance(receipt, dict)
+                    or receipt.get("command") != command
+                    or receipt.get("requestId") != request_id
+                    or payload.get("requestId") != request_id
+                    or outcome not in ("completed", "opened", "accepted", "failed", "outcome_unknown")
+                    or receipt.get("outcome") != outcome
+                    or payload.get("applied") is not (outcome in ("completed", "opened"))
+                ):
                     raise ValueError("Invalid action receipt without a resident observation")
                 # The action is known, but no observation revision was consumed.
                 # Request fresh live state on the next boundary.
@@ -662,13 +670,20 @@ class Hades2ResidentSession:
             else:
                 payload, generation_reset = self._localize_observation(payload)
             localize_duration = time.monotonic() - phase
-            record("resident.localization", localize_duration, response_kind="marker" if _TRAIT_TRAY_HANDOFF_KEY in payload else "full")
+            record(
+                "resident.localization",
+                localize_duration,
+                response_kind="marker" if _TRAIT_TRAY_HANDOFF_KEY in payload else "full",
+            )
         except Exception as error:
             if self._recovery is not None:
-                known_failure = (not crossed and isinstance(error, AdapterError)
-                                 and not self.transport_tainted
-                                 and not self._resident_cleanup_failed(error)
-                                 and error.code not in ('outcome_unknown', 'restart_required', 'restore_failed'))
+                known_failure = (
+                    not crossed
+                    and isinstance(error, AdapterError)
+                    and not self.transport_tainted
+                    and not self._resident_cleanup_failed(error)
+                    and error.code not in ('outcome_unknown', 'restart_required', 'restore_failed')
+                )
                 # A verified pre-execution disconnect can clear the transport's
                 # PID. Resolve only this owned request; a replacement journal or
                 # binding still fails the immutable ownership check.
@@ -683,9 +698,7 @@ class Hades2ResidentSession:
                 boundary_duration=boundary_duration,
                 json_duration=json_duration,
                 localize_duration=localize_duration,
-                expression_duration=(
-                    getattr(self._transport, "last_expression_duration", 0.0) or 0.0
-                ),
+                expression_duration=(getattr(self._transport, "last_expression_duration", 0.0) or 0.0),
             )
             if crossed:
                 self._transport.tainted = True
@@ -715,9 +728,7 @@ class Hades2ResidentSession:
             boundary_duration=boundary_duration,
             json_duration=json_duration,
             localize_duration=localize_duration,
-            expression_duration=(
-                getattr(self._transport, "last_expression_duration", 0.0) or 0.0
-            ),
+            expression_duration=(getattr(self._transport, "last_expression_duration", 0.0) or 0.0),
         )
         logging.info(
             "LuaBoundary command=%s duration=%.3fs outcome=ok crossed_transport=yes replay=%s readOnly=%s expression=%.3fs",
@@ -727,5 +738,10 @@ class Hades2ResidentSession:
             bool(read_only),
             metrics.expression_duration,
         )
-        return ResidentReply(payload=payload, metrics=metrics, generation_reset=generation_reset,
-                             recovery_request=recovery_request, observation_error=observation_error)
+        return ResidentReply(
+            payload=payload,
+            metrics=metrics,
+            generation_reset=generation_reset,
+            recovery_request=recovery_request,
+            observation_error=observation_error,
+        )

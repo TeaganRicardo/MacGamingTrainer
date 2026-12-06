@@ -14,10 +14,21 @@ from core.errors import PresentableError
 from core.save_editor import CoreSaveWorkspace
 from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveEligibility
 
-from . import save_advanced, save_container, save_equipment, save_history, save_long_term, save_narrative, save_relationships, save_quest_rewards
+from . import (
+    save_advanced,
+    save_container,
+    save_equipment,
+    save_history,
+    save_long_term,
+    save_narrative,
+    save_relationships,
+    save_quest_rewards,
+)
 from .save_entities import entity_page
 from .save_investigation import (
-    NativeDialogueInvestigation, SourceHashesUnavailable, request_scoped_native_source,
+    NativeDialogueInvestigation,
+    SourceHashesUnavailable,
+    request_scoped_native_source,
 )
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
 from .localization import official_display_names
@@ -113,27 +124,39 @@ SAVE_EDITOR_MUTATION_KINDS = (
 )
 
 SAVE_EDITOR_INVESTIGATION_FILTERS = (
-    "all", "recorded", "notRecorded", "ambiguous", "unknown",
+    "all",
+    "recorded",
+    "notRecorded",
+    "ambiguous",
+    "unknown",
 )
 SAVE_EDITOR_DISCOVERY_FILTERS = (
-    "all", "observed", "absent", "editable", "readOnly",
-    "ambiguous", "unsupported", "unknown",
+    "all",
+    "observed",
+    "absent",
+    "editable",
+    "readOnly",
+    "ambiguous",
+    "unsupported",
+    "unknown",
 )
-SAVE_EDITOR_STATE_FILTERS = tuple(dict.fromkeys(
-    (*SAVE_EDITOR_INVESTIGATION_FILTERS, *SAVE_EDITOR_DISCOVERY_FILTERS)
-))
+SAVE_EDITOR_STATE_FILTERS = tuple(dict.fromkeys((*SAVE_EDITOR_INVESTIGATION_FILTERS, *SAVE_EDITOR_DISCOVERY_FILTERS)))
+
 
 class _SaveEditorActionValidationError(PresentableError, ValueError):
     """ValueError-compatible batch rejection with a Hades-owned presentation."""
 
     def __init__(self, diagnostic, presentation, arguments):
-        super().__init__("invalid_request", presentation, arguments=arguments, diagnostic=diagnostic, message=diagnostic)
-
+        super().__init__(
+            "invalid_request", presentation, arguments=arguments, diagnostic=diagnostic, message=diagnostic
+        )
 
 
 def _page(offset, limit):
     if type(offset) is not int or offset < 0:
-        raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor query offset must be a non-negative integer.")
+        raise Hades2ValueError(
+            "hades2.saveEditor.error.invalidQuery", "Save Editor query offset must be a non-negative integer."
+        )
     if type(limit) is not int or not 1 <= limit <= 200:
         raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor query limit must be 1..200.")
     return offset, limit
@@ -143,7 +166,9 @@ def _lua_path(root, path):
     current = root
     for key in path:
         if not isinstance(current, LuaTable):
-            raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor path does not identify a table.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.invalidQuery", "Save Editor path does not identify a table."
+            )
         try:
             current = current[key]
         except KeyError as error:
@@ -178,7 +203,14 @@ def _json_scalar(value):
 class Hades2SaveWorkspace(CoreSaveWorkspace):
     """One semantic workspace with independent, explicitly selected source/target."""
 
-    __slots__ = ("_preview_document", "_game_path", "_investigation", "_native_evidence_unavailable", "_presentation_language", "profile")
+    __slots__ = (
+        "_preview_document",
+        "_game_path",
+        "_investigation",
+        "_native_evidence_unavailable",
+        "_presentation_language",
+        "profile",
+    )
 
     def __init__(self, session, profile, game_path=None):
         super().__init__(
@@ -238,7 +270,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         try:
             game_state = self.document.lua_state["GameState"]
         except KeyError as error:
-            raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "Save Editor GameState is unavailable.") from error
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.operationFailed", "Save Editor GameState is unavailable."
+            ) from error
         if not isinstance(game_state, LuaTable):
             raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "Save Editor GameState is malformed.")
         return game_state
@@ -251,7 +285,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             # the table on its isolated candidate when an edit requests it.
             return LuaTable()
         if not isinstance(resources, LuaTable):
-            raise Hades2ValueError("hades2.saveEditor.error.operationFailed", "Save Editor resource inventory is malformed.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.operationFailed", "Save Editor resource inventory is malformed."
+            )
         return resources
 
     def _resource_descriptor(self, identifier):
@@ -264,11 +300,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         # Native ResourceData declares the identity; absence from the save
         # represents a zero balance, not an unknown resource.
         value = resources.get(identifier, 0)
-        if (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not float(value).is_integer()
-        ):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not float(value).is_integer():
             raise Hades2ValueError(
                 "hades2.saveEditor.error.operationFailed",
                 "Save Editor resource is not an editable integer.",
@@ -290,10 +322,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             language,
             game_path=self._game_path,
         )
-        english = (
-            names if language == "en"
-            else official_display_names(identifiers, "en", game_path=self._game_path)
-        )
+        english = names if language == "en" else official_display_names(identifiers, "en", game_path=self._game_path)
 
         rows = []
         try:
@@ -303,8 +332,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
 
         def typed_row(index, key):
             path = ["GameState", "Resources", key]
-            item = save_advanced.row(self.document.lua_state,
-                save_advanced.entry_id(path, index), language)
+            item = save_advanced.row(self.document.lua_state, save_advanced.entry_id(path, index), language)
             if type(key) is str:
                 item.update(name=names.get(key) or key, englishName=english.get(key) or key)
             return item
@@ -330,8 +358,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             try:
                 descriptor = self._resource_descriptor(key)
             except AmbiguousLuaKeyError:
-                matches = [(index, field) for index, field, _, _ in resources.physical_entries()
-                           if field == key] if isinstance(resources, LuaTable) else []
+                matches = (
+                    [(index, field) for index, field, _, _ in resources.physical_entries() if field == key]
+                    if isinstance(resources, LuaTable)
+                    else []
+                )
                 if matches:
                     rows.extend(typed_row(index, field) for index, field in matches)
                     continue
@@ -340,8 +371,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             except ValueError:
                 # A known semantic integer with another reliably encoded type
                 # remains repairable through the same typed path owner.
-                matches = [(index, field) for index, field, _, _ in resources.physical_entries()
-                           if field == key] if isinstance(resources, LuaTable) else []
+                matches = (
+                    [(index, field) for index, field, _, _ in resources.physical_entries() if field == key]
+                    if isinstance(resources, LuaTable)
+                    else []
+                )
                 if matches:
                     rows.extend(typed_row(index, field) for index, field in matches)
                     continue
@@ -360,11 +394,21 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 try:
                     save_advanced.validate_key(key)
                 except ValueError as error:
-                    rows.append({"id": "advanced-unaddressable-resource:" + str(index),
-                        "domain": "advanced", "rawId": str(key), "name": str(key),
-                        "englishName": str(key), "path": [], "value": None,
-                        "valueType": save_advanced.value_type(value), "editable": False,
-                        "mutationKinds": [], "readOnlyReason": str(error)})
+                    rows.append(
+                        {
+                            "id": "advanced-unaddressable-resource:" + str(index),
+                            "domain": "advanced",
+                            "rawId": str(key),
+                            "name": str(key),
+                            "englishName": str(key),
+                            "path": [],
+                            "value": None,
+                            "valueType": save_advanced.value_type(value),
+                            "editable": False,
+                            "mutationKinds": [],
+                            "readOnlyReason": str(error),
+                        }
+                    )
                 else:
                     rows.append(typed_row(index, key))
         return rows
@@ -456,20 +500,34 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         resource_count = 0
         if isinstance(resources, LuaTable):
             resource_count = sum(
-                1 for key, value in resources.entries()
-                if isinstance(key, str) and key in RESOURCE_IDS
-                and type(value) in (float, int) and math.isfinite(float(value))
+                1
+                for key, value in resources.entries()
+                if isinstance(key, str)
+                and key in RESOURCE_IDS
+                and type(value) in (float, int)
+                and math.isfinite(float(value))
                 and float(value).is_integer()
             )
         line_history = state.get("TextLinesRecord")
         flags = state.get("Flags")
         measurements = (
             ("resources", "已记录资源种类", "Recorded resource types", resource_count, ["GameState", "Resources"]),
-            ("dialogue", "已记录对话", "Recorded dialogue entries",
-             sum(1 for _, value in line_history.entries() if value is True)
-             if isinstance(line_history, LuaTable) else 0, ["GameState", "TextLinesRecord"]),
-            ("flags", "已存储标志", "Stored flags",
-             len(flags) if isinstance(flags, LuaTable) else 0, ["GameState", "Flags"]),
+            (
+                "dialogue",
+                "已记录对话",
+                "Recorded dialogue entries",
+                sum(1 for _, value in line_history.entries() if value is True)
+                if isinstance(line_history, LuaTable)
+                else 0,
+                ["GameState", "TextLinesRecord"],
+            ),
+            (
+                "flags",
+                "已存储标志",
+                "Stored flags",
+                len(flags) if isinstance(flags, LuaTable) else 0,
+                ["GameState", "Flags"],
+            ),
             ("pending", "待提交修改", "Staged changes", len(self._pending), []),
         )
         return [
@@ -484,8 +542,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 "valueType": "integer",
                 "editable": False,
                 "mutationKinds": [],
-                "readOnlyReason": ("这是根据下层记录计算的汇总；请修改对应记录。" if language == "zh-CN" else
-                                   "This summary is calculated from underlying records; edit those records directly."),
+                "readOnlyReason": (
+                    "这是根据下层记录计算的汇总；请修改对应记录。"
+                    if language == "zh-CN"
+                    else "This summary is calculated from underlying records; edit those records directly."
+                ),
             }
             for key, zh, en, value, path in measurements
         ]
@@ -496,11 +557,12 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows = save_container.rows(self.document, path, language)
             needle = search.casefold().strip()
             if needle:
-                rows = [row for row in rows if any(
-                    needle in str(row.get(field) or "").casefold()
-                    for field in ("rawId", "name", "englishName")
-                )]
-            return len(rows), rows[offset:offset + limit]
+                rows = [
+                    row
+                    for row in rows
+                    if any(needle in str(row.get(field) or "").casefold() for field in ("rawId", "name", "englishName"))
+                ]
+            return len(rows), rows[offset : offset + limit]
 
         path = save_advanced.decode_path(path)
         target = save_advanced.resolve_path(self.document.lua_state, path)
@@ -517,13 +579,21 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             except ValueError as error:
                 raw_id = str(key)
                 if not needle or needle in raw_id.casefold():
-                    matches.append({
-                        "id": "advanced-unaddressable:" + str(physical_index),
-                        "domain": "advanced", "rawId": raw_id, "name": raw_id,
-                        "englishName": raw_id, "path": [], "value": None,
-                        "valueType": save_advanced.value_type(value), "editable": False,
-                        "mutationKinds": [], "readOnlyReason": str(error),
-                    })
+                    matches.append(
+                        {
+                            "id": "advanced-unaddressable:" + str(physical_index),
+                            "domain": "advanced",
+                            "rawId": raw_id,
+                            "name": raw_id,
+                            "englishName": raw_id,
+                            "path": [],
+                            "value": None,
+                            "valueType": save_advanced.value_type(value),
+                            "editable": False,
+                            "mutationKinds": [],
+                            "readOnlyReason": str(error),
+                        }
+                    )
             else:
                 raw_id = save_advanced.display_key(key)
                 if not needle or needle in raw_id.casefold():
@@ -532,18 +602,15 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         if not path:
             for row in save_container.root_rows(self.document, language):
                 if not needle or any(
-                    needle in str(row.get(field) or "").casefold()
-                    for field in ("rawId", "name", "englishName")
+                    needle in str(row.get(field) or "").casefold() for field in ("rawId", "name", "englishName")
                 ):
                     matches.append(row)
 
         total = len(matches)
         page = []
-        for item in matches[offset:offset + limit]:
+        for item in matches[offset : offset + limit]:
             if isinstance(item, tuple):
-                page.append(save_advanced.row_from_entry(
-                    self.document.lua_state, path, *item, language
-                ))
+                page.append(save_advanced.row_from_entry(self.document.lua_state, path, *item, language))
             else:
                 page.append(item)
         return total, page
@@ -563,14 +630,27 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             try:
                 save_advanced.validate_key(key)
             except ValueError as error:
-                rows.append({"id": "advanced-unaddressable:" + str(physical_index),
-                    "domain": "advanced", "rawId": str(key), "name": str(key),
-                    "englishName": str(key), "path": [], "value": None,
-                    "valueType": save_advanced.value_type(value), "editable": False,
-                    "mutationKinds": [], "readOnlyReason": str(error)})
+                rows.append(
+                    {
+                        "id": "advanced-unaddressable:" + str(physical_index),
+                        "domain": "advanced",
+                        "rawId": str(key),
+                        "name": str(key),
+                        "englishName": str(key),
+                        "path": [],
+                        "value": None,
+                        "valueType": save_advanced.value_type(value),
+                        "editable": False,
+                        "mutationKinds": [],
+                        "readOnlyReason": str(error),
+                    }
+                )
             else:
-                rows.append(save_advanced.row(self.document.lua_state,
-                    save_advanced.entry_id([*path, key], physical_index), language))
+                rows.append(
+                    save_advanced.row(
+                        self.document.lua_state, save_advanced.entry_id([*path, key], physical_index), language
+                    )
+                )
         if not path:
             rows.extend(save_container.root_rows(self.document, language))
         return rows
@@ -643,11 +723,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         value = row.get("value")
         if value is True:
             return "observed"
-        if (
-            type(value) in (int, float)
-            and not isinstance(value, bool)
-            and value != 0
-        ):
+        if type(value) in (int, float) and not isinstance(value, bool) and value != 0:
             return "observed"
         if isinstance(value, str) and value:
             return "observed"
@@ -655,8 +731,12 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
 
     def _semantic_discovery_rows(self, language):
         domains = (
-            "resources", "playerStats", "progression",
-            "flags", "relationships", "weapons",
+            "resources",
+            "playerStats",
+            "progression",
+            "flags",
+            "relationships",
+            "weapons",
         )
         other_language = "en" if language == "zh-CN" else "zh-CN"
         result = []
@@ -669,38 +749,56 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 aliases = self._player_stat_rows(other_language)
             elif domain in ("flags", "progression"):
                 rows = save_narrative.rows(
-                    self.document.lua_state, domain, language,
+                    self.document.lua_state,
+                    domain,
+                    language,
                     game_path=self._game_path,
                 )
                 aliases = save_narrative.rows(
-                    self.document.lua_state, domain, other_language,
+                    self.document.lua_state,
+                    domain,
+                    other_language,
                     game_path=self._game_path,
                 )
                 if domain == "progression":
-                    rows.extend(save_long_term.rows(
-                        self.document.lua_state, domain, language,
-                        game_path=self._game_path,
-                    ))
-                    aliases.extend(save_long_term.rows(
-                        self.document.lua_state, domain, other_language,
-                        game_path=self._game_path,
-                    ))
+                    rows.extend(
+                        save_long_term.rows(
+                            self.document.lua_state,
+                            domain,
+                            language,
+                            game_path=self._game_path,
+                        )
+                    )
+                    aliases.extend(
+                        save_long_term.rows(
+                            self.document.lua_state,
+                            domain,
+                            other_language,
+                            game_path=self._game_path,
+                        )
+                    )
             elif domain == "relationships":
                 rows = save_long_term.rows(
-                    self.document.lua_state, domain, language,
+                    self.document.lua_state,
+                    domain,
+                    language,
                     game_path=self._game_path,
                 )
                 aliases = save_long_term.rows(
-                    self.document.lua_state, domain, other_language,
+                    self.document.lua_state,
+                    domain,
+                    other_language,
                     game_path=self._game_path,
                 )
             else:
                 rows = save_equipment.rows(
-                    self.document.lua_state, language,
+                    self.document.lua_state,
+                    language,
                     game_path=self._game_path,
                 )
                 aliases = save_equipment.rows(
-                    self.document.lua_state, other_language,
+                    self.document.lua_state,
+                    other_language,
                     game_path=self._game_path,
                 )
 
@@ -725,20 +823,32 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 row["reasonCode"] = reason_code
                 row["reason"] = (
                     row.get("blockReasonDiagnostic")
-                    if reason_code not in (
-                        "editable", "editableAbsent", "readOnly",
-                        "ambiguousOwner", "unsupportedOwner",
+                    if reason_code
+                    not in (
+                        "editable",
+                        "editableAbsent",
+                        "readOnly",
+                        "ambiguousOwner",
+                        "unsupportedOwner",
                     )
                     and row.get("blockReasonDiagnostic")
                     else self._discovery_reason(reason_code, language)
                 )
-                row["_search"] = tuple({
-                    str(value) for value in (
-                        row.get("rawId"), row.get("name"), row.get("englishName"),
-                        row.get("group"), alias.get("name"), alias.get("englishName"),
-                        alias.get("group"),
-                    ) if value
-                })
+                row["_search"] = tuple(
+                    {
+                        str(value)
+                        for value in (
+                            row.get("rawId"),
+                            row.get("name"),
+                            row.get("englishName"),
+                            row.get("group"),
+                            alias.get("name"),
+                            alias.get("englishName"),
+                            alias.get("group"),
+                        )
+                        if value
+                    }
+                )
                 result.append(row)
         return result
 
@@ -752,23 +862,14 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             return []
         if not isinstance(statuses, LuaTable):
             return []
-        observed = {
-            key for key, _ in statuses.entries()
-            if isinstance(key, str)
-        }
+        observed = {key for key, _ in statuses.entries() if isinstance(key, str)}
         missing = sorted(QUEST_IDS - observed)
         if not missing:
             return []
-        current = official_display_names(
-            missing, language, game_path=self._game_path
-        )
-        english = (
-            current if language == "en"
-            else official_display_names(missing, "en", game_path=self._game_path)
-        )
+        current = official_display_names(missing, language, game_path=self._game_path)
+        english = current if language == "en" else official_display_names(missing, "en", game_path=self._game_path)
         chinese = (
-            current if language == "zh-CN"
-            else official_display_names(missing, "zh-CN", game_path=self._game_path)
+            current if language == "zh-CN" else official_display_names(missing, "zh-CN", game_path=self._game_path)
         )
         zh = language == "zh-CN"
         rows = []
@@ -776,8 +877,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             localized = current.get(name) or (("任务 · " if zh else "Quest · ") + name)
             english_name = english.get(name) or ("Quest · " + name)
             row = save_narrative.entry_row(self.document.lua_state, "quest:" + name, language, self._game_path)
-            row.update(state="absent", reasonCode="editableAbsent", _search=tuple(
-                token for token in (name, localized, english_name, chinese.get(name)) if token))
+            row.update(
+                state="absent",
+                reasonCode="editableAbsent",
+                _search=tuple(token for token in (name, localized, english_name, chinese.get(name)) if token),
+            )
             rows.append(row)
         return rows
 
@@ -797,13 +901,10 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 key_text = str(key)
                 scalar = _json_scalar(value)
                 value_text = "" if scalar is None else str(scalar)
-                if (
-                    tuple(item_path) not in semantic_paths
-                    and (needle in key_text.casefold() or needle in value_text.casefold())
+                if tuple(item_path) not in semantic_paths and (
+                    needle in key_text.casefold() or needle in value_text.casefold()
                 ):
-                    reason_code = (
-                        "ambiguousRaw" if path_ambiguous else "unknownRaw"
-                    )
+                    reason_code = "ambiguousRaw" if path_ambiguous else "unknownRaw"
                     # A descendant of a duplicated container cannot be
                     # addressed by its semantic key path alone. Preserve the
                     # physical occurrence trail in its opaque identity and
@@ -813,9 +914,10 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     if ancestor_ambiguous:
                         suffix = ".".join(str(index) for index in occurrence_path)
                     row = {
-                        "id": "advanced:" + json.dumps(
-                            item_path, ensure_ascii=True, separators=(",", ":")
-                        ) + ":" + suffix,
+                        "id": "advanced:"
+                        + json.dumps(item_path, ensure_ascii=True, separators=(",", ":"))
+                        + ":"
+                        + suffix,
                         "domain": "advanced",
                         "rawId": key_text,
                         "path": item_path,
@@ -875,25 +977,21 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             # Investigation owns the safe stage identity. Discovery reports
             # editability but sends the user through the detailed owner flow.
             row["mutationKinds"] = []
-            row["reasonCode"] = (
-                "editable" if row["editable"]
-                else row.get("blockReasonCode") or "readOnly"
-            )
+            row["reasonCode"] = "editable" if row["editable"] else row.get("blockReasonCode") or "readOnly"
             row["_search"] = (row["rawId"], row["name"], row["englishName"])
             semantic.append(row)
 
-        semantic_paths = {
-            tuple(row["path"]) for row in semantic
-            if isinstance(row.get("path"), list)
-        }
+        semantic_paths = {tuple(row["path"]) for row in semantic if isinstance(row.get("path"), list)}
         needle = search.casefold().strip()
         rows = []
         for row in semantic:
             if not needle and state_filter == "all":
                 if row["state"] != "observed":
                     continue
-            elif needle and row.get("domain") != "investigate" and not any(
-                needle in token.casefold() for token in row["_search"]
+            elif (
+                needle
+                and row.get("domain") != "investigate"
+                and not any(needle in token.casefold() for token in row["_search"])
             ):
                 continue
             item = dict(row)
@@ -909,13 +1007,15 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows = [row for row in rows if row.get("state") == state_filter]
 
         rank = {"observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3}
-        rows.sort(key=lambda row: (
-            rank.get(row.get("state"), 4),
-            not row.get("editable", False),
-            str(row.get("group") or "").casefold(),
-            row["name"].casefold(),
-            row["rawId"].casefold(),
-        ))
+        rows.sort(
+            key=lambda row: (
+                rank.get(row.get("state"), 4),
+                not row.get("editable", False),
+                str(row.get("group") or "").casefold(),
+                row["name"].casefold(),
+                row["rawId"].casefold(),
+            )
+        )
         return rows
 
     def _narrative_investigation(self, *, required=True):
@@ -935,21 +1035,33 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
     def investigate(self, entry_id, language="zh-CN"):
         if save_container.is_id(entry_id) and language in ("en", "zh-CN"):
             row = save_container.row(self.document, entry_id, language)
-            projection = self._validated_review_state(tuple(self._pending.values()), language) if self._pending else self.document
+            projection = (
+                self._validated_review_state(tuple(self._pending.values()), language)
+                if self._pending
+                else self.document
+            )
             try:
                 value = save_container.effective(projection, entry_id)
                 present = True
             except KeyError:
                 value, present = None, False
-            return {**row, "entryId": entry_id, "typedValue": save_advanced.typed_value(value),
-                    "effectivePresent": present,
-                    "sourcePresent": save_container.descriptor(self.document, entry_id)["beforePresent"]}
+            return {
+                **row,
+                "entryId": entry_id,
+                "typedValue": save_advanced.typed_value(value),
+                "effectivePresent": present,
+                "sourcePresent": save_container.descriptor(self.document, entry_id)["beforePresent"],
+            }
         if isinstance(entry_id, str) and entry_id.startswith("advanced:") and language in ("en", "zh-CN"):
             row = save_advanced.row(self.document.lua_state, entry_id, language)
             result = {**row, "entryId": entry_id}
             if row["editable"]:
                 path, _ = save_advanced.parse_id(entry_id)
-                projection = self._validated_review_state(tuple(self._pending.values()), language).lua_state if self._pending else self.document.lua_state
+                projection = (
+                    self._validated_review_state(tuple(self._pending.values()), language).lua_state
+                    if self._pending
+                    else self.document.lua_state
+                )
                 try:
                     effective = save_advanced.resolve_path(projection, path)
                     result["effectivePresent"] = True
@@ -957,16 +1069,22 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     effective = None
                     result["effectivePresent"] = False
                 result["typedValue"] = save_advanced.typed_value(effective)
-                result["sourcePresent"] = save_advanced.descriptor(self.document.lua_state, entry_id, include_value=False)["beforePresent"]
+                result["sourcePresent"] = save_advanced.descriptor(
+                    self.document.lua_state, entry_id, include_value=False
+                )["beforePresent"]
             return result
-        if language not in ("en", "zh-CN") or not isinstance(entry_id, str) or not entry_id.startswith("investigate:") or len(entry_id) > 512:
+        if (
+            language not in ("en", "zh-CN")
+            or not isinstance(entry_id, str)
+            or not entry_id.startswith("investigate:")
+            or len(entry_id) > 512
+        ):
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidQuery",
                 "Save Editor investigation identity is invalid.",
             )
         return self._narrative_investigation().detail(
-            self.document.lua_state, entry_id[len("investigate:"):],
-            language, self._dialogue_write_decisions()
+            self.document.lua_state, entry_id[len("investigate:") :], language, self._dialogue_write_decisions()
         )
 
     def _entity_source_rows(self, language, scope, search):
@@ -980,20 +1098,12 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows.extend(self._player_stat_rows(language))
             rows.extend(save_history.rows(root, language, game_path=self._game_path))
         if scope in ("all", "story"):
-            rows.extend(save_narrative.rows(
-                root, "flags", language, game_path=self._game_path
-            ))
-            rows.extend(save_narrative.rows(
-                root, "progression", language, game_path=self._game_path
-            ))
-            rows.extend(save_long_term.rows(
-                root, "relationships", language, game_path=self._game_path
-            ))
+            rows.extend(save_narrative.rows(root, "flags", language, game_path=self._game_path))
+            rows.extend(save_narrative.rows(root, "progression", language, game_path=self._game_path))
+            rows.extend(save_long_term.rows(root, "relationships", language, game_path=self._game_path))
             if search.strip():
                 try:
-                    rows.extend(save_narrative.rows(
-                        root, "dialogue", language, game_path=self._game_path
-                    ))
+                    rows.extend(save_narrative.rows(root, "dialogue", language, game_path=self._game_path))
                 except ValueError as error:
                     # A missing dialogue index has no writable dialogue fields;
                     # native-source investigation may still explain known scenes.
@@ -1003,25 +1113,34 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 rows.extend(self._known_absent_quest_rows(language))
             investigation = self._narrative_investigation(required=False)
             if investigation is not None:
-                rows.extend(row for row in investigation.quest_rows(
-                    root, language, include_absent=bool(search.strip())
-                ) if row["domain"] != "investigate")
-                rows.extend(save_quest_rewards.rows(root, language, investigation,
-                    self._game_path, include_absent=bool(search.strip())))
+                rows.extend(
+                    row
+                    for row in investigation.quest_rows(root, language, include_absent=bool(search.strip()))
+                    if row["domain"] != "investigate"
+                )
+                rows.extend(
+                    save_quest_rewards.rows(
+                        root, language, investigation, self._game_path, include_absent=bool(search.strip())
+                    )
+                )
         if scope in ("all", "growth", "records"):
             progression = save_long_term.rows(
-                root, "progression", language, game_path=self._game_path,
-                include_absent=bool(search.strip())
+                root, "progression", language, game_path=self._game_path, include_absent=bool(search.strip())
             )
-            rows.extend(row for row in progression if (
-                scope == "all"
-                or (row["id"].startswith("card:") if scope == "growth"
-                    else row["id"].startswith("objective:"))
-            ))
+            rows.extend(
+                row
+                for row in progression
+                if (
+                    scope == "all"
+                    or (row["id"].startswith("card:") if scope == "growth" else row["id"].startswith("objective:"))
+                )
+            )
         if scope in ("all", "growth"):
-            rows.extend(row for row in save_equipment.rows(
-                root, language, game_path=self._game_path
-            ) if row["id"] != "familiarSelection")
+            rows.extend(
+                row
+                for row in save_equipment.rows(root, language, game_path=self._game_path)
+                if row["id"] != "familiarSelection"
+            )
         # Uncatalogued physical fields retain their typed Advanced editor;
         # the ordinary workbench presents fields with an identified purpose.
         return [row for row in rows if not row.get("rawTyped")]
@@ -1039,23 +1158,30 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             other = "en" if language == "zh-CN" else "zh-CN"
             for alias in self._entity_source_rows(other, scope, search):
                 aliases[alias["id"]] = (
-                    alias.get("name"), alias.get("englishName"),
-                    alias.get("entityName"), alias.get("group"),
+                    alias.get("name"),
+                    alias.get("englishName"),
+                    alias.get("entityName"),
+                    alias.get("group"),
                     alias.get("hostName"),
                 )
             # Authored context groups the character; actual record fields
             # retain their typed physical owner, independently of source text.
             if scope in ("all", "story"):
                 investigation = self._narrative_investigation(required=False)
-                results = investigation.query(
-                    self.document.lua_state, search=search, offset=0,
-                    limit=100000, language=language,
-                    permissions=self._dialogue_write_decisions(),
-                ) if investigation is not None else {"items": []}
+                results = (
+                    investigation.query(
+                        self.document.lua_state,
+                        search=search,
+                        offset=0,
+                        limit=100000,
+                        language=language,
+                        permissions=self._dialogue_write_decisions(),
+                    )
+                    if investigation is not None
+                    else {"items": []}
+                )
                 if investigation is not None:
-                    rows.extend(investigation.spoken_rows(
-                        self.document.lua_state, results["items"], language
-                    ))
+                    rows.extend(investigation.spoken_rows(self.document.lua_state, results["items"], language))
                 for scene in results["items"]:
                     # The source-bound narrative index must prove the native
                     # NPC identity before its dialogue can join a person's
@@ -1065,12 +1191,16 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     # with its text already present; it needs no detail drilldown.
                     if scene.get("content") and scene["playbackKnown"]:
                         playback = save_narrative.entry_row(
-                            self.document.lua_state, "dialogue:" + scene["rawId"], language, self._game_path)
+                            self.document.lua_state, "dialogue:" + scene["rawId"], language, self._game_path
+                        )
                         if not any(row["id"] == playback["id"] for row in rows):
                             rows.append(playback)
                         if scene["canStage"]:
-                            rows.append(save_narrative.entry_row(
-                                self.document.lua_state, scene["stageID"], language, self._game_path))
+                            rows.append(
+                                save_narrative.entry_row(
+                                    self.document.lua_state, scene["stageID"], language, self._game_path
+                                )
+                            )
                 for row in rows:
                     if row["domain"] != "dialogue":
                         continue
@@ -1079,8 +1209,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                         continue
                     self._present_dialogue_row(row, scene, language)
                     row["_search"] = (search,)
-        page = entity_page(rows, search=search, offset=offset, limit=limit,
-                           aliases=aliases)
+        page = entity_page(rows, search=search, offset=offset, limit=limit, aliases=aliases)
         return {
             "profile": self.profile,
             "relativePath": self.relative_path,
@@ -1098,9 +1227,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             row["entityId"], row["entityName"] = scene["entityId"], scene["entityName"]
         else:
             row["entityId"], row["entityName"] = "scene:" + row["rawId"], scene["content"][0]
-        labels = {"dialogue": ("已播放", "Played"),
-                  "dialogueReset": ("重置剧情", "Reset scene"),
-                  "dialogueChoice": ("选择记录", "Choice record")}
+        labels = {
+            "dialogue": ("已播放", "Played"),
+            "dialogueReset": ("重置剧情", "Reset scene"),
+            "dialogueChoice": ("选择记录", "Choice record"),
+        }
         label = labels[row["id"].partition(":")[0]]
         row["name"], row["englishName"] = label[0 if language == "zh-CN" else 1], label[1]
         row["hostId"], row["hostName"] = row["rawId"], scene["content"][0]
@@ -1122,7 +1253,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         if domain not in SAVE_EDITOR_DOMAINS:
             raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor domain is unknown.")
         if not isinstance(search, str) or len(search) > 256:
-            raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor search must be at most 256 characters.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.invalidQuery", "Save Editor search must be at most 256 characters."
+            )
         if language not in ("zh-CN", "en"):
             raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor language is unsupported.")
         offset, limit = _page(offset, limit)
@@ -1133,15 +1266,17 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     "hades2.saveEditor.error.invalidQuery",
                     "Save Editor entity query does not support diagnostic filters.",
                 )
-            return self._entity_query(
-                scope=scope, search=search, offset=offset, limit=limit, language=language
-            )
+            return self._entity_query(scope=scope, search=search, offset=offset, limit=limit, language=language)
         if domain == "investigate":
             if stateFilter not in SAVE_EDITOR_INVESTIGATION_FILTERS:
-                raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor investigation filter is invalid.")
+                raise Hades2ValueError(
+                    "hades2.saveEditor.error.invalidQuery", "Save Editor investigation filter is invalid."
+                )
         elif domain == "discover":
             if stateFilter not in SAVE_EDITOR_DISCOVERY_FILTERS:
-                raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor discovery filter is invalid.")
+                raise Hades2ValueError(
+                    "hades2.saveEditor.error.invalidQuery", "Save Editor discovery filter is invalid."
+                )
         elif stateFilter != "all":
             raise Hades2ValueError(
                 "hades2.saveEditor.error.invalidQuery",
@@ -1157,7 +1292,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 "offset": offset,
                 "limit": limit,
                 "total": total,
-                "items": rows[offset:offset + limit],
+                "items": rows[offset : offset + limit],
             }
         if domain == "advanced":
             if path is None:
@@ -1178,12 +1313,20 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         if domain == "investigate":
             results = self._narrative_investigation().query(
                 self.document.lua_state,
-                search=search, offset=offset, limit=limit, language=language,
-                permissions=self._dialogue_write_decisions(), state_filter=stateFilter,
+                search=search,
+                offset=offset,
+                limit=limit,
+                language=language,
+                permissions=self._dialogue_write_decisions(),
+                state_filter=stateFilter,
             )
             return {
-                "profile": self.profile, "relativePath": self.relative_path,
-                "domain": domain, "offset": offset, "limit": limit, **results,
+                "profile": self.profile,
+                "relativePath": self.relative_path,
+                "domain": domain,
+                "offset": offset,
+                "limit": limit,
+                **results,
             }
 
         if domain == "overview":
@@ -1195,37 +1338,44 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             rows = self._player_stat_rows(language)
         elif domain in ("flags", "dialogue", "progression", "quests", "arcana"):
             owner_domain = "progression" if domain in ("quests", "arcana") else domain
-            rows = save_narrative.rows(
-                self.document.lua_state, owner_domain, language, game_path=self._game_path
-            )
+            rows = save_narrative.rows(self.document.lua_state, owner_domain, language, game_path=self._game_path)
             if owner_domain == "progression":
                 investigation = self._narrative_investigation(required=False)
                 if investigation is not None:
-                    rows.extend(save_quest_rewards.rows(self.document.lua_state, language,
-                        investigation, self._game_path, include_absent=bool(search.strip())))
-                rows.extend(save_long_term.rows(
-                    self.document.lua_state, owner_domain, language, game_path=self._game_path,
-                    include_absent=bool(search.strip())
-                ))
+                    rows.extend(
+                        save_quest_rewards.rows(
+                            self.document.lua_state,
+                            language,
+                            investigation,
+                            self._game_path,
+                            include_absent=bool(search.strip()),
+                        )
+                    )
+                rows.extend(
+                    save_long_term.rows(
+                        self.document.lua_state,
+                        owner_domain,
+                        language,
+                        game_path=self._game_path,
+                        include_absent=bool(search.strip()),
+                    )
+                )
                 if domain == "quests":
                     rows = [row for row in rows if row["id"].startswith(("quest:", "questClaim:", "objective:"))]
                 elif domain == "arcana":
                     rows = [row for row in rows if row["id"].startswith("card:")]
         elif domain == "relationships":
-            rows = save_long_term.rows(
-                self.document.lua_state, domain, language, game_path=self._game_path
-            )
+            rows = save_long_term.rows(self.document.lua_state, domain, language, game_path=self._game_path)
         elif domain == "weapons":
-            rows = save_equipment.rows(
-                self.document.lua_state, language, game_path=self._game_path
-            )
+            rows = save_equipment.rows(self.document.lua_state, language, game_path=self._game_path)
         else:
             rows = []
 
         needle = search.casefold().strip()
         if needle:
             rows = [
-                row for row in rows
+                row
+                for row in rows
                 if needle in row["rawId"].casefold()
                 or needle in row["name"].casefold()
                 or needle in row["englishName"].casefold()
@@ -1238,7 +1388,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             "offset": offset,
             "limit": limit,
             "total": total,
-            "items": rows[offset:offset + limit],
+            "items": rows[offset : offset + limit],
             "nativeEvidenceUnavailable": self._native_evidence_unavailable,
         }
 
@@ -1323,24 +1473,20 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             if semantic is not None:
                 return semantic
         if prefix == "dialogueReset" and self._narrative_investigation().reset_source_mismatches():
-            raise Hades2ValueError("hades2.saveEditor.error.evidenceUnavailable",
-                                   "Installed StoryResetData does not match the supported source.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.evidenceUnavailable",
+                "Installed StoryResetData does not match the supported source.",
+            )
         semantic = save_history.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic
-        semantic = save_narrative.descriptor(
-            self.document.lua_state, entry_id, game_path=self._game_path
-        )
+        semantic = save_narrative.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic
-        semantic = save_long_term.descriptor(
-            self.document.lua_state, entry_id, game_path=self._game_path
-        )
+        semantic = save_long_term.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic
-        semantic = save_equipment.descriptor(
-            self.document.lua_state, entry_id, game_path=self._game_path
-        )
+        semantic = save_equipment.descriptor(self.document.lua_state, entry_id, game_path=self._game_path)
         if semantic is not None:
             return semantic
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor entry is not writable.")
@@ -1357,7 +1503,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             row = save_advanced.row(root, entry_id, language)
             return descriptor, row
         if prefix == "questClaim":
-            rows = save_quest_rewards.rows(root, language, self._narrative_investigation(), self._game_path, include_absent=True)
+            rows = save_quest_rewards.rows(
+                root, language, self._narrative_investigation(), self._game_path, include_absent=True
+            )
         elif prefix == "history":
             rows = [save_history.entry_row(root, entry_id, language, game_path=self._game_path)]
         elif prefix == "resource":
@@ -1369,22 +1517,24 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             if prefix in ("dialogue", "dialogueReset", "dialogueChoice"):
                 investigation = self._narrative_investigation(required=prefix == "dialogueReset")
                 if investigation is not None:
-                    scene = investigation.scene_row(
-                        root, rows[0]["rawId"], language, self._dialogue_write_decisions())
+                    scene = investigation.scene_row(root, rows[0]["rawId"], language, self._dialogue_write_decisions())
                     self._present_dialogue_row(rows[0], scene, language)
             elif prefix == "speech":
                 scenes = self._narrative_investigation().query(
-                    root, search=rows[0]["rawId"], offset=0, limit=100000,
-                    language=language, permissions=self._dialogue_write_decisions())["items"]
+                    root,
+                    search=rows[0]["rawId"],
+                    offset=0,
+                    limit=100000,
+                    language=language,
+                    permissions=self._dialogue_write_decisions(),
+                )["items"]
                 rows = self._narrative_investigation().spoken_rows(root, scenes, language) or rows
         elif prefix in ("interaction", "specialInteraction", "gift", "card", "objective"):
             rows = save_long_term.rows(
                 root, descriptor["domain"], language, game_path=self._game_path, include_absent=True
             )
         else:
-            rows = save_equipment.rows(
-                root, language, game_path=self._game_path
-            )
+            rows = save_equipment.rows(root, language, game_path=self._game_path)
         row = next((item for item in rows if item["id"] == entry_id), None)
         if row is None:
             # Presentation lookup must never widen mutation authority. A
@@ -1428,7 +1578,8 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             relevant = [intent for intent in intents if intent["id"].startswith("card:")]
         elif category == "familiar":
             relevant = [
-                intent for intent in intents
+                intent
+                for intent in intents
                 if intent["id"].startswith(("familiar:", "familiarSelected:", "familiarUpgrade:"))
                 or intent["id"] == "familiarSelection"
             ]
@@ -1503,9 +1654,11 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             return result
 
         if identity.startswith("linked:giftTotal:"):
-            resource = identity[len("linked:giftTotal:"):]
+            resource = identity[len("linked:giftTotal:") :]
             native = official_display_names((resource,), language, game_path=self._game_path)
-            result["name"] = ("赠礼资源累计 · " if language == "zh-CN" else "Gift resource total · ") + native.get(resource, resource)
+            result["name"] = ("赠礼资源累计 · " if language == "zh-CN" else "Gift resource total · ") + native.get(
+                resource, resource
+            )
             return result
 
         if identity.startswith("linked:questReward:"):
@@ -1541,22 +1694,18 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     return result
 
         if identity.startswith("linked:quest:"):
-            name = identity[len("linked:quest:"):]
-            rows = save_narrative.rows(
-                root, "progression", language, game_path=self._game_path
-            )
+            name = identity[len("linked:quest:") :]
+            rows = save_narrative.rows(root, "progression", language, game_path=self._game_path)
             row = next(
                 (item for item in rows if item["id"] == "quest:" + name),
                 None,
             )
             if row is not None:
-                result["name"] = row["name"] + (
-                    " · 完成记录" if language == "zh-CN" else " · Completion history"
-                )
+                result["name"] = row["name"] + (" · 完成记录" if language == "zh-CN" else " · Completion history")
                 return result
 
         if identity.startswith("linked:dialogue:"):
-            owner = identity[len("linked:dialogue:"):].rpartition(":")[0] or "GameState.TextLinesChoiceRecord"
+            owner = identity[len("linked:dialogue:") :].rpartition(":")[0] or "GameState.TextLinesChoiceRecord"
             labels = {
                 "GameState.TextLinesChoiceRecord": ("剧情选择", "Scene choice"),
                 "CurrentRun.TextLinesRecord": ("当前挑战 · 已播放剧情", "Current run · Played scene"),
@@ -1568,10 +1717,8 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             return result
 
         if identity.startswith("linked:"):
-            target = identity[len("linked:"):]
-            rows = save_equipment.rows(
-                root, language, game_path=self._game_path
-            )
+            target = identity[len("linked:") :]
+            rows = save_equipment.rows(root, language, game_path=self._game_path)
             row = next((item for item in rows if item["id"] == target), None)
             if row is not None:
                 result["name"] = row["name"]
@@ -1593,13 +1740,12 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
 
         solo = {}
         for intent in intents:
-            solo[intent["id"]] = {
-                row["id"]: row for row in self._linked_change_rows((intent,))
-            }
+            solo[intent["id"]] = {row["id"]: row for row in self._linked_change_rows((intent,))}
 
         for effect in effects:
             contributors = [
-                intent["id"] for intent in intents
+                intent["id"]
+                for intent in intents
                 if effect["id"] in solo[intent["id"]]
                 and self._same_linked_effect(effect, solo[intent["id"]][effect["id"]])
             ]
@@ -1619,25 +1765,37 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             )
         if descriptor["domain"] == "advanced":
             if operation in ("addMembership", "removeMembership"):
-                descriptor, operation, value = (save_container.member_descriptor(
-                    self.document, descriptor, operation, value) if save_container.is_id(entry_id) else
-                    save_advanced.member_descriptor(self.document.lua_state, descriptor, operation, value))
+                descriptor, operation, value = (
+                    save_container.member_descriptor(self.document, descriptor, operation, value)
+                    if save_container.is_id(entry_id)
+                    else save_advanced.member_descriptor(self.document.lua_state, descriptor, operation, value)
+                )
                 entry_id = descriptor["id"]
             if operation == "unset":
                 after, typed_after = None, {"luaType": "nil", "value": None}
                 no_change = not descriptor["beforePresent"]
             else:
-                after, typed_after = (save_container.normalize_set(descriptor, value)
-                    if save_container.is_id(entry_id) else save_advanced.normalize_set(descriptor, value))
+                after, typed_after = (
+                    save_container.normalize_set(descriptor, value)
+                    if save_container.is_id(entry_id)
+                    else save_advanced.normalize_set(descriptor, value)
+                )
                 no_change = descriptor["beforePresent"] and save_advanced.same_typed_value(
-                    descriptor["typedBefore"], typed_after, container=save_container.is_id(entry_id))
+                    descriptor["typedBefore"], typed_after, container=save_container.is_id(entry_id)
+                )
+
             def update():
                 if no_change and not self._overlaps_pending_transaction(descriptor):
                     self._pending.pop(entry_id, None)
                 else:
                     self._pending[entry_id] = {
-                        **{key: descriptor[key] for key in ("id", "domain", "rawId", "path", "before", "beforePresent", "typedBefore")},
-                        "operation": operation, "after": after, "typedAfter": typed_after,
+                        **{
+                            key: descriptor[key]
+                            for key in ("id", "domain", "rawId", "path", "before", "beforePresent", "typedBefore")
+                        },
+                        "operation": operation,
+                        "after": after,
+                        "typedAfter": typed_after,
                         "afterPresent": operation != "unset",
                     }
 
@@ -1654,11 +1812,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             save_narrative.validate(descriptor, operation, value)
         if operation == "set":
             if descriptor["domain"] == "resources":
-                if (
-                    type(value) is not int
-                    or isinstance(value, bool)
-                    or not 0 <= value <= _MAX_EXACT_LUA_INTEGER
-                ):
+                if type(value) is not int or isinstance(value, bool) or not 0 <= value <= _MAX_EXACT_LUA_INTEGER:
                     raise save_advanced.AdvancedMutationError(
                         "Save Editor resource balance must be a non-negative, exactly representable Lua integer."
                     )
@@ -1666,11 +1820,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 constraints = descriptor["constraints"]
                 if descriptor["valueType"] == "integer":
                     maximum = constraints.get("max", _MAX_EXACT_LUA_INTEGER)
-                    if (
-                        type(value) is not int
-                        or isinstance(value, bool)
-                        or not constraints["min"] <= value <= maximum
-                    ):
+                    if type(value) is not int or isinstance(value, bool) or not constraints["min"] <= value <= maximum:
                         raise Hades2ValueError(
                             "hades2.saveEditor.error.invalidMutation",
                             "Save Editor player statistic must be an in-range integer.",
@@ -1688,12 +1838,21 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                         )
                     value = float(value)
         before = descriptor["before"]
-        no_change = (save_narrative.is_noop(self.document.lua_state, descriptor, value)
-                     if descriptor["domain"] in ("flags", "dialogue", "progression", "questObservation", "speechHistory")
-                     and entry_id.startswith(("flag:", "dialogue:", "dialogueReset:", "dialogueChoice:", "quest:", "questObservation:", "speech:"))
-                     else value == before)
+        no_change = (
+            save_narrative.is_noop(self.document.lua_state, descriptor, value)
+            if descriptor["domain"] in ("flags", "dialogue", "progression", "questObservation", "speechHistory")
+            and entry_id.startswith(
+                ("flag:", "dialogue:", "dialogueReset:", "dialogueChoice:", "quest:", "questObservation:", "speech:")
+            )
+            else value == before
+        )
+
         def update():
-            if no_change and descriptor.get("beforePresent", True) and not self._overlaps_pending_transaction(descriptor):
+            if (
+                no_change
+                and descriptor.get("beforePresent", True)
+                and not self._overlaps_pending_transaction(descriptor)
+            ):
                 self._pending.pop(entry_id, None)
             else:
                 self._pending[entry_id] = {
@@ -1704,8 +1863,14 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     "operation": operation,
                     "before": before,
                     "after": value,
-                    **({"ownerEvidence": descriptor["ownerEvidence"]} if descriptor["domain"] == "questRewards" else {}),
-                    **({"beforePresent": descriptor["beforePresent"]} if descriptor["domain"] in ("history", "resources") else {}),
+                    **(
+                        {"ownerEvidence": descriptor["ownerEvidence"]} if descriptor["domain"] == "questRewards" else {}
+                    ),
+                    **(
+                        {"beforePresent": descriptor["beforePresent"]}
+                        if descriptor["domain"] in ("history", "resources")
+                        else {}
+                    ),
                 }
 
         return self._mutate_pending(update, lambda: self.review(language=language))
@@ -1740,23 +1905,33 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                     "Save Editor mutation is no longer allowed.",
                 )
             if intent.get("ownerEvidence") != descriptor.get("ownerEvidence"):
-                raise save_advanced.AdvancedMutationError("Save Editor staged reward source has changed; remove and stage the claim again.", conflict=True)
-            if ((intent.get("typedBefore") != descriptor.get("typedBefore"))
-                    if intent["domain"] == "advanced" else
-                    (intent["before"] != descriptor["before"] or (intent["domain"] in ("history", "resources") and
-                     intent["beforePresent"] != descriptor["beforePresent"]))):
+                raise save_advanced.AdvancedMutationError(
+                    "Save Editor staged reward source has changed; remove and stage the claim again.", conflict=True
+                )
+            if (
+                (intent.get("typedBefore") != descriptor.get("typedBefore"))
+                if intent["domain"] == "advanced"
+                else (
+                    intent["before"] != descriptor["before"]
+                    or (
+                        intent["domain"] in ("history", "resources")
+                        and intent["beforePresent"] != descriptor["beforePresent"]
+                    )
+                )
+            ):
                 raise Hades2ValueError(
                     "hades2.saveEditor.error.invalidMutation",
                     "Save Editor staged owner is ambiguous or has changed.",
                 )
         self._apply_intent_batch(candidate, intents)
         save_quest_rewards.validate_batch(self.document.lua_state, intents, self._project_intent_batch_root)
-        save_relationships.validate_transaction_owners(self.document.lua_state, intents, self._project_intent_batch_root)
+        save_relationships.validate_transaction_owners(
+            self.document.lua_state, intents, self._project_intent_batch_root
+        )
         try:
             save_container.finalize_batch(candidate, intents)
             if semantic:
-                save_long_term.finalize_batch(
-                    candidate.lua_state, semantic, source=self.document.lua_state)
+                save_long_term.finalize_batch(candidate.lua_state, semantic, source=self.document.lua_state)
                 save_narrative.validate_batch(candidate.lua_state, semantic)
                 save_long_term.validate_batch(candidate.lua_state, semantic)
                 save_equipment.validate_batch(candidate.lua_state, semantic)
@@ -1768,14 +1943,18 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         return candidate
 
     def _overlaps_pending_transaction(self, descriptor):
-        return (save_quest_rewards.overlaps_pending_claim(self._pending.values(), descriptor)
-                or save_relationships.overlaps_pending_gift(self._pending.values(), descriptor))
+        return save_quest_rewards.overlaps_pending_claim(
+            self._pending.values(), descriptor
+        ) or save_relationships.overlaps_pending_gift(self._pending.values(), descriptor)
 
     def _validated_review_state(self, intents, language="en"):
         intents = tuple(intents)
         raw = any(intent["domain"] == "advanced" for intent in intents)
-        candidate = (Hades2SaveDocument.from_bytes(self.document.to_bytes()) if raw else
-                     SimpleNamespace(lua_state=clone_lua_value(self.document.lua_state)))
+        candidate = (
+            Hades2SaveDocument.from_bytes(self.document.to_bytes())
+            if raw
+            else SimpleNamespace(lua_state=clone_lua_value(self.document.lua_state))
+        )
         result = self._apply_and_validate_intents(candidate, intents, language)
         if raw:
             try:
@@ -1796,19 +1975,22 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             # A staged identity must still resolve uniquely on the pinned source.
             # Reject a stale or ambiguous preview before linked effects are shown.
             descriptor, row = self._pending_action_row(intent["id"], language)
-            if (intent["operation"] not in descriptor["mutationKinds"]
-                    or (intent.get("typedBefore") != descriptor.get("typedBefore")
-                        if intent["domain"] == "advanced" else
-                        (intent["before"] != descriptor["before"] or (intent["domain"] in ("history", "resources") and
-                         intent["beforePresent"] != descriptor["beforePresent"])))):
+            if intent["operation"] not in descriptor["mutationKinds"] or (
+                intent.get("typedBefore") != descriptor.get("typedBefore")
+                if intent["domain"] == "advanced"
+                else (
+                    intent["before"] != descriptor["before"]
+                    or (
+                        intent["domain"] in ("history", "resources")
+                        and intent["beforePresent"] != descriptor["beforePresent"]
+                    )
+                )
+            ):
                 raise Hades2ValueError(
                     "hades2.saveEditor.error.invalidMutation",
                     "Save Editor staged owner is ambiguous or has changed.",
                 )
-            direct.append({
-                key: intent[key]
-                for key in ("id", "domain", "rawId", "operation", "before", "after")
-            })
+            direct.append({key: intent[key] for key in ("id", "domain", "rawId", "operation", "before", "after")})
             action_rows[intent["id"]] = row
             action_descriptors[intent["id"]] = descriptor
 
@@ -1831,38 +2013,60 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         for intent in intents:
             row = action_rows[intent["id"]]
             descriptor = action_descriptors[intent["id"]]
-            actions.append({
-                "id": intent["id"],
-                "entryId": intent["id"],
-                "entityId": row.get("entityId") or "entry:" + intent["id"],
-                "entityName": row.get("entityName") or row.get("name") or intent["rawId"],
-                "domain": intent["domain"],
-                "rawId": intent["rawId"],
-                "name": row.get("name") or intent["rawId"],
-                "englishName": row.get("englishName") or row.get("name") or intent["rawId"],
-                "operation": intent["operation"],
-                "before": intent["before"],
-                "after": intent["after"],
-                "valueType": row.get("valueType", "unknown"),
-                "mutationKinds": list(row.get("mutationKinds") or descriptor.get("mutationKinds", ())),
-                "constraints": dict(row.get("constraints") or {}),
-                "choices": list(row.get("choices") or ()),
-                "choiceNames": dict(row.get("choiceNames") or {}),
-                "choiceDescriptions": dict(row.get("choiceDescriptions") or {}),
-                "content": row.get("content", []),
-                "hostName": row.get("hostName"),
-                **({"beforePresent": intent["beforePresent"], "afterPresent": True} if intent["domain"] in ("history", "resources") else {}),
-                "effects": [
-                    self._present_linked_effect(effect, language)
-                    for effect in effects_by_action.get(intent["id"], [])
-                ],
-                **({"typedBefore": intent["typedBefore"], "typedAfter": intent["typedAfter"],
-                    "typedValue": intent["typedAfter"], "beforePresent": intent["beforePresent"],
-                    "afterPresent": intent["afterPresent"], "warning": save_advanced.warning(language),
-                    "valueType": ("binary" if (intent["typedBefore"] if intent["operation"] == "unset" else intent["typedAfter"]).get("encoding") == "base64" else
-                        (intent["typedBefore"] if intent["operation"] == "unset" else intent["typedAfter"])["luaType"])}
-                   if intent["domain"] == "advanced" else {}),
-            })
+            actions.append(
+                {
+                    "id": intent["id"],
+                    "entryId": intent["id"],
+                    "entityId": row.get("entityId") or "entry:" + intent["id"],
+                    "entityName": row.get("entityName") or row.get("name") or intent["rawId"],
+                    "domain": intent["domain"],
+                    "rawId": intent["rawId"],
+                    "name": row.get("name") or intent["rawId"],
+                    "englishName": row.get("englishName") or row.get("name") or intent["rawId"],
+                    "operation": intent["operation"],
+                    "before": intent["before"],
+                    "after": intent["after"],
+                    "valueType": row.get("valueType", "unknown"),
+                    "mutationKinds": list(row.get("mutationKinds") or descriptor.get("mutationKinds", ())),
+                    "constraints": dict(row.get("constraints") or {}),
+                    "choices": list(row.get("choices") or ()),
+                    "choiceNames": dict(row.get("choiceNames") or {}),
+                    "choiceDescriptions": dict(row.get("choiceDescriptions") or {}),
+                    "content": row.get("content", []),
+                    "hostName": row.get("hostName"),
+                    **(
+                        {"beforePresent": intent["beforePresent"], "afterPresent": True}
+                        if intent["domain"] in ("history", "resources")
+                        else {}
+                    ),
+                    "effects": [
+                        self._present_linked_effect(effect, language)
+                        for effect in effects_by_action.get(intent["id"], [])
+                    ],
+                    **(
+                        {
+                            "typedBefore": intent["typedBefore"],
+                            "typedAfter": intent["typedAfter"],
+                            "typedValue": intent["typedAfter"],
+                            "beforePresent": intent["beforePresent"],
+                            "afterPresent": intent["afterPresent"],
+                            "warning": save_advanced.warning(language),
+                            "valueType": (
+                                "binary"
+                                if (
+                                    intent["typedBefore"] if intent["operation"] == "unset" else intent["typedAfter"]
+                                ).get("encoding")
+                                == "base64"
+                                else (
+                                    intent["typedBefore"] if intent["operation"] == "unset" else intent["typedAfter"]
+                                )["luaType"]
+                            ),
+                        }
+                        if intent["domain"] == "advanced"
+                        else {}
+                    ),
+                }
+            )
 
         changes = direct + effects
         return {
@@ -1887,8 +2091,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         intents = tuple(intents)
         candidate = Hades2SaveDocument.from_bytes(self.document.to_bytes())
         self._apply_intent_batch(candidate, intents, arcana_paths=arcana_paths)
-        save_long_term.finalize_batch(candidate.lua_state, intents, source=self.document.lua_state,
-                                      arcana_paths=arcana_paths)
+        save_long_term.finalize_batch(
+            candidate.lua_state, intents, source=self.document.lua_state, arcana_paths=arcana_paths
+        )
         save_container.finalize_batch(candidate, intents)
         return candidate.lua_state
 
@@ -1923,10 +2128,15 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             save_narrative.apply_intent(document.lua_state, intent)
             return
         path = intent["path"]
-        owner = (lua_owner(document.lua_state, path[:-1], create=True)
-                 if intent["domain"] == "resources" else _lua_path(document.lua_state, path[:-1]))
+        owner = (
+            lua_owner(document.lua_state, path[:-1], create=True)
+            if intent["domain"] == "resources"
+            else _lua_path(document.lua_state, path[:-1])
+        )
         if not isinstance(owner, LuaTable):
-            raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor mutation owner is not a table.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.invalidMutation", "Save Editor mutation owner is not a table."
+            )
         key = path[-1]
         operation = intent["operation"]
         if operation in ("set", "setEnum", "setCounter"):
@@ -1957,7 +2167,9 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
                 except KeyError:
                     pass
             return
-        raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor mutation operation is unsupported.")
+        raise Hades2ValueError(
+            "hades2.saveEditor.error.invalidMutation", "Save Editor mutation operation is unsupported."
+        )
 
     @staticmethod
     def _draft_path(path):
@@ -1976,19 +2188,27 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             continuous = True
             for intent in self._pending.values():
                 changed = self._draft_path(intent["path"])
-                table_change = any(intent.get(key, {}).get("luaType") == "table"
-                                   for key in ("typedBefore", "typedAfter"))
+                table_change = any(
+                    intent.get(key, {}).get("luaType") == "table" for key in ("typedBefore", "typedAfter")
+                )
                 structural = intent["operation"] not in ("set", "setEnum") or table_change
-                if structural and path[:len(changed)] == changed:
+                if structural and path[: len(changed)] == changed:
                     continuous = False
                     break
                 # Container vectors compact after removal; their numeric keys
                 # cannot prove that an old slot still names the same element.
-                vector = ([{"saveContainer": "payload"}] if changed[:1] == [{"saveContainer": "payload"}]
-                          else [{"saveContainer": "header"}, "notable_lua_data"])
-                if intent["operation"] == "unset" and len(changed) == len(vector) + 1 \
-                        and changed[:len(vector)] == vector and path[:len(vector)] == vector \
-                        and (len(path) == len(vector) or path[len(vector)] >= changed[len(vector)]):
+                vector = (
+                    [{"saveContainer": "payload"}]
+                    if changed[:1] == [{"saveContainer": "payload"}]
+                    else [{"saveContainer": "header"}, "notable_lua_data"]
+                )
+                if (
+                    intent["operation"] == "unset"
+                    and len(changed) == len(vector) + 1
+                    and changed[: len(vector)] == vector
+                    and path[: len(vector)] == vector
+                    and (len(path) == len(vector) or path[len(vector)] >= changed[len(vector)])
+                ):
                     continuous = False
                     break
             if continuous:

@@ -1,4 +1,5 @@
 """Hades room/reward identities and explicit one-shot payload validation."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -10,9 +11,15 @@ from .schema import RESOURCE_IDS, WORLD_COMMANDS, invalid_value, number
 _DATA = json.loads(Path(__file__).with_name('world_catalog.json').read_text())
 REWARDS = _DATA['rewards']
 GENERIC_ROUTES = frozenset(('combat', 'story', 'shop', 'reprieve', 'miniboss'))
-OCCURRENCE_TARGETS = frozenset((
-    'npc:Sisyphus', 'npc:Eurydice', 'npc:Patroclus', 'npc:Thanatos', 'shop:Charon',
-))
+OCCURRENCE_TARGETS = frozenset(
+    (
+        'npc:Sisyphus',
+        'npc:Eurydice',
+        'npc:Patroclus',
+        'npc:Thanatos',
+        'shop:Charon',
+    )
+)
 # Names and Generate-row grouping are presentation only; the resident never
 # reads them, so they stay outside its definitions identity.
 _PRESENTATION_FIELDS = frozenset(('names', 'group', 'section', 'sectionNames'))
@@ -31,8 +38,10 @@ def world_descriptions():
 
 
 def runtime_definitions():
-    return {identifier: {key: value for key, value in row.items() if key not in _PRESENTATION_FIELDS}
-            for identifier, row in REWARDS.items()}
+    return {
+        identifier: {key: value for key, value in row.items() if key not in _PRESENTATION_FIELDS}
+        for identifier, row in REWARDS.items()
+    }
 
 
 def runtime_definitions_identity(definitions):
@@ -78,8 +87,7 @@ def mutation_params(command, params):
             if room == 'current':
                 raise invalid_value()
         else:
-            if (not isinstance(reward, str) or reward not in REWARDS
-                    or not REWARDS[reward]['doorAllowed']):
+            if not isinstance(reward, str) or reward not in REWARDS or not REWARDS[reward]['doorAllowed']:
                 raise invalid_value()
             result['reward'] = reward
         result['room'] = room

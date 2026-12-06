@@ -116,8 +116,11 @@ def supported_reference_path(name: str) -> Path:
     Only `@supportedBuild/<name>` appResources reach the App. An undeclared file
     is never read, in a checkout or in the App.
     """
-    destinations = [item.get('destination') for item in _RAW_MODULE.get('appResources', ())
-                    if isinstance(item, dict) and item.get('source') == '@supportedBuild/' + name]
+    destinations = [
+        item.get('destination')
+        for item in _RAW_MODULE.get('appResources', ())
+        if isinstance(item, dict) and item.get('source') == '@supportedBuild/' + name
+    ]
     if len(destinations) != 1 or not isinstance(destinations[0], str):
         raise LookupError(f'Hades II reference file {name!r} is not a declared supportedBuild app resource.')
     return MODULE_MANIFEST.module_resource_path(destinations[0])

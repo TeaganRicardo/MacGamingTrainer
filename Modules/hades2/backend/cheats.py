@@ -36,6 +36,7 @@ def _disable_all_label(language: str) -> str:
         raise ValueError(f"Host.strings is missing host.disableAll for {language}.")
     return str(json.loads(match[1]))
 
+
 def _resolve_terms(template: str, language: str, terminology: TerminologyRegistry) -> str:
     def replace(match: re.Match[str]) -> str:
         term = terminology.get(match.group(1))

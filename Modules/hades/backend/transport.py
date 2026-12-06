@@ -1,4 +1,5 @@
 """Exact-build x86_64 Hades Lua calls via shared-memory mailbox or LLDB fallback."""
+
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,12 @@ from .operation_budgets import (
     PROCESS_CONTROL_TIMEOUT_SECONDS,
 )
 
-sys.path.insert(0, subprocess.check_output(['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=LLDB_MODULE_PATH_TIMEOUT_SECONDS).strip())
+sys.path.insert(
+    0,
+    subprocess.check_output(
+        ['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=LLDB_MODULE_PATH_TIMEOUT_SECONDS
+    ).strip(),
+)
 import lldb
 
 
@@ -97,7 +103,9 @@ class HadesLuaTransport:
     def alive(self):
         self._drain()
         return self.process is not None and self.process.GetState() not in (
-            lldb.eStateExited, lldb.eStateDetached, lldb.eStateInvalid,
+            lldb.eStateExited,
+            lldb.eStateDetached,
+            lldb.eStateInvalid,
         )
 
     def attach(self, pid, executable):
@@ -119,9 +127,11 @@ class HadesLuaTransport:
         try:
             image = self.target.GetModuleAtIndex(0)
             image_path = Path(str(image.GetFileSpec())).resolve()
-            if (image.GetUUIDString() != self.supported_build['uuid']
-                    or not self.target.GetTriple().startswith(self.supported_build['architecture'] + '-')
-                    or image_path != Path(executable).resolve()):
+            if (
+                image.GetUUIDString() != self.supported_build['uuid']
+                or not self.target.GetTriple().startswith(self.supported_build['architecture'] + '-')
+                or image_path != Path(executable).resolve()
+            ):
                 raise failure('incompatible', 'unsupportedBuild')
             base = image.GetObjectFileHeaderAddress().GetLoadAddress(self.target)
             if base == lldb.LLDB_INVALID_ADDRESS:
@@ -135,8 +145,7 @@ class HadesLuaTransport:
                         raise failure('incompatible', 'unsupportedBuild', 'Function prefix mismatch: ' + name)
                 self.addresses[name] = address
             self.native_mailbox_library = (
-                prepare_command_mailbox(self, lldb)
-                if getattr(self, 'mailbox_mode', 'lldb') == 'mailbox' else None
+                prepare_command_mailbox(self, lldb) if getattr(self, 'mailbox_mode', 'lldb') == 'mailbox' else None
             )
             self.tainted = False
             self._resume(time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS)
@@ -195,7 +204,7 @@ class HadesLuaTransport:
                 return
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
-            time.sleep(.005)
+            time.sleep(0.005)
         self._drain()
         if not self.alive():
             raise failure('not_connected', 'notConnected')
@@ -222,7 +231,7 @@ class HadesLuaTransport:
                 return
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
-            time.sleep(.005)
+            time.sleep(0.005)
         raise failure('resume_timeout', 'resumeFailed')
 
     def resume(self, deadline):
@@ -301,11 +310,14 @@ class HadesLuaTransport:
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
             if self.process.GetState() != lldb.eStateStopped:
-                time.sleep(.005)
+                time.sleep(0.005)
                 continue
-            matches = [thread for thread in self.process
-                       if thread.GetStopReason() == lldb.eStopReasonBreakpoint
-                       and thread.GetStopReasonDataAtIndex(0) == breakpoint.GetID()]
+            matches = [
+                thread
+                for thread in self.process
+                if thread.GetStopReason() == lldb.eStopReasonBreakpoint
+                and thread.GetStopReasonDataAtIndex(0) == breakpoint.GetID()
+            ]
             if not matches:
                 none_reason = getattr(lldb, 'eStopReasonNone', 0)
                 reasons = [
@@ -316,7 +328,8 @@ class HadesLuaTransport:
                 raise failure('unexpected_stop', 'unexpectedStop', ', '.join(reasons) if reasons else None)
             thread = matches[0]
             state = self.process.ReadPointerFromMemory(
-                self.addresses['_ZN3sgg13ScriptManager13LUA_INTERFACEE'], error,
+                self.addresses['_ZN3sgg13ScriptManager13LUA_INTERFACEE'],
+                error,
             )
             if thread.GetName() == 'MainThread' and state and error.Success():
                 breakpoint.SetEnabled(False)
@@ -417,8 +430,9 @@ class HadesLuaTransport:
             thread, state = self._boundary()
             error = lldb.SBError()
             capacity = 262144
-            scratch = self.process.AllocateMemory(len(payload) + 1 + capacity + 1,
-                lldb.ePermissionsReadable | lldb.ePermissionsWritable, error)
+            scratch = self.process.AllocateMemory(
+                len(payload) + 1 + capacity + 1, lldb.ePermissionsReadable | lldb.ePermissionsWritable, error
+            )
             if error.Fail() or not scratch:
                 raise failure('memory_error', 'debuggerCall', str(error))
             if self.process.WriteMemory(scratch, payload + b'\0', error) != len(payload) + 1 or error.Fail():
@@ -504,9 +518,15 @@ class HadesLuaTransport:
         finally:
             primary_error = sys.exc_info()[1]
             emit_boundary(
-                self, thread=thread, mutating=mutating, elapsed=time.monotonic() - started,
-                expression_elapsed=expression_elapsed, timeout_microseconds=EXPRESSION_TIMEOUT_MICROSECONDS,
-                phase=confirmed_phase, phase_observation=phase_observation, error=primary_error,
+                self,
+                thread=thread,
+                mutating=mutating,
+                elapsed=time.monotonic() - started,
+                expression_elapsed=expression_elapsed,
+                timeout_microseconds=EXPRESSION_TIMEOUT_MICROSECONDS,
+                phase=confirmed_phase,
+                phase_observation=phase_observation,
+                error=primary_error,
                 breakpoint_reason=getattr(lldb, 'eStopReasonBreakpoint', None),
                 expression_error=expression_error,
             )
@@ -542,7 +562,7 @@ class HadesLuaTransport:
                 self._drain()
                 if self.process.GetState() == lldb.eStateExited:
                     return
-                time.sleep(.005)
+                time.sleep(0.005)
             raise failure('outcome_unknown', 'luaTerminationFailed', 'Kill returned without an observed process exit')
         except Exception as error:
             detail = self._record_cleanup_failure('terminate_interrupted_process', error)
@@ -593,10 +613,10 @@ class HadesLuaTransport:
             self.detach()
         except Exception as cleanup_error:
             stage, detail = self.cleanup_failure or (
-                'detach', getattr(cleanup_error, 'diagnostic', None) or str(cleanup_error)
+                'detach',
+                getattr(cleanup_error, 'diagnostic', None) or str(cleanup_error),
             )
-            state_note = (f'pid={self.pid} still attached' if self.process is not None
-                          else 'cleanup incomplete')
+            state_note = f'pid={self.pid} still attached' if self.process is not None else 'cleanup incomplete'
             note = f'rollback {stage} failed ({state_note}): {detail}'
             if hasattr(error, 'diagnostic'):
                 error.diagnostic = f'{error.diagnostic}; {note}' if error.diagnostic else note

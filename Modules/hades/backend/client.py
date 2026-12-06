@@ -1,4 +1,5 @@
 """Bundled-Python client for the Hades-owned Xcode-Python debugger worker."""
+
 import os
 from pathlib import Path
 
@@ -13,24 +14,26 @@ from .operation_budgets import (
 from .recovery import process_identity
 from .schema import DEFERRED_TRAIT_COMMANDS, DEFERRED_WORLD_COMMANDS, MUTATING_COMMANDS
 
-_KNOWN_PRE_MUTATION_ERROR_CODES = frozenset((
-    'not_connected',
-    'debugger_lost',
-    'attach_denied',
-    'debugger_configuration',
-    'incompatible',
-    'invalid_value',
-    'stale_target',
-    'stale_room',
-    'stale_door',
-    'runtime_not_ready',
-    'stop_timeout',
-    'stop_failed',
-    'unexpected_stop',
-    'memory_error',
-    'detach_failed',
-    'lua_error',
-))
+_KNOWN_PRE_MUTATION_ERROR_CODES = frozenset(
+    (
+        'not_connected',
+        'debugger_lost',
+        'attach_denied',
+        'debugger_configuration',
+        'incompatible',
+        'invalid_value',
+        'stale_target',
+        'stale_room',
+        'stale_door',
+        'runtime_not_ready',
+        'stop_timeout',
+        'stop_failed',
+        'unexpected_stop',
+        'memory_error',
+        'detach_failed',
+        'lua_error',
+    )
+)
 
 
 class HadesRuntimeClient:
@@ -41,6 +44,7 @@ class HadesRuntimeClient:
         if method in DEFERRED_TRAIT_COMMANDS or method in DEFERRED_WORLD_COMMANDS:
             return SIDECAR_DEFERRED_TRAIT_TIMEOUT_SECONDS
         return SIDECAR_DEFAULT_TIMEOUT_SECONDS
+
     def __init__(self, sidecar=None, *, recovery, identity=process_identity):
         self.sidecar = sidecar or self._new_sidecar()
         self.connected = False
@@ -59,7 +63,9 @@ class HadesRuntimeClient:
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
         return JsonLineSidecarClient(
             ['/usr/bin/xcrun', 'python3', '-u', '-m', 'games.hades.time_warp_worker'],
-            cwd=backend, env=environment, reply_timeout_seconds=SIDECAR_CONNECT_TIMEOUT_SECONDS,
+            cwd=backend,
+            env=environment,
+            reply_timeout_seconds=SIDECAR_CONNECT_TIMEOUT_SECONDS,
             child_owns_cleanup=True,
         )
 
@@ -78,7 +84,9 @@ class HadesRuntimeClient:
         pending = self.recovery.begin(self.pid, self.process_identity, method)
         try:
             response = sidecar.request(
-                method, params or {}, allow_start=method == 'connect',
+                method,
+                params or {},
+                allow_start=method == 'connect',
                 outcome_unknown_on_loss=True,
             )
         except SidecarStartError as error:
@@ -93,8 +101,11 @@ class HadesRuntimeClient:
             else:
                 self.recovery.complete(pending)
             key = 'outcomeUnknown' if error.outcome_unknown else 'debuggerLost'
-            raise AdapterError('outcome_unknown' if error.outcome_unknown else 'debugger_lost',
-                               'hades.error.' + key, diagnostic=str(error)) from error
+            raise AdapterError(
+                'outcome_unknown' if error.outcome_unknown else 'debugger_lost',
+                'hades.error.' + key,
+                diagnostic=str(error),
+            ) from error
         self._require_current_lifetime(lifetime)
         worker_state = response.get('state')
         if worker_state is not None and not isinstance(worker_state, dict):
@@ -104,9 +115,11 @@ class HadesRuntimeClient:
             raise AdapterError('debugger_protocol', 'hades.error.debuggerProtocol')
         error = response.get('error')
         if error is not None:
-            if (not isinstance(error, dict)
-                    or not isinstance(error.get('code'), str)
-                    or not isinstance(error.get('presentation'), str)):
+            if (
+                not isinstance(error, dict)
+                or not isinstance(error.get('code'), str)
+                or not isinstance(error.get('presentation'), str)
+            ):
                 self.sidecar.close()
                 self.connected = False
                 self.uncertain_pid = self.pid
@@ -149,9 +162,13 @@ class HadesRuntimeClient:
             ack_seq = worker_state.get('ackSequence')
             ack_id = worker_state.get('ackId')
             ack_method = worker_state.get('ackMethod')
-            if (type(ack_seq) is not int or ack_seq <= 0
-                    or not isinstance(ack_id, str) or not ack_id
-                    or ack_method != method):
+            if (
+                type(ack_seq) is not int
+                or ack_seq <= 0
+                or not isinstance(ack_id, str)
+                or not ack_id
+                or ack_method != method
+            ):
                 self.sidecar.close()
                 self.connected = False
                 self.uncertain_pid = self.pid
@@ -266,6 +283,7 @@ class HadesRuntimeClient:
     def status(self):
         if not self.connected:
             from .adapter import HadesAdapter
+
             return HadesAdapter._offline()
         return self._call('status')
 
@@ -302,6 +320,7 @@ class HadesRuntimeClient:
         self.connected = False
         self.game_speed_actual = None
         from .adapter import HadesAdapter
+
         return HadesAdapter._offline()
 
     def close(self):

@@ -7,6 +7,7 @@ and the Hades presentation-error exit live together here.
 Resident Lua commands are a separate internal interface behind
 Hades2ResidentSession and intentionally do not consume this registry.
 """
+
 import copy
 import math
 import subprocess
@@ -124,9 +125,14 @@ def _generate_chamber_facility(raw):
     params = _params(raw)
     facility = params.get("facility")
     token = params.get("scopeToken")
-    if (type(facility) is not str or not 1 <= len(facility) <= 48
-            or not facility.isascii() or not facility.isidentifier()
-            or type(token) is not str or not 1 <= len(token) <= 128):
+    if (
+        type(facility) is not str
+        or not 1 <= len(facility) <= 48
+        or not facility.isascii()
+        or not facility.isidentifier()
+        or type(token) is not str
+        or not 1 <= len(token) <= 128
+    ):
         raise Hades2ValueError("hades2.facility.unavailable.stale", "请刷新当前房间后再生成房间设施。")
     return {"facility": facility, "scopeToken": token}
 
@@ -218,11 +224,7 @@ def _set_stat(raw):
     if locked is False and "value" in params:
         raise Hades2ValueError("hades2.error.statUnlockValue", "解锁属性时不应携带属性值。")
     if locked is not False and not (locked is True and "value" not in params):
-        if (
-            type(value) not in (int, float)
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-        ):
+        if type(value) not in (int, float) or isinstance(value, bool) or not math.isfinite(value):
             raise Hades2ValueError("hades2.error.statFinite", "属性值必须为有限数值。")
         if rule.get("integer") and type(value) is not int:
             raise Hades2ValueError(rule["error_key"], rule["error"])
@@ -323,12 +325,7 @@ def _chaos_pair(raw):
     params = _params(raw)
     blessing = params.get("blessing")
     curse = params.get("curse")
-    if (
-        not isinstance(blessing, str)
-        or not blessing
-        or not isinstance(curse, str)
-        or not curse
-    ):
+    if not isinstance(blessing, str) or not blessing or not isinstance(curse, str) or not curse:
         raise Hades2ValueError("hades2.error.selectReward", "请选择掉落物或祝福。")
     if "encounters" in params:
         encounters = params["encounters"]
@@ -352,10 +349,7 @@ def _trait_mutation(command):
     def validate(raw):
         params = _params(raw)
         required_strings = ("generationId", "runId", "instanceId", "trait", "family")
-        if any(
-            not isinstance(params.get(key), str) or not params[key]
-            for key in required_strings
-        ):
+        if any(not isinstance(params.get(key), str) or not params[key] for key in required_strings):
             raise Hades2ValueError("hades2.error.selectCurrentTrait", "请选择当前局祝福。")
         level = params.get("expectedLevel")
         if type(level) is not int or level < 1:
@@ -378,11 +372,7 @@ def _trait_mutation(command):
             raise Hades2ValueError("hades2.error.selectCurrentTrait", "请选择当前局效果。")
         if command == "set_trait_level":
             target_level = params.get("targetLevel")
-            if (
-                type(target_level) is not int
-                or target_level <= level
-                or target_level > MAX_TRAIT_LEVEL
-            ):
+            if type(target_level) is not int or target_level <= level or target_level > MAX_TRAIT_LEVEL:
                 raise Hades2ValueError("hades2.error.traitLevelTargetInvalid", "目标等级必须高于当前等级。")
         if command == "set_trait_rarity":
             if params.get("rarity") not in BOON_RARITY_TARGETS:
@@ -407,10 +397,7 @@ def _boon_rarity(raw):
     }
     if config["target"] not in BOON_RARITY_TARGETS:
         raise Hades2ValueError("hades2.error.invalidRarityTarget", "最低稀有度无效。")
-    if (
-        type(config["forceLegendary"]) is not bool
-        or type(config["forceDuo"]) is not bool
-    ):
+    if type(config["forceLegendary"]) is not bool or type(config["forceDuo"]) is not bool:
         raise Hades2ValueError("hades2.error.invalidLegendaryDuo", "Legendary / Duo 设置无效。")
     return config
 
@@ -539,8 +526,12 @@ def _save_editor_detail(raw):
     params = _params(raw)
     entry_id = params.get("entryId")
     language = params.get("language", "zh-CN")
-    if (not isinstance(entry_id, str) or not entry_id.startswith(("investigate:", "advanced:", "save-container:"))
-            or len(entry_id) <= 9 or language not in ("en", "zh-CN")):
+    if (
+        not isinstance(entry_id, str)
+        or not entry_id.startswith(("investigate:", "advanced:", "save-container:"))
+        or len(entry_id) <= 9
+        or language not in ("en", "zh-CN")
+    ):
         raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor investigation identity is invalid.")
     return {"entryId": entry_id, "language": language}
 
@@ -556,8 +547,7 @@ def _save_editor_language(raw):
 def _save_editor_apply(raw):
     params = _params(raw)
     entries = params.get("draftEntryIds", [])
-    if not isinstance(entries, list) or any(
-            not isinstance(entry, str) or not entry for entry in entries):
+    if not isinstance(entries, list) or any(not isinstance(entry, str) or not entry for entry in entries):
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor draft identities are invalid.")
     allow_running = params.get("allowRunning", True)
     if type(allow_running) is not bool:
@@ -570,7 +560,11 @@ def _save_editor_stage(raw):
     entry_id = params.get("entryId")
     operation = params.get("operation")
     language = params.get("language", "zh-CN")
-    if not isinstance(entry_id, str) or not entry_id or (len(entry_id) > 512 and not entry_id.startswith(("advanced:", "save-container:"))):
+    if (
+        not isinstance(entry_id, str)
+        or not entry_id
+        or (len(entry_id) > 512 and not entry_id.startswith(("advanced:", "save-container:")))
+    ):
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor mutation entry is invalid.")
     if operation not in SAVE_EDITOR_MUTATION_KINDS:
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor mutation operation is invalid.")
@@ -586,8 +580,14 @@ def _save_editor_unstage(raw):
     params = _params(raw)
     entry_id = params.get("entryId")
     language = params.get("language", "zh-CN")
-    if not isinstance(entry_id, str) or not entry_id or (len(entry_id) > 512 and not entry_id.startswith(("advanced:", "save-container:"))):
-        raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor staged action identity is invalid.")
+    if (
+        not isinstance(entry_id, str)
+        or not entry_id
+        or (len(entry_id) > 512 and not entry_id.startswith(("advanced:", "save-container:")))
+    ):
+        raise Hades2ValueError(
+            "hades2.saveEditor.error.invalidMutation", "Save Editor staged action identity is invalid."
+        )
     if language not in ("en", "zh-CN"):
         raise Hades2ValueError("hades2.saveEditor.error.invalidQuery", "Save Editor language is unsupported.")
     return {"entryId": entry_id, "language": language}
@@ -774,8 +774,21 @@ _COMMAND_SPECS = (
         reply_kind="snapshot",
     ),
     _spec("runtime_reset", inner=0.0, invoke=_direct("runtime_reset"), reply_kind="snapshot"),
-    _spec("reset_desired", inner=MAILBOX_COMMAND_BUDGET_SECONDS, invoke=_direct("reset_desired"), reply_kind="snapshot", offline=True),
-    _spec("set_desired", inner=MAILBOX_COMMAND_BUDGET_SECONDS, validate=_set_desired, invoke=_set_desired_invoke, reply_kind="patch", offline=True),
+    _spec(
+        "reset_desired",
+        inner=MAILBOX_COMMAND_BUDGET_SECONDS,
+        invoke=_direct("reset_desired"),
+        reply_kind="snapshot",
+        offline=True,
+    ),
+    _spec(
+        "set_desired",
+        inner=MAILBOX_COMMAND_BUDGET_SECONDS,
+        validate=_set_desired,
+        invoke=_set_desired_invoke,
+        reply_kind="patch",
+        offline=True,
+    ),
     _spec("set_vital", validate=_set_vital),
     _spec("set_counter", validate=_set_counter),
     _spec("lock_vital", validate=_lock_vital),

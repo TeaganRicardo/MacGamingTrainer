@@ -1,4 +1,5 @@
 """Hades I sidecar extension for game-wide sgg::App::TimeScale control."""
+
 import sys
 
 from core.adapter import AdapterError
@@ -33,9 +34,12 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
                 reset = type(value) in (int, float) and value == 1
                 speed = self.time_warp.reset() if reset else self.time_warp.set_speed(value)
             return {'connected': True, 'pid': self.transport.pid, 'gameSpeed': speed}
-        if (method == 'disconnect' and self.transport.alive()
-                and not getattr(self.transport, 'cleanup_pending', False)
-                and not getattr(self.transport, 'vm_interrupted', False)):
+        if (
+            method == 'disconnect'
+            and self.transport.alive()
+            and not getattr(self.transport, 'cleanup_pending', False)
+            and not getattr(self.transport, 'vm_interrupted', False)
+        ):
             # Never detach after an uncertain native reset: the attachment is
             # the sole same-process recovery opportunity.
             self.time_warp.reset()
@@ -49,17 +53,25 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
         # clock lease before detach. This is verified stopped-process cleanup,
         # not replay of the uncertain Lua/one-shot mutation. An interrupted VM
         # instead follows transport.close()'s existing forced-termination path.
-        if (self.transport.alive() and not getattr(self.transport, 'cleanup_pending', False)
-                and not getattr(self.transport, 'vm_interrupted', False)):
+        if (
+            self.transport.alive()
+            and not getattr(self.transport, 'cleanup_pending', False)
+            and not getattr(self.transport, 'vm_interrupted', False)
+        ):
             try:
                 if getattr(self.transport, 'tainted', False):
                     self.time_warp.reset_for_close()
                 else:
                     self.time_warp.reset()
             except Exception as error:
-                if (getattr(error, 'code', None) == 'not_connected' or not self.transport.alive()
-                        or (getattr(error, 'code', None) != 'outcome_unknown'
-                            and not getattr(self.transport, 'tainted', False))):
+                if (
+                    getattr(error, 'code', None) == 'not_connected'
+                    or not self.transport.alive()
+                    or (
+                        getattr(error, 'code', None) != 'outcome_unknown'
+                        and not getattr(self.transport, 'tainted', False)
+                    )
+                ):
                     self.transport.close()
                 raise
         self.transport.close()

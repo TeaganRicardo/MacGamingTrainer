@@ -4,6 +4,7 @@ The supported-build manifest below owns card identities, costs and automatic
 requirements. Native menus spend resources and mount runtime traits separately;
 these edits change the durable loadout and its derived Save projections.
 """
+
 import itertools
 import json
 import math
@@ -24,17 +25,31 @@ LAYOUT = (
 # MetaUpgradeData.lua, after native inheritance. BonusDodge's old automatic
 # requirements are commented out in this build, so it remains a manual card.
 CARDS = {
-    "ChanneledCast": (1, None), "HealthRegen": (1, None),
-    "LowManaDamageBonus": (2, None), "CastCount": (3, None),
-    "SorceryRegenUpgrade": (0, "neighbor"), "CastBuff": (2, None),
-    "BonusHealth": (2, None), "BonusDodge": (1, None), "ManaOverTime": (5, None),
-    "MagicCrit": (2, None), "SprintShield": (1, None), "LastStand": (4, None),
-    "MaxHealthPerRoom": (0, "costs1to5"), "StatusVulnerability": (5, None),
-    "ChanneledBlock": (3, None), "DoorReroll": (3, None), "StartingGold": (5, None),
-    "MetaToRunUpgrade": (3, None), "RarityBoost": (5, None),
-    "BonusRarity": (0, "duplicates2"), "TradeOff": (0, "allNeighbors"),
-    "ScreenReroll": (4, None), "LowHealthBonus": (4, None),
-    "EpicRarityBoost": (0, "otherRowOrColumn"), "CardDraw": (0, "oneToThree"),
+    "ChanneledCast": (1, None),
+    "HealthRegen": (1, None),
+    "LowManaDamageBonus": (2, None),
+    "CastCount": (3, None),
+    "SorceryRegenUpgrade": (0, "neighbor"),
+    "CastBuff": (2, None),
+    "BonusHealth": (2, None),
+    "BonusDodge": (1, None),
+    "ManaOverTime": (5, None),
+    "MagicCrit": (2, None),
+    "SprintShield": (1, None),
+    "LastStand": (4, None),
+    "MaxHealthPerRoom": (0, "costs1to5"),
+    "StatusVulnerability": (5, None),
+    "ChanneledBlock": (3, None),
+    "DoorReroll": (3, None),
+    "StartingGold": (5, None),
+    "MetaToRunUpgrade": (3, None),
+    "RarityBoost": (5, None),
+    "BonusRarity": (0, "duplicates2"),
+    "TradeOff": (0, "allNeighbors"),
+    "ScreenReroll": (4, None),
+    "LowHealthBonus": (4, None),
+    "EpicRarityBoost": (0, "otherRowOrColumn"),
+    "CardDraw": (0, "oneToThree"),
 }
 _MAX = 9_007_199_254_740_991
 _REMOVE_FIELD = object()
@@ -150,19 +165,26 @@ def rows(root, language="zh-CN", game_path=None, *, include_absent=False):
             except AmbiguousLuaKeyError:
                 value, field_state = None, "ambiguous"
             row = {
-                "id": "card:{}:{}".format(name, field), "domain": "progression",
-                "rawId": name, "path": ["GameState", "MetaUpgradeState", name, field],
+                "id": "card:{}:{}".format(name, field),
+                "domain": "progression",
+                "rawId": name,
+                "path": ["GameState", "MetaUpgradeState", name, field],
                 "name": title + " · " + labels[0 if zh else 1],
-                "englishName": en + " · " + labels[1], "value": value,
-                "valueType": kind, "editable": field_state is None,
+                "englishName": en + " · " + labels[1],
+                "value": value,
+                "valueType": kind,
+                "editable": field_state is None,
                 "mutationKinds": ["set"] if field_state is None else [],
                 "choices": [False, True] if kind == "boolean" else [],
-                "group": "阿卡那牌" if zh else "Arcana", "entityId": "arcana:" + name,
+                "group": "阿卡那牌" if zh else "Arcana",
+                "entityId": "arcana:" + name,
                 "entityName": title,
             }
             if field_state:
-                row.update(ownerState=field_state, blockReasonCode=(
-                    "ambiguousOwner" if field_state == "ambiguous" else "unsupportedOwner"))
+                row.update(
+                    ownerState=field_state,
+                    blockReasonCode=("ambiguousOwner" if field_state == "ambiguous" else "unsupportedOwner"),
+                )
             if name not in CARDS:
                 row["warning"] = save_advanced.warning(language)
                 row["rawTyped"] = True
@@ -178,7 +200,9 @@ def apply_intent(root, intent, *, owned_paths=None):
     _, name, field = intent["id"].split(":", 2)
     cards = _table(root["GameState"], "MetaUpgradeState", create=True)
     if name not in CARDS and name not in cards:
-        raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor Arcana card identity is invalid.")
+        raise Hades2ValueError(
+            "hades2.saveEditor.error.invalidMutation", "Save Editor Arcana card identity is invalid."
+        )
     card = _table(cards, name, create=True)
     path = ("GameState", "MetaUpgradeState", name)
     after = intent["after"]
@@ -188,8 +212,7 @@ def apply_intent(root, intent, *, owned_paths=None):
         _write_fields(card, path, {field: after}, owned_paths)
         return
     if field == "Unlocked" and not after:
-        _write_fields(card, path, {"Unlocked": _REMOVE_FIELD, "Equipped": _REMOVE_FIELD, "Level": 1},
-                      owned_paths)
+        _write_fields(card, path, {"Unlocked": _REMOVE_FIELD, "Equipped": _REMOVE_FIELD, "Level": 1}, owned_paths)
     elif field in ("Unlocked", "Equipped"):
         if after:
             _write_fields(card, path, {field: True, "Unlocked": True}, owned_paths)
@@ -208,8 +231,9 @@ def apply_intent(root, intent, *, owned_paths=None):
 def _layout(state, owned_paths):
     value = state.get("MetaUpgradeCardLayout")
     if value is None:
-        value = LuaTable(5, 0, [(index, LuaTable(5, 0, list(enumerate(row, 1))))
-                               for index, row in enumerate(LAYOUT, 1)])
+        value = LuaTable(
+            5, 0, [(index, LuaTable(5, 0, list(enumerate(row, 1)))) for index, row in enumerate(LAYOUT, 1)]
+        )
         _write_fields(state, ("GameState",), {"MetaUpgradeCardLayout": value}, owned_paths)
     if not isinstance(value, LuaTable):
         raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor semantic owner is unsupported.")
@@ -217,25 +241,34 @@ def _layout(state, owned_paths):
     for row in range(1, 6):
         line = value.get(row)
         if not isinstance(line, LuaTable):
-            raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor semantic owner is unsupported.")
+            raise Hades2ValueError(
+                "hades2.saveEditor.error.invalidMutation", "Save Editor semantic owner is unsupported."
+            )
         result.append([])
         for column in range(1, 6):
             name = line.get(column)
             if not isinstance(name, str) or name in seen:
-                raise Hades2ValueError("hades2.saveEditor.error.invalidMutation", "Save Editor semantic owner is ambiguous.")
+                raise Hades2ValueError(
+                    "hades2.saveEditor.error.invalidMutation", "Save Editor semantic owner is ambiguous."
+                )
             seen.add(name)
             result[-1].append(name)
     return result
 
 
 def _automatic(cards, layout, manual):
-    unlocked = manual | {name for name in CARDS if isinstance(cards.get(name), LuaTable)
-                         and _truth(cards[name].get("Unlocked"))}
-    equipped = manual | {name for name in CARDS if CARDS[name][1]
-                         and name in cards and _truth(cards[name].get("Equipped"))}
+    unlocked = manual | {
+        name for name in CARDS if isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Unlocked"))
+    }
+    equipped = manual | {
+        name for name in CARDS if CARDS[name][1] and name in cards and _truth(cards[name].get("Equipped"))
+    }
     coords = {name: (r, c) for r, row in enumerate(layout) for c, name in enumerate(row)}
-    unlocked.update(name for name in coords if name not in CARDS
-                    and isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Unlocked")))
+    unlocked.update(
+        name
+        for name in coords
+        if name not in CARDS and isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Unlocked"))
+    )
     zoom = max([3] + [min(5, max(r, c) + 2) for name, (r, c) in coords.items() if name in unlocked])
     counts = {}
     for name in manual:
@@ -254,22 +287,24 @@ def _automatic(cards, layout, manual):
         if name not in coords:
             return False
         r, c = coords[name]
-        neighbors = [layout[i][j] for i in range(max(0, r - 1), min(5, r + 2))
-                     for j in range(max(0, c - 1), min(5, c + 2)) if (i, j) != (r, c)]
+        neighbors = [
+            layout[i][j]
+            for i in range(max(0, r - 1), min(5, r + 2))
+            for j in range(max(0, c - 1), min(5, c + 2))
+            if (i, j) != (r, c)
+        ]
         if rule == "neighbor":
             return any(other in equipped for other in neighbors)
         if rule == "allNeighbors":
             return all(other in equipped for other in neighbors)
-        return any(all(layout[i][j] in equipped for j in range(zoom))
-                   for i in range(zoom) if i != r) or any(
-            all(layout[i][j] in equipped for i in range(zoom))
-            for j in range(zoom) if j != c)
+        return any(all(layout[i][j] in equipped for j in range(zoom)) for i in range(zoom) if i != r) or any(
+            all(layout[i][j] in equipped for i in range(zoom)) for j in range(zoom) if j != c
+        )
 
     # Native CheckAutoEquipCards collects a snapshot before assigning results;
     # UpdateMetaUpgradeCardState explicitly invokes that snapshot pass twice.
     for _ in range(2):
-        changes = {name: eligible(name, equipped) for name in CARDS
-                   if CARDS[name][1] and name in unlocked}
+        changes = {name: eligible(name, equipped) for name in CARDS if CARDS[name][1] and name in unlocked}
         equipped = (equipped - set(changes)) | {name for name, value in changes.items() if value}
     return equipped
 
@@ -282,30 +317,51 @@ def _choose_manual(cards, layout, own, manual):
     candidate space makes the tie-break independent of Lua/Python table order.
     """
     explicit = {tuple(intent["id"].split(":")[1:]): intent["after"] for intent in own}
-    wanted = {name: value for (name, field), value in explicit.items()
-              if field == "Equipped" and name in CARDS and CARDS[name][1]}
+    wanted = {
+        name: value
+        for (name, field), value in explicit.items()
+        if field == "Equipped" and name in CARDS and CARDS[name][1]
+    }
     if any(value and explicit.get((name, "Unlocked")) is False for name, value in wanted.items()):
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
-    fixed = {name: value for (name, field), value in explicit.items()
-             if field == "Equipped" and name in CARDS and not CARDS[name][1]}
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
+    fixed = {
+        name: value
+        for (name, field), value in explicit.items()
+        if field == "Equipped" and name in CARDS and not CARDS[name][1]
+    }
     for (name, field), value in explicit.items():
         if field == "Unlocked" and value is False and name in CARDS and not CARDS[name][1]:
             if fixed.get(name) is True:
-                raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+                raise SaveBatchValidationError(
+                    "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+                )
             fixed[name] = False
     coordinates = {name for line in layout for name in line}
-    if any(value and CARDS[name][1] in ("neighbor", "allNeighbors", "otherRowOrColumn")
-           and name not in coordinates for name, value in wanted.items()):
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+    if any(
+        value and CARDS[name][1] in ("neighbor", "allNeighbors", "otherRowOrColumn") and name not in coordinates
+        for name, value in wanted.items()
+    ):
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
     if wanted.get("MaxHealthPerRoom") and wanted.get("CardDraw"):
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
     known_manual = [name for row in LAYOUT for name in row if not CARDS[name][1]]
-    if wanted.get("MaxHealthPerRoom") and any(not any(
-        CARDS[name][0] == cost and fixed.get(name) is not False for name in known_manual
-    ) for cost in range(1, 6)):
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+    if wanted.get("MaxHealthPerRoom") and any(
+        not any(CARDS[name][0] == cost and fixed.get(name) is not False for name in known_manual)
+        for cost in range(1, 6)
+    ):
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
     if sum(CARDS[name][0] for name, value in fixed.items() if value) > 30:
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
     free = [name for name in known_manual if name not in fixed]
     initial = (manual - set(fixed)) | {name for name, value in fixed.items() if value}
     for distance in range(len(free) + 1):
@@ -328,30 +384,39 @@ def _choose_manual(cards, layout, own, manual):
             equipped = _automatic(cards, layout, selected)
             if any((name in equipped) != value for name, value in wanted.items()):
                 continue
-            unlocks = sum(not isinstance(cards.get(name), LuaTable)
-                          or not _truth(cards[name].get("Unlocked")) for name in selected if name in CARDS)
+            unlocks = sum(
+                not isinstance(cards.get(name), LuaTable) or not _truth(cards[name].get("Unlocked"))
+                for name in selected
+                if name in CARDS
+            )
             rank = (unlocks, cost, flips)
             if best is None or rank < best[0]:
                 best = rank, selected, equipped
         if best is not None:
             return best[1:]
-    raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+    raise SaveBatchValidationError(
+        "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+    )
 
 
 def finalize_batch(root, intents, source=None, *, owned_paths=None):
-    own = [intent for intent in intents if intent["id"].startswith("card:")
-           and intent["id"].split(":")[1] in CARDS]
+    own = [intent for intent in intents if intent["id"].startswith("card:") and intent["id"].split(":")[1] in CARDS]
     if not own:
         return
     state = root["GameState"]
     cards = _table(state, "MetaUpgradeState", create=True)
-    manual = {name for name, card in cards.entries() if isinstance(card, LuaTable)
-              and _truth(card.get("Equipped")) and (name not in CARDS or not CARDS[name][1])}
+    manual = {
+        name
+        for name, card in cards.entries()
+        if isinstance(card, LuaTable) and _truth(card.get("Equipped")) and (name not in CARDS or not CARDS[name][1])
+    }
     loadout_change = source is None or any(not intent["id"].endswith(":Level") for intent in own)
     if not loadout_change:
         original = _table(source["GameState"], "MetaUpgradeState")
-        loadout_change = any(intent["after"] > 1 and not _truth(
-            _table(original, intent["id"].split(":")[1]).get("Unlocked")) for intent in own)
+        loadout_change = any(
+            intent["after"] > 1 and not _truth(_table(original, intent["id"].split(":")[1]).get("Unlocked"))
+            for intent in own
+        )
     if loadout_change:
         layout = _layout(state, owned_paths)
         manual, equipped = _choose_manual(cards, layout, own, manual)
@@ -369,11 +434,13 @@ def finalize_batch(root, intents, source=None, *, owned_paths=None):
             _write_fields(card, path, {"Equipped": True if name in equipped else _REMOVE_FIELD}, owned_paths)
             bonuses = card.get("AdjacencyBonuses")
             if isinstance(bonuses, LuaTable):
-                _write_fields(bonuses, (*path, "AdjacencyBonuses"), {"CustomMultiplier": _REMOVE_FIELD},
-                              owned_paths)
+                _write_fields(bonuses, (*path, "AdjacencyBonuses"), {"CustomMultiplier": _REMOVE_FIELD}, owned_paths)
     else:
-        equipped = manual | {name for name in CARDS if CARDS[name][1]
-                             and isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Equipped"))}
+        equipped = manual | {
+            name
+            for name in CARDS
+            if CARDS[name][1] and isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Equipped"))
+        }
     cost = sum(CARDS[name][0] for name in equipped if name in CARDS)
     level = state.get("MetaUpgradeLimitLevel", 0)
     level = int(level) if _number(level) and level >= 0 and int(level) == level else 0
@@ -381,18 +448,24 @@ def finalize_batch(root, intents, source=None, *, owned_paths=None):
     while loadout_change and capacity(level) < cost and level < 15:
         level += 1
     if loadout_change and capacity(level) < cost:
-        raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+        raise SaveBatchValidationError(
+            "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+        )
     values = {}
     if level or "MetaUpgradeLimitLevel" in state:
         values["MetaUpgradeLimitLevel"] = level
-    values.update({
-        "MaxMetaUpgradeCostCache": capacity(level),
-        "MetaUpgradeCostCache": cost,
-        "MetaUpgradeUnlockedCountCache": sum(
-            isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Unlocked")) for name in CARDS),
-        "MetaUpgradeMaxLevelCountCache": sum(
-            isinstance(cards.get(name), LuaTable) and _level(cards[name]) >= 3 for name in CARDS),
-    })
+    values.update(
+        {
+            "MaxMetaUpgradeCostCache": capacity(level),
+            "MetaUpgradeCostCache": cost,
+            "MetaUpgradeUnlockedCountCache": sum(
+                isinstance(cards.get(name), LuaTable) and _truth(cards[name].get("Unlocked")) for name in CARDS
+            ),
+            "MetaUpgradeMaxLevelCountCache": sum(
+                isinstance(cards.get(name), LuaTable) and _level(cards[name]) >= 3 for name in CARDS
+            ),
+        }
+    )
     _write_fields(state, ("GameState",), values, owned_paths)
 
 
@@ -405,10 +478,11 @@ def validate_batch(root, intents):
             continue
         _, name, field = intent["id"].split(":", 2)
         card = cards[name]
-        actual = (card.get(field) if name not in CARDS else
-                  _level(card) if field == "Level" else _truth(card.get(field)))
+        actual = card.get(field) if name not in CARDS else _level(card) if field == "Level" else _truth(card.get(field))
         if actual != intent["after"]:
-            raise SaveBatchValidationError("hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana")
+            raise SaveBatchValidationError(
+                "hades2.saveEditor.error.arcanaChangesConflict", "Save Editor Arcana changes conflict.", "arcana"
+            )
 
 
 def linked_changes(root, intents):
@@ -432,29 +506,48 @@ def linked_changes(root, intents):
             old = _level(previous) if field == "Level" else _truth(previous.get(field))
             new = _level(card) if field == "Level" else _truth(card.get(field))
             if old != new and identity not in direct:
-                result.append({"id": "linked:" + identity, "domain": "progression",
-                    "rawId": name, "name": "Arcana " + field + " · " + name,
-                    "operation": "set", "before": old, "after": new})
+                result.append(
+                    {
+                        "id": "linked:" + identity,
+                        "domain": "progression",
+                        "rawId": name,
+                        "name": "Arcana " + field + " · " + name,
+                        "operation": "set",
+                        "before": old,
+                        "after": new,
+                    }
+                )
         old_bonus, new_bonus = previous.get("AdjacencyBonuses"), card.get("AdjacencyBonuses")
         old = old_bonus.get("CustomMultiplier") if isinstance(old_bonus, LuaTable) else None
         new = new_bonus.get("CustomMultiplier") if isinstance(new_bonus, LuaTable) else None
         if old is not None and new is None:
             key = "AdjacencyBonuses:" + name
-            effect = {"id": "linked:arcanaCache:" + key, "domain": "progression", "rawId": key,
-                "name": cache_label(key, "en"), "operation": "set", "before": old, "after": None}
+            effect = {
+                "id": "linked:arcanaCache:" + key,
+                "domain": "progression",
+                "rawId": key,
+                "name": cache_label(key, "en"),
+                "operation": "set",
+                "before": old,
+                "after": None,
+            }
             if isinstance(old, LuaTable):
                 effect["before"] = save_advanced.typed_value(old)
                 effect["beforeDisplay"] = json.dumps(effect["before"], ensure_ascii=False)
             result.append(effect)
     for key in _CACHE_LABELS:
         old, new = root["GameState"].get(key), candidate["GameState"].get(key)
-        if (
-            (type(old) is type(new) or (_number(old) and _number(new))) and old == new
-        ):
+        if (type(old) is type(new) or (_number(old) and _number(new))) and old == new:
             continue
-        effect = {"id": "linked:arcanaCache:" + key, "domain": "progression", "rawId": key,
-            "name": cache_label(key, "en"), "operation": "set",
-            "before": save_advanced.json_value(old), "after": save_advanced.json_value(new)}
+        effect = {
+            "id": "linked:arcanaCache:" + key,
+            "domain": "progression",
+            "rawId": key,
+            "name": cache_label(key, "en"),
+            "operation": "set",
+            "before": save_advanced.json_value(old),
+            "after": save_advanced.json_value(new),
+        }
         if isinstance(old, LuaTable) or (_number(old) is False and type(old) is float):
             effect["beforeDisplay"] = json.dumps(save_advanced.typed_value(old), ensure_ascii=False)
         if isinstance(new, LuaTable):

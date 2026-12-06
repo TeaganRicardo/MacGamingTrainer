@@ -1,4 +1,5 @@
 """Hades II executable/save preparation. Build-agnostic and recoverable."""
+
 from collections import OrderedDict
 import datetime
 import hashlib
@@ -15,9 +16,18 @@ from core.log_paths import trainer_data_directory
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, bounded_run, locate_target
 
 from .config import (
-    BUNDLE_IDENTIFIER, DISPLAY_NAME, GAME_APP, GAME_ARCHITECTURE, GAME_EXECUTABLE,
-    GAME_EXECUTABLE_NAME, GAME_SAVES, MODULE_MANIFEST, STEAM_MANIFEST,
-    SUPPORTED_BUILD, resolve_game_install, steam_manifest_for_bundle,
+    BUNDLE_IDENTIFIER,
+    DISPLAY_NAME,
+    GAME_APP,
+    GAME_ARCHITECTURE,
+    GAME_EXECUTABLE,
+    GAME_EXECUTABLE_NAME,
+    GAME_SAVES,
+    MODULE_MANIFEST,
+    STEAM_MANIFEST,
+    SUPPORTED_BUILD,
+    resolve_game_install,
+    steam_manifest_for_bundle,
 )
 from .error_presentation import Hades2PresentationError, Hades2RuntimeError
 from .operation_budgets import PROCESS_QUERY_TIMEOUT_SECONDS, SUBPROCESS_TIMEOUT_SECONDS
@@ -51,11 +61,7 @@ def resolve_paths(game_path=None, *, query_running=True):
             game / 'Contents' / 'MacOS' / GAME_EXECUTABLE_NAME,
             steam_manifest_for_bundle(game),
         )
-    if (
-        GAME != _DEFAULT_GAME
-        or GAME_EXECUTABLE != _DEFAULT_EXECUTABLE
-        or STEAM_MANIFEST != _DEFAULT_STEAM_MANIFEST
-    ):
+    if GAME != _DEFAULT_GAME or GAME_EXECUTABLE != _DEFAULT_EXECUTABLE or STEAM_MANIFEST != _DEFAULT_STEAM_MANIFEST:
         game = Path(GAME)
         exe = (
             Path(GAME_EXECUTABLE)
@@ -63,9 +69,7 @@ def resolve_paths(game_path=None, *, query_running=True):
             else game / 'Contents' / 'MacOS' / GAME_EXECUTABLE_NAME
         )
         manifest = (
-            Path(STEAM_MANIFEST)
-            if STEAM_MANIFEST != _DEFAULT_STEAM_MANIFEST
-            else steam_manifest_for_bundle(game)
+            Path(STEAM_MANIFEST) if STEAM_MANIFEST != _DEFAULT_STEAM_MANIFEST else steam_manifest_for_bundle(game)
         )
         return game, exe, manifest
 
@@ -152,7 +156,11 @@ def _require_stopped():
 def _uuid(exe):
     result = run('/usr/bin/xcrun', 'dwarfdump', '--uuid', str(exe)).decode()
     architecture = GAME_ARCHITECTURE
-    pattern = r'UUID: ([A-Fa-f0-9-]+) \(' + re.escape(architecture) + r'\)' if architecture else r'UUID: ([A-Fa-f0-9-]+) \([^)]*\)'
+    pattern = (
+        r'UUID: ([A-Fa-f0-9-]+) \(' + re.escape(architecture) + r'\)'
+        if architecture
+        else r'UUID: ([A-Fa-f0-9-]+) \([^)]*\)'
+    )
     match = re.search(pattern, result)
     if not match:
         suffix = f'（{architecture}）' if architecture else ''
@@ -229,7 +237,9 @@ def _compatibility_for_paths(paths, *, strict=False):
         'warningArguments': {} if compatible else {warning_key: warning_arguments},
     }
     if cache_key is not None:
-        _COMPATIBILITY_CACHE[cache_key] = dict(result, warnings=list(result['warnings']), warningArguments=dict(result['warningArguments']))
+        _COMPATIBILITY_CACHE[cache_key] = dict(
+            result, warnings=list(result['warnings']), warningArguments=dict(result['warningArguments'])
+        )
         _COMPATIBILITY_CACHE.move_to_end(cache_key)
         while len(_COMPATIBILITY_CACHE) > _COMPATIBILITY_CACHE_MAX_ENTRIES:
             _COMPATIBILITY_CACHE.popitem(last=False)
@@ -289,7 +299,7 @@ def _entitlements(exe):
     end = combined.find(b'</plist>', start)
     if start < 0 or end < 0:
         raise Hades2RuntimeError('hades2.error.permissionsUnreadable', '无法读取原始权限；未修改游戏。')
-    return plistlib.loads(combined[start:end + len(b'</plist>')])
+    return plistlib.loads(combined[start : end + len(b'</plist>')])
 
 
 def _atomic_install(source, destination, expected_current, original_sha256=None, original_uuid=None, *, backup_parent):
@@ -329,7 +339,9 @@ def _atomic_install(source, destination, expected_current, original_sha256=None,
                 os.fsync(stream.fileno())
             _require_stopped()
             if sha(destination) != expected_current:
-                raise Hades2RuntimeError('hades2.error.fileChangedDuringOperation', '游戏文件在操作期间改变；拒绝覆盖。')
+                raise Hades2RuntimeError(
+                    'hades2.error.fileChangedDuringOperation', '游戏文件在操作期间改变；拒绝覆盖。'
+                )
             os.replace(staged, destination)
             invalidate_compatibility_cache()
         finally:
@@ -337,7 +349,11 @@ def _atomic_install(source, destination, expected_current, original_sha256=None,
 
 
 def _prepared_hashes(record):
-    return {value for key in ('prepared_sha256', 'previous_prepared_sha256') if isinstance((value := record.get(key)), str) and value}
+    return {
+        value
+        for key in ('prepared_sha256', 'previous_prepared_sha256')
+        if isinstance((value := record.get(key)), str) and value
+    }
 
 
 def _stage_prepared(root, record, original, previous_prepared_sha256=None):
@@ -350,17 +366,32 @@ def _stage_prepared(root, record, original, previous_prepared_sha256=None):
 
     staged = root / (GAME_EXECUTABLE_NAME + '.debug')
     shutil.copy2(original, staged)
-    run('/usr/bin/codesign', '--force', '--sign', '-', '--identifier',
-        BUNDLE_IDENTIFIER, '--options', 'runtime',
-        '--entitlements', str(entitlement_path), str(staged))
+    run(
+        '/usr/bin/codesign',
+        '--force',
+        '--sign',
+        '-',
+        '--identifier',
+        BUNDLE_IDENTIFIER,
+        '--options',
+        'runtime',
+        '--entitlements',
+        str(entitlement_path),
+        str(staged),
+    )
     run('/usr/bin/codesign', '--verify', '--strict', str(staged))
     prepared_entitlements = _entitlements(staged)
-    if (_uuid(staged) != record.get('uuid') or not prepared_entitlements.get('com.apple.security.get-task-allow')
-            or not prepared_entitlements.get('com.apple.security.cs.disable-library-validation')):
+    if (
+        _uuid(staged) != record.get('uuid')
+        or not prepared_entitlements.get('com.apple.security.get-task-allow')
+        or not prepared_entitlements.get('com.apple.security.cs.disable-library-validation')
+    ):
         raise Hades2RuntimeError('hades2.error.signingVerificationFailed', '调试签名校验失败；未修改游戏。')
     record.update(status='staged', prepared_sha256=sha(staged))
-    if previous_prepared_sha256: record['previous_prepared_sha256'] = previous_prepared_sha256
-    else: record.pop('previous_prepared_sha256', None)
+    if previous_prepared_sha256:
+        record['previous_prepared_sha256'] = previous_prepared_sha256
+    else:
+        record.pop('previous_prepared_sha256', None)
     _write_json(root / 'manifest.json', record)
     return staged
 
@@ -400,7 +431,9 @@ def prepare(data_dir=None):
         return {'prepared': True, 'already_prepared': False, 'upgraded': True, 'backup': str(root), 'manifest': record}
 
     if _entitlements(exe).get('com.apple.security.get-task-allow'):
-        raise Hades2RuntimeError('hades2.error.noMatchingBackup', '当前可执行文件已带调试权限，但没有匹配的原始备份；拒绝覆盖。')
+        raise Hades2RuntimeError(
+            'hades2.error.noMatchingBackup', '当前可执行文件已带调试权限，但没有匹配的原始备份；拒绝覆盖。'
+        )
     bundle_signature = _command('/usr/bin/codesign', '--verify', '--strict', str(game), allowed=(0, 1))
 
     root = _backup_dir(backup_parent, 'signature')
@@ -412,7 +445,8 @@ def prepare(data_dir=None):
     record['original_signature_baseline'] = {
         'bundle_returncode': bundle_signature.returncode,
         'bundle_stderr': bundle_signature.stderr.decode('utf-8', errors='replace'),
-        'returncode': baseline.returncode, 'strict_valid': baseline.returncode == 0,
+        'returncode': baseline.returncode,
+        'strict_valid': baseline.returncode == 0,
         'stdout': baseline.stdout.decode('utf-8', errors='replace'),
         'stderr': baseline.stderr.decode('utf-8', errors='replace'),
         'scope': 'Signature verification is diagnostic; exact executable SHA-256 and UUID are retained for restore',
@@ -454,12 +488,15 @@ def restore(data_dir=None):
 
 def official_display_names(*args, **kwargs):
     from .localization import official_display_names as implementation
+
     if len(args) < 3 and 'game_path' not in kwargs:
         kwargs['game_path'] = resolve_paths()[0]
     return implementation(*args, **kwargs)
 
+
 if __name__ == '__main__':
     import sys
+
     try:
         commands = {'prepare': prepare, 'restore': restore, 'compatibility': compatibility}
         result = commands[sys.argv[1] if len(sys.argv) > 1 else 'prepare']()

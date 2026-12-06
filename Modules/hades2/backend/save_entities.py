@@ -8,7 +8,8 @@ individual editable fields are returned to the Host.
 
 def _meaningful(value):
     return value is True or (
-        value is not None and value is not False
+        value is not None
+        and value is not False
         and (not isinstance(value, (int, float)) or value != 0)
         and (not isinstance(value, str) or bool(value))
     )
@@ -32,8 +33,12 @@ def entity_page(rows, *, search, offset, limit, aliases=None):
         title = row.get("entityName") or row["name"]
         if identity not in grouped:
             grouped[identity] = {
-                "id": identity, "name": title, "items": [],
-                "_terms": set(), "_populated": False, "_writable": False,
+                "id": identity,
+                "name": title,
+                "items": [],
+                "_terms": set(),
+                "_populated": False,
+                "_writable": False,
                 "_browseReadOnly": False,
             }
         group = grouped[identity]
@@ -42,12 +47,20 @@ def entity_page(rows, *, search, offset, limit, aliases=None):
         group["_writable"] |= bool(row.get("editable") and row.get("mutationKinds"))
         group["_browseReadOnly"] |= bool(row.get("_browseReadOnly"))
         group["_terms"].update(
-            str(item).casefold() for item in (
-                identity, title, row["id"], row["rawId"],
-                row["name"], row["englishName"], row.get("group"), row.get("hostName"),
+            str(item).casefold()
+            for item in (
+                identity,
+                title,
+                row["id"],
+                row["rawId"],
+                row["name"],
+                row["englishName"],
+                row.get("group"),
+                row.get("hostName"),
                 *aliases.get(row["id"], ()),
-                *row.get("_search", ())
-            ) if item is not None
+                *row.get("_search", ()),
+            )
+            if item is not None
         )
 
     needle = search.strip().casefold()
@@ -77,10 +90,12 @@ def entity_page(rows, *, search, offset, limit, aliases=None):
     # Offsets are entity counts. Projection of child fields happens only after
     # the result page has been selected.
     selected = [
-        {"id": group["id"], "name": group["name"],
-         "items": [{key: value for key, value in row.items() if not key.startswith("_")}
-                   for row in group["items"]]}
-        for _, _, _, group in matches[offset:offset + limit]
+        {
+            "id": group["id"],
+            "name": group["name"],
+            "items": [{key: value for key, value in row.items() if not key.startswith("_")} for row in group["items"]],
+        }
+        for _, _, _, group in matches[offset : offset + limit]
     ]
     return {
         "total": total,

@@ -4,6 +4,7 @@ Layout evidence and native bounds are recorded in ../evidence/save_editor.md.
 Lua nodes preserve physical entries and original double bytes, independently of
 the semantic domains that edit them. No user path resolution happens here.
 """
+
 from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +17,8 @@ from core.errors import PresentableError
 
 
 VERSION = 0x10
-MAX_COMPRESSED = 0x2fc000
-MAX_LUA_BYTES = 0x8f4000
+MAX_COMPRESSED = 0x2FC000
+MAX_LUA_BYTES = 0x8F4000
 MAX_HEADER = 0x4000
 MAX_TABLE_DEPTH = 249
 
@@ -139,7 +140,7 @@ class Reader:
         if size < 0 or size > self.remaining:
             raise SaveFormatError('Truncated native save field.')
         start, self.pos = self.pos, self.pos + size
-        return bytes(self.data[start:self.pos])
+        return bytes(self.data[start : self.pos])
 
     def number(self, code):
         return struct.unpack('<' + code, self.take(struct.calcsize(code)))[0]
@@ -156,11 +157,16 @@ def decode_lua(data):
 
     def value(depth):
         tag = reader.take(1)
-        if tag == b'-': return None
-        if tag == b'0': return False
-        if tag == b'1': return True
-        if tag == b'N': return LuaNumber(reader.take(8))
-        if tag == b'S': return reader.text()
+        if tag == b'-':
+            return None
+        if tag == b'0':
+            return False
+        if tag == b'1':
+            return True
+        if tag == b'N':
+            return LuaNumber(reader.take(8))
+        if tag == b'S':
+            return reader.text()
         if tag != b'T':
             raise SaveFormatError('Unknown luabins type tag.')
         if depth > MAX_TABLE_DEPTH:
@@ -191,9 +197,12 @@ def encode_lua(values):
     output = bytearray([len(values)])
 
     def value(node, depth):
-        if node is None: output.extend(b'-')
-        elif node is False: output.extend(b'0')
-        elif node is True: output.extend(b'1')
+        if node is None:
+            output.extend(b'-')
+        elif node is False:
+            output.extend(b'0')
+        elif node is True:
+            output.extend(b'1')
         elif isinstance(node, (int, float)):
             output.extend(b'N')
             output.extend(node.raw if isinstance(node, LuaNumber) else struct.pack('<d', float(node)))
@@ -252,7 +261,7 @@ class HadesSaveDocument:
         reader = Reader(data)
         if reader.take(4) != b'SGB1':
             raise SaveFormatError('Native Hades Save magic is missing.')
-        if reader.number('I') != zlib.adler32(data[8:]) & 0xffffffff:
+        if reader.number('I') != zlib.adler32(data[8:]) & 0xFFFFFFFF:
             raise SaveFormatError(
                 'Native Hades Save checksum does not match.',
                 key='hades.saveEditor.error.checksumMismatch',
@@ -262,8 +271,15 @@ class HadesSaveDocument:
                 'This Hades Save version is unsupported; version 16 is required.',
                 key='hades.saveEditor.error.unsupportedVersion',
             )
-        header = HadesSaveHeader(reader.number('Q'), reader.text(), reader.number('I'),
-            reader.number('I'), reader.number('I'), reader.number('B'), reader.number('B'))
+        header = HadesSaveHeader(
+            reader.number('Q'),
+            reader.text(),
+            reader.number('I'),
+            reader.number('I'),
+            reader.number('I'),
+            reader.number('B'),
+            reader.number('B'),
+        )
         count = reader.number('I')
         if count * 4 > reader.remaining:
             raise SaveFormatError('Invalid native notable-string count.')
@@ -286,8 +302,9 @@ class HadesSaveDocument:
 
     def to_bytes(self):
         lua = encode_lua(self.lua_values)
-        compressed = (self._original_compressed if lua == self._original_lua else
-                      lz4_block.compress(lua, MAX_LUA_BYTES - 1))
+        compressed = (
+            self._original_compressed if lua == self._original_lua else lz4_block.compress(lua, MAX_LUA_BYTES - 1)
+        )
         if not 1 <= len(compressed) <= MAX_COMPRESSED:
             raise SaveFormatError('Edited save exceeds the native compressed bound.')
         body = bytearray(struct.pack('<IQ', VERSION, self.header.timestamp))
@@ -298,18 +315,27 @@ class HadesSaveDocument:
 
         text(self.header.location)
         try:
-            body.extend(struct.pack('<IIIBBI', self.header.completed_runs,
-                self.header.accumulated_meta_points, self.header.active_shrine_points,
-                self.header.easy_mode, self.header.hard_mode, len(self.header.notable_lua_data)))
+            body.extend(
+                struct.pack(
+                    '<IIIBBI',
+                    self.header.completed_runs,
+                    self.header.accumulated_meta_points,
+                    self.header.active_shrine_points,
+                    self.header.easy_mode,
+                    self.header.hard_mode,
+                    len(self.header.notable_lua_data),
+                )
+            )
         except struct.error as error:
             raise SaveFormatError('Edited native header value is outside its encoded integer range.') from error
-        for item in self.header.notable_lua_data: text(item)
+        for item in self.header.notable_lua_data:
+            text(item)
         text(self.header.map_name)
         text(self.header.next_map_name)
         if len(body) + 8 >= MAX_HEADER:
             raise SaveFormatError('Edited save header exceeds the native bound.')
         body.extend(struct.pack('<I', len(compressed)) + compressed)
-        return b'SGB1' + struct.pack('<I', zlib.adler32(body) & 0xffffffff) + body
+        return b'SGB1' + struct.pack('<I', zlib.adler32(body) & 0xFFFFFFFF) + body
 
     def clone(self):
         return self.from_bytes(self.to_bytes())

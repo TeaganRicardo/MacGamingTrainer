@@ -42,24 +42,52 @@ DEFAULT_PREFERENCES = {
 }
 # Persisted feature-set format of HadesPreferenceStore and HadesProfileStore.
 PREFERENCE_SCHEMA_VERSION = 6
-RESOURCE_IDS = frozenset(('MetaPoints', 'Gems', 'SuperGems', 'LockKeys',
-                          'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints'))
+RESOURCE_IDS = frozenset(
+    ('MetaPoints', 'Gems', 'SuperGems', 'LockKeys', 'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints')
+)
 # Resident status flag and value key for each fixed-value lock.
 LOCK_FIELDS = (('healthLocked', 'healthLock'), ('moneyLocked', 'moneyLock'), ('rerollsLocked', 'rerollsLock'))
-WORLD_COMMANDS = frozenset(('gain_resource', 'spawn_reward', 'generate_fishing',
-                            'generate_chaos_gate', 'generate_chamber_object',
-                            'apply_world_exit', 'cancel_world_exit',
-                            'apply_world_occurrence', 'cancel_world_occurrence'))
-DEFERRED_WORLD_COMMANDS = frozenset(('gain_resource', 'spawn_reward', 'generate_fishing',
-                                     'generate_chaos_gate', 'generate_chamber_object',
-                                     'apply_world_exit', 'cancel_world_exit'))
-DEFERRED_TRAIT_COMMANDS = frozenset(('add_trait', 'update_trait', 'remove_trait',
-                                     'set_trait_uses', 'expire_trait', 'refresh_trait',
-                                     'add_chaos_pair'))
-ONE_SHOT_COMMANDS = WORLD_COMMANDS | DEFERRED_TRAIT_COMMANDS | frozenset(('set_value', 'set_resource', 'open_sell_traits'))
+WORLD_COMMANDS = frozenset(
+    (
+        'gain_resource',
+        'spawn_reward',
+        'generate_fishing',
+        'generate_chaos_gate',
+        'generate_chamber_object',
+        'apply_world_exit',
+        'cancel_world_exit',
+        'apply_world_occurrence',
+        'cancel_world_occurrence',
+    )
+)
+DEFERRED_WORLD_COMMANDS = frozenset(
+    (
+        'gain_resource',
+        'spawn_reward',
+        'generate_fishing',
+        'generate_chaos_gate',
+        'generate_chamber_object',
+        'apply_world_exit',
+        'cancel_world_exit',
+    )
+)
+DEFERRED_TRAIT_COMMANDS = frozenset(
+    ('add_trait', 'update_trait', 'remove_trait', 'set_trait_uses', 'expire_trait', 'refresh_trait', 'add_chaos_pair')
+)
+ONE_SHOT_COMMANDS = (
+    WORLD_COMMANDS | DEFERRED_TRAIT_COMMANDS | frozenset(('set_value', 'set_resource', 'open_sell_traits'))
+)
 MUTATING_COMMANDS = ONE_SHOT_COMMANDS | {
-    'set_feature', 'set_boon_rarity', 'set_fishing_chance', 'set_chaos_gate_chance',
-    'configure', 'configure_locks', 'lock_vital', 'lock_resource', 'lock_rerolls', 'disable_all',
+    'set_feature',
+    'set_boon_rarity',
+    'set_fishing_chance',
+    'set_chaos_gate_chance',
+    'configure',
+    'configure_locks',
+    'lock_vital',
+    'lock_resource',
+    'lock_rerolls',
+    'disable_all',
 }
 
 
@@ -68,8 +96,12 @@ def invalid_value():
 
 
 def number(value, minimum=0, maximum=1_000_000_000, *, integer=False):
-    if (type(value) not in (int, float) or not minimum <= value <= maximum
-            or not math.isfinite(value) or (integer and value != int(value))):
+    if (
+        type(value) not in (int, float)
+        or not minimum <= value <= maximum
+        or not math.isfinite(value)
+        or (integer and value != int(value))
+    ):
         raise invalid_value()
     return int(value) if integer else value
 
@@ -165,7 +197,11 @@ _LEGACY_V2_FEATURE_OVERRIDES = {
     'forceEnableRerolls': 'forceRerolls',
 }
 _SCHEMA_V5_KEYS = frozenset(DEFAULT_PREFERENCES) - {
-    'moneyMultiplierEnabled', 'resourceMultiplierEnabled', 'moneyMultiplier', 'resourceMultiplier', 'resourceLocks',
+    'moneyMultiplierEnabled',
+    'resourceMultiplierEnabled',
+    'moneyMultiplier',
+    'resourceMultiplier',
+    'resourceLocks',
 }
 _SCHEMA_V4_KEYS = _SCHEMA_V5_KEYS - {'fishingChance', 'chaosGateChance'}
 _SCHEMA_V3_KEYS = _SCHEMA_V4_KEYS - {'boonForceLegendary', 'boonForceDuo'}
@@ -204,9 +240,16 @@ def _migrate_v1_preference_document(values):
     """Schema 1 named every shipped feature set below; fill new neutral defaults."""
     if not isinstance(values, dict):
         raise invalid_value()
-    original = {'invincibility', 'moneyNoDecrease', 'rerollsNoDecrease',
-                'fullGodGauge', 'damageMultiplier', 'moveSpeedMultiplier',
-                'attackSpeedMultiplier', 'dashBonus'}
+    original = {
+        'invincibility',
+        'moneyNoDecrease',
+        'rerollsNoDecrease',
+        'fullGodGauge',
+        'damageMultiplier',
+        'moveSpeedMultiplier',
+        'attackSpeedMultiplier',
+        'dashBonus',
+    }
     v2_before_locks = set(_SCHEMA_V2_KEYS) - {'healthLock', 'moneyLock', 'rerollsLock'}
     previous_before_rarity_target = v2_before_locks - {'boonRarityTarget'}
     shipped = (

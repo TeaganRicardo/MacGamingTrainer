@@ -59,7 +59,9 @@ class ReferenceFixtureAdapter(GameAdapter):
             invalid_name_error=_invalid_name,
             corrupt_error=_read_failed,
             not_found_error=lambda _name: AdapterError('profile_not_found', 'referenceFixture.error.profileNotFound'),
-            delete_not_found_error=lambda _name: AdapterError('profile_not_found', 'referenceFixture.error.profileNotFound'),
+            delete_not_found_error=lambda _name: AdapterError(
+                'profile_not_found', 'referenceFixture.error.profileNotFound'
+            ),
             newer_schema_error=_newer_format,
             older_schema_error=lambda _found, _supported: _read_failed('older_schema'),
             invalid_payload_input_error=lambda _reason: AdapterError(

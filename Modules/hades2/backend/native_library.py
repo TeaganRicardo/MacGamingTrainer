@@ -1,4 +1,5 @@
 """Exact-image loading for Hades-owned, process-lifetime native libraries."""
+
 from core.macho import CPU_TYPE_ARM64, MH_DYLIB, macho_slice_uuid
 from debugger.native_image import load_native_image
 
@@ -18,7 +19,14 @@ def load_native_library(transport, lldb, path, *, abi_symbol, abi_version, expor
     if transport.runtime_uuid != transport.known_uuid:
         raise ValueError("Native library requires the supported Hades II image UUID")
     return load_native_image(
-        transport.target, transport.process, lldb, path,
-        game_uuid=transport.known_uuid, cputype=CPU_TYPE_ARM64, allow_fat=False,
-        abi_symbol=abi_symbol, abi_version=abi_version, exports=exports,
+        transport.target,
+        transport.process,
+        lldb,
+        path,
+        game_uuid=transport.known_uuid,
+        cputype=CPU_TYPE_ARM64,
+        allow_fat=False,
+        abi_symbol=abi_symbol,
+        abi_version=abi_version,
+        exports=exports,
     )

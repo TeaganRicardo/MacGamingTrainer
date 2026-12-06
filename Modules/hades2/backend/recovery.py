@@ -1,9 +1,13 @@
 """Durable receipts for one game-process lifetime; never a replay queue."""
+
 import json
 
 from core.adapter import AdapterError
 from core.runtime_recovery import (
-    ProcessLifetime, RecoveryDocument, RuntimeRecoveryJournal, identified_start,
+    ProcessLifetime,
+    RecoveryDocument,
+    RuntimeRecoveryJournal,
+    identified_start,
 )
 from core.runtime_recovery import RecoveryRequest as RecoveryRequest
 from core.runtime_recovery import process_identity as identify_process
@@ -22,10 +26,14 @@ class _ReceiptCodec:
         if (
             not isinstance(document, dict)
             or set(document) != {'schemaVersion', 'pid', 'identity', 'requests'}
-            or type(document['schemaVersion']) is not int or document['schemaVersion'] != 1
-            or type(document['pid']) is not int or document['pid'] <= 0
-            or document['identity'] is not None and not isinstance(document['identity'], str)
-            or not isinstance(document['requests'], list) or not document['requests']
+            or type(document['schemaVersion']) is not int
+            or document['schemaVersion'] != 1
+            or type(document['pid']) is not int
+            or document['pid'] <= 0
+            or document['identity'] is not None
+            and not isinstance(document['identity'], str)
+            or not isinstance(document['requests'], list)
+            or not document['requests']
         ):
             raise ValueError('Invalid or unsupported runtime recovery document')
         identifiers = set()
@@ -33,11 +41,16 @@ class _ReceiptCodec:
             if (
                 not isinstance(request, dict)
                 or set(request) != {'id', 'method', 'requestId', 'outcome', 'receipt'}
-                or not isinstance(request['id'], str) or not request['id'] or request['id'] in identifiers
-                or not isinstance(request['method'], str) or not request['method']
-                or request['requestId'] is not None and not isinstance(request['requestId'], str)
+                or not isinstance(request['id'], str)
+                or not request['id']
+                or request['id'] in identifiers
+                or not isinstance(request['method'], str)
+                or not request['method']
+                or request['requestId'] is not None
+                and not isinstance(request['requestId'], str)
                 or request['outcome'] not in ('unknown', 'confirmed')
-                or request['receipt'] is not None and not isinstance(request['receipt'], dict)
+                or request['receipt'] is not None
+                and not isinstance(request['receipt'], dict)
             ):
                 raise ValueError('Invalid runtime recovery receipt')
             identifiers.add(request['id'])
@@ -46,7 +59,9 @@ class _ReceiptCodec:
     @staticmethod
     def to_document(document):
         return {
-            'schemaVersion': 1, 'pid': document.lifetime.pid, 'identity': document.lifetime.identity,
+            'schemaVersion': 1,
+            'pid': document.lifetime.pid,
+            'identity': document.lifetime.identity,
             'requests': document.requests,
         }
 
@@ -56,7 +71,9 @@ class _ReceiptCodec:
 
 def _recovery_error(reason, detail=None):
     if reason == 'storage':
-        return AdapterError('recovery_failed', 'hades2.error.recoveryFailed', diagnostic=str(detail) if detail else None)
+        return AdapterError(
+            'recovery_failed', 'hades2.error.recoveryFailed', diagnostic=str(detail) if detail else None
+        )
     if reason == 'unknown':
         return AdapterError('outcome_unknown', 'hades2.error.outcomeUnknownGeneric')
     key = 'commandResultConnectionLost' if reason == 'confirmed' else 'restartRequired'
@@ -98,12 +115,16 @@ class Hades2RecoveryJournal:
     def begin(self, pid, method, request_id=None):
         self.guard(pid, method)
         return self._journal.begin(
-            ProcessLifetime(*self.lifetime), method, request_id, allow_confirmed=self._allows_confirmed(method),
+            ProcessLifetime(*self.lifetime),
+            method,
+            request_id,
+            allow_confirmed=self._allows_confirmed(method),
         )
 
     def require_current(self, request, pid):
         if request is not None and (
-            pid != request.pid or self.lifetime is None
+            pid != request.pid
+            or self.lifetime is None
             or not self._journal.current(request, ProcessLifetime(*self.lifetime))
         ):
             self.superseded = True

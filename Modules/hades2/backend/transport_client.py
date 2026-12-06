@@ -5,6 +5,7 @@ sidecar runs under Xcode's Python so the LLDB extension ABI cannot constrain the
 rest of the backend runtime. Core owns generic child-process/JSONL mechanics;
 all LLDB methods, failure meaning and runtime state remain Hades-owned here.
 """
+
 from __future__ import annotations
 
 import os
@@ -18,15 +19,19 @@ from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
 _WORKER_PROTOCOL_VERSION = 1
-_RISKY_METHODS = frozenset({
-    "transport.execute",
-    "time_warp.set_speed",
-    "time_warp.reset",
-})
-_TERMINAL_CLEANUP_METHODS = frozenset({
-    "transport.detach",
-    "transport.close",
-})
+_RISKY_METHODS = frozenset(
+    {
+        "transport.execute",
+        "time_warp.set_speed",
+        "time_warp.reset",
+    }
+)
+_TERMINAL_CLEANUP_METHODS = frozenset(
+    {
+        "transport.detach",
+        "transport.close",
+    }
+)
 
 
 class _LLDBWorkerClient:
@@ -44,9 +49,7 @@ class _LLDBWorkerClient:
         environment = dict(os.environ)
         existing_path = environment.get("PYTHONPATH", "")
         environment["PYTHONPATH"] = (
-            str(backend_root)
-            if not existing_path
-            else str(backend_root) + os.pathsep + existing_path
+            str(backend_root) if not existing_path else str(backend_root) + os.pathsep + existing_path
         )
         environment["PYTHONUNBUFFERED"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -73,11 +76,7 @@ class _LLDBWorkerClient:
 
     @property
     def terminal(self):
-        return (
-            self._terminal_error is not None
-            or self._semantic_terminal_error is not None
-            or self._sidecar.terminal
-        )
+        return self._terminal_error is not None or self._semantic_terminal_error is not None or self._sidecar.terminal
 
     @property
     def cleanup_available(self):
@@ -128,11 +127,7 @@ class _LLDBWorkerClient:
                 allow_start=False,
             )
         except (SidecarStartError, SidecarTerminalError) as error:
-            if (
-                method == "transport.attach"
-                and isinstance(error, SidecarTerminalError)
-                and not error.outcome_unknown
-            ):
+            if method == "transport.attach" and isinstance(error, SidecarTerminalError) and not error.outcome_unknown:
                 # The worker was terminated without acknowledging a pre-session
                 # attach. No Lua or Time Warp mutation crossed this IPC seam.
                 # Only a *later explicit attach* may create a fresh worker.
@@ -154,10 +149,7 @@ class _LLDBWorkerClient:
             self._raise_sidecar_failure(error)
 
         result = response.get("result")
-        if (
-            not isinstance(result, dict)
-            or result.get("protocolVersion") != _WORKER_PROTOCOL_VERSION
-        ):
+        if not isinstance(result, dict) or result.get("protocolVersion") != _WORKER_PROTOCOL_VERSION:
             self._sidecar.close()
             self._hello_complete = False
             raise AdapterError(
@@ -179,19 +171,19 @@ class _LLDBWorkerClient:
     def call(self, method, params=None, *, allow_start=True):
         if self._terminal_error is not None:
             raise self._terminal_error
-        if (
-            self._semantic_terminal_error is not None
-            and method not in _TERMINAL_CLEANUP_METHODS
-        ):
+        if self._semantic_terminal_error is not None and method not in _TERMINAL_CLEANUP_METHODS:
             raise self._semantic_terminal_error
         accepting_result = method == "transport.acknowledge_result"
         try:
             result, state = self._call(
-                method, params, allow_start=allow_start and not accepting_result,
+                method,
+                params,
+                allow_start=allow_start and not accepting_result,
             )
             if accepting_result and result is not True:
                 raise AdapterError(
-                    "debugger_protocol", "hades2.error.debuggerProtocol",
+                    "debugger_protocol",
+                    "hades2.error.debuggerProtocol",
                     diagnostic=f"Malformed mailbox acceptance reply: {result!r}",
                 )
             return result, state
@@ -202,7 +194,8 @@ class _LLDBWorkerClient:
             # release cannot erase that known outcome, but an unacknowledged
             # game-side completion cannot be reused by a replacement worker.
             raised = AdapterError(
-                "restart_required", "hades2.error.commandResultConnectionLost",
+                "restart_required",
+                "hades2.error.commandResultConnectionLost",
                 diagnostic=error.diagnostic or str(error),
             )
             self._terminal_error = raised
@@ -230,16 +223,8 @@ class _LLDBWorkerClient:
             raised = AdapterError(
                 str(error.get("code") or "debugger_error"),
                 str(error.get("presentation") or "hades2.error.debuggerCallFailed"),
-                diagnostic=(
-                    str(error["diagnostic"])
-                    if error.get("diagnostic") is not None
-                    else None
-                ),
-                arguments=(
-                    error.get("arguments")
-                    if isinstance(error.get("arguments"), list)
-                    else ()
-                ),
+                diagnostic=(str(error["diagnostic"]) if error.get("diagnostic") is not None else None),
+                arguments=(error.get("arguments") if isinstance(error.get("arguments"), list) else ()),
             )
             if raised.code == "outcome_unknown":
                 # The worker method's semantic uncertainty is Hades-owned.
@@ -319,9 +304,7 @@ class Hades2LuaTransport:
         duration = state.get("lastDuration")
         self.last_duration = float(duration) if type(duration) in (int, float) else 0.0
         expression = state.get("lastExpressionDuration")
-        self.last_expression_duration = (
-            float(expression) if type(expression) in (int, float) else 0.0
-        )
+        self.last_expression_duration = float(expression) if type(expression) in (int, float) else 0.0
         profile = state.get("lastAttachProfile")
         self.last_attach_profile = dict(profile) if isinstance(profile, dict) else {}
         mailbox = state.get("lastMailboxProfile")
@@ -368,11 +351,7 @@ class Hades2LuaTransport:
 
     def detach(self):
         if not self._worker.cleanup_available:
-            if (
-                self.pid is not None
-                or self.cleanup_pending
-                or self.pending_resume_pid is not None
-            ):
+            if self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None:
                 raise self._cleanup_unavailable_error()
             self._tainted = False
             self.cleanup_pending = False
@@ -403,11 +382,7 @@ class Hades2LuaTransport:
         )
 
     def close(self):
-        owns_cleanup = (
-            self.pid is not None
-            or self.cleanup_pending
-            or self.pending_resume_pid is not None
-        )
+        owns_cleanup = self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None
         if owns_cleanup and not self._worker.cleanup_available:
             raise self._cleanup_unavailable_error()
         self._worker.close()
