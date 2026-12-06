@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -78,6 +79,21 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     resources = base / "Fixture.app/Contents/Resources"
     staged = stage_project(checkout, resources)
     check(staged, staged / "games" / MODULE_ID, resources / "Modules" / MODULE_ID / "reference_fixture.en.json")
+
+    # A standalone runtime can also have a resource-only Modules directory.
+    # Without a checkout manifest or app.json it still uses ordinary packages.
+    standalone = base / "standalone"
+    standalone_backend = standalone / "Backend"
+    shutil.copytree(staged, standalone_backend)
+    (standalone / "Modules" / MODULE_ID).mkdir(parents=True)
+    result = probe(
+        standalone_backend, home,
+        "from core.registry import discover_manifests; import games.reference_fixture; "
+        "assert set(discover_manifests()) == {'reference_fixture'}; "
+        "assert games.reference_fixture.PACKAGE_INITIALIZED == 'fixture'",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
 
     # Missing or invalid source packages fail without accidentally importing
     # a different module. Each probe uses a new interpreter.
