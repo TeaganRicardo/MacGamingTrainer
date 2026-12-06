@@ -69,34 +69,64 @@ def changed_owner(path: str, status: str, base: str, modules: set[str], root: Pa
     return before if status == "D" else after
 
 
+def isolated_module(base: str, modules: set[str], root: Path) -> tuple[str | None, str]:
+    """Classify a change once for test selection and diagnostic App builds."""
+    base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+    changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base_sha, "HEAD", "--")
+    fields = changes.removesuffix("\0").split("\0") if changes else []
+    if len(fields) % 2:
+        raise ValueError("Git returned an incomplete change record")
+    owners: set[str] = set()
+    # Disabling rename detection gives us both the deletion and the addition,
+    # so each path supplies its ownership, including a deleted test's base copy.
+    for status, path in zip(fields[::2], fields[1::2]):
+        owner = changed_owner(path, status, base_sha, modules, root)
+        if owner not in modules:
+            return None, f"full suite for shared or unknown ownership in {path}"
+        owners.add(owner)
+    if len(owners) != 1:
+        return None, "full suite for mixed modules or an empty diff"
+    owner = owners.pop()
+    return owner, f"{owner} and shared tests"
+
+
+_SCOPE_ERRORS = (OSError, SyntaxError, ValueError, subprocess.CalledProcessError, ModuleInventoryError)
+
+
 def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[str], str]:
     """Return the full list for any shared, mixed-module or uncertain change."""
     try:
-        base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
         modules = set(discover_module_ids(root))
-        changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base_sha, "HEAD", "--")
-        fields = changes.removesuffix("\0").split("\0") if changes else []
-        if len(fields) % 2:
-            raise ValueError("Git returned an incomplete change record")
-        owners: set[str] = set()
-        # Disabling rename detection gives us both the deletion and the addition,
-        # so each path supplies its ownership, including a deleted test's base copy.
-        for status, path in zip(fields[::2], fields[1::2]):
-            owner = changed_owner(path, status, base_sha, modules, root)
-            if owner not in modules:
-                return full, f"full suite for shared or unknown ownership in {path}"
-            owners.add(owner)
-        if len(owners) != 1:
-            return full, "full suite for mixed modules or an empty diff"
-        owner = owners.pop()
-        proposed = []
-        for test in full:
-            owner_of_test = test_owner(test, (root / test).read_text(encoding="utf-8"), modules)
-            if owner_of_test in (owner, None):
-                proposed.append(test)
-    except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError, ModuleInventoryError) as error:
+        owner, reason = isolated_module(base, modules, root)
+        if owner is None:
+            return full, reason
+        proposed = [
+            test for test in full
+            if test_owner(test, (root / test).read_text(encoding="utf-8"), modules) in (owner, None)
+        ]
+    except _SCOPE_ERRORS as error:
         return full, f"full suite because scope could not be determined ({error})"
-    return proposed, f"{owner} and shared tests"
+    return proposed, reason
+
+
+def diagnostic_modules(base: str, root: Path = ROOT) -> list[str]:
+    """Build the isolated module, or all declared product modules on a full run."""
+    modules = set(discover_module_ids(root))
+    product = json.loads((root / "app.json").read_text(encoding="utf-8"))
+    selected = product.get("modules") if isinstance(product, dict) else None
+    if (
+        not isinstance(selected, list) or not selected
+        or any(not isinstance(module, str) or module not in modules for module in selected)
+        or len(set(selected)) != len(selected)
+    ):
+        raise ValueError("app.json must declare unique, discoverable product modules")
+    if os.environ.get("MGT_CI_FULL") == "1":
+        return selected
+    try:
+        owner, _ = isolated_module(base, modules, root)
+    except _SCOPE_ERRORS:
+        return selected
+    return [owner] if owner is not None else selected
 
 
 def scheduled_tests(base: str, full: list[str], root: Path = ROOT) -> list[str]:
@@ -149,11 +179,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--lane", default="tests")
-    parser.add_argument("--full", required=True, type=Path)
-    parser.add_argument("--select", action="store_true")
+    parser.add_argument("--full", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--select", action="store_true")
+    mode.add_argument("--diagnostics", action="store_true")
     parser.add_argument("--results", type=Path)
     parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
+    if args.diagnostics:
+        print(json.dumps(diagnostic_modules(args.base)))
+        return
+    if args.full is None:
+        parser.error("test selection and reporting require --full")
     full = args.full.read_text(encoding="utf-8").splitlines()
     if args.select:
         tests = scheduled_tests(args.base, full)
