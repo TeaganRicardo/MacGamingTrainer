@@ -11,12 +11,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests/fixtures/hades2")]
+sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.mailbox import ERROR, OK, SUCCESS, Hades2CommandMailbox
-from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 from offline_lua_transport import OfflineLuaTransport
 
 

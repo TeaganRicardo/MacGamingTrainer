@@ -20,7 +20,8 @@ from games.hades2.adapter import Hades2Adapter
 from games.hades2.schema import STAT_RULES, TOGGLES, default_boon_rarity
 from games.hades2.desired_reconciliation import DesiredReconciliationOutcome
 from games.hades2.resident_session import ResidentGenerationInvalidated, ResidentMetrics, ResidentReply
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 base = Path(tempfile.mkdtemp(prefix='mgt-hades2-adapter-r12-'))
 context = hades2_adapter_context(base)

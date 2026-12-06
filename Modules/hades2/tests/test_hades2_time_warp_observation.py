@@ -17,7 +17,8 @@ from games.hades2 import preparation
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.preferences import Hades2PreferenceStore
 from games.hades2.schema import MULTIPLIERS, TOGGLES
-from hades2_resident_session_fakes import FakeResidentSession, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import hades2_adapter_context
 
 
 class ResidentHelperDriver:

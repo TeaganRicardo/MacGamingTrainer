@@ -11,15 +11,17 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 LUA = require_lua52("Hades II Modify Exit allow-and-warn")
 BASE = (
-    ROOT / "tests/fixtures/hades2/gathering_room_model.lua"
+    FIXTURES / "gathering_room_model.lua"
 ).read_text(encoding="utf-8").split("local nativeCreate = CreateRoom")[0]
 MODEL = (
-    ROOT / "tests/fixtures/hades2/occurrence_routing_model.lua"
+    FIXTURES / "occurrence_routing_model.lua"
 ).read_text(encoding="utf-8")
 
 scenario = r"""

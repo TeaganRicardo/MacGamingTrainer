@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from games.hades2 import command_contract, diagnostics
-from hades2_resident_session_fakes import hades2_adapter_context
+from hades2_adapter_fixture import hades2_adapter_context
 
 
 class DeadRuntime:

@@ -344,7 +344,7 @@ import tempfile
 from games.hades2 import preparation
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.preferences import Hades2PreferenceStore
-from hades2_resident_session_fakes import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 class AsyncUnknownTransport:

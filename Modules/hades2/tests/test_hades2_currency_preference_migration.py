@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.preferences import Hades2PreferenceStore, normalize_persisted_desired
 from games.hades2.profile_service import Hades2ProfileService
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 old = normalize_persisted_desired({
     "gardenQoL": True, "infiniteMoney": True, "infiniteRerolls": True,

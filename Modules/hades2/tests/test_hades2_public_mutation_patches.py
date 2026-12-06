@@ -14,7 +14,8 @@ from core.adapter import AdapterError
 from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.schema import MULTIPLIERS, TOGGLES
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:

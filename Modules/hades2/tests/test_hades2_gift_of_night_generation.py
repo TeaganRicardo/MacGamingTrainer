@@ -6,18 +6,20 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 LUA = require_lua52("Hades II native Gift of Night")
-GATHERING = (ROOT / "tests/fixtures/hades2/gathering_room_model.lua").read_text().split(
+GATHERING = (FIXTURES / "gathering_room_model.lua").read_text().split(
     "local nativeCreate = CreateRoom"
 )[0]
-CHAOS = (ROOT / "tests/fixtures/hades2/chaos_gate_room_model.lua").read_text().split(
+CHAOS = (FIXTURES / "chaos_gate_room_model.lua").read_text().split(
     "dofile(assert(arg[1]))"
 )[0]
-SHOPS = (ROOT / "tests/fixtures/hades2/chamber_facility_room_model.lua").read_text()
-GIFT = (ROOT / "tests/fixtures/hades2/gift_of_night_room_model.lua").read_text()
+SHOPS = (FIXTURES / "chamber_facility_room_model.lua").read_text()
+GIFT = (FIXTURES / "gift_of_night_room_model.lua").read_text()
 PREFIX = GATHERING + CHAOS + SHOPS + GIFT + """
 dofile(assert(arg[1])); dofile(assert(arg[2]))
 local M = __MacGamingTrainerV1

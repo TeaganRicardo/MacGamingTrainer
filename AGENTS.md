@@ -42,10 +42,11 @@ python3 Tools/supported_build.py
 
 - Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
 - Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `ruff check`, `ruff format --check` and `mypy` from the repo root.
-- A test's folder decides which game owns it. Put a game's own tests in `Modules/<id>/tests/`, and keep shared and cross-game tests in `tests/`. A module test puts `tests/` on `sys.path` before importing a shared helper. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
+- A test's folder decides which game owns it. Put game-owned test entrypoints, fixtures, helpers and watchdog budgets under `Modules/<id>/tests/`. Keep shared and cross-game contracts and their inputs under `tests/`. Check every consumer, including tools and profiling scripts, before moving a resource. Module tests can import their sibling helpers directly and add the root `tests/` folder to `sys.path` for shared helpers.
+- PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
 - A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Every other test runs in the portable lane.
-- A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`.
+- A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`. Pass the owning test's budget table to the shared watchdog helper.
 - Three foreground-activation journeys fail on a busy local desktop, so PR CI skips them and the manual `macOS foreground` workflow runs them.
 
 ## CI

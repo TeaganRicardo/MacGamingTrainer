@@ -8,7 +8,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from games.hades2.adapter import Hades2Adapter
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 # Regression: the resident is attached and compatible in Hero-less Crossroads,

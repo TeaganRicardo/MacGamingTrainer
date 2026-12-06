@@ -17,7 +17,7 @@ from disclosure_ui_harness import DISCLOSURE_JOURNEY
 from native_picker_harness import NATIVE_PICKER
 from search_ui_harness import SEARCH_JOURNEY
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_flow import JOURNEY_BUDGETS
+from hades2_flow_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":

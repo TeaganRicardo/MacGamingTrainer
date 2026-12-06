@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lldb_worker_support import run_lldb_worker, worker_failure_output
+from lldb_worker_support import run_lldb_worker, worker_failure_output
 
 WORKER = r'''
 import subprocess, sys, time

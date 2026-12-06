@@ -12,8 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from hades2_lldb_worker_support import run_lldb_worker, phase, worker_failure_output
-from hades2_debugserver_owner import _AuditToken, DarwinProcesses
+from lldb_worker_support import run_lldb_worker, phase, worker_failure_output
+from debugserver_owner import _AuditToken, DarwinProcesses
 
 # GitHub's runner Python is not ABI-matched to Xcode's private _lldb
 # extension. Run the regression under the same Xcode Python + LLDB module path
@@ -27,7 +27,7 @@ if os.environ.get("MGT_LLDB_EMBEDDED_TEST") != "1":
 import json, os, signal, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from hades2_debugserver_owner import DarwinProcesses
+from debugserver_owner import DarwinProcesses
 executable = Path(os.environ['LLDB_DEBUGSERVER_PATH']).resolve()
 child = subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

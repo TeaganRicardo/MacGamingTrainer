@@ -27,7 +27,7 @@ from games.hades2.adapter import Hades2Adapter  # noqa: E402
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable  # noqa: E402
 from games.hades2.save_provider import Hades2SaveProvider  # noqa: E402
 from games.hades2.save_workspace import Hades2SaveWorkspace  # noqa: E402
-from hades2_resident_session_fakes import hades2_adapter_context  # noqa: E402
+from hades2_adapter_fixture import hades2_adapter_context  # noqa: E402
 from hades_save import environment as hades_environment  # noqa: E402
 
 

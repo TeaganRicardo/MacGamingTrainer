@@ -12,7 +12,7 @@ import textwrap
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_flow import JOURNEY_BUDGETS
+from hades2_flow_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_save import JOURNEY_BUDGETS
+from hades2_save_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Actual container controls through the temporary production Save backend."""
 import json
@@ -18,6 +18,7 @@ from pathlib import Path
 if sys.platform != "darwin":
     raise SystemExit("macOS-only container Save frontend test")
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ROOT / "Backend"))
 from games.hades2.save_document import Hades2SaveDocument
 
@@ -39,14 +40,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-container-save-journey-") as tempor
         games=("hades2",),
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                          ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                         ROOT / "tests/fixtures/swift/SaveContainerPlayerJourney.swift"],
+                         FIXTURES / "SaveContainerPlayerJourney.swift"],
         output=binary,
         swiftc=swiftc,
         cwd=ROOT,
     )
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                PYTHONPATH=str(ROOT / "Backend"), MGT_SAVE_JOURNEY_FIXTURE=str(base), MGT_SAVE_CONTAINER_FIXTURE="1")
-    result = launch_fixture([str(binary), FixtureWorker(sys.executable), str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
+    result = launch_fixture([str(binary), FixtureWorker(sys.executable), str(FIXTURES / "save_editor_player_journey.py")],
                             cwd=ROOT, env=env, text=True, capture_output=True, journey='native.hades2_save_container_frontend', budgets=JOURNEY_BUDGETS)
     if result.returncode:
         print(result.stdout)

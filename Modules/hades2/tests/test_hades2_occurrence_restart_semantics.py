@@ -15,7 +15,8 @@ from games.hades2.command_contract import command_metadata
 from games.hades2.preferences import Hades2PreferenceStore
 from games.hades2.profile_service import Hades2ProfileService
 from games.hades2.schema import MULTIPLIERS, TOGGLES, default_boon_rarity
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 
 def status_payload(occurrence=None):

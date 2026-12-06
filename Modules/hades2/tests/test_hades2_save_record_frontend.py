@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.hades2_save import JOURNEY_BUDGETS
+from hades2_save_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Ordinary stored-record controls through the real temporary Save transaction."""
 import json
@@ -18,6 +18,7 @@ from pathlib import Path
 if sys.platform != "darwin":
     raise SystemExit("macOS-only Save record frontend test")
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # A fixed archived backend can be used while UI and backend owners develop in
 # parallel. The combined final-head gate uses its own repository by default.
 BACKEND_ROOT = Path(os.environ.get("MGT_SAVE_JOURNEY_BACKEND_ROOT", ROOT))
@@ -38,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-record-save-journey-") as temporary
         games=("hades2",),
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                          ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                         ROOT / "tests/fixtures/swift/SaveRecordPlayerJourney.swift"],
+                         FIXTURES / "SaveRecordPlayerJourney.swift"],
         output=binary,
         swiftc=swiftc,
         cwd=ROOT,
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-record-save-journey-") as temporary
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                PYTHONPATH=str(BACKEND_ROOT / "Backend"), MGT_SAVE_JOURNEY_RECORDS="1",
                MGT_SAVE_JOURNEY_FIXTURE=str(base))
-    result = launch_fixture([str(binary), FixtureWorker(sys.executable), str(ROOT / "tests/fixtures/hades2/save_editor_player_journey.py")],
+    result = launch_fixture([str(binary), FixtureWorker(sys.executable), str(FIXTURES / "save_editor_player_journey.py")],
                             cwd=ROOT, env=env, text=True, capture_output=True, journey='native.hades2_save_record_frontend', budgets=JOURNEY_BUDGETS)
     if result.returncode:
         print(result.stdout)
