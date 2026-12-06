@@ -1597,8 +1597,11 @@ if __MacGamingTrainerV1 == nil then
           -- Familiar Cast creates ProjectileCast from derived properties rather
           -- than firing WeaponCast. Apply the same base-size factor there.
           local nativeRadius = derived.PropertyChanges.DamageRadius
-          if not finite(nativeRadius) then nativeRadius = baseRadius() end
+          if not finite(nativeRadius) or radiusMatches(nativeRadius, radiusRecord.appliedRadius) then
+            nativeRadius = radiusRecord.baseRadius or baseRadius()
+          end
           if finite(nativeRadius) and nativeRadius > 0 then
+            radiusRecord.baseRadius = nativeRadius
             derived.PropertyChanges.DamageRadius = nativeRadius * radiusRecord.target / 100
           end
         end
@@ -1695,8 +1698,11 @@ if __MacGamingTrainerV1 == nil then
         })
         local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
           and derived.PropertyChanges or {}
-        local restored = changes.DamageRadius
-        if not finite(restored) then restored = baseRadius() end
+        local restored = record.baseRadius
+        local derivedRadius = changes.DamageRadius
+        if finite(derivedRadius) and not radiusMatches(derivedRadius, record.appliedRadius) then
+          restored = derivedRadius
+        end
         if finite(restored) and restored > 0 then writeRadius(record.hero, restored) end
       end
     end
