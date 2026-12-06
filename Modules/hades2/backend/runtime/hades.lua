@@ -1529,8 +1529,9 @@ if __MacGamingTrainerV1 == nil then
   end
 
   M.castStats = (function()
-    local properties = { "FuseStart", "Fuse" }
-    local radiusFunctions = { "GetHeroTraitValues", "SetDamageRadiusMultiplier", "WeaponCastFired" }
+    local durationProperties = { "FuseStart", "Fuse" }
+    local radiusFunctions = { "GetBaseDataValue", "GetProjectileDataValue", "SetProjectileProperty",
+      "GetDerivedPropertyChangeValues", "ApplyProjectilePropertyChanges", "CreateProjectileFromUnit" }
     local durationFunctions = { "GetBaseDataValue", "GetProjectileDataValue", "SetProjectileProperty",
       "GetTotalHeroTraitValue", "GetDerivedPropertyChangeValues", "ApplyProjectilePropertyChanges" }
     local function available()
@@ -1538,46 +1539,13 @@ if __MacGamingTrainerV1 == nil then
       return hero ~= nil and type(MapState) == "table" and type(MapState.EquippedWeapons) == "table"
         and MapState.EquippedWeapons.WeaponCast == true
     end
-    local function radiusSupported()
-      return M.nativeFunctionsAvailable(radiusFunctions)
-    end
-    local function radiusActive()
-      return owns("GetHeroTraitValues") and available()
-    end
-    local function radiusValue(hero, support)
-      if not support.castRadius or not available() or type(hero.Traits) ~= "table" then return nil end
-      if radiusActive() then return M.statTargets.castRadius end
-      local fraction = 1
-      for _, trait in ipairs(hero.Traits) do
-        local modifier = trait.CastProjectileModifiers
-        if type(modifier) == "table" and finite(modifier.AreaIncrease) then fraction = modifier.AreaIncrease end
-      end
-      return fraction * 100
-    end
-    local function installRadius()
-      -- Super Nova supplies this list to the native player, Familiar and
-      -- Hestia cast callbacks. Replace the target radius on the read path.
-      installHook("GetHeroTraitValues", function(original, name, args, ...)
-        if name == "CastProjectileModifiers" and M.statTargets.castRadius ~= nil
-            and (args == nil or args.Unit == nil or args.Unit == CurrentRun.Hero) then
-          return { { AreaIncrease = M.statTargets.castRadius / 100 } }
-        end
-        return original(name, args, ...)
-      end)
-    end
-    local function releaseRadius()
-      releaseHook("GetHeroTraitValues")
-    end
-    local function durationSupported()
-      return M.nativeFunctionsAvailable(durationFunctions)
-    end
-    local function durationAvailable()
+    local function projectileChangesAvailable()
       return available() and type(SessionState) == "table" and type(SessionState.PropertyChangeList) == "table"
         and type(SessionState.PropertyChangeList.ProjectileChanges) == "table"
     end
-    local function sameDurationOwner(record)
+    local function sameCastOwner(record)
       local hero = M.runtimeOwners.hero()
-      return record ~= nil and record.hero == hero and hero.ObjectId == record.objectId
+      return record ~= nil and hero ~= nil and record.hero == hero and hero.ObjectId == record.objectId
         and record.map == MapState and record.session == SessionState and record.run == CurrentRun
     end
     local function baseFuse(property)
@@ -1597,43 +1565,197 @@ if __MacGamingTrainerV1 == nil then
         })
       end
     end
+    local function baseRadius()
+      return GetBaseDataValue({ Type = "Projectile", Name = "ProjectileCast", Property = "DamageRadius" })
+    end
+    local function readRadius(hero)
+      return GetProjectileDataValue({ Id = hero.ObjectId, WeaponName = "WeaponCast", Property = "DamageRadius" })
+    end
+    local function hestiaProjectileArgs(args, hero)
+      local record = M.statRuntime.castRadius
+      if not sameCastOwner(record) or hero ~= record.hero or type(args) ~= "table"
+          or args.Name ~= "HestiaSprintDefense" or args.Id ~= record.objectId then return args end
+      local dataProperties = type(args.DataProperties) == "table" and args.DataProperties or {}
+      local nativeRadius = dataProperties.DamageRadius
+      if not finite(nativeRadius) then
+        nativeRadius = GetBaseDataValue({
+          Type = "Projectile", Name = "HestiaSprintDefense", Property = "DamageRadius",
+        })
+      end
+      if not finite(nativeRadius) or nativeRadius <= 0 then
+        error("Hestia cast-defense base radius is unavailable")
+      end
+      local replacement = shallowCopy(args)
+      local adjustedProperties = shallowCopy(dataProperties)
+      adjustedProperties.DamageRadius = nativeRadius * record.target / 100
+      replacement.DataProperties = adjustedProperties
+      return replacement
+    end
+    local function radiusMatches(value, expected)
+      return finite(value) and finite(expected)
+        and math.abs(value - expected) <= math.max(0.00001, math.abs(expected) * 0.000001)
+    end
+    local function writeRadius(hero, radius)
+      if not radiusMatches(readRadius(hero), radius) then
+        runtimeState.nativeMutation(SetProjectileProperty, {
+          DestinationId = hero.ObjectId, WeaponName = "WeaponCast", Property = "DamageRadius",
+          Value = radius, ValueChangeType = "Absolute",
+        })
+      end
+    end
+    local function installDerivedPropertyChanges()
+      installHook("GetDerivedPropertyChangeValues", function(original, args, ...)
+        local derived = original(args, ...)
+        if not args or args.Type ~= "Projectile" or args.WeaponName ~= "WeaponCast"
+            or args.ProjectileName ~= "ProjectileCast" then return derived end
+        local radiusRecord = M.statRuntime.castRadius
+        local durationRecord = M.statRuntime.castDuration
+        local radiusOwned, durationOwned = sameCastOwner(radiusRecord), sameCastOwner(durationRecord)
+        if not radiusOwned and not durationOwned then return derived end
+        if type(derived) ~= "table" then return derived end
+        if type(derived.PropertyChanges) ~= "table" then derived.PropertyChanges = {} end
+        if radiusOwned then
+          -- Familiar Cast creates ProjectileCast from derived properties rather
+          -- than firing WeaponCast. Apply the same base-size factor there.
+          local nativeRadius = derived.PropertyChanges.DamageRadius
+          if not finite(nativeRadius) then nativeRadius = baseRadius() end
+          if finite(nativeRadius) and nativeRadius > 0 then
+            derived.PropertyChanges.DamageRadius = nativeRadius * radiusRecord.target / 100
+          end
+        end
+        if durationOwned then
+          for _, property in ipairs(durationProperties) do
+            derived.PropertyChanges[property] = durationRecord.seconds
+          end
+        end
+        return derived
+      end)
+    end
+    local function releaseDerivedPropertyChangesIfUnused()
+      if M.statRuntime.castRadius == nil and M.statRuntime.castDuration == nil then
+        releaseHook("GetDerivedPropertyChangeValues")
+      end
+    end
+    local function radiusSupported()
+      return M.nativeFunctionsAvailable(radiusFunctions)
+    end
+    local function radiusAvailable()
+      return projectileChangesAvailable()
+    end
+    local function radiusActive()
+      local record = M.statRuntime.castRadius
+      return sameCastOwner(record) and record.target == M.statTargets.castRadius and radiusAvailable()
+        and owns("ApplyProjectilePropertyChanges") and owns("GetDerivedPropertyChangeValues")
+        and radiusMatches(readRadius(record.hero), record.appliedRadius)
+    end
+    local function radiusValue(hero, support)
+      if not support.castRadius or not radiusAvailable() then return nil end
+      if radiusActive() then return M.statRuntime.castRadius.target end
+      local base, current = baseRadius(), readRadius(hero)
+      if not finite(base) or base <= 0 or not finite(current) then return nil end
+      return current / base * 100
+    end
+    local function applyRadius(record, base)
+      local nativeBase = base or readRadius(record.hero)
+      if not finite(nativeBase) or nativeBase <= 0 then error("Cast projectile base radius is unavailable") end
+      record.baseRadius = nativeBase
+      local applied = nativeBase * record.target / 100
+      writeRadius(record.hero, applied)
+      record.appliedRadius = applied
+    end
+    local function installRadius()
+      local hero, target = M.runtimeOwners.hero(), M.statTargets.castRadius
+      local record = M.statRuntime.castRadius
+      if sameCastOwner(record) and record.target == target and radiusActive() then return end
+      local vanillaBase = baseRadius()
+      if not finite(vanillaBase) or vanillaBase <= 0 then error("Cast projectile base radius is unavailable") end
+      local hestiaBase = GetBaseDataValue({
+        Type = "Projectile", Name = "HestiaSprintDefense", Property = "DamageRadius",
+      })
+      if not finite(hestiaBase) or hestiaBase <= 0 then error("Hestia cast-defense base radius is unavailable") end
+      local current = readRadius(hero)
+      local base = current
+      if sameCastOwner(record) and radiusMatches(current, record.appliedRadius) then base = record.baseRadius end
+      if not finite(base) or base <= 0 then error("Cast projectile base radius is unavailable") end
+      M.ensureProjectilePropertyRefresh()
+      installDerivedPropertyChanges()
+      record = { hero = hero, objectId = hero.ObjectId, run = CurrentRun, map = MapState, session = SessionState,
+        target = target, baseRadius = base }
+      M.statRuntime.castRadius = record
+      M.weaponStats.installIndependentWeaponProjectiles()
+      applyRadius(record, base)
+      if not radiusActive() then error("Equipped cast did not accept its base size") end
+    end
+    local function prepareRadiusForRebuild(names)
+      local record = M.statRuntime.castRadius
+      if (names == nil or names.WeaponCast) and sameCastOwner(record) and radiusAvailable() then
+        -- Give the native rebuild its unscaled input so repeated recalculation
+        -- cannot compound the trainer multiplier.
+        writeRadius(record.hero, record.baseRadius)
+      end
+    end
+    local function refreshRadius(names)
+      local record = M.statRuntime.castRadius
+      if (names == nil or names.WeaponCast) and sameCastOwner(record) and radiusAvailable() then
+        -- ApplyProjectilePropertyChanges has now produced the current native
+        -- projectile value, including any boon-driven property changes.
+        applyRadius(record, readRadius(record.hero))
+      end
+    end
+    local function releaseRadius()
+      local record = M.statRuntime.castRadius
+      if record == nil then return end
+      M.statRuntime.castRadius = nil
+      M.releaseProjectilePropertyRefreshIfUnused()
+      M.weaponStats.releaseIndependentWeaponProjectilesIfUnused()
+      releaseDerivedPropertyChangesIfUnused()
+      if sameCastOwner(record) and radiusAvailable() and radiusSupported() then
+        -- Restore the live native result, including trait changes made while locked.
+        local derived = GetDerivedPropertyChangeValues({
+          Type = "Projectile", WeaponName = "WeaponCast", ProjectileName = "ProjectileCast",
+        })
+        local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
+          and derived.PropertyChanges or {}
+        local restored = changes.DamageRadius
+        if not finite(restored) then restored = baseRadius() end
+        if finite(restored) and restored > 0 then writeRadius(record.hero, restored) end
+      end
+    end
+    local function durationSupported()
+      return M.nativeFunctionsAvailable(durationFunctions)
+    end
+    local function durationAvailable()
+      return projectileChangesAvailable()
+    end
     local function durationMultiplier()
       local record = M.statRuntime.castDuration
-      if sameDurationOwner(record) and available() then return record.seconds / record.baseSeconds end
+      if sameCastOwner(record) and available() then return record.seconds / record.baseSeconds end
     end
     local function durationActive(hero, value)
       local record = M.statRuntime.castDuration
-      return sameDurationOwner(record) and available() and owns("ApplyProjectilePropertyChanges")
-        and owns("GetDerivedPropertyChangeValues") and owns("GetTotalHeroTraitValue")
-        and fuseMatches(value, record.seconds) and fuseMatches(readFuse(hero, "Fuse"), record.seconds)
+      return sameCastOwner(record) and durationAvailable() and owns("ApplyProjectilePropertyChanges")
+        and owns("GetDerivedPropertyChangeValues") and fuseMatches(value, record.seconds)
+        and fuseMatches(readFuse(hero, "Fuse"), record.seconds)
     end
     local function durationValue(hero, support)
       if support.castDuration and durationAvailable() then return readFuse(hero, "FuseStart") end
     end
     local function applyDuration(record)
-      for _, property in ipairs(properties) do writeFuse(record.hero, property, record.seconds) end
+      for _, property in ipairs(durationProperties) do writeFuse(record.hero, property, record.seconds) end
     end
     local function installDuration()
       local hero, seconds = M.runtimeOwners.hero(), M.statTargets.castDuration
       local record = M.statRuntime.castDuration
-      if sameDurationOwner(record) and record.seconds == seconds and owns("ApplyProjectilePropertyChanges")
+      if sameCastOwner(record) and record.seconds == seconds and owns("ApplyProjectilePropertyChanges")
           and owns("GetDerivedPropertyChangeValues") and owns("GetTotalHeroTraitValue") then return end
       local baseSeconds = baseFuse("FuseStart")
       if not finite(baseSeconds) or baseSeconds <= 0 then error("Cast projectile fuse is unavailable") end
       -- Winner's Circle changes both engine fuses and the Lua timing multiplier.
       -- Reapply after native trait recalculation resets the equipped weapon.
       M.ensureProjectilePropertyRefresh()
+      installDerivedPropertyChanges()
       -- Familiar Cast creates ProjectileCast directly from the game's derived
       -- projectile properties instead of firing the equipped weapon.
-      installHook("GetDerivedPropertyChangeValues", function(original, args, ...)
-        local derived = original(args, ...)
-        local current = M.statRuntime.castDuration
-        if args and args.Type == "Projectile" and args.WeaponName == "WeaponCast"
-            and args.ProjectileName == "ProjectileCast" and sameDurationOwner(current) then
-          for _, property in ipairs(properties) do derived.PropertyChanges[property] = current.seconds end
-        end
-        return derived
-      end)
       ensureStatTraitValueRouter()
       record = { hero = hero, objectId = hero.ObjectId, run = CurrentRun, map = MapState,
         session = SessionState, seconds = seconds, baseSeconds = baseSeconds }
@@ -1647,9 +1769,9 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime.castDuration
       M.statRuntime.castDuration = nil
       M.releaseProjectilePropertyRefreshIfUnused()
-      releaseHook("GetDerivedPropertyChangeValues")
+      releaseDerivedPropertyChangesIfUnused()
       releaseStatTraitValueRouterIfUnused(false)
-      if sameDurationOwner(record) and durationAvailable() and durationSupported() then
+      if sameCastOwner(record) and durationAvailable() and durationSupported() then
         -- Restore the current trait result, including any changes made while
         -- locked. A snapshot from before locking could have stale boon values.
         local derived = GetDerivedPropertyChangeValues({
@@ -1657,7 +1779,7 @@ if __MacGamingTrainerV1 == nil then
         })
         local changes = type(derived) == "table" and type(derived.PropertyChanges) == "table"
           and derived.PropertyChanges or {}
-        for _, property in ipairs(properties) do
+        for _, property in ipairs(durationProperties) do
           local restored = changes[property] or baseFuse(property)
           if finite(restored) then writeFuse(record.hero, property, restored) end
         end
@@ -1665,14 +1787,17 @@ if __MacGamingTrainerV1 == nil then
     end
     return {
       available = available,
-      radiusSupported = radiusSupported, radiusValue = radiusValue, radiusActive = radiusActive,
-      installRadius = installRadius, releaseRadius = releaseRadius,
+      radiusSupported = radiusSupported, radiusAvailable = radiusAvailable, radiusValue = radiusValue,
+      radiusActive = radiusActive, installRadius = installRadius, releaseRadius = releaseRadius,
       durationSupported = durationSupported, durationAvailable = durationAvailable, durationValue = durationValue,
       durationMultiplier = durationMultiplier, durationActive = durationActive,
       installDuration = installDuration, releaseDuration = releaseDuration,
+      prepareRadiusForRebuild = prepareRadiusForRebuild,
+      refreshRadius = refreshRadius,
+      hestiaProjectileArgs = hestiaProjectileArgs,
       refreshDuration = function(names)
         local current = M.statRuntime.castDuration
-        if (names == nil or names.WeaponCast) and sameDurationOwner(current) and durationAvailable() then
+        if (names == nil or names.WeaponCast) and sameCastOwner(current) and durationAvailable() then
           applyDuration(current)
         end
       end,
@@ -1899,6 +2024,7 @@ if __MacGamingTrainerV1 == nil then
       installHook("CreateProjectileFromUnit", function(original, args, ...)
         local hero = type(args) == "table" and M.runtimeOwners.hero()
         if hero and args.Id == hero.ObjectId then
+          args = M.castStats.hestiaProjectileArgs(args, hero)
           local stat, weapon, property
           if args.Name == "HammerAxeNova" and args.WeaponName == nil then
             -- CheckAxeNova's Lua spawn has no originating weapon. Native
@@ -1922,6 +2048,11 @@ if __MacGamingTrainerV1 == nil then
         end
         return original(args, ...)
       end)
+    end
+    local function releaseIndependentWeaponProjectilesIfUnused()
+      if not (M.statRuntime.attackRange or M.statRuntime.specialRange or M.statRuntime.castRadius) then
+        releaseHook("CreateProjectileFromUnit")
+      end
     end
     -- Anubis finds enemies around the impact with Lua distances, not
     -- projectile collision data. Keep the destination and force unchanged.
@@ -2117,8 +2248,8 @@ if __MacGamingTrainerV1 == nil then
       end
       if not (M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("CheckPlayerOnFirePowers")
-        releaseHook("CreateProjectileFromUnit")
       end
+      releaseIndependentWeaponProjectilesIfUnused()
       if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
       if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("OrderAndApplyPropertyChanges")
@@ -2133,24 +2264,28 @@ if __MacGamingTrainerV1 == nil then
     end
     return { order = order, supported = supported, available = available, install = install, release = release,
       active = active, value = value, aroundRebuild = aroundRebuild,
+      installIndependentWeaponProjectiles = installIndependentWeaponProjectiles,
+      releaseIndependentWeaponProjectilesIfUnused = releaseIndependentWeaponProjectilesIfUnused,
       scaleProjectileVisual = scaleProjectileVisual }
   end)()
 
   function M.ensureProjectilePropertyRefresh()
     installHook("ApplyProjectilePropertyChanges", function(original, names, ...)
-      -- A weapon-stat rebuild can fail after the native function has already
-      -- reset ProjectileCast. Always restore the independent cast-duration
-      -- lock before propagating that failure.
+      -- Restore the unscaled cast radius before the native rebuild, then
+      -- reapply both independent cast locks even if the rebuild fails midway.
+      M.castStats.prepareRadiusForRebuild(names)
       local results = table.pack(pcall(M.weaponStats.aroundRebuild, original, names, true, ...))
-      local refreshed, refreshError = pcall(M.castStats.refreshDuration, names)
-      if not refreshed then error(refreshError) end
+      local radiusRefreshed, radiusError = pcall(M.castStats.refreshRadius, names)
+      local durationRefreshed, durationError = pcall(M.castStats.refreshDuration, names)
+      if not radiusRefreshed then error(radiusError) end
+      if not durationRefreshed then error(durationError) end
       if not results[1] then error(results[2]) end
       return table.unpack(results, 2, results.n)
     end)
   end
   function M.releaseProjectilePropertyRefreshIfUnused()
     local attack = M.statRuntime.attackRange
-    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil
+    if M.statRuntime.castRadius == nil and M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil
         and not (attack and attack.projectileRefresh) then
       releaseHook("ApplyProjectilePropertyChanges")
     end
@@ -13632,7 +13767,7 @@ if __MacGamingTrainerV1 == nil then
     },
     castRadius = {
       install = M.castStats.installRadius, release = M.castStats.releaseRadius, min = 10, max = 1000,
-      available = M.castStats.available, support = M.castStats.radiusSupported,
+      available = M.castStats.radiusAvailable, support = M.castStats.radiusSupported,
       value = M.castStats.radiusValue, active = M.castStats.radiusActive,
     },
     castDuration = {
