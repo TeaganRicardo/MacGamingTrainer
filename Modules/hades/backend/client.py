@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
 from .operation_budgets import (
@@ -52,7 +53,7 @@ class HadesRuntimeClient:
 
     @staticmethod
     def _new_sidecar():
-        backend = Path(__file__).resolve().parents[2]
+        backend = Path(CORE_PACKAGE_FILE).resolve().parents[1]
         environment = dict(os.environ)
         environment['PYTHONPATH'] = str(backend)
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
