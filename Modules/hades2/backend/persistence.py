@@ -1,4 +1,5 @@
 """Hades II persistence errors, schema compatibility and corrupt-file quarantine."""
+
 import hashlib
 import json
 import logging
@@ -37,8 +38,10 @@ class UnsupportedSchemaVersionError(PersistenceError):
     def __init__(self, kind, found, supported):
         if found > supported:
             presentation = 'hades2.error.preferenceNewerFormat'
-            message = '{} 使用了更新的数据格式（schemaVersion={}，当前支持 {}），本次读取已拒绝且原文件保持不变。'.format(
-                kind, found, supported
+            message = (
+                '{} 使用了更新的数据格式（schemaVersion={}，当前支持 {}），本次读取已拒绝且原文件保持不变。'.format(
+                    kind, found, supported
+                )
             )
         else:
             presentation = 'hades2.error.preferenceOlderFormat'
@@ -81,11 +84,14 @@ def _migrate_desired_state(source, destination):
         raw = json.loads(text) if text is not None else None
     except json.JSONDecodeError:
         raw = None
-    if isinstance(raw, dict) and {'schemaVersion', 'relocatedTo'} <= set(raw) <= {
-        'schemaVersion', 'relocatedTo', 'sourceWasPresent'
-    } and (
-        type(raw['schemaVersion']) is int and raw['relocatedTo'] == relative_destination
-        and type(raw.get('sourceWasPresent', True)) is bool
+    if (
+        isinstance(raw, dict)
+        and {'schemaVersion', 'relocatedTo'} <= set(raw) <= {'schemaVersion', 'relocatedTo', 'sourceWasPresent'}
+        and (
+            type(raw['schemaVersion']) is int
+            and raw['relocatedTo'] == relative_destination
+            and type(raw.get('sourceWasPresent', True)) is bool
+        )
     ):
         if not destination.is_file():
             if pending.is_file():

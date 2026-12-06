@@ -267,7 +267,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - Native AppKit/SwiftUI UI journey tests inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
 
 3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
-   - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `ruff check`, `ruff format --check` and `mypy`. CI verifies generated Swift bindings through the parity test in §2.2.
+   - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, which covers the module's backend package and declared Save provider from its manifest. CI verifies generated Swift bindings through the parity test in §2.2.
    - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus the manual `macOS foreground` workflow when touching activation/focus flows).
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 

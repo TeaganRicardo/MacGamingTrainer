@@ -77,7 +77,9 @@ def build_diagnostics(adapter, state):
                 install['version'] or '-',
                 install['steamBuild'] or '-',
                 install['uuid'] or '-',
-            ] if not advisory else [', '.join(advisory)],
+            ]
+            if not advisory
+            else [', '.join(advisory)],
         )
     else:
         report.add(

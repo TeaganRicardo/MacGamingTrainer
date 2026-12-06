@@ -12,7 +12,6 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -28,7 +27,9 @@ _ASSIGN = re.compile(r"(?m)^[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*=[ \t]*(?:\r?\n[
 _TEXT_FIELD = re.compile(r'\b(Id|Event|Speaker|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"')
 _CUE = re.compile(r'\bCue\s*=\s*"/VO/((?:\\.|[^"\\])*)"')
 _STRING = re.compile(r'^"((?:\\.|[^"\\])*)"$')
-_LUA_TOKENS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[{}=,;\[\].()]|[^\s]', re.S)
+_LUA_TOKENS = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[{}=,;\[\].()]|[^\s]', re.S
+)
 _NATIVE_CACHE = OrderedDict()
 _SOURCE_SIGNATURES = ContextVar("hades2_native_source_signatures", default=None)
 
@@ -48,6 +49,7 @@ def request_scoped_native_source(function):
     def wrapped(*args, **kwargs):
         with native_source_request_scope():
             return function(*args, **kwargs)
+
     return wrapped
 
 
@@ -64,9 +66,14 @@ def _source_hash_declaration(path):
         result = {}
         for owner, declaration in owners.items():
             files = declaration["files"]
-            if not isinstance(files, dict) or not files or not all(
-                    type(name) is str and name and "/" not in name and type(digest) is str
-                    and _SHA256.fullmatch(digest) for name, digest in files.items()):
+            if (
+                not isinstance(files, dict)
+                or not files
+                or not all(
+                    type(name) is str and name and "/" not in name and type(digest) is str and _SHA256.fullmatch(digest)
+                    for name, digest in files.items()
+                )
+            ):
                 raise ValueError(f"{owner} declares no well-formed raw-byte SHA-256 file set")
             result[owner] = MappingProxyType(dict(files))
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -81,11 +88,14 @@ def supported_source_hashes(owner):
     or empty data raises rather than trusting installed sources.
     """
     from .config import supported_reference_path
+
     try:
         declaration = _source_hash_declaration(str(supported_reference_path(_SOURCE_HASHES)))
         return declaration[owner]
     except (LookupError, ValueError) as error:
-        raise SourceHashesUnavailable(f"Hades II supported-build source hashes for {owner!r} are unavailable: {error}") from error
+        raise SourceHashesUnavailable(
+            f"Hades II supported-build source hashes for {owner!r} are unavailable: {error}"
+        ) from error
 
 
 def _masked(text, *, lua):
@@ -106,7 +116,7 @@ def _masked(text, *, lua):
                 else:
                     i += 1
         elif lua and text.startswith('--', i):
-            opening = re.match(r'--\[(=*)\[', text[i: i + 30])
+            opening = re.match(r'--\[(=*)\[', text[i : i + 30])
             if opening:
                 close = ']' + opening.group(1) + ']'
                 found = text.find(close, i + len(opening.group()))
@@ -120,7 +130,7 @@ def _masked(text, *, lua):
         elif not lua and text.startswith('/*', i):
             found = text.find('*/', i + 2)
             i = end if found < 0 else found + 2
-        elif lua and text[i] == '[' and (opening := re.match(r'\[(=*)\[', text[i: i + 30])):
+        elif lua and text[i] == '[' and (opening := re.match(r'\[(=*)\[', text[i : i + 30])):
             close = ']' + opening.group(1) + ']'
             found = text.find(close, i + len(opening.group()))
             i = end if found < 0 else found + len(close)
@@ -164,7 +174,7 @@ def _lua_without_comments(text):
             continue
         if text.startswith('--', i):
             start = i
-            long = re.match(r'--\[(=*)\[', text[i: i + 30])
+            long = re.match(r'--\[(=*)\[', text[i : i + 30])
             if long:
                 close = ']' + long.group(1) + ']'
                 found = text.find(close, i + len(long.group()))
@@ -227,10 +237,11 @@ def _scalar(value):
 
 def _raw(value):
     if isinstance(value, dict):
-        return '{' + ', '.join(
-            [k + ' = ' + _raw(v) for k, v in value['fields'].items()] +
-            [_raw(v) for v in value['members']]
-        ) + '}'
+        return (
+            '{'
+            + ', '.join([k + ' = ' + _raw(v) for k, v in value['fields'].items()] + [_raw(v) for v in value['members']])
+            + '}'
+        )
     return str(_scalar(value))
 
 
@@ -267,8 +278,12 @@ def _requirement_nodes(node, root):
         return {'kind': 'unknown', 'text': _raw(node), 'evidence': 'unknown', 'children': []}
     fields, members = node['fields'], node['members']
     if not fields:
-        return {'kind': 'and', 'text': 'AND', 'evidence': 'unknown',
-                'children': [_requirement_nodes(member, root) for member in members]}
+        return {
+            'kind': 'and',
+            'text': 'AND',
+            'evidence': 'unknown',
+            'children': [_requirement_nodes(member, root) for member in members],
+        }
     children = []
     path = None
     for key in ('PathTrue', 'PathFalse', 'Path'):
@@ -281,25 +296,51 @@ def _requirement_nodes(node, root):
         # comparison. Likewise PathFalse is a cold-state fact, not eligibility.
         evidence, observation = _observed_path(root, path)
         name = next(k for k in ('PathTrue', 'PathFalse', 'Path') if k in fields)
-        suffix = ' / ' + ', '.join(k + ': ' + _raw(v) for k, v in fields.items() if k not in ('Path', 'PathTrue', 'PathFalse')) if len(fields) > 1 else ''
-        children.append({'kind': 'path', 'text': name + ': ' + '.'.join(str(p) for p in path) + suffix,
-                         'evidence': evidence, 'observation': observation, 'children': []})
+        suffix = (
+            ' / '
+            + ', '.join(k + ': ' + _raw(v) for k, v in fields.items() if k not in ('Path', 'PathTrue', 'PathFalse'))
+            if len(fields) > 1
+            else ''
+        )
+        children.append(
+            {
+                'kind': 'path',
+                'text': name + ': ' + '.'.join(str(p) for p in path) + suffix,
+                'evidence': evidence,
+                'observation': observation,
+                'children': [],
+            }
+        )
     for key, item in fields.items():
-        if key in ('Path', 'PathTrue', 'PathFalse') or (path and key in ('HasAll', 'HasAny', 'HasNone', 'Comparison', 'Value', 'Min', 'Max')):
+        if key in ('Path', 'PathTrue', 'PathFalse') or (
+            path and key in ('HasAll', 'HasAny', 'HasNone', 'Comparison', 'Value', 'Min', 'Max')
+        ):
             continue
         if key in ('OrRequirements', 'GameStateRequirements') and isinstance(item, dict):
-            children.append({'kind': 'or' if key == 'OrRequirements' else 'and', 'text': key,
-                             'evidence': 'unknown', 'children': [_requirement_nodes(v, root) for v in item['members']]})
+            children.append(
+                {
+                    'kind': 'or' if key == 'OrRequirements' else 'and',
+                    'text': key,
+                    'evidence': 'unknown',
+                    'children': [_requirement_nodes(v, root) for v in item['members']],
+                }
+            )
         elif key in ('NamedRequirements', 'NamedRequirementsFalse', 'FunctionName', 'ChanceToPlay'):
-            children.append({'kind': 'dynamic', 'text': key + ': ' + _raw(item),
-                             'evidence': 'unknown', 'children': []})
+            children.append({'kind': 'dynamic', 'text': key + ': ' + _raw(item), 'evidence': 'unknown', 'children': []})
         elif isinstance(item, dict):
-            children.append({'kind': 'and', 'text': key, 'evidence': 'unknown',
-                             'children': [_requirement_nodes(v, root) for v in item['members']]
-                             + [_requirement_nodes({'fields': {k: v}, 'members': []}, root) for k, v in item['fields'].items()]})
+            children.append(
+                {
+                    'kind': 'and',
+                    'text': key,
+                    'evidence': 'unknown',
+                    'children': [_requirement_nodes(v, root) for v in item['members']]
+                    + [_requirement_nodes({'fields': {k: v}, 'members': []}, root) for k, v in item['fields'].items()],
+                }
+            )
         else:
-            children.append({'kind': 'predicate', 'text': key + ': ' + _raw(item),
-                             'evidence': 'unknown', 'children': []})
+            children.append(
+                {'kind': 'predicate', 'text': key + ': ' + _raw(item), 'evidence': 'unknown', 'children': []}
+            )
     children.extend(_requirement_nodes(v, root) for v in members)
     return {'kind': 'and', 'text': 'AND', 'evidence': 'unknown', 'children': children}
 
@@ -307,6 +348,7 @@ def _requirement_nodes(node, root):
 def _original_roots(game_path):
     if game_path is None:
         from .preparation import resolve_paths
+
         game_path = resolve_paths()[0]
     base = Path(game_path)
     candidates = (
@@ -334,8 +376,9 @@ def _compute_source_signature(game_path):
     entries = []
     if scripts:
         groups = [('Scripts', scripts, sorted(scripts.glob('*.lua')))]
-        groups.extend((language, texts / language, sorted((texts / language).rglob('*.sjson')))
-                      for language in ('en', 'zh-CN'))
+        groups.extend(
+            (language, texts / language, sorted((texts / language).rglob('*.sjson'))) for language in ('en', 'zh-CN')
+        )
         for owner, folder, paths in groups:
             for path in paths:
                 if path.name.startswith('._'):
@@ -347,8 +390,12 @@ def _compute_source_signature(game_path):
                     identity = None
                 else:
                     identity = (
-                        stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size,
-                        stat.st_mtime_ns, stat.st_ctime_ns,
+                        stat.st_dev,
+                        stat.st_ino,
+                        stat.st_mode,
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        stat.st_ctime_ns,
                     )
                 entries.append((owner, name, identity))
     return roots, tuple(entries)
@@ -377,8 +424,9 @@ def _capture_native(game_path):
     inputs, errors = [], []
     if scripts:
         groups = [('Scripts', scripts, sorted(scripts.glob('*.lua')))]
-        groups.extend((language, texts / language, sorted((texts / language).rglob('*.sjson')))
-                      for language in ('en', 'zh-CN'))
+        groups.extend(
+            (language, texts / language, sorted((texts / language).rglob('*.sjson'))) for language in ('en', 'zh-CN')
+        )
         for owner, folder, paths in groups:
             for path in paths:
                 if path.name.startswith('._'):
@@ -402,27 +450,50 @@ def _capture_native(game_path):
     if cache is not None:
         cache[str(game_path) if game_path is not None else None] = signature
     return {
-        'identity': identity, 'roots': roots, 'inputs': inputs, 'errors': errors,
+        'identity': identity,
+        'roots': roots,
+        'inputs': inputs,
+        'errors': errors,
         'signature': signature,
     }
 
 
 def _load_native(source, expected_hash):
-    observed_hash = next((digest for owner, name, digest, raw in source['inputs']
-                          if owner == 'Scripts' and name == 'StoryResetData.lua'), None)
+    observed_hash = next(
+        (
+            digest
+            for owner, name, digest, raw in source['inputs']
+            if owner == 'Scripts' and name == 'StoryResetData.lua'
+        ),
+        None,
+    )
     provenance = {
-        'roots': source['roots'], 'storyResetSHA256': observed_hash,
+        'roots': source['roots'],
+        'storyResetSHA256': observed_hash,
         'expectedStoryResetSHA256': expected_hash,
-        'storyResetVerification': 'matched' if observed_hash == expected_hash else 'missing' if observed_hash is None else 'mismatch',
+        'storyResetVerification': 'matched'
+        if observed_hash == expected_hash
+        else 'missing'
+        if observed_hash is None
+        else 'mismatch',
         # This index certifies only the StoryReset boundary. Other consumers
         # verify their specific mutation owners in the shared native registry;
         # installed NPC text and translations remain observational evidence.
         'buildVerification': 'unverified',
         'limitation': 'The complete installed script/localization set has no supported-build digest manifest.',
     }
-    result = {'status': 'available', 'scenes': {}, 'quests': {}, 'resources': {}, 'events': {}, 'text': {'en': {}, 'zh-CN': {}},
-              'scriptHashes': {name: digest for owner, name, digest, raw in source['inputs'] if owner == 'Scripts'},
-              'errors': source['errors'], 'sourceIdentity': source['identity'], 'sourceProvenance': provenance}
+    result = {
+        'status': 'available',
+        'scenes': {},
+        'quests': {},
+        'resources': {},
+        'events': {},
+        'text': {'en': {}, 'zh-CN': {}},
+        'scriptHashes': {name: digest for owner, name, digest, raw in source['inputs'] if owner == 'Scripts'},
+        'errors': source['errors'],
+        'sourceIdentity': source['identity'],
+        'sourceProvenance': provenance,
+    }
     if observed_hash is None or observed_hash != expected_hash:
         result['status'] = 'missing' if observed_hash is None else 'mismatch'
         return result
@@ -439,16 +510,16 @@ def _load_native(source, expected_hash):
             for opening, closing in table_ends.items():
                 if closing - opening > 50000:
                     continue
-                record = raw[opening + 1:closing]
+                record = raw[opening + 1 : closing]
                 # A syntactically valid field must occur outside comments and
                 # quoted literals. Unmasked record regexes can otherwise turn
                 # commented-out Id/DisplayName assignments into official text
                 # (or discard the real entry when a second Id is seen).
-                record_mask = masked[opening + 1:closing]
+                record_mask = masked[opening + 1 : closing]
                 fields = {}
                 for field in _TEXT_FIELD.finditer(record):
                     name = field.group(1)
-                    if record_mask[field.start():field.start() + len(name)] == name:
+                    if record_mask[field.start() : field.start() + len(name)] == name:
                         fields[name] = _sjson_unescape(field.group(2))
                 cue_id = fields.get('Id')
                 if not cue_id or not fields.get('DisplayName'):
@@ -456,10 +527,15 @@ def _load_native(source, expected_hash):
                 # A Texts entry owns its Id directly. Its outer Texts wrapper
                 # and any nested content must not yield duplicate translations.
                 identifiers = list(re.finditer(r'\bId\s*=', record_mask))
-                if len(identifiers) != 1 or '{' in record_mask[:identifiers[0].start()]:
+                if len(identifiers) != 1 or '{' in record_mask[: identifiers[0].start()]:
                     continue
-                entry = {'id': cue_id, 'text': fields['DisplayName'], 'speaker': fields.get('Speaker', ''),
-                         'event': fields.get('Event', ''), 'source': filename}
+                entry = {
+                    'id': cue_id,
+                    'text': fields['DisplayName'],
+                    'speaker': fields.get('Speaker', ''),
+                    'event': fields.get('Event', ''),
+                    'source': filename,
+                }
                 by_language[language][cue_id].append(entry)
                 # Both installed languages can own Event annotations; never
                 # require an English counterpart to discover a zh-only cue.
@@ -480,32 +556,40 @@ def _load_native(source, expected_hash):
         assignments = list(_ASSIGN.finditer(masked))
         # Quest definitions are immediate members of the named native owner.
         # Nested progress/voice tables with a matching key are not definitions.
-        quest_owners = {match.start(1) for match in re.finditer(
-            r'\bOverwriteTableKeys\s*\(\s*QuestData\s*,\s*(\{)', masked)}
+        quest_owners = {
+            match.start(1) for match in re.finditer(r'\bOverwriteTableKeys\s*\(\s*QuestData\s*,\s*(\{)', masked)
+        }
         quest_owners.update(match.start(2) for match in assignments if match.group(1) == 'QuestData')
-        resource_owners = {match.start(1) for match in re.finditer(
-            r'\bOverwriteTableKeys\s*\(\s*ResourceData\s*,\s*(\{)', masked)}
+        resource_owners = {
+            match.start(1) for match in re.finditer(r'\bOverwriteTableKeys\s*\(\s*ResourceData\s*,\s*(\{)', masked)
+        }
         resource_owners.update(match.start(2) for match in assignments if match.group(1) == 'ResourceData')
         for match in assignments:
             opening = match.start(2)
             if parents.get(opening) in resource_owners and opening in pairs:
-                resources[match.group(1)].append({'file': filename,
-                    'line': raw.count('\n', 0, match.start()) + 1,
-                    'script': raw[opening:pairs[opening] + 1]})
+                resources[match.group(1)].append(
+                    {
+                        'file': filename,
+                        'line': raw.count('\n', 0, match.start()) + 1,
+                        'script': raw[opening : pairs[opening] + 1],
+                    }
+                )
             if parents.get(opening) not in quest_owners or opening not in pairs:
                 continue
-            quests[match.group(1)].append({
-                'file': filename, 'line': raw.count('\n', 0, match.start()) + 1,
-                'script': raw[opening:pairs[opening] + 1],
-            })
+            quests[match.group(1)].append(
+                {
+                    'file': filename,
+                    'line': raw.count('\n', 0, match.start()) + 1,
+                    'script': raw[opening : pairs[opening] + 1],
+                }
+            )
         # Authored scene identity belongs to an immediate TextLineSets entry.
         # StoryReset and localized Event IDs are supplementary evidence, not
         # admission gates: many real native scenes have neither association.
         # The direct-parent test avoids classifying arbitrary voice-line lists
         # or nested Cue tables as standalone scenes.
         text_line_owners = {
-            assignment.start(2) for assignment in assignments
-            if assignment.group(1).endswith('TextLineSets')
+            assignment.start(2) for assignment in assignments if assignment.group(1).endswith('TextLineSets')
         }
         for match in assignments:
             name = match.group(1)
@@ -518,23 +602,32 @@ def _load_native(source, expected_hash):
             end = pairs.get(opening)
             if end is None:
                 continue
-            body = raw[opening: end + 1]
+            body = raw[opening : end + 1]
             active_body = _lua_without_comments(body)
             cues = [c.group(1) for c in _CUE.finditer(active_body)]
             partner = bool(re.search(r'\b(?:Partner|CopyDataFromPartner)\b', active_body))
             # A line set may forward its dialogue through a partner without a
             # local Cue. Mere key/requirement resemblance outside these owners
             # is insufficient to turn a generic speech table into a scene.
-            if not cues and not partner and (
-                'GameStateRequirements' not in active_body or
-                name not in candidates
-            ):
+            if not cues and not partner and ('GameStateRequirements' not in active_body or name not in candidates):
                 continue
-            scenes[name].append({'file': filename, 'line': raw.count('\n', 0, match.start()) + 1,
-                                 'script': body, 'search': active_body, 'cues': cues,
-                                 'partner': partner})
-    result.update(scenes=dict(scenes), quests=dict(quests), resources=dict(resources), events=dict(events),
-                  text={lang: dict(index) for lang, index in by_language.items()})
+            scenes[name].append(
+                {
+                    'file': filename,
+                    'line': raw.count('\n', 0, match.start()) + 1,
+                    'script': body,
+                    'search': active_body,
+                    'cues': cues,
+                    'partner': partner,
+                }
+            )
+    result.update(
+        scenes=dict(scenes),
+        quests=dict(quests),
+        resources=dict(resources),
+        events=dict(events),
+        text={lang: dict(index) for lang, index in by_language.items()},
+    )
     return result
 
 
@@ -607,6 +700,7 @@ class NativeDialogueInvestigation:
         self._refresh()
         from .localization import official_display_names
         from .save_native_ids import QUEST_IDS
+
         zh = language == 'zh-CN'
         try:
             state = save_root['GameState']
@@ -619,7 +713,9 @@ class NativeDialogueInvestigation:
             statuses, status_owner_error = None, 'ambiguous'
         except (AttributeError, TypeError):
             statuses, status_owner_error = None, 'unknown'
-        observed = {key for key, _ in statuses.entries() if isinstance(key, str)} if isinstance(statuses, LuaTable) else set()
+        observed = (
+            {key for key, _ in statuses.entries() if isinstance(key, str)} if isinstance(statuses, LuaTable) else set()
+        )
         names = (observed | (set(self.native['quests']) & QUEST_IDS if include_absent else set())) & QUEST_IDS
         localized = official_display_names(names, language, game_path=self.game_path)
         english = official_display_names(names, 'en', game_path=self.game_path)
@@ -640,27 +736,52 @@ class NativeDialogueInvestigation:
             en = english.get(name) or 'Quest · ' + name
             try:
                 status = statuses.get(name) if isinstance(statuses, LuaTable) else None
-                status = status_owner_error or (status if status in ('Unlocked', 'Complete', 'CashedOut') else 'absent' if status is None else 'unknown')
+                status = status_owner_error or (
+                    status
+                    if status in ('Unlocked', 'Complete', 'CashedOut')
+                    else 'absent'
+                    if status is None
+                    else 'unknown'
+                )
             except AmbiguousLuaKeyError:
                 status = 'ambiguous'
-            common = {'entityId': 'quest:' + name, 'entityName': title,
-                      'editable': False, 'mutationKinds': [], 'choices': [],
-                      'group': '命运清单' if zh else 'Fated List quests', '_browseReadOnly': True,
-                      '_search': (name, title, en, *(source['script'] for source in self.native['quests'].get(name, ()))),
-                      'reasonCode': 'questContextReadOnly',
-                      'reason': ('此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。' if zh else
-                                 'Shows authored conditions and investigation results; edit saved fields on this quest.')}
-            rows.append({**common, 'id': 'investigate:quest:' + name, 'domain': 'investigate',
-                         'rawId': 'quest:' + name, 'path': ['GameState', 'QuestStatus', name],
-                         'name': '任务状态与原生条件' if zh else 'Quest state and authored conditions',
-                         'englishName': 'Quest state and authored conditions', 'valueType': 'string', 'value': status,
-                         'snippet': {
-                             'absent': ('状态未记录', 'Status unrecorded'),
-                             'Unlocked': ('已解锁', 'Unlocked'), 'Complete': ('已完成', 'Complete'),
-                             'CashedOut': ('已领取奖励', 'Reward claimed'),
-                             'ambiguous': ('记录存在歧义', 'Ambiguous record'),
-                             'unknown': ('未识别状态', 'Unidentified state'),
-                         }[status][0 if zh else 1]})
+            common = {
+                'entityId': 'quest:' + name,
+                'entityName': title,
+                'editable': False,
+                'mutationKinds': [],
+                'choices': [],
+                'group': '命运清单' if zh else 'Fated List quests',
+                '_browseReadOnly': True,
+                '_search': (name, title, en, *(source['script'] for source in self.native['quests'].get(name, ()))),
+                'reasonCode': 'questContextReadOnly',
+                'reason': (
+                    '此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。'
+                    if zh
+                    else 'Shows authored conditions and investigation results; edit saved fields on this quest.'
+                ),
+            }
+            rows.append(
+                {
+                    **common,
+                    'id': 'investigate:quest:' + name,
+                    'domain': 'investigate',
+                    'rawId': 'quest:' + name,
+                    'path': ['GameState', 'QuestStatus', name],
+                    'name': '任务状态与原生条件' if zh else 'Quest state and authored conditions',
+                    'englishName': 'Quest state and authored conditions',
+                    'valueType': 'string',
+                    'value': status,
+                    'snippet': {
+                        'absent': ('状态未记录', 'Status unrecorded'),
+                        'Unlocked': ('已解锁', 'Unlocked'),
+                        'Complete': ('已完成', 'Complete'),
+                        'CashedOut': ('已领取奖励', 'Reward claimed'),
+                        'ambiguous': ('记录存在歧义', 'Ambiguous record'),
+                        'unknown': ('未识别状态', 'Unidentified state'),
+                    }[status][0 if zh else 1],
+                }
+            )
             for owner, labels in (
                 ('QuestsCompleted', ('完成记录', 'Completion record')),
                 ('QuestsViewed', ('已查看', 'Viewed')),
@@ -669,7 +790,10 @@ class NativeDialogueInvestigation:
             ):
                 value, reason = observation(owner, name)
                 from . import save_narrative
-                record = save_narrative.entry_row(save_root, 'questObservation:' + owner + ':' + name, language, self.game_path)
+
+                record = save_narrative.entry_row(
+                    save_root, 'questObservation:' + owner + ':' + name, language, self.game_path
+                )
                 rows.append({**common, **record})
         return rows
 
@@ -702,12 +826,16 @@ class NativeDialogueInvestigation:
                 title = next(iter(phrases), '未翻译台词' if zh else 'Untranslated line')
                 en = next(iter(english), 'Untranslated line')
                 from . import save_narrative
+
                 authority = save_narrative.entry_row(save_root, 'speech:' + cue, language, self.game_path)
-                row = {**authority,
-                    'entityId': scene['entityId'], 'entityName': scene['entityName'],
+                row = {
+                    **authority,
+                    'entityId': scene['entityId'],
+                    'entityName': scene['entityName'],
                     'name': ('语音记录 · ' if zh else 'Speech history · ') + title[:100],
                     'englishName': 'Speech history · ' + en[:100],
-                    '_browseReadOnly': True, 'group': '语音历史' if zh else 'Speech history',
+                    '_browseReadOnly': True,
+                    'group': '语音历史' if zh else 'Speech history',
                     '_search': (cue, title, en),
                 }
                 rows.append(row)
@@ -747,18 +875,41 @@ class NativeDialogueInvestigation:
             authored = []
             for field in ('UnlockGameStateRequirements', 'CompleteGameStateRequirements', 'SetupEvents'):
                 if field in fields['fields']:
-                    title = ('解锁条件' if language == 'zh-CN' else 'Unlock conditions') if field.startswith('Unlock') else (
-                        '完成条件' if language == 'zh-CN' else 'Completion conditions')
+                    title = (
+                        ('解锁条件' if language == 'zh-CN' else 'Unlock conditions')
+                        if field.startswith('Unlock')
+                        else ('完成条件' if language == 'zh-CN' else 'Completion conditions')
+                    )
                     if field == 'SetupEvents':
-                        title = '阶段条件（由原生运行时选择）' if language == 'zh-CN' else 'Stage conditions (selected by native runtime)'
+                        title = (
+                            '阶段条件（由原生运行时选择）'
+                            if language == 'zh-CN'
+                            else 'Stage conditions (selected by native runtime)'
+                        )
                     if identity != name:
-                        title += ('（继承定义）' if language == 'zh-CN' else ' (inherited definition)')
-                    authored.append({'line': source['line'], 'scope': identity + ' · ' + field,
-                                     'tree': {'kind': 'and', 'text': title, 'evidence': 'unknown',
-                                              'children': [_requirement_nodes(fields['fields'][field], save_root)]}})
+                        title += '（继承定义）' if language == 'zh-CN' else ' (inherited definition)'
+                    authored.append(
+                        {
+                            'line': source['line'],
+                            'scope': identity + ' · ' + field,
+                            'tree': {
+                                'kind': 'and',
+                                'text': title,
+                                'evidence': 'unknown',
+                                'children': [_requirement_nodes(fields['fields'][field], save_root)],
+                            },
+                        }
+                    )
             inheritance = fields['fields'].get('InheritFrom')
-            definitions.append({'file': source['file'], 'line': source['line'], 'partner': False,
-                                'requirements': authored, 'cueIDs': []})
+            definitions.append(
+                {
+                    'file': source['file'],
+                    'line': source['line'],
+                    'partner': False,
+                    'requirements': authored,
+                    'cueIDs': [],
+                }
+            )
             if isinstance(inheritance, dict):
                 for parent in inheritance['members']:
                     parent_id = _scalar(parent)
@@ -772,13 +923,25 @@ class NativeDialogueInvestigation:
         block_code = 'questContextReadOnly'
         if unresolved:
             block_code = 'questSourceUnresolved'
-        return {'scene': 'quest:' + name, 'status': overview['value'],
-                'sourceStatus': self.native['status'], 'sourceIdentity': self.native['sourceIdentity'],
-                'sourceProvenance': self.native['sourceProvenance'], 'sourceErrors': self.native['errors'],
-                'reason': overview['reason'], 'blockReasonCode': block_code,
-                'canStage': False, 'stageID': '', 'character': overview['entityName'],
-                'definitions': definitions, 'sourceResolution': 'unresolved' if unresolved or not definitions else 'resolved',
-                'unresolvedOwners': unresolved, 'lines': [], 'futureEligibility': 'unknown', 'language': language}
+        return {
+            'scene': 'quest:' + name,
+            'status': overview['value'],
+            'sourceStatus': self.native['status'],
+            'sourceIdentity': self.native['sourceIdentity'],
+            'sourceProvenance': self.native['sourceProvenance'],
+            'sourceErrors': self.native['errors'],
+            'reason': overview['reason'],
+            'blockReasonCode': block_code,
+            'canStage': False,
+            'stageID': '',
+            'character': overview['entityName'],
+            'definitions': definitions,
+            'sourceResolution': 'unresolved' if unresolved or not definitions else 'resolved',
+            'unresolvedOwners': unresolved,
+            'lines': [],
+            'futureEligibility': 'unknown',
+            'language': language,
+        }
 
     def _names(self, scene):
         native = self.native
@@ -796,9 +959,17 @@ class NativeDialogueInvestigation:
 
     def _data(self, scene, records, ambiguous):
         native = self.native
-        state = 'ambiguous' if scene in ambiguous or '__owner__' in ambiguous else (
-            'recorded' if records.get(scene) is True else
-            'notRecorded' if scene in native['scenes'] or scene in STORY_RESET_TEXT_IDS else 'unknown')
+        state = (
+            'ambiguous'
+            if scene in ambiguous or '__owner__' in ambiguous
+            else (
+                'recorded'
+                if records.get(scene) is True
+                else 'notRecorded'
+                if scene in native['scenes'] or scene in STORY_RESET_TEXT_IDS
+                else 'unknown'
+            )
+        )
         return state
 
     def _text_records(self, scene):
@@ -815,13 +986,16 @@ class NativeDialogueInvestigation:
                 ids.append(cue)
         en = native['text']['en']
         zh = native['text']['zh-CN']
-        return [{'cueId': cue, 'en': [x['text'] for x in en.get(cue, ())],
-                 'zhCN': [x['text'] for x in zh.get(cue, ())],
-                 'speaker': next((x['speaker'] for lang in (en, zh)
-                                  for x in lang.get(cue, ()) if x['speaker']), ''),
-                 'events': sorted(set(x['event'] for lang in (en, zh)
-                                      for x in lang.get(cue, ()) if x['event']))}
-                for cue in ids]
+        return [
+            {
+                'cueId': cue,
+                'en': [x['text'] for x in en.get(cue, ())],
+                'zhCN': [x['text'] for x in zh.get(cue, ())],
+                'speaker': next((x['speaker'] for lang in (en, zh) for x in lang.get(cue, ()) if x['speaker']), ''),
+                'events': sorted(set(x['event'] for lang in (en, zh) for x in lang.get(cue, ()) if x['event'])),
+            }
+            for cue in ids
+        ]
 
     def _summary_row(self, scene, language, records, ambiguous, permissions):
         person, npc, localized = self._names(scene)
@@ -857,20 +1031,29 @@ class NativeDialogueInvestigation:
             or any(self.native['text'][locale].get(npc) for locale in ('en', 'zh-CN'))
         )
         return {
-            'id': 'investigate:' + scene, 'domain': 'investigate', 'rawId': scene,
+            'id': 'investigate:' + scene,
+            'domain': 'investigate',
+            'rawId': scene,
             'path': ['GameState', 'TextLinesRecord', scene],
-            'name': name, 'englishName': (localized['en'] + ' · ' if person else '') + scene,
-            'value': state == 'recorded', 'valueType': 'boolean',
-            'editable': False, 'mutationKinds': [],
+            'name': name,
+            'englishName': (localized['en'] + ' · ' if person else '') + scene,
+            'value': state == 'recorded',
+            'valueType': 'boolean',
+            'editable': False,
+            'mutationKinds': [],
             'group': person or ('Other dialogue' if language == 'en' else '其他对话'),
             'entityId': 'person:' + person if native_person else None,
             'entityName': localized[language] if native_person else None,
-            'status': state, 'snippet': subtitle, 'sourceStatus': self.native['status'],
+            'status': state,
+            'snippet': subtitle,
+            'sourceStatus': self.native['status'],
             'content': [_clean_display_name(phrase) for row in lines for phrase in row[translated_key]],
             'playbackKnown': bool(sources) or scene in STORY_RESET_TEXT_IDS,
             'sourceIdentity': self.native['sourceIdentity'],
-            'reason': reason, 'blockReasonCode': block_code,
-            'canStage': can_stage, 'stageID': 'dialogueReset:' + scene if can_stage else '',
+            'reason': reason,
+            'blockReasonCode': block_code,
+            'canStage': can_stage,
+            'stageID': 'dialogueReset:' + scene if can_stage else '',
         }
 
     def scene_row(self, save_root, scene, language, permissions):
@@ -878,19 +1061,22 @@ class NativeDialogueInvestigation:
         records, ambiguous = self._records(save_root)
         return self._summary_row(scene, language, records, ambiguous, permissions)
 
-    def query(self, save_root, *, search, offset, limit, language, permissions, state_filter="all", include_unobserved=False):
+    def query(
+        self, save_root, *, search, offset, limit, language, permissions, state_filter="all", include_unobserved=False
+    ):
         self._refresh()
         records, ambiguous = self._records(save_root)
         # An empty search never floods the user with thousands of unobserved
         # native scenes; deliberate queries expand the discoverable index.
         if search.strip() or state_filter != 'all' or include_unobserved:
-            candidates = set(records) | set(self.native['events']) | set(self.native['scenes']) | set(STORY_RESET_TEXT_IDS)
+            candidates = (
+                set(records) | set(self.native['events']) | set(self.native['scenes']) | set(STORY_RESET_TEXT_IDS)
+            )
         else:
             candidates = {name for name, value in records.items() if value is True}
         # Retain only source-derived names/text for current candidates. Save
         # state, permissions and presentation rows are rebuilt for every query.
-        self._query_index = {scene: metadata for scene, metadata in self._query_index.items()
-                             if scene in candidates}
+        self._query_index = {scene: metadata for scene, metadata in self._query_index.items() if scene in candidates}
         words = search.casefold().split()
         matches = []
         for scene in candidates:
@@ -901,9 +1087,24 @@ class NativeDialogueInvestigation:
             if metadata is None and words:
                 person, npc, localized = self._names(scene)
                 lines = self._text_records(scene)
-                corpus = ' '.join((scene, person, npc, *localized.values(),
-                    *(line['cueId'] + ' ' + ' '.join(line['en']) + ' ' + ' '.join(line['zhCN'])
-                      + ' ' + ' '.join(line['events']) for line in lines))).casefold()
+                corpus = ' '.join(
+                    (
+                        scene,
+                        person,
+                        npc,
+                        *localized.values(),
+                        *(
+                            line['cueId']
+                            + ' '
+                            + ' '.join(line['en'])
+                            + ' '
+                            + ' '.join(line['zhCN'])
+                            + ' '
+                            + ' '.join(line['events'])
+                            for line in lines
+                        ),
+                    )
+                ).casefold()
                 metadata = self._query_index[scene] = person, corpus
             if metadata is None:
                 person, _, _ = self._names(scene)
@@ -914,21 +1115,33 @@ class NativeDialogueInvestigation:
             group = person or ('Other dialogue' if language == 'en' else '其他对话')
             matches.append((state != 'recorded', group.casefold(), scene))
         matches.sort()
-        rows = [self._summary_row(scene, language, records, ambiguous, permissions)
-                for _, _, scene in matches[offset:offset + limit]]
-        return {'total': len(matches), 'items': rows, 'sourceStatus': self.native['status'],
-                'sourceIdentity': self.native['sourceIdentity'], 'sourceProvenance': self.native['sourceProvenance'],
-                'sourceErrors': self.native['errors']}
+        rows = [
+            self._summary_row(scene, language, records, ambiguous, permissions)
+            for _, _, scene in matches[offset : offset + limit]
+        ]
+        return {
+            'total': len(matches),
+            'items': rows,
+            'sourceStatus': self.native['status'],
+            'sourceIdentity': self.native['sourceIdentity'],
+            'sourceProvenance': self.native['sourceProvenance'],
+            'sourceErrors': self.native['errors'],
+        }
 
     def detail(self, save_root, scene, language, permissions):
         if scene.startswith('quest:'):
-            return self.quest_detail(save_root, scene[len('quest:'):], language)
+            return self.quest_detail(save_root, scene[len('quest:') :], language)
         # Detail is deliberate evidence retrieval rather than typeahead. Force
         # byte capture/hash here so presented native context is integrity-bound
         # even if filesystem metadata was preserved unusually.
         self._refresh(force=True)
         records, ambiguous = self._records(save_root)
-        if scene not in records and scene not in STORY_RESET_TEXT_IDS and scene not in self.native['scenes'] and scene not in self.native['events']:
+        if (
+            scene not in records
+            and scene not in STORY_RESET_TEXT_IDS
+            and scene not in self.native['scenes']
+            and scene not in self.native['events']
+        ):
             raise Hades2ValueError(
                 'hades2.saveEditor.error.invalidQuery',
                 'Save Editor native scene identity is unknown.',
@@ -946,21 +1159,40 @@ class NativeDialogueInvestigation:
                     continue
                 # Nested line requirements are distinguished from scene-wide
                 # requirements by their offset in the source definition.
-                snippet = body[hit.start(1):end + 1]
+                snippet = body[hit.start(1) : end + 1]
                 first_cue = re.search(r'\bCue\s*=', mask)
                 scope = 'scene' if first_cue is None or hit.start() < first_cue.start() else 'line'
-                authored.append({'line': definition['line'] + body.count('\n', 0, hit.start()),
-                                 'scope': scope,
-                                 'tree': _requirement_nodes(_parse_lua_table(snippet), save_root)})
-            definitions.append({'file': definition['file'], 'line': definition['line'],
-                                'partner': definition['partner'], 'requirements': authored,
-                                'cueIDs': definition['cues']})
-        return {'scene': scene, 'status': overview['status'], 'sourceStatus': self.native['status'],
-                'sourceIdentity': self.native['sourceIdentity'], 'sourceProvenance': self.native['sourceProvenance'],
-                'sourceErrors': self.native['errors'],
-                'reason': overview['reason'], 'blockReasonCode': overview['blockReasonCode'],
-                'canStage': overview['canStage'],
-                'stageID': overview['stageID'], 'character': overview['group'],
-                'definitions': definitions, 'sourceResolution': 'resolved' if definitions else 'unresolved',
-                'lines': self._text_records(scene),
-                'futureEligibility': 'unknown', 'language': language}
+                authored.append(
+                    {
+                        'line': definition['line'] + body.count('\n', 0, hit.start()),
+                        'scope': scope,
+                        'tree': _requirement_nodes(_parse_lua_table(snippet), save_root),
+                    }
+                )
+            definitions.append(
+                {
+                    'file': definition['file'],
+                    'line': definition['line'],
+                    'partner': definition['partner'],
+                    'requirements': authored,
+                    'cueIDs': definition['cues'],
+                }
+            )
+        return {
+            'scene': scene,
+            'status': overview['status'],
+            'sourceStatus': self.native['status'],
+            'sourceIdentity': self.native['sourceIdentity'],
+            'sourceProvenance': self.native['sourceProvenance'],
+            'sourceErrors': self.native['errors'],
+            'reason': overview['reason'],
+            'blockReasonCode': overview['blockReasonCode'],
+            'canStage': overview['canStage'],
+            'stageID': overview['stageID'],
+            'character': overview['group'],
+            'definitions': definitions,
+            'sourceResolution': 'resolved' if definitions else 'unresolved',
+            'lines': self._text_records(scene),
+            'futureEligibility': 'unknown',
+            'language': language,
+        }

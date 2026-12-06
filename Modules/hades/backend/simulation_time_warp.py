@@ -4,6 +4,7 @@ Owns direct stopped-process inspection and mutation of the supported Intel build
 engine-wide frame clock (`sgg::App::TimeScale`, `sgg::Debug::AUTO_RESET_TIME_SCALE`,
 and `App` fixed-step state), leaving Lua `World::SimulationSpeed` (`hitstop`) untouched.
 """
+
 import math
 import struct
 import sys
@@ -55,7 +56,8 @@ class HadesSimulationTimeWarp:
             raise AdapterError('not_connected', 'hades.error.notConnected')
         addresses = getattr(self.transport, 'addresses', None) or {}
         missing = [
-            symbol for symbol in (APP_INSTANCE_SYMBOL, AUTO_RESET_SYMBOL, NO_FIXED_STEP_SYMBOL)
+            symbol
+            for symbol in (APP_INSTANCE_SYMBOL, AUTO_RESET_SYMBOL, NO_FIXED_STEP_SYMBOL)
             if symbol not in addresses
         ]
         if missing:
@@ -154,11 +156,7 @@ class HadesSimulationTimeWarp:
 
     def _expected_owner_flags(self, time_scale, no_fixed_step_raw):
         baseline_step = b'\x00' if no_fixed_step_raw == b'\x01' else b'\x01'
-        use_fixed_step = (
-            b'\x00'
-            if time_scale == 0.0 or time_scale > self.FIXED_STEP_MAXIMUM
-            else baseline_step
-        )
+        use_fixed_step = b'\x00' if time_scale == 0.0 or time_scale > self.FIXED_STEP_MAXIMUM else baseline_step
         auto_reset = b'\x00' if time_scale == 1.0 else b'\x01'
         return use_fixed_step, auto_reset
 
@@ -167,17 +165,10 @@ class HadesSimulationTimeWarp:
             snapshot = self._read_snapshot(app_instance_addr, auto_reset_addr, no_fixed_step_addr)
             _, auto_reset_raw, no_fixed_step_raw, use_fixed_step_raw, _, time_scale = snapshot
             self._verify_finite_range(time_scale)
-            expected_fixed_step, expected_auto_reset = self._expected_owner_flags(
-                time_scale, no_fixed_step_raw
-            )
-            if (auto_reset_raw != expected_auto_reset
-                    or use_fixed_step_raw != expected_fixed_step):
-                expected = (
-                    f'autoReset={expected_auto_reset[0]}, fixedStep={expected_fixed_step[0]}'
-                )
-                observed = (
-                    f'autoReset={auto_reset_raw[0]}, fixedStep={use_fixed_step_raw[0]}'
-                )
+            expected_fixed_step, expected_auto_reset = self._expected_owner_flags(time_scale, no_fixed_step_raw)
+            if auto_reset_raw != expected_auto_reset or use_fixed_step_raw != expected_fixed_step:
+                expected = f'autoReset={expected_auto_reset[0]}, fixedStep={expected_fixed_step[0]}'
+                observed = f'autoReset={auto_reset_raw[0]}, fixedStep={use_fixed_step_raw[0]}'
                 raise HostPresentationError(
                     'time_warp_verify_failed',
                     'host.timeWarp.error.verifyFailed',
@@ -217,9 +208,7 @@ class HadesSimulationTimeWarp:
             # At 0x, FixedStep stops calling sgg::App::Update, freezing input and
             # starving the LLDB boundary. Above 5x, the fixed-step accumulator has
             # a five-step limit. The variable-step branch avoids both constraints.
-            target_fixed_step, target_auto_reset = self._expected_owner_flags(
-                effective_speed, no_fixed_step_raw
-            )
+            target_fixed_step, target_auto_reset = self._expected_owner_flags(effective_speed, no_fixed_step_raw)
             if effective_speed == 1.0:
                 packed_speed = _ONE_FLOAT32
 
@@ -279,9 +268,7 @@ class HadesSimulationTimeWarp:
                 detail = getattr(error, 'diagnostic', None) or str(error)
                 raise AdapterError('outcome_unknown', 'hades.error.outcomeUnknown', diagnostic=detail) from error
 
-        return self._with_stopped_process(
-            write_op, allow_tainted_cleanup=allow_tainted_cleanup
-        )
+        return self._with_stopped_process(write_op, allow_tainted_cleanup=allow_tainted_cleanup)
 
     def set_speed(self, value):
         speed = self._validate_speed(value)

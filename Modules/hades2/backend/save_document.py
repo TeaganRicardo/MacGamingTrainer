@@ -7,6 +7,7 @@ This module owns only Hades save bytes and their structured representation. It
 does not resolve the user's real save path and does not perform destructive
 replace/rollback transactions; Core Save owns those responsibilities.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterator, MutableMapping
@@ -22,10 +23,12 @@ from core import lz4_block
 SGB1_MAGIC = b"SGB1"
 HADES2_SAVE_VERSION = 0x11
 HADES2_PATCH11_SAVE_VERSION = 0x12
-SUPPORTED_HADES2_SAVE_VERSIONS = frozenset({
-    HADES2_SAVE_VERSION,
-    HADES2_PATCH11_SAVE_VERSION,
-})
+SUPPORTED_HADES2_SAVE_VERSIONS = frozenset(
+    {
+        HADES2_SAVE_VERSION,
+        HADES2_PATCH11_SAVE_VERSION,
+    }
+)
 
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_HEADER_STRING_BYTES = 1024 * 1024
@@ -148,8 +151,7 @@ class LuaTable(MutableMapping):
             identity = _lua_key_identity(key)
             counts[identity] = counts.get(identity, 0) + 1
         return tuple(
-            (index, key, value, counts[_lua_key_identity(key)] > 1)
-            for index, (key, value) in enumerate(self._entries)
+            (index, key, value, counts[_lua_key_identity(key)] > 1) for index, (key, value) in enumerate(self._entries)
         )
 
     def __repr__(self):
@@ -194,7 +196,7 @@ class _Reader:
             raise HadesSaveFormatError("truncated {}".format(field))
         start = self.pos
         self.pos += size
-        return bytes(self._data[start:self.pos])
+        return bytes(self._data[start : self.pos])
 
     def u8(self, field="u8"):
         return self.take(1, field)[0]
@@ -314,19 +316,13 @@ def _decode_luabins(data):
             for _index in range(total):
                 key_type = reader.u8("luabins key type")
                 key = read_value(key_type, depth + 1)
-                if (
-                    key is None
-                    or isinstance(key, LuaTable)
-                    or (isinstance(key, float) and key != key)
-                ):
+                if key is None or isinstance(key, LuaTable) or (isinstance(key, float) and key != key):
                     raise HadesSaveFormatError("unsupported luabins table key")
                 value_type = reader.u8("luabins value type")
                 value = read_value(value_type, depth + 1)
                 entries.append((key, value))
             return LuaTable(array_size, hash_size, entries)
-        raise HadesSaveFormatError(
-            "unknown luabins type 0x{:02x}".format(type_byte)
-        )
+        raise HadesSaveFormatError("unknown luabins type 0x{:02x}".format(type_byte))
 
     count = reader.u8("luabins top-level value count")
     if count == 0:
@@ -377,18 +373,12 @@ def _encode_luabins(values, *, max_depth=_MAX_LUABINS_DEPTH):
             writer.i32(value.array_size)
             writer.i32(value.hash_size)
             for key, item in entries:
-                if (
-                    key is None
-                    or isinstance(key, LuaTable)
-                    or (isinstance(key, float) and key != key)
-                ):
+                if key is None or isinstance(key, LuaTable) or (isinstance(key, float) and key != key):
                     raise HadesSaveFormatError("unsupported luabins table key")
                 write_value(key, depth + 1)
                 write_value(item, depth + 1)
             return
-        raise HadesSaveFormatError(
-            "unsupported structured save value: {}".format(type(value).__name__)
-        )
+        raise HadesSaveFormatError("unsupported structured save value: {}".format(type(value).__name__))
 
     for value in values:
         write_value(value, 0)
@@ -429,9 +419,7 @@ def _parse_header_prefix(data):
     reader = _Reader(data[8:])
     game_version = reader.u16("game version")
     if game_version not in SUPPORTED_HADES2_SAVE_VERSIONS:
-        raise UnsupportedHadesSaveVersionError(
-            "unsupported Hades II save version 0x{:02x}".format(game_version)
-        )
+        raise UnsupportedHadesSaveVersionError("unsupported Hades II save version 0x{:02x}".format(game_version))
 
     save_flags = reader.u16("save flags")
     timestamp = reader.u64("timestamp")
@@ -449,9 +437,7 @@ def _parse_header_prefix(data):
     notable_count = reader.u32("notable Lua data count")
     if notable_count > _MAX_NOTABLE_LUA_ITEMS:
         raise HadesSaveFormatError("notable Lua data count exceeds limit")
-    notable_lua_data = tuple(
-        reader.string("notable Lua data") for _index in range(notable_count)
-    )
+    notable_lua_data = tuple(reader.string("notable Lua data") for _index in range(notable_count))
     map_name = reader.string("map name")
     next_map_name = reader.string("next map name")
 
@@ -491,13 +477,8 @@ def _parse_header_and_payload(data):
 
 def _encode_container(header, compressed):
     if header.game_version not in SUPPORTED_HADES2_SAVE_VERSIONS:
-        raise UnsupportedHadesSaveVersionError(
-            "unsupported Hades II save version 0x{:02x}".format(header.game_version)
-        )
-    if (
-        header.game_version == HADES2_PATCH11_SAVE_VERSION
-        and header.cosmetics_points is None
-    ):
+        raise UnsupportedHadesSaveVersionError("unsupported Hades II save version 0x{:02x}".format(header.game_version))
+    if header.game_version == HADES2_PATCH11_SAVE_VERSION and header.cosmetics_points is None:
         raise HadesSaveFormatError("patch-11 Hades II save requires cosmetics points")
 
     body = _Writer()

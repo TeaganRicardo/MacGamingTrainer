@@ -3,10 +3,25 @@
 Only the game-thread consumer evaluates Lua. Core owns publication, bounded
 waiting and receipts; this module maps them onto Hades II errors.
 """
+
 from core.adapter import AdapterError
 from core.command_mailbox import (  # noqa: F401 - re-exported status values
-    BUSY, CANCELLED, CAPACITY, CLOSED, DUPLICATE, EMPTY, ERROR, INVALID, OK,
-    POISONED, STALE, SUCCESS, UNKNOWN, CommandMailbox, Refusal, UnknownOutcome,
+    BUSY,
+    CANCELLED,
+    CAPACITY,
+    CLOSED,
+    DUPLICATE,
+    EMPTY,
+    ERROR,
+    INVALID,
+    OK,
+    POISONED,
+    STALE,
+    SUCCESS,
+    UNKNOWN,
+    CommandMailbox,
+    Refusal,
+    UnknownOutcome,
 )
 from .config import LUA_TRANSPORT_RESULT_LIMIT_BYTES, LUA_TRANSPORT_SOURCE_LIMIT_BYTES
 from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
@@ -34,16 +49,22 @@ class Hades2CommandMailbox(CommandMailbox):
         return AdapterError("disconnected", "hades2.error.notAttached")
 
     def _unaccepted_reply_error(self):
-        return AdapterError("mailbox_unacknowledged", "hades2.error.commandConnectionUnavailable",
-                            diagnostic="The previous resident reply has not been accepted")
+        return AdapterError(
+            "mailbox_unacknowledged",
+            "hades2.error.commandConnectionUnavailable",
+            diagnostic="The previous resident reply has not been accepted",
+        )
 
     def _check_payload(self, payload):
         if not 0 < len(payload) <= self.source_limit:
             raise AdapterError("invalid_request", "hades2.error.featureCodeTooLong")
 
     def _publication_rejected_error(self, result):
-        return AdapterError("mailbox_unavailable", "hades2.error.commandConnectionUnavailable",
-                            diagnostic="Mailbox rejected publication: " + str(result))
+        return AdapterError(
+            "mailbox_unavailable",
+            "hades2.error.commandConnectionUnavailable",
+            diagnostic="Mailbox rejected publication: " + str(result),
+        )
 
     def _not_started_error(self, target_lost):
         return AdapterError("disconnected" if target_lost else "waiting", "hades2.error.commandNotExecuted")

@@ -3,6 +3,7 @@
 Only text/resource discovery belongs here; trainer preparation and save restore
 do not depend on localization.
 """
+
 import re
 from pathlib import Path
 
@@ -36,6 +37,7 @@ def _resolve_game_app(game_path=None):
             return _RESOLVED_GAME_APP
         invalidate_display_names()
     from .preparation import resolve_paths
+
     # Unpinned live lookups prefer the active game bundle. Offline Save Editor
     # callers resolve their install without a process probe and pass it explicitly.
     game = resolve_paths()[0]
@@ -43,28 +45,32 @@ def _resolve_game_app(game_path=None):
         _RESOLVED_GAME_APP = game
     return game
 
+
 def _sjson_unescape(value):
     # Match the source once so an escaped backslash cannot start another escape.
     escapes = {'"': '"', 'n': '\n', 'r': '\r', 't': '\t', '\\': '\\'}
     return re.sub(r'\\(["nrt\\])', lambda match: escapes[match.group(1)], value)
 
+
 _MARKUP_TOKEN = re.compile(r'\{#[A-Za-z0-9_]+\}|[（(]\s*#[A-Za-z0-9_]+\s*[)）]|(?<!\w)#[A-Za-z][A-Za-z0-9_]*(?!\w)')
 _BRACE_MARKUP = re.compile(r'\{[^{}]*\}')
+
 
 def _clean_display_name(value):
     # DisplayName strings are presentation labels, not dialogue templates.
     # Any brace-delimited control/format token is unrenderable in the trainer
     # and should never leak into picker labels (e.g. {#Emph}, {#Echo}).
-    previous=None
-    while previous!=value:
-        previous=value
-        value=_BRACE_MARKUP.sub('',value)
+    previous = None
+    while previous != value:
+        previous = value
+        value = _BRACE_MARKUP.sub('', value)
     value = _MARKUP_TOKEN.sub('', value)
-    value = value.replace('{','').replace('}','')
+    value = value.replace('{', '').replace('}', '')
     value = re.sub(r'\s{2,}', ' ', value)
     value = re.sub(r'\s+([,，。.!！?？:：;；])', r'\1', value)
     value = re.sub(r'\s*·\s*', ' · ', value)
     return value.strip(' \t\r\n·')
+
 
 # The approved text families describe game content. Dialogue/Codex prose and
 # patch notes are not substitute effect descriptions, even on an ID collision.
@@ -80,8 +86,11 @@ _DESCRIPTION_ICONS = {
     'Armor': 'Armor',
 }
 _LITERAL_ICONS = {
-    'Omega': 'Ω', 'Omega_NoTooltip': 'Ω', 'Slash': '/',
-    'DivLong': '\n', 'DivShort': '\n',
+    'Omega': 'Ω',
+    'Omega_NoTooltip': 'Ω',
+    'Slash': '/',
+    'DivLong': '\n',
+    'DivShort': '\n',
 }
 
 
@@ -100,22 +109,22 @@ def _render_official_description(raw, names, language, garden_seed_grow_times=No
         if token.startswith('#') or token in {'RU', 'CF'}:
             return ''
         if token.startswith('$Keywords.'):
-            identifier = token[len('$Keywords.'):].split(':', 1)[0]
+            identifier = token[len('$Keywords.') :].split(':', 1)[0]
             name = keyword(identifier)
             if name:
                 return name
         if token.startswith('$ResourceData.') and token.endswith('.Name'):
-            identifier = token[len('$ResourceData.'):-len('.Name')]
+            identifier = token[len('$ResourceData.') : -len('.Name')]
             name = names.get(identifier)
             if name:
                 return name
         if token.startswith('$GardenData.Seeds.') and token.endswith('.GrowTimeMax'):
-            identifier = token[len('$GardenData.Seeds.'):-len('.GrowTimeMax')]
+            identifier = token[len('$GardenData.Seeds.') : -len('.GrowTimeMax')]
             value = garden_seed_grow_times.get(identifier)
             if value is not None:
                 return str(int(value)) if float(value).is_integer() else str(value)
         if token.startswith('!Icons.'):
-            icon = token[len('!Icons.'):].removesuffix('_NoTooltip')
+            icon = token[len('!Icons.') :].removesuffix('_NoTooltip')
             if icon in _LITERAL_ICONS:
                 return _LITERAL_ICONS[icon]
             # GrowTimeMax is measured in native TimeTicks, not seconds. Preserve
@@ -126,21 +135,21 @@ def _render_official_description(raw, names, language, garden_seed_grow_times=No
             if name:
                 # Avoid spelling an icon's label twice when the native text
                 # immediately repeats it as a word or ResourceData name.
-                tail = match.string[match.end():].lstrip()
+                tail = match.string[match.end() :].lstrip()
                 while tail.startswith('{#') and '}' in tail:
-                    tail = tail[tail.index('}') + 1:].lstrip()
+                    tail = tail[tail.index('}') + 1 :].lstrip()
                 resource_name = re.match(r'\{\$ResourceData\.([A-Za-z0-9_]+)\.Name\}', tail)
                 if resource_name and names.get(resource_name.group(1)) == name:
                     return ''
                 if tail.startswith(name):
-                    next_character = tail[len(name):len(name) + 1]
+                    next_character = tail[len(name) : len(name) + 1]
                     if not next_character or not next_character.isalnum():
                         return ''
                 return ' ' + name + ' '
         # Values depend on native tooltip context (rarity, level, run state).
         # Never evaluate game expressions or borrow a value from another row.
         unavailable = True
-        implicit_percent = token.endswith(':P') and match.string[match.end():match.end() + 1] != '%'
+        implicit_percent = token.endswith(':P') and match.string[match.end() : match.end() + 1] != '%'
         return '…%' if implicit_percent else '…'
 
     rendered = raw
@@ -209,8 +218,7 @@ def _source_signature(paths):
 
 
 class _DescriptionIndex:
-    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths,
-                 garden_seed_grow_times):
+    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths, garden_seed_grow_times):
         self.source_paths = source_paths
         self.source_signature = _source_signature(source_paths)
         self.descriptions = descriptions
@@ -218,9 +226,7 @@ class _DescriptionIndex:
         self.names = {
             **names,
             **{
-                identifier: _clean_display_name(
-                    re.sub(r'\{!Icons\.Omega(?:_NoTooltip)?\}', 'Ω', value)
-                )
+                identifier: _clean_display_name(re.sub(r'\{!Icons\.Omega(?:_NoTooltip)?\}', 'Ω', value))
                 for identifier, value in raw_names.items()
                 if '{!Icons.Omega' in value
             },
@@ -326,6 +332,7 @@ def _load_official_display_names(language, game):
     # native title from a parent record. Resolve that chain here rather than
     # manufacturing Trainer names for game-owned terminology.
     resolving = set()
+
     def resolve(identifier):
         direct = names.get(identifier)
         if isinstance(direct, str) and direct:
@@ -348,17 +355,22 @@ def _load_official_display_names(language, game):
         # Tutorial labels precede their controller instructions. Preserve the
         # named action, keyword references and Omega identity in the editor.
         title = objective.split('{!Icons.ObjectiveSeparator}', 1)[0]
-        title = re.sub(r'\{\$Keywords\.([A-Za-z0-9_]+)\}',
-                       lambda match: names.get(match.group(1), ''), title)
+        title = re.sub(r'\{\$Keywords\.([A-Za-z0-9_]+)\}', lambda match: names.get(match.group(1), ''), title)
         names[identifier] = _clean_display_name(title.replace('{!Icons.Omega}', 'Ω'))
 
     if names or descriptions:
         _OFFICIAL_TEXT_CACHE[cache_key] = names
         _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
-            descriptions, description_parents, names, raw_names, language, tuple(sorted(source_paths)),
+            descriptions,
+            description_parents,
+            names,
+            raw_names,
+            language,
+            tuple(sorted(source_paths)),
             garden_seed_grow_times,
         )
     return names
+
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):
     mapping = _load_official_display_names(str(language), _resolve_game_app(game_path))

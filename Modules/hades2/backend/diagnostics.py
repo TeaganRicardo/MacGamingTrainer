@@ -93,7 +93,9 @@ def build_diagnostics(adapter):
     add('backendProcess', 'hades2.diagnostics.check.backendProcess', True, sys.executable)
     report.add_runtime_environment_check('python', 'hades2.diagnostics.check.python', include_executable=False)
 
-    game_dir = adapter.install_path() if callable(getattr(adapter, 'install_path', None)) else preparation.resolve_paths()[0]
+    game_dir = (
+        adapter.install_path() if callable(getattr(adapter, 'install_path', None)) else preparation.resolve_paths()[0]
+    )
     identity = None
     identity_error = None
     try:
@@ -120,8 +122,14 @@ def build_diagnostics(adapter):
         else:
             detail = 'hades2.error.unverifiedBuildWarning'
             arguments = [identity.get(key) or '—' for key in ('version', 'steam_build', 'uuid')]
-        add('gameBuild', 'hades2.diagnostics.check.gameBuild', compatible, detail,
-            status='passed' if compatible else 'warning', detail_arguments=arguments)
+        add(
+            'gameBuild',
+            'hades2.diagnostics.check.gameBuild',
+            compatible,
+            detail,
+            status='passed' if compatible else 'warning',
+            detail_arguments=arguments,
+        )
     else:
         add(
             'gameBuild',
@@ -181,11 +189,17 @@ def build_diagnostics(adapter):
         name_arguments=[DISPLAY_NAME],
         detail_arguments=[last_pid] if last_pid and not pid else None,
     )
-    add('luaConnection', 'hades2.diagnostics.check.luaConnection', connected,
+    add(
+        'luaConnection',
+        'hades2.diagnostics.check.luaConnection',
+        connected,
         state.get('status', unavailable) if connected else unavailable,
-        status='passed' if connected else 'unknown')
+        status='passed' if connected else 'unknown',
+    )
 
-    diag = state.get('runtimeDiagnostics', {}) if connected and isinstance(state.get('runtimeDiagnostics'), dict) else {}
+    diag = (
+        state.get('runtimeDiagnostics', {}) if connected and isinstance(state.get('runtimeDiagnostics'), dict) else {}
+    )
     scene = state.get('scene') if connected else None
     for key, value in (
         ('luaRevision', diag.get('revision')),
@@ -194,21 +208,34 @@ def build_diagnostics(adapter):
         ('currentScene', scene if scene != 'unknown' else None),
     ):
         observed = value is not None
-        add(key, f'hades2.diagnostics.check.{key}', observed,
-            value if observed else unavailable, status='passed' if observed else 'unknown')
+        add(
+            key,
+            f'hades2.diagnostics.check.{key}',
+            observed,
+            value if observed else unavailable,
+            status='passed' if observed else 'unknown',
+        )
 
     fs = state.get('featureSupport', {}) if connected and isinstance(state.get('featureSupport'), dict) else {}
     ss = state.get('statSupport', {}) if connected and isinstance(state.get('statSupport'), dict) else {}
 
     def add_support(domain, key, value, label):
         status = 'passed' if value is True else 'warning' if value is False else 'unknown'
-        detail = ({
-            'passed': 'hades2.diagnostics.detail.supported',
-            'warning': 'hades2.diagnostics.detail.unsupported',
-            'unknown': unavailable,
-        })[status]
-        add(f'{domain}.{key}', f'hades2.diagnostics.check.{domain}', value is True, detail,
-            status=status, name_arguments=[label])
+        detail = (
+            {
+                'passed': 'hades2.diagnostics.detail.supported',
+                'warning': 'hades2.diagnostics.detail.unsupported',
+                'unknown': unavailable,
+            }
+        )[status]
+        add(
+            f'{domain}.{key}',
+            f'hades2.diagnostics.check.{domain}',
+            value is True,
+            detail,
+            status=status,
+            name_arguments=[label],
+        )
 
     # schema.TOGGLES owns durable boolean cheat toggles; damageMultiplier and
     # Core-owned gameSpeed have separate multiplier contracts but are projected
@@ -225,7 +252,9 @@ def build_diagnostics(adapter):
         observed = diag.get(key)
         supported = fs.get(feature)
         if supported is False:
-            add(key, f'hades2.diagnostics.check.{key}', False, 'hades2.diagnostics.detail.unsupported', status='warning')
+            add(
+                key, f'hades2.diagnostics.check.{key}', False, 'hades2.diagnostics.detail.unsupported', status='warning'
+            )
         elif supported is True and isinstance(observed, dict) and observed:
             add(key, f'hades2.diagnostics.check.{key}', True, json.dumps(observed, ensure_ascii=False, default=str))
         else:

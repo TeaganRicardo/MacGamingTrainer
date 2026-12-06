@@ -1,4 +1,5 @@
 """Optional debugger-package LLDB driver for the Process Time Warp capability."""
+
 from __future__ import annotations
 
 import importlib
@@ -170,7 +171,8 @@ class LLDBProcessTimeWarpDriver:
                     "outcome_unknown",
                     "host.timeWarp.error.outcomeUnknown",
                     arguments=(str(result.GetError()),),
-                    diagnostic="Time Warp mutation outcome is unknown; no retry was attempted: " + str(result.GetError()),
+                    diagnostic="Time Warp mutation outcome is unknown; no retry was attempted: "
+                    + str(result.GetError()),
                 )
             raise ProcessTimeWarpError(
                 "time_warp_call_failed",

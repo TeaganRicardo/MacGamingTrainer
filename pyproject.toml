@@ -1,8 +1,14 @@
+# Static-check policy. Tools/python_static_checks.py discovers the runtime
+# sources from the module manifests and passes them explicitly; run it instead
+# of bare `ruff` or `mypy`.
+
 [tool.ruff]
-include = ["Backend/core/**/*.py", "Backend/core/**/*.pyi"]
+# Only explicitly passed files are checked.
+include = []
 # Backend scripts imported by LLDB/Hades workers execute under Xcode's Python
 # 3.9, so keep the Ruff syntax target at py39 even though mypy requires >=3.10
 # and CI workflows use the interpreter declared by Tools/python_runtime.json.
+# The static checks also compile every runtime source with that Python version.
 target-version = "py39"
 line-length = 120
 
@@ -13,17 +19,8 @@ select = ["E4", "E7", "E9", "F"]
 quote-style = "preserve"
 
 [tool.mypy]
-files = [
-    "Backend/core/cheats.py",
-    "Backend/core/save_editor.py",
-    "Backend/core/save_resolution.py",
-    "Backend/core/structured_save_edit.py",
-    "Modules/hades/backend/save_provider.py",
-    "Modules/hades2/backend/save_provider.py",
-]
 follow_imports = "silent"
 explicit_package_bases = true
-mypy_path = ["$MYPY_CONFIG_FILE_DIR/Backend"]
 python_version = "3.10"
 disallow_any_generics = true
 disallow_incomplete_defs = true

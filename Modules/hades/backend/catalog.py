@@ -1,4 +1,5 @@
 """Supported-build Hades I reward identities and official bilingual labels."""
+
 import json
 from pathlib import Path
 
@@ -50,8 +51,9 @@ def catalog(language='zh-CN', query='', kind='all'):
     for entry in _DATA['entries']:
         if kind != 'all' and entry['kind'] != kind:
             continue
-        searchable = ' '.join((entry['id'], *entry['names'].values(),
-                              *entry['descriptions'].values(), *entry['sourceNames'].values())).casefold()
+        searchable = ' '.join(
+            (entry['id'], *entry['names'].values(), *entry['descriptions'].values(), *entry['sourceNames'].values())
+        ).casefold()
         if all(term in searchable for term in terms):
             rows.append(_localized(entry, language))
     return rows

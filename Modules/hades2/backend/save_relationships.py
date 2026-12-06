@@ -22,7 +22,9 @@ def _parts(entry_id):
 def _reconstructed_total(root, resource):
     gifts = owner(root, ["GameState", "GiftRecord"])
     if gifts is None:
-        raise save_advanced.AdvancedMutationError("Save Editor gift quantities are unavailable for aggregate reconstruction.")
+        raise save_advanced.AdvancedMutationError(
+            "Save Editor gift quantities are unavailable for aggregate reconstruction."
+        )
     total = 0
     multiplicity = {}
     for person, _ in gifts.entries():
@@ -32,7 +34,9 @@ def _reconstructed_total(root, resource):
         if type(person) is not str:
             continue
         if not isinstance(record, LuaTable):
-            raise save_advanced.AdvancedMutationError("Save Editor gift aggregate cannot be reconstructed from a malformed person owner.")
+            raise save_advanced.AdvancedMutationError(
+                "Save Editor gift aggregate cannot be reconstructed from a malformed person owner."
+            )
         # Only a person contributing this resource needs an unambiguous owner.
         amount = record.get(resource)
         if amount is None:
@@ -54,9 +58,16 @@ def descriptor(root, entry_id):
         _reconstructed_total(root, resource)
     else:
         integer(total)
-    return {"id": entry_id, "domain": "relationships", "rawId": person + " / " + resource,
-            "path": path, "before": before, "valueType": "integer",
-            "mutationKinds": ("set",), "constraints": {"min": 0, "max": MAX_INTEGER, "integer": True}}
+    return {
+        "id": entry_id,
+        "domain": "relationships",
+        "rawId": person + " / " + resource,
+        "path": path,
+        "before": before,
+        "valueType": "integer",
+        "mutationKinds": ("set",),
+        "constraints": {"min": 0, "max": MAX_INTEGER, "integer": True},
+    }
 
 
 def rows(root, language="zh-CN", game_path=None):
@@ -79,23 +90,47 @@ def rows(root, language="zh-CN", game_path=None):
         identity = _identity(person, resource)
         label = (native.get(person) or person) + " · " + (native.get(resource) or resource)
         en = (english.get(person) or person) + " · " + (english.get(resource) or resource)
-        row = {"id": identity, "domain": "relationships", "rawId": person + " / " + resource,
-            "path": ["GameState", "GiftRecord", person, resource], "name": label, "englishName": en,
-            "entityId": "person:" + person, "entityName": native.get(person) or person,
-            "valueType": "integer", "choices": [], "group": "赠礼数量" if zh else "Gift quantities"}
+        row = {
+            "id": identity,
+            "domain": "relationships",
+            "rawId": person + " / " + resource,
+            "path": ["GameState", "GiftRecord", person, resource],
+            "name": label,
+            "englishName": en,
+            "entityId": "person:" + person,
+            "entityName": native.get(person) or person,
+            "valueType": "integer",
+            "choices": [],
+            "group": "赠礼数量" if zh else "Gift quantities",
+        }
         try:
             info = descriptor(root, identity)
         except (ValueError, KeyError) as error:
-            row.update(value=None, editable=False, mutationKinds=[],
+            row.update(
+                value=None,
+                editable=False,
+                mutationKinds=[],
                 ownerState="ambiguous" if isinstance(error, AmbiguousLuaKeyError) else "unsupported",
                 blockReasonCode="ambiguousOwner" if isinstance(error, AmbiguousLuaKeyError) else "unsupportedOwner",
-                reason=("数量或所需资源总计的路径有歧义或类型不符；请检查具体原始记录。" if zh else
-                        "The quantity or its required aggregate has an ambiguous path or incompatible type; inspect that record."),
-                blockReasonDiagnostic=str(error))
+                reason=(
+                    "数量或所需资源总计的路径有歧义或类型不符；请检查具体原始记录。"
+                    if zh
+                    else "The quantity or its required aggregate has an ambiguous path or incompatible type; inspect that record."
+                ),
+                blockReasonDiagnostic=str(error),
+            )
         else:
-            row.update(value=info["before"], editable=True, mutationKinds=["set"], constraints=info["constraints"],
-                reason=("修改已存储的赠礼数量及资源总计；保留赠礼顺序、剧情与当前挑战，不执行赠礼事件。" if zh else
-                        "Edit the stored quantity and resource total; preserve gift order, narrative and CurrentRun without replaying a gift."))
+            row.update(
+                value=info["before"],
+                editable=True,
+                mutationKinds=["set"],
+                constraints=info["constraints"],
+                reason=(
+                    "修改已存储的赠礼数量及资源总计；保留赠礼顺序、剧情与当前挑战，不执行赠礼事件。"
+                    if zh
+                    else "Edit the stored quantity and resource total; preserve gift order, narrative and CurrentRun without replaying a gift."
+                ),
+            )
             row["warning"] = row["reason"]
         result.append(row)
     return result
@@ -143,7 +178,16 @@ def linked_changes(root, intents):
         path = ["GameState", "GiftResourceRecord", resource]
         before, after = read(root, path), read(candidate, path)
         if before != after:
-            result.append(effect("linked:giftTotal:" + resource, "relationships", "Gift resource total · " + resource, path, before, after))
+            result.append(
+                effect(
+                    "linked:giftTotal:" + resource,
+                    "relationships",
+                    "Gift resource total · " + resource,
+                    path,
+                    before,
+                    after,
+                )
+            )
     return result
 
 
@@ -151,7 +195,9 @@ def validate_batch(root, intents):
     for intent in intents:
         if intent["id"].startswith("gift:"):
             if read(root, intent["path"]) != intent["after"]:
-                raise save_advanced.AdvancedMutationError("Save Editor gift quantity conflicts with another action.", conflict=True)
+                raise save_advanced.AdvancedMutationError(
+                    "Save Editor gift quantity conflicts with another action.", conflict=True
+                )
 
 
 def _owned_paths(intents):
@@ -173,10 +219,17 @@ def validate_transaction_owners(source, intents, project_other):
     others = [intent for intent in intents if not intent["id"].startswith("gift:")]
     candidate = project_other(others)
     for resource in {_parts(intent["id"])[1] for intent in intents if intent["id"].startswith("gift:")}:
-        if (read(source, ["GameState", "GiftResourceRecord", resource]) is None
-                and _reconstructed_total(source, resource) != _reconstructed_total(candidate, resource)):
-            raise save_advanced.AdvancedMutationError("Save Editor another action changes the gift aggregate's reconstruction inputs; revise or remove one intent.", conflict=True)
+        if read(source, ["GameState", "GiftResourceRecord", resource]) is None and _reconstructed_total(
+            source, resource
+        ) != _reconstructed_total(candidate, resource):
+            raise save_advanced.AdvancedMutationError(
+                "Save Editor another action changes the gift aggregate's reconstruction inputs; revise or remove one intent.",
+                conflict=True,
+            )
     other_paths = [intent["path"] for intent in others]
     other_paths.extend(save_advanced.changed_paths(source, candidate))
     if any(save_advanced.paths_overlap(left, right) for left in paths for right in other_paths):
-        raise save_advanced.AdvancedMutationError("Save Editor gift quantities/aggregate and another action affect the same owner; revise or remove one intent.", conflict=True)
+        raise save_advanced.AdvancedMutationError(
+            "Save Editor gift quantities/aggregate and another action affect the same owner; revise or remove one intent.",
+            conflict=True,
+        )

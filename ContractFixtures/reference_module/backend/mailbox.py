@@ -6,6 +6,7 @@ transition; this module names its errors and says whether an error receipt is a
 known refusal or an unknown outcome. A game module keeps this shape and
 replaces the payload and that classification.
 """
+
 from core.adapter import AdapterError
 from core.command_mailbox import CommandMailbox, Refusal, UnknownOutcome, check_install_status
 
@@ -34,23 +35,32 @@ class ReferenceFixtureCommandMailbox(CommandMailbox):
         return AdapterError("disconnected", "referenceFixture.error.notConnected")
 
     def _unaccepted_reply_error(self):
-        return AdapterError("mailbox_unacknowledged", "referenceFixture.error.commandConnectionUnavailable",
-                            diagnostic="The previous reply has not been accepted")
+        return AdapterError(
+            "mailbox_unacknowledged",
+            "referenceFixture.error.commandConnectionUnavailable",
+            diagnostic="The previous reply has not been accepted",
+        )
 
     def _check_payload(self, payload):
         if not 0 < len(payload) <= self.source_limit:
             raise AdapterError("invalid_request", "referenceFixture.error.requestTooLong")
 
     def _publication_rejected_error(self, result):
-        return AdapterError("mailbox_unavailable", "referenceFixture.error.commandConnectionUnavailable",
-                            diagnostic="Mailbox rejected publication: " + str(result))
+        return AdapterError(
+            "mailbox_unavailable",
+            "referenceFixture.error.commandConnectionUnavailable",
+            diagnostic="Mailbox rejected publication: " + str(result),
+        )
 
     def _not_started_error(self, target_lost):
         return AdapterError("disconnected" if target_lost else "waiting", "referenceFixture.error.commandNotExecuted")
 
     def _close_failed_error(self, status):
-        return AdapterError("mailbox_close_failed", "referenceFixture.error.commandConnectionUnavailable",
-                            diagnostic=f"MGTMailboxClose returned {status}")
+        return AdapterError(
+            "mailbox_close_failed",
+            "referenceFixture.error.commandConnectionUnavailable",
+            diagnostic=f"MGTMailboxClose returned {status}",
+        )
 
     def _cancelled_error(self):
         return AdapterError("waiting", "referenceFixture.error.commandNotExecuted")
@@ -67,6 +77,11 @@ class ReferenceFixtureCommandMailbox(CommandMailbox):
 
 def check_install(status, message, mailbox, transport):
     """Raise for a failed MGTCommandMailboxInstall. Restart-required poisons the lease and taints the attachment."""
-    check_install_status(status, message, mailbox, transport,
-                         restart_required_key="referenceFixture.error.restartRequired",
-                         refused_key="referenceFixture.error.commandConnectionUnavailable")
+    check_install_status(
+        status,
+        message,
+        mailbox,
+        transport,
+        restart_required_key="referenceFixture.error.restartRequired",
+        refused_key="referenceFixture.error.commandConnectionUnavailable",
+    )
