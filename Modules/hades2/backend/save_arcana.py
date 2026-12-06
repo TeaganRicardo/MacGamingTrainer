@@ -444,7 +444,10 @@ def finalize_batch(root, intents, source=None, *, owned_paths=None):
     cost = sum(CARDS[name][0] for name in equipped if name in CARDS)
     level = state.get("MetaUpgradeLimitLevel", 0)
     level = int(level) if _number(level) and level >= 0 and int(level) == level else 0
-    capacity = lambda tier: 10 + min(tier, 5) * 2 + max(0, min(tier, 15) - 5)
+
+    def capacity(tier):
+        return 10 + min(tier, 5) * 2 + max(0, min(tier, 15) - 5)
+
     while loadout_change and capacity(level) < cost and level < 15:
         level += 1
     if loadout_change and capacity(level) < cost:

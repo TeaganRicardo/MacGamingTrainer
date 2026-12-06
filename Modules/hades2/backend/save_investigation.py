@@ -12,7 +12,6 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 from types import MappingProxyType

@@ -19,7 +19,6 @@ from .catalog import catalog, get_entry, resource_catalog, trait_names, extra_tr
 from .preferences import HadesPreferenceStore
 from .recovery import HadesRecoveryJournal
 from .world import (
-    WORLD_COMMANDS,
     mutation_params as world_mutation_params,
     reward_catalog,
     world_terms,
@@ -35,6 +34,7 @@ from .schema import (
     LOCK_FIELDS,
     ONE_SHOT_COMMANDS,
     RESOURCE_IDS,
+    WORLD_COMMANDS,
     default_preferences,
     feature_value,
     preference_value,

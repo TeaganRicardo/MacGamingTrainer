@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from core.adapter import AdapterError
-from .schema import RESOURCE_IDS, WORLD_COMMANDS, invalid_value, number
+from .schema import RESOURCE_IDS, invalid_value, number
 
 
 _DATA = json.loads(Path(__file__).with_name('world_catalog.json').read_text())

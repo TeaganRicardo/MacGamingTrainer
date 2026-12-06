@@ -437,7 +437,8 @@ class Hades2Adapter(GameAdapter):
             self.recovery.require_current(pending, self.runtime.pid)
             self.recovery.confirm(pending, {'actionOutcome': 'completed', 'gameSpeed': float(actual)})
             self.recovery.complete(pending)
-        except AdapterError as error:
+        except AdapterError as caught:
+            error = caught
             if pending is not None:
                 try:
                     self.recovery.require_current(pending, self.runtime.pid)

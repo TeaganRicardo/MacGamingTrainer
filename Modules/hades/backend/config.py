@@ -16,7 +16,6 @@ from core.steam_install import (
     resolve_steam_bundle_install,
     steam_library_entries as _core_steam_library_entries,
     steam_manifest_for_bundle as _core_steam_manifest_for_bundle,
-    steamapps_candidates as _steamapps_candidates,
 )
 from core.target_probe import bounded_run
 from .mailbox import DEFAULT_TRANSPORT_MODE

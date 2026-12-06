@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import AdapterError
 from games.hades2 import native_effect_query as query
+from games.hades2.native_library import image_uuid
 
 UUID = bytes(range(16))
 
@@ -75,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-query-loading-') as temporary:
     image = native / 'libMGTNativeEffectQuery.dylib'
     image.write_bytes(struct.pack('<8I', 0xFEEDFACF, 0x100000C, 0, 6, 1, 24, 0, 0)
         + struct.pack('<II', 0x1B, 24) + UUID)
-    assert query._image_uuid(image) == UUID.hex().upper()
+    assert image_uuid(image) == UUID.hex().upper()
     target = Target(Module()); process = Process(target)
     transport = SimpleNamespace(runtime_uuid='supported', known_uuid='supported', target=target, process=process)
     with patch.object(query, 'MODULE_NATIVE_DIR', native):
@@ -136,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-query-loading-') as temporary:
             raise AssertionError('Missing package helper was accepted')
     image.write_bytes(b'not Mach-O')
     try:
-        query._image_uuid(image)
+        image_uuid(image)
     except ValueError:
         pass
     else:

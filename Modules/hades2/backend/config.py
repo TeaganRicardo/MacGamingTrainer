@@ -5,13 +5,11 @@ from typing import Optional
 from core import __file__ as CORE_PACKAGE_FILE
 from core.module_manifest import GameModuleManifest, module_manifest_path
 from core.steam_install import (
-    acf_install_dir as _acf_install_dir,
     is_complete_app_bundle as _core_is_complete_app_bundle,
     parse_vdf as parse_vdf,
     resolve_steam_bundle_install,
     steam_library_entries as _core_steam_library_entries,
     steam_manifest_for_bundle as _core_steam_manifest_for_bundle,
-    steamapps_candidates as _steamapps_candidates,
 )
 
 BACKEND_ROOT = Path(CORE_PACKAGE_FILE).resolve().parents[1]

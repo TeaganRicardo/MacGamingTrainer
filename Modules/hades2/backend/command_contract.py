@@ -13,7 +13,6 @@ import math
 import subprocess
 
 from core.command_contract import (
-    CommandSpec,
     command_budget_audit as _core_command_budget_audit,
     command_metadata as _core_command_metadata,
     command_spec as _core_spec,

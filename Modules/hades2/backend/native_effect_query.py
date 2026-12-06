@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from core.adapter import AdapterError
-from .native_library import image_uuid as _image_uuid, load_native_library
+from .native_library import load_native_library
 from .config import MODULE_NATIVE_DIR
 
 
