@@ -15,22 +15,6 @@ class ModuleInventoryError(RuntimeError):
     pass
 
 
-def module_backend_directory(manifest: Path, raw: dict) -> Path:
-    """Resolve the source Python package relative to its manifest."""
-    module_dir = manifest.parent.resolve()
-    backend = raw.get("backend")
-    source = backend.get("sourceDirectory", "backend") if isinstance(backend, dict) else None
-    if not isinstance(source, str) or not source.strip() or "\\" in source:
-        raise ModuleInventoryError("backend.sourceDirectory must be relative to the module.")
-    relative = Path(source)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ModuleInventoryError("backend.sourceDirectory must be relative to the module.")
-    directory = (module_dir / relative).resolve()
-    if module_dir not in directory.parents or not (directory / "__init__.py").is_file():
-        raise ModuleInventoryError("backend.sourceDirectory must be a Python package inside the module.")
-    return directory
-
-
 def _module_id(manifest_path: Path, data) -> str:
     if manifest_path.parent.parent != MODULES_RELATIVE:
         raise ModuleInventoryError(
