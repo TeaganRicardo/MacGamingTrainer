@@ -12,10 +12,10 @@ BACKEND = ROOT / 'Backend'
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core.module_manifest import AppResource, GameModuleManifest, ManifestError
+from core.module_manifest import AppResource, GameModuleManifest, ManifestError, module_backend_directory
 from core.protocol import HOST_PROTOCOL_VERSION
 from module_inventory import (
-    ModuleInventoryError, find_module_manifest, module_backend_directory,
+    ModuleInventoryError, find_module_manifest,
 )
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE

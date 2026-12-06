@@ -12,7 +12,7 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
 | `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/<id>/__init__.py` | Source-import bridges for the two Hades modules. The App stages the full Python packages at this location inside its resources |
+| `Backend/games/__init__.py` | Checkout-only resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`. Shipped Apps use ordinary staged Python packages; no per-game bridge files |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
@@ -55,7 +55,7 @@ Every PR needs two checks, and both always run:
 - `backend-contracts` (`.github/workflows/linux-contracts.yml`): lint, Lua 5.2, then `Tools/run_linux_checks.sh`.
 - `build` (`.github/workflows/build2-macos.yml`): passes when its macOS jobs pass. They run at once on separate runners: `app` runs `./build.sh --all` and `codesign --verify` and uploads the App; `diagnostics` builds and strictly verifies the selected single-module Apps in separate jobs; `tests (1)` and `tests (2)` each run half of `Tools/run_macos_checks.sh --skip-foreground` (`--shard K/2`), one test at a time.
 
-A PR that changes only Markdown skips the work in both checks unless `full-ci` is set. Both workflows run their full checks on manual dispatch and on the default branch every Monday at 03:00 UTC. Their summaries report test plans, executed counts, build/test durations and macOS cache restore status. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
+A PR that changes only Markdown skips the work in both checks unless `full-ci` is set. Both workflows run their full checks on every push to `main` and on manual dispatch. There is no scheduled full run. Their summaries report test plans, executed counts, build/test durations and macOS cache restore status. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
 
 ## Add a game
 
@@ -75,7 +75,7 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 | `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
 | `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
-3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Sources/App.swift` or `build.sh`.
+3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
 4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
 6. Add a macOS behavior test `tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.

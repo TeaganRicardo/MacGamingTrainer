@@ -13,10 +13,9 @@ BACKEND = str(ROOT / "Backend")
 if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
 
+from core.module_manifest import module_backend_directory
 from core.module_manifest import resolved_resource_source as resolved_resource_source
-from module_inventory import (
-    ModuleInventoryError, discover_module_manifests, find_module_manifest, module_backend_directory,
-)
+from module_inventory import ModuleInventoryError, discover_module_manifests, find_module_manifest
 
 _HEADER_KEY = "nativeUUIDHeader"
 _SOURCE_HASHES = "installed_source_hashes.json"
