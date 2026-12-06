@@ -42,7 +42,7 @@ python3 Tools/supported_build.py
 
 - Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
 - Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `ruff check`, `ruff format --check` and `mypy` from the repo root.
-- Place game-local tests under `Modules/<id>/tests/` or set `MGT_TEST_OWNER = "<id>"` on a game-only test in `tests/`. Leave shared and cross-game tests unmarked. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes.
+- Place game-local tests under `Modules/<id>/tests/` or set `MGT_TEST_OWNER = "<id>"` on a game-only test in `tests/`. Leave shared and cross-game tests unmarked. PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
 - A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Every other test runs in the portable lane.
 - A native UI journey gets one watchdog from `tests/macos_fixture_policy.py`.
@@ -53,9 +53,9 @@ python3 Tools/supported_build.py
 Every PR needs two checks, and both always run:
 
 - `backend-contracts` (`.github/workflows/linux-contracts.yml`): lint, Lua 5.2, then `Tools/run_linux_checks.sh`.
-- `build` (`.github/workflows/build2-macos.yml`): passes when its macOS jobs pass. They run at once on separate runners: `app` runs `./build.sh --all` and `codesign --verify` and uploads the App; `tests (1)` and `tests (2)` each run half of `Tools/run_macos_checks.sh --skip-foreground` (`--shard K/2`), one test at a time.
+- `build` (`.github/workflows/build2-macos.yml`): passes when its macOS jobs pass. They run at once on separate runners: `app` runs `./build.sh --all` and `codesign --verify` and uploads the App; `diagnostics` builds and strictly verifies the selected single-module Apps in separate jobs; `tests (1)` and `tests (2)` each run half of `Tools/run_macos_checks.sh --skip-foreground` (`--shard K/2`), one test at a time.
 
-A PR that changes only Markdown skips the work in both checks. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
+A PR that changes only Markdown skips the work in both checks unless `full-ci` is set. Both workflows run their full checks on manual dispatch and on the default branch every Monday at 03:00 UTC. Their summaries report test plans, executed counts, build/test durations and macOS cache restore status. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
 
 ## Add a game
 
