@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
+from core.module_location import current_module_location
+
 _ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 _PY_TARGET_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$')
 _RESTORE_POLICIES = frozenset({'hotPreferred', 'stoppedOnly'})
@@ -48,10 +50,19 @@ def module_backend_directory(manifest: Path, raw: dict) -> Path:
     if not isinstance(source, str) or not source.strip() or '\\' in source:
         raise ManifestError('backend.sourceDirectory must be relative to the module.')
     relative = Path(source)
-    if relative.is_absolute() or '..' in relative.parts:
+    if not relative.parts or relative.is_absolute() or '..' in relative.parts:
         raise ManifestError('backend.sourceDirectory must be relative to the module.')
-    directory = (module_dir / relative).resolve()
-    if module_dir not in directory.parents or not (directory / '__init__.py').is_file():
+    directory = module_dir
+    for part in relative.parts:
+        # A case-insensitive filesystem may accept a spelling that would stage
+        # differently on Linux. The manifest must name the actual directory.
+        if not directory.is_dir() or part not in {entry.name for entry in directory.iterdir()}:
+            raise ManifestError('backend.sourceDirectory must use the actual directory spelling.')
+        directory /= part
+        if directory.is_symlink():
+            raise ManifestError('backend.sourceDirectory must not use symlinks.')
+    initializer = directory / '__init__.py'
+    if not initializer.is_file() or initializer.is_symlink():
         raise ManifestError('backend.sourceDirectory must be a Python package inside the module.')
     return directory
 
@@ -215,9 +226,13 @@ class GameModuleManifest:
     executable_path_suffix: str = ''
     steam_app_id: Optional[str] = None
     app_resources: Tuple[AppResource, ...] = ()
+    layout: str = 'source'
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> 'GameModuleManifest':
+    def load(cls, path: Union[str, Path], *, layout: Optional[str] = None) -> 'GameModuleManifest':
+        layout = current_module_location().layout if layout is None else layout
+        if layout not in ('source', 'packaged'):
+            raise ManifestError(f'Unknown module layout: {layout!r}')
         source = Path(path)
         data = read_module_manifest(source)
 
@@ -273,6 +288,7 @@ class GameModuleManifest:
             executable_path_suffix=executable_suffix.strip(),
             steam_app_id=steam_app_id,
             app_resources=_parse_app_resources(data),
+            layout=layout,
         )
 
     def module_resource_path(self, destination: str) -> Path:
@@ -288,13 +304,7 @@ class GameModuleManifest:
             raise LookupError(f'{self.id}: undeclared appResources destination {destination!r}.')
 
         module_dir = self.source_path.parent.resolve()
-        resources_dir = module_dir.parent.parent
-        packaged = (
-            module_dir.parent.name == 'Modules'
-            and resources_dir.name == 'Resources'
-            and resources_dir.parent.name == 'Contents'
-        )
-        relative = resource.destination if packaged else resource.source
+        relative = resource.destination if self.layout == 'packaged' else resource.source
         target = (module_dir / relative).resolve()
         if module_dir not in target.parents:
             raise ManifestError(f'{self.id}: resource escapes its directory: {destination!r}.')

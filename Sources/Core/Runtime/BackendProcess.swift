@@ -44,6 +44,7 @@ final class BackendProcess {
     private var pipeErrorCallback: ((String) -> Void)?
 
     private let executableURL: URL
+    private let usesBundledPython: Bool
     private let argumentsPrefix: [String]
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
@@ -75,7 +76,8 @@ final class BackendProcess {
         forceKillDelay: TimeInterval = 1.5
     ) {
         self.executableURL = executableURL ?? Self.bundledPythonExecutableURL
-        self.argumentsPrefix = argumentsPrefix
+        self.usesBundledPython = executableURL == nil
+        self.argumentsPrefix = executableURL == nil ? ["-I", "-B"] + argumentsPrefix : argumentsPrefix
         self.maxStdoutBufferBytes = max(4_096, maxStdoutBufferBytes)
         self.maxStderrBufferBytes = max(4_096, maxStderrBufferBytes)
         self.forceKillDelay = max(0.1, forceKillDelay)
@@ -112,6 +114,10 @@ final class BackendProcess {
         task.executableURL = executableURL
         task.arguments = argumentsPrefix + [scriptURL.path, "--game", gameID]
         var environment = ProcessInfo.processInfo.environment
+        if usesBundledPython {
+            environment.removeValue(forKey: "PYTHONPATH")
+            environment.removeValue(forKey: "PYTHONHOME")
+        }
         environment["PYTHONUNBUFFERED"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["MGT_GAME_ID"] = gameID

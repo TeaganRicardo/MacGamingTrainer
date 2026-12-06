@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -51,6 +52,33 @@ def test_module_output_path_conflicts():
                 invalid = tool(checkout, script, MODULE_ID, check=False)
                 assert invalid.returncode == 2 and "packaged module path conflict" in invalid.stderr, invalid
                 assert repr(destination) in invalid.stderr, invalid.stderr
+
+        # A directory alias must not be normalized away while leaving the
+        # original (unshippable) declaration in module.json.
+        (module / "backend_alias").symlink_to(backend, target_is_directory=True)
+        for declaration in ("backend_alias", "RUNTIME/python"):
+            manifest["backend"]["sourceDirectory"] = declaration
+            manifest["appResources"] = original_resources
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert invalid.returncode == 2 and "backend.sourceDirectory" in invalid.stderr, invalid
+        manifest["backend"]["sourceDirectory"] = "runtime/python"
+
+        # Distinct filenames do not make differing directory spellings safe.
+        for destination, message in (
+            ("RUNTIME/python/unclaimed.json", "directory spelling conflict"),
+            ("runtime/PYTHON/unclaimed.json", "directory spelling conflict"),
+            ("__pycache__/fixture.json", "reserved packaged module path"),
+            ("runtime/python/__PYCACHE__/fixture.json", "reserved packaged module path"),
+            (".DS_Store", "reserved packaged module path"),
+        ):
+            manifest["appResources"] = [
+                *original_resources,
+                {"source": "frontend/resource-fixture.json", "destination": destination},
+            ]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert invalid.returncode == 2 and message in invalid.stderr, invalid
 
         # Sharing a directory is valid when no file destination overlaps.
         manifest["appResources"] = [
@@ -190,4 +218,68 @@ with TemporaryDirectory(prefix="mgt-single-folder-") as temporary:
     invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
     assert invalid.returncode == 2 and "must not use a symlink" in invalid.stderr, invalid.stderr
 
+def test_tracked_inputs_and_diagnostic_isolation():
+    with TemporaryDirectory(prefix="mgt-tracked-inputs-") as temporary:
+        base = Path(temporary).resolve()
+        checkout = base / "checkout"
+        module = create_project(checkout)
+        malformed = checkout / "Modules/broken/module.json"
+        malformed.parent.mkdir()
+        malformed.write_text("{", encoding="utf-8")
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        assert tool(checkout, "validate_game_module.py", "--all", check=False).returncode == 2
+        malformed.unlink()
+        malformed.parent.rmdir()
+        sibling = checkout / "Modules/other"
+        shutil.copytree(module, sibling)
+        sibling_path = sibling / "module.json"
+        raw = json.loads(sibling_path.read_text())
+        raw["id"] = "other"
+        raw["displayName"] = "Other"
+        raw["backend"]["adapter"] = "games.other.adapter:ReferenceFixtureAdapter"
+        raw["app"] = {"displayName": "Other Diagnostic", "bundleIdentifier": "com.example.other"}
+        raw["frontend"]["architectures"] = [[]]
+        sibling_path.write_text(json.dumps(raw))
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        invalid = tool(checkout, "validate_game_module.py", "--all", check=False)
+        assert invalid.returncode == 2 and "frontend.architectures" in invalid.stderr, invalid.stderr
+        raw["app"]["bundleIdentifier"] = json.loads((module / "module.json").read_text())["app"]["bundleIdentifier"]
+        sibling_path.write_text(json.dumps(raw))
+        conflict = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        assert conflict.returncode == 2 and "app.bundleIdentifier" in conflict.stderr, conflict.stderr
+        shutil.rmtree(sibling)
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+        initializer = module / "backend/__init__.py"
+        subprocess.run(["git", "-C", str(checkout), "rm", "--cached", str(initializer)], check=True)
+        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "initializer must be a tracked build input" in invalid.stderr, invalid.stderr
+        subprocess.run(["git", "-C", str(checkout), "add", str(initializer)], check=True)
+        scratch = (
+            module / "backend/Scratch.py",
+            checkout / "Backend/core/Scratch.py",
+            module / "frontend/Scratch.swift",
+            checkout / "Resources/Assets.xcassets/Scratch.json",
+        )
+        for path in scratch:
+            path.write_text("scratch", encoding="utf-8")
+        resources = base / "Fixture.app/Contents/Resources"
+        stage_project(checkout, resources)
+        assert not (resources / "Modules" / MODULE_ID / "backend/Scratch.py").exists()
+        assert not (resources / "Backend/core/Scratch.py").exists()
+        assert (resources / "Backend/core/server.py").is_file()
+        generated = base / "generated"
+        generated.mkdir()
+        lists = base / "lists"
+        tool(checkout, "package_app.py", "prepare-swift-inputs",
+             checkout / "reference-selection.json", checkout, generated, lists)
+        assert all("Scratch.swift" not in path.read_text() for path in lists.glob("*.txt"))
+        assets = base / "Assets.xcassets"
+        tool(checkout, "package_app.py", "stage-source-tree", checkout,
+             checkout / "Resources/Assets.xcassets", assets)
+        assert (assets / "Contents.json").is_file()
+        assert not (assets / "Scratch.json").exists()
+
+
+test_tracked_inputs_and_diagnostic_isolation()
 print("single_folder_staging_ok")
