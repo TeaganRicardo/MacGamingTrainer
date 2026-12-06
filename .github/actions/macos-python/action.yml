@@ -4,6 +4,7 @@ runs:
   using: composite
   steps:
     - name: Restore pinned Python archives
+      id: python-restore
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/python-runtime/*.tar.gz
@@ -11,4 +12,14 @@ runs:
 
     - name: Install pinned Python
       shell: bash
-      run: bash Tools/ci_prerequisites/python.sh
+      run: |
+        started=$SECONDS
+        trap 'echo "Pinned Python installation: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+        bash Tools/ci_prerequisites/python.sh
+
+    - name: Report Python archive cache restore
+      if: always()
+      shell: bash
+      env:
+        PYTHON_HIT: ${{ steps.python-restore.outputs.cache-hit }}
+      run: echo "Python archive exact cache hit: ${PYTHON_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
