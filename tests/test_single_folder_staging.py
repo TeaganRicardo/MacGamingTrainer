@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -229,8 +230,31 @@ def test_tracked_inputs_and_diagnostic_isolation():
         assert tool(checkout, "validate_game_module.py", "--all", check=False).returncode == 2
         malformed.unlink()
         malformed.parent.rmdir()
+        sibling = checkout / "Modules/other"
+        shutil.copytree(module, sibling)
+        sibling_path = sibling / "module.json"
+        raw = json.loads(sibling_path.read_text())
+        raw["id"] = "other"
+        raw["displayName"] = "Other"
+        raw["backend"]["adapter"] = "games.other.adapter:ReferenceFixtureAdapter"
+        raw["app"] = {"displayName": "Other Diagnostic", "bundleIdentifier": "com.example.other"}
+        raw["frontend"]["architectures"] = [[]]
+        sibling_path.write_text(json.dumps(raw))
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        invalid = tool(checkout, "validate_game_module.py", "--all", check=False)
+        assert invalid.returncode == 2 and "frontend.architectures" in invalid.stderr, invalid.stderr
+        raw["app"]["bundleIdentifier"] = json.loads((module / "module.json").read_text())["app"]["bundleIdentifier"]
+        sibling_path.write_text(json.dumps(raw))
+        conflict = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        assert conflict.returncode == 2 and "app.bundleIdentifier" in conflict.stderr, conflict.stderr
+        shutil.rmtree(sibling)
         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
         subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+        initializer = module / "backend/__init__.py"
+        subprocess.run(["git", "-C", str(checkout), "rm", "--cached", str(initializer)], check=True)
+        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "initializer must be a tracked build input" in invalid.stderr, invalid.stderr
+        subprocess.run(["git", "-C", str(checkout), "add", str(initializer)], check=True)
         scratch = (
             module / "backend/Scratch.py",
             checkout / "Backend/core/Scratch.py",

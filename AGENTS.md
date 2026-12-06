@@ -32,6 +32,8 @@ You need the macOS version in `app.json`, the full Xcode (for LLDB Python), and 
 MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh   # use when the repo is in a cloud-synced folder
 ```
 
+In a Git checkout, implicit backend, Swift and asset-catalog directory inputs come from the Git index, using current working-tree contents. Stage new source files with `git add` before building. A standalone source export uses its actual directory contents; explicitly declared manifest resources remain explicit inputs.
+
 ## Test
 
 ```bash
@@ -85,7 +87,7 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 
 When a game package needs its own manifest during import, use `from core.module_manifest import module_manifest_path` and `module_manifest_path(__package__)` (or `__name__` in the package initializer). The resolver supplies the selected manifest; `backend.sourceDirectory` can be nested. Derive module-root paths from that manifest and package-local paths from the package itself.
 
-Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` as the lookup key in both the checkout and the built App. Core resolves the declared source in a checkout and the destination in the App; an extra or missing file never changes that choice. Build validation rejects overlapping output file paths among the module manifest, backend, native libraries and app resources. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
+Backend code reads a declared App resource with `GameAdapterContext.module_resource_path(destination)`, using its `appResources.destination` as the lookup key in both the checkout and the built App. Core resolves the declared source in a checkout and the destination in the App; an extra or missing file never changes that choice. The staged backend declares its layout in `Backend/MODULE_LAYOUT`; discovery, imports and resource lookup share the module root and explicit layout. Build validation rejects overlapping output file paths, ambiguous directory spellings, backend aliases and reserved cleanup paths among the module manifest, backend, native libraries and app resources. For a non-Steam build, put the same `buildVersion` in a source-backed catalog and in `target.gameVersion` for terminology and installed-source hash snapshots.
 
 For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 

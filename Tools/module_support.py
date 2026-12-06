@@ -184,6 +184,8 @@ def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str
             raise ManifestError('Place module.json beside the backend directory.')
         if entry.suffix not in {'.pyc', '.pyo'}:
             files.append(relative.as_posix())
+    if '__init__.py' not in files:
+        raise ManifestError(f'Backend package initializer must be a tracked build input: {backend_dir / "__init__.py"}')
     return tuple(files)
 
 
@@ -286,7 +288,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     if not isinstance(module_type, str) or not _SWIFT_TYPE_RE.fullmatch(module_type):
         raise ManifestError('frontend.moduleType must be a Swift type identifier.')
     arches = frontend.get('architectures', [])
-    if not isinstance(arches, list) or any(item not in _SUPPORTED_SWIFT_ARCHES for item in arches):
+    if not isinstance(arches, list) or any(not isinstance(item, str) or item not in _SUPPORTED_SWIFT_ARCHES for item in arches):
         raise ManifestError('frontend.architectures may contain only arm64/x86_64.')
     if len(set(arches)) != len(arches):
         raise ManifestError('frontend.architectures contains duplicates.')
