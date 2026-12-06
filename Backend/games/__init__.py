@@ -35,9 +35,26 @@ class _ModuleGameFinder(MetaPathFinder):
             directory = module_backend_directory(manifest, raw)
         except ManifestError as error:
             raise ImportError(f"Cannot load {fullname}: {error}", name=fullname) from error
-        return spec_from_file_location(
+        spec = spec_from_file_location(
             fullname, directory / "__init__.py", submodule_search_locations=[str(directory)]
         )
+        if spec is None:
+            raise ImportError(f"Cannot create package spec for {fullname}", name=fullname)
+        spec.loader_state = manifest
+        return spec
+
+
+def module_manifest_path(package_name: str) -> Path:
+    """Return the manifest selected by the resolver for a loaded game package."""
+    parent, _, game_id = package_name.partition(".")
+    if parent != __name__ or not game_id:
+        raise ImportError(f"Not a game package: {package_name!r}")
+    package = sys.modules.get(f"{parent}.{game_id.split('.')[0]}")
+    spec = getattr(package, "__spec__", None)
+    manifest = getattr(spec, "loader_state", None)
+    if not isinstance(manifest, Path):
+        raise ImportError(f"No resolved module manifest for {package_name!r}")
+    return manifest
 
 
 sys.meta_path.insert(0, _ModuleGameFinder(__path__, Path(__file__).resolve().parents[2] / "Modules"))

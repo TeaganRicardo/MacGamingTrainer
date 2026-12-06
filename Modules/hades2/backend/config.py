@@ -13,10 +13,11 @@ from core.steam_install import (
     steam_manifest_for_bundle as _core_steam_manifest_for_bundle,
     steamapps_candidates as _steamapps_candidates,
 )
+from games import module_manifest_path
 
 BACKEND_ROOT = Path(CORE_PACKAGE_FILE).resolve().parents[1]
 MODULE_DIR = Path(__file__).resolve().parent
-MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
+MODULE_MANIFEST_PATH = module_manifest_path(__package__)
 MODULE_MANIFEST = GameModuleManifest.load(MODULE_MANIFEST_PATH)
 
 # Resident Lua source is trusted Trainer-owned code and is substantially larger

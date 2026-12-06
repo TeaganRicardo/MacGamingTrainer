@@ -18,6 +18,7 @@ from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module
     macho_slice_uuid,
 )
 from debugger.expression import expression_options
+from games import module_manifest_path
 from debugger.native_image import load_native_image
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,
@@ -70,7 +71,7 @@ class CommandMailboxLibrary:
 
 def command_mailbox_library_path() -> Path:
     """Locate the built mailbox in the module's native folder."""
-    return Path(__file__).resolve().parents[1] / 'native' / 'libMGTHadesCommandMailbox.dylib'
+    return module_manifest_path(__package__).parent / 'native' / 'libMGTHadesCommandMailbox.dylib'
 
 
 def prepare_command_mailbox(transport, lldb):
