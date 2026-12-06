@@ -46,6 +46,20 @@ def isolated_module(base: str, modules: set[str], root: Path) -> tuple[str | Non
 _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInventoryError)
 
 
+def documentation_only(base: str, root: Path = ROOT) -> bool:
+    """Skip only known documentation paths, never module or build inputs."""
+    try:
+        base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+        changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
+    except _SCOPE_ERRORS:
+        return False
+    paths = list(filter(None, changes.split("\0")))
+    return bool(paths) and all(
+        path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md"))
+        for path in paths
+    )
+
+
 def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[str], str]:
     """Return the full list for any shared, mixed-module or uncertain change."""
     try:
@@ -133,9 +147,12 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--select", action="store_true")
     mode.add_argument("--diagnostics", action="store_true")
+    mode.add_argument("--documentation-only", action="store_true")
     parser.add_argument("--results", type=Path)
     parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
+    if args.documentation_only:
+        raise SystemExit(0 if documentation_only(args.base) else 1)
     if args.diagnostics:
         print(json.dumps(diagnostic_modules(args.base)))
         return

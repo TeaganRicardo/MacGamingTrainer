@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Required check. It always runs; a PR that changes only Markdown skips the work.
+  # Required check. Only known non-build documentation changes skip the work.
   backend-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -33,14 +33,11 @@ jobs:
         run: |
           # A pull_request checkout is the merge commit, so HEAD^1 is the base.
           run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MGT_CI_FULL" != 1 ]; then
-            # --no-renames: a rename must list its old path too (c.py -> c.md is a code change).
-            changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"
-            grep -qv '\.md$' <<< "$changed" || {
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MGT_CI_FULL" != 1 ] &&
+             python3 Tools/ci_scope.py --base HEAD^1 --documentation-only; then
             run=false
-            echo "Only Markdown changed; nothing to check."
-            echo 'Markdown-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
-          }
+            echo "Only non-build documentation changed."
+            echo 'Documentation-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

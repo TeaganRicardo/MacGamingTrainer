@@ -43,11 +43,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # A pull_request checkout is the merge commit, so HEAD^1 is the base.
             base=HEAD^1
-            changed="$(git diff --no-renames --name-only "$base" HEAD)"
-            if [ "$MGT_CI_FULL" != 1 ] && ! grep -qv '\.md$' <<< "$changed"; then
+            if [ "$MGT_CI_FULL" != 1 ] && python3 Tools/ci_scope.py --base "$base" --documentation-only; then
               run=false
-              echo "Only Markdown changed; nothing to build."
-              echo 'Markdown-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
+              echo "Only non-build documentation changed."
+              echo 'Documentation-only PR. Full and proposed test sets are empty.' >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           if [ "$run" = true ]; then
@@ -184,7 +183,7 @@ jobs:
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
   # The required check. It passes only when the unified and selected diagnostic
-  # builds and both test halves passed, or when a PR changes only Markdown.
+  # builds and both test halves passed, or for documentation-only changes.
   build:
     needs: [scope, app, diagnostics, tests]
     if: always()
@@ -201,5 +200,5 @@ jobs:
         run: |
           echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
-          [ "$RUN" = true ] || { echo "Only Markdown changed; nothing to build."; exit 0; }
+          [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
           [ "$APP" = success ] && [ "$DIAGNOSTICS" = success ] && [ "$TESTS" = success ]

@@ -9,8 +9,8 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import compare_test_run, diagnostic_modules, proposed_tests, scheduled_tests
-from test_platform import platform_for_test, tracked_tests
+from ci_scope import compare_test_run, diagnostic_modules, documentation_only, proposed_tests, scheduled_tests
+from test_platform import platform_for_test, select_tests, tracked_tests
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
 BETA = "Modules/beta/tests/test_beta.py"
@@ -116,6 +116,21 @@ def check_scenarios(root: Path) -> None:
     moved_full = ["tests/test_alpha_moved.py", BETA, SHARED, UNKNOWN]
     assert proposed_tests(alpha_rename, moved_full, root)[0] == moved_full
 
+    # Only known non-build documentation can skip the required lanes.
+    before_docs = git("rev-parse", "HEAD")
+    write("README.md", "Documentation")
+    write("docs/development/guide.md", "Documentation")
+    docs = commit()
+    assert documentation_only(before_docs, root)
+    assert not documentation_only(docs, root)
+    write("Modules/alpha/backend/NOTICE.md", "Packaged license")
+    packaged_doc = commit()
+    assert not documentation_only(docs, root)
+    (root / "Modules/alpha/backend/NOTICE.md").rename(root / "docs/development/notice.md")
+    commit()
+    assert not documentation_only(packaged_doc, root)
+    assert not documentation_only("missing-base", root)
+
     run = compare_test_run(FULL, ALPHA_ONLY, {path: "pass" for path in ALPHA_ONLY}, ALPHA_ONLY)
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
 
@@ -137,6 +152,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     assert tracked_tests(root) == [local, shared]
     assert platform_for_test(root / local) == "macos"
     assert platform_for_test(root / shared) == "linux"
+
+    foreground = "Modules/alpha/tests/test_foreground.py"
+    renamed = "tests/test_renamed_foreground.py"
+    (root / foreground).write_text('MGT_PLATFORM = "macos"\nMGT_FOREGROUND = True\n')
+    subprocess.run(["git", "-C", root, "add", "--", foreground], check=True)
+    assert select_tests("macos", root, foreground="only") == [foreground]
+    assert select_tests("macos", root, foreground="exclude") == [local]
+    subprocess.run(["git", "-C", root, "mv", foreground, renamed], check=True)
+    assert select_tests("macos", root, foreground="only") == [renamed]
+    assert select_tests("macos", root, foreground="exclude") == [local]
+    assert set(select_tests("macos", root)) == {local, renamed}
 
 evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",
