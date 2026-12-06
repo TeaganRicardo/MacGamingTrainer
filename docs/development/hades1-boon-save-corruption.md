@@ -110,7 +110,7 @@ This does not repair an interrupted VM or restore an already damaged disk save.
 
 ## Verification boundaries
 
-`tests/test_hades_boon_edit_lifecycle.py` executes the real worker-generated Lua
+`Modules/hades/tests/test_hades_boon_edit_lifecycle.py` executes the real worker-generated Lua
 under Lua 5.2 with native-shaped removal, acquisition, menu yielding and scheduler
 order. It covers Sure Footing's incoming trap multiplier (0.4 → approximately
 0.049), unrelated trait retention, trait dictionaries, save snapshots at each
