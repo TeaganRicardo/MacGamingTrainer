@@ -46,6 +46,7 @@ def test_shipped_module_lua_paths_are_verified_against_source():
     assert hades2_manifest.requirements.lua_scripts == ("runtime/hades.lua",)
     synthetic = SimpleNamespace(
         id="fixture",
+        module_directory="Modules/fixture",
         backend_source_directory="Modules/fixture/backend",
         requirements=SimpleNamespace(lua_scripts=("custom/resident.lua",)),
     )
@@ -57,21 +58,23 @@ def test_shipped_module_lua_paths_are_verified_against_source():
         verify_module_build.ROOT = project
         try:
             for module in (hades_manifest, hades2_manifest, synthetic):
+                # The App keeps the backend package where the source module keeps it.
+                module_dir = project / "package/Modules" / module.id
                 for relative in module.requirements.lua_scripts:
                     source_root = project / module.backend_source_directory
                     source = source_root / relative
-                    packaged = project / "package/Backend/games" / module.id / relative
+                    packaged = module_dir / "backend" / relative
                     source.parent.mkdir(parents=True, exist_ok=True)
                     packaged.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text("return { valid = true }\n", encoding="utf-8")
                     packaged.write_bytes(source.read_bytes())
                 with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
-                    verify_module_build._verify_shipped_runtime(module, project / "package/Backend/games")
-                expected_packaged = project / "package/Backend/games" / module.id / module.requirements.lua_scripts[-1]
+                    verify_module_build._verify_shipped_runtime(module, module_dir)
+                expected_packaged = module_dir / "backend" / module.requirements.lua_scripts[-1]
                 assert observed[-1] == expected_packaged
                 expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
                 try:
-                    verify_module_build._verify_shipped_runtime(module, project / "package/Backend/games")
+                    verify_module_build._verify_shipped_runtime(module, module_dir)
                 except ValueError as error:
                     assert "differs from source" in str(error)
                 else:

@@ -12,7 +12,7 @@ from core.cheats import (
     CheatLabel,
 )
 
-from .config import BACKEND_ROOT, MODULE_DIR, MODULE_MANIFEST
+from .config import BACKEND_ROOT, MODULE_MANIFEST
 from .terminology import TerminologyRegistry, load_hades2_terminology
 
 _TERM_PATTERN = re.compile(r"\{term:([^}]+)\}")
@@ -26,9 +26,11 @@ def _load_entries(language: str) -> dict[str, str]:
 
 def _disable_all_label(language: str) -> str:
     root = BACKEND_ROOT.parent
-    packaged = MODULE_MANIFEST.source_path.parent == MODULE_DIR
-    tables = root if packaged else root / "Resources" / "Localization"
-    source = (tables / f"{language}.lproj" / "Host.strings").read_text(encoding="utf-8")
+    # A checkout keeps the Host tables in Resources/Localization; the App keeps them at its Resources root.
+    path = root / "Resources" / "Localization" / f"{language}.lproj" / "Host.strings"
+    if not path.is_file():
+        path = root / f"{language}.lproj" / "Host.strings"
+    source = path.read_text(encoding="utf-8")
     match = re.search(r'^"host\.disableAll"\s*=\s*("(?:[^"\\]|\\.)*");$', source, re.MULTILINE)
     if match is None:
         raise ValueError(f"Host.strings is missing host.disableAll for {language}.")

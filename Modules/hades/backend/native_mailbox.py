@@ -17,6 +17,7 @@ from core.macho import (  # noqa: F401 - Mach-O constants re-exported for module
     MH_MAGIC_64,
     macho_slice_uuid,
 )
+from core.module_manifest import module_manifest_path
 from debugger.expression import expression_options
 from debugger.native_image import load_native_image
 from .operation_budgets import (
@@ -69,12 +70,8 @@ class CommandMailboxLibrary:
 
 
 def command_mailbox_library_path() -> Path:
-    """Locate the built mailbox in an App package or the module-owned source tree."""
-    module_dir = Path(__file__).resolve().parent
-    packaged_native = module_dir / 'native'
-    source_native = module_dir.parent / 'native'
-    native_dir = packaged_native if packaged_native.is_dir() else source_native
-    return native_dir / 'libMGTHadesCommandMailbox.dylib'
+    """Locate the built mailbox in the module's native folder."""
+    return module_manifest_path(__package__).parent / 'native' / 'libMGTHadesCommandMailbox.dylib'
 
 
 def prepare_command_mailbox(transport, lldb):

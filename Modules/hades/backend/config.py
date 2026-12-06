@@ -8,7 +8,7 @@ import sys
 from typing import Any, Optional
 
 from core.macho import CPU_TYPE_X86_64 as _CPU_TYPE_X86_64, macho_uuid_or_none
-from core.module_manifest import GameModuleManifest
+from core.module_manifest import GameModuleManifest, module_manifest_path
 from core.steam_install import (
     is_complete_app_bundle as _core_is_complete_app_bundle,
     parse_vdf as parse_vdf,
@@ -23,9 +23,7 @@ from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import LLDB_MODULE_PATH_TIMEOUT_SECONDS
 
 MODULE_DIR = Path(__file__).resolve().parent
-MODULE_MANIFEST_PATH = MODULE_DIR / 'module.json'
-if not MODULE_MANIFEST_PATH.is_file():
-    MODULE_MANIFEST_PATH = MODULE_DIR.parent / 'module.json'
+MODULE_MANIFEST_PATH = module_manifest_path(__package__)
 MODULE_MANIFEST = GameModuleManifest.load(MODULE_MANIFEST_PATH)
 _RAW_MODULE = json.loads(MODULE_MANIFEST_PATH.read_text(encoding='utf-8'))
 

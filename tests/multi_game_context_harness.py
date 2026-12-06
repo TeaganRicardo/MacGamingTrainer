@@ -376,9 +376,10 @@ func navigationTrace(_ message: String) {
             }!
         }
         func requestCount() -> Int {
-            let games = server.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("games")
+            let modules = server.deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("Modules")
             return ["first_fixture", "second_fixture"].reduce(0) { total, game in
-                let url = games.appendingPathComponent(game).appendingPathComponent("navigation_requests.jsonl")
+                let url = modules.appendingPathComponent(game).appendingPathComponent("backend/navigation_requests.jsonl")
                 return total + ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").count
             }
         }

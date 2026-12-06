@@ -175,6 +175,7 @@ APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
 BACKEND="${CONTENTS}/Resources/Backend"
+MODULES="${CONTENTS}/Resources/Modules"
 LOCALIZATION_ROOT="${ROOT}/Resources/Localization"
 
 if [[ "$BUILD_MODE" == "full" && "$REQUIRES_LLDB" == "1" ]]; then
@@ -393,7 +394,7 @@ for game_id in "${GAME_IDS[@]}"; do
     module_source_rel="$("$PYTHON" "$PACKAGE_APP" manifest-field "$module_manifest" moduleDirectory)"
     "$PYTHON" "$ROOT/Tools/build_module_native.py" "$module_manifest" \
         "$ROOT/$module_source_rel" "$GENERATED_DIR" \
-        --output-dir "$BACKEND/games/$game_id/native" \
+        --output-dir "$MODULES/$game_id/native" \
         --defer-signing \
         --clang "$CLANG" --sdk "$SDK" \
         --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}" \
@@ -401,7 +402,7 @@ for game_id in "${GAME_IDS[@]}"; do
 done
 "$PYTHON" "$PACKAGE_APP" write-game-modules "$NORMALIZED_MANIFEST" "${CONTENTS}/Resources/GAME_MODULES.json"
 
-find "$BACKEND" -name '__pycache__' -type d -prune -exec rm -rf {} +
+find "$BACKEND" "$MODULES" -name '__pycache__' -type d -prune -exec rm -rf {} +
 printf '%s\n' "$ACTIVE_GAME_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
 record_build_timing "backend-and-native"
 
@@ -414,7 +415,7 @@ fi
 "$PYTHON" "$PACKAGE_APP" patch-info-plist "${CONTENTS}/Info.plist" "$APP_BUNDLE_ID" "$APP_NAME" "$MIN_MACOS" "$HAS_ICON" "$ASSET_INFO_PLIST" "${ARCHITECTURES[@]}"
 
 chmod 755 "${CONTENTS}/MacOS/${EXECUTABLE}"
-find "$BACKEND" -type f -exec chmod 644 {} +
+find "$BACKEND" "$MODULES" -type f -exec chmod 644 {} +
 chmod 644 "${CONTENTS}/Info.plist"
 plutil -lint "${CONTENTS}/Info.plist" >/dev/null
 
