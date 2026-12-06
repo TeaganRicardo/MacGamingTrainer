@@ -83,7 +83,8 @@ Rules are tagged by how they are enforced:
        - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
      - **Python backend (`Modules/<id>/backend/`)**:
-       - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py`, `runtime/`, and `native/` as required by declared capabilities.
+       - `adapter.py`, `cheats.py`, `command_contract.py`, `config.py`, `diagnostics.py`, `preferences.py`, `schema.py`, plus `save_*.py` and `runtime/` as required by declared capabilities.
+     - **Native code (`Modules/<id>/native/`)**: C sources declared in `nativeLibraries` and the generated `SupportedBuildIdentity.h`. The build places each library in the App's `native/` folder for that module.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
 
