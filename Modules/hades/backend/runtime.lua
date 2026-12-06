@@ -53,6 +53,16 @@ local function hero()
   local value = type(CurrentRun) == "table" and CurrentRun.Hero or nil
   if type(value) == "table" and type(value.ObjectId) == "number" then return value end
 end
+-- The game keeps CurrentRun.Hero.IsDead true for the whole House stay:
+-- HandleDeath sets it, nothing clears it, and RoomManager sets it again on
+-- every DeathArea map load. DeathAreaRoomTransition publishes
+-- CurrentDeathAreaRoom in the same call whose SetupHeroObject binds the
+-- playable _PlayerUnit, and StartOver clears it before StartNewRun. So a
+-- Hero marked dead is playable in the House, never while it dies in a run.
+local function playable(unit)
+  return unit ~= nil and (unit.IsDead ~= true
+    or (type(CurrentDeathAreaRoom) == "table" and unit.HandlingDeath ~= true))
+end
 local function requireHero()
   local value = hero()
   assert(value, "hades.error.heroNotReady")
@@ -179,7 +189,7 @@ local function mountIncomingDamage(unit)
   end
 end
 local function refillAmmo(unit)
-  if not runtime.features.infiniteAmmo or unit.IsDead then return end
+  if not runtime.features.infiniteAmmo or not playable(unit) then return end
   for _, name in ipairs({ "RangedWeapon", "GunWeapon" }) do
     if unit.Weapons and unit.Weapons[name] then
       RunWeaponMethod({ Id = unit.ObjectId, Weapon = name, Method = "RefillAmmo" })
@@ -211,7 +221,7 @@ local function applyAttack(unit, factor)
   ApplyUnitPropertyChanges(unit, attackChanges(factor), false)
 end
 local function fillGauge(unit)
-  if runtime.features.fullGodGauge and not runtime.fillingGauge and not unit.IsDead and not unit.SuperActive
+  if runtime.features.fullGodGauge and not runtime.fillingGauge and playable(unit) and not unit.SuperActive
       and type(IsSuperValid) == "function" and IsSuperValid()
       and finite(unit.SuperMeterLimit) and type(BuildSuperMeter) == "function" then
     runtime.fillingGauge = true
@@ -236,8 +246,8 @@ local function mount(unit, rebuilt)
   end
   mountIncomingDamage(unit)
   refillAmmo(unit)
-  if desired.fullHealth and not unit.IsDead then unit.Health = unit.MaxHealth; UpdateHealthUI() end
-  if healthLockValid(runtime.healthLock) and not unit.IsDead then
+  if desired.fullHealth and playable(unit) then unit.Health = unit.MaxHealth; UpdateHealthUI() end
+  if healthLockValid(runtime.healthLock) and playable(unit) then
     enforceHealthLock(unit)
     UpdateHealthUI()
   end
@@ -555,7 +565,7 @@ local function installHooks()
   hook("Damage", function(original)
     return function(victim, args, ...)
       local run, unit = CurrentRun, hero()
-      if unit and victim == unit and not unit.IsDead
+      if unit and victim == unit and playable(unit)
           and (healthLockValid(runtime.healthLock) or runtime.features.fullHealth) then
         -- Preserve native damage bookkeeping while preventing the locked/full
         -- health owner from crossing its requested floor.
@@ -925,11 +935,11 @@ function runtime.status()
   local unit = hero()
   local ready = unit ~= nil
   local resources, traits, features, activeFeatures, dormantFeatures = {}, array(), {}, {}, {}
-  local alive = ready and not unit.IsDead
+  local alive = playable(unit)
   for name, value in pairs(runtime.features) do
     features[name] = value
     activeFeatures[name] = alive and value ~= defaults[name]
-    -- Desired intent waits for its native owner: no hero, or a dead one.
+    -- Desired intent waits for its native owner: no hero, or one dying in a run.
     dormantFeatures[name] = value ~= defaults[name] and not alive
   end
   activeFeatures.invincibility = activeFeatures.invincibility
