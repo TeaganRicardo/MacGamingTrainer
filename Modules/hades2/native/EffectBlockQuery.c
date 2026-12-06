@@ -24,10 +24,12 @@ typedef struct lua_State lua_State;
 typedef int (*lua_CFunction)(lua_State *);
 typedef int (*ReadMemory)(uintptr_t, void *, size_t, void *);
 typedef void *(*FindUnit)(void *, int32_t);
+typedef void *(*FindProjectile)(int32_t);
 
 typedef struct {
     uintptr_t world, strings, staticStrings, stringLength;
     FindUnit findUnit;
+    FindProjectile findProjectile;
 } Layout;
 
 typedef struct {
@@ -118,6 +120,7 @@ static int collect(const Layout *profile, ReadMemory read, void *context,
     X(int, gettop, (lua_State *), 0x14248, "080840f9091040f9290140f9080109cb") \
     X(void, settop, (lua_State *, int), 0x14264, "c101f837081040f9080140f90851218b") \
     X(int, checkstack, (lua_State *, int), 0x140dc, "ffc300d1f44f01a9fd7b02a9fd830091") \
+    X(const char *, tolstring, (lua_State *, int, size_t *), 0x148dc, "f657bda9f44f01a9fd7b02a9fd830091") \
     X(int, type, (lua_State *, int), 0x14538, "fd7bbfa9fd03009171ffff97481c00d0") \
     X(double, tonumberx, (lua_State *, int, int *), 0x14770, "ffc300d1f44f01a9fd7b02a9fd830091") \
     X(void, pushinteger, (lua_State *, ptrdiff_t), 0x14b04, "080840f92000629e000100fd69008052") \
@@ -188,13 +191,216 @@ static int querySnapshot(lua_State *state) {
     return 1;
 }
 
+
+/* PostFire's Lua event runs after FireFx creation. Match only a freshly
+ * attached, named animation on the firing Unit, not an AnimationData object.
+ * Animation::Init stamps both the world frame and a unique creation serial.
+ * Use the same instance scale field and linked-animation walk as Lua Scale. */
+enum {
+    THING_ATTACHED_ANIMATIONS = 0x630,
+    PROJECTILE_HAS_DETONATED = 0x64f,
+    WORLD_FRAME = 0x0c,
+    ANIM_SERIAL = 0x40,
+    ANIM_ATTACHED_THING = 0x98,
+    ANIM_DATA = 0x90,
+    ANIM_NEXT_LAYER = 0xa8,
+    ANIM_SCALE = 0x110,
+    ANIM_CREATED_FRAME = 0x6a0,
+    ANIM_DATA_NAME = 0x08,
+    ANIM_DATA_SCALE_FROM_OWNER = 0x6d,
+    MAX_ATTACHED_ANIMATIONS = 256,
+    MAX_LINKED_LAYERS = 16,
+    MAX_SCALED_PER_FRAME = 32
+};
+
+typedef struct {
+    uintptr_t world;
+    uint32_t frame;
+    uint32_t serials[MAX_SCALED_PER_FRAME];
+    size_t count;
+} FireFxReceipt;
+static FireFxReceipt fireFxReceipt, previousFireFxReceipt;
+
+static int receivedFireFx(uint32_t serial) {
+    for (size_t i = 0; i < fireFxReceipt.count; ++i)
+        if (fireFxReceipt.serials[i] == serial) return 1;
+    for (size_t i = 0; i < previousFireFxReceipt.count; ++i)
+        if (previousFireFxReceipt.serials[i] == serial) return 1;
+    return 0;
+}
+
+static int matchesFxName(const char *actual, const char *name, int family) {
+    size_t prefix = strlen(name);
+    const int directStaff = family && !strcmp(name, "StaffBallProjectileCharged");
+    if (family && !strcmp(name, "StaffTerrainCircle")) {
+        /* Random rows A-D are the beam footprint, not the magic/trail
+         * children. Only an optional single boon suffix follows the letter. */
+        if (strncmp(actual, name, prefix) || !actual[prefix]
+            || actual[prefix] < 'A' || actual[prefix] > 'D') return 0;
+        const char *suffix = actual + prefix + 1;
+        return !*suffix || (*suffix == '_' && suffix[1] && !strchr(suffix + 1, '_'));
+    }
+    if (!strcmp(actual, name)) return !directStaff;
+    if (!strcmp(name, "SuitRocketExplosion")) return 0; /* Apollo already uses SetRadius. */
+    if (!family || strncmp(actual, name, prefix) || actual[prefix] != '_') return 0;
+    /* Only suffixed Charged graphics start directly. The unsuffixed loop
+     * receives the intro's scale via ChainTo; shadows are separate effects. */
+    return !directStaff || !strchr(actual + prefix + 1, '_');
+}
+
+static int freshFireFx(const Layout *profile, ReadMemory read, void *context,
+                       uintptr_t unit, uintptr_t world, uint32_t frame, uint32_t maxAge, int family,
+                       const char *name, uintptr_t *selected, uint32_t *serial) {
+    uintptr_t edges[2], strings;
+    uint32_t length;
+    *selected = 0;
+    if (!read(unit + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges), context)
+        || edges[1] < edges[0] || edges[1] - edges[0] > MAX_ATTACHED_ANIMATIONS * sizeof(uintptr_t)
+        || (edges[1] - edges[0]) % sizeof(uintptr_t)
+        || !read(profile->strings, &strings, sizeof(strings), context)
+        || !read(profile->stringLength, &length, sizeof(length), context)
+        || strings != profile->staticStrings || length > INTERN_CAPACITY) return 0;
+    for (uintptr_t cursor = edges[0]; cursor < edges[1]; cursor += sizeof(uintptr_t)) {
+        uintptr_t animation, owner, data;
+        uint32_t created, id, guid;
+        if (!read(cursor, &animation, sizeof(animation), context)
+            || !animation || !read(animation + ANIM_CREATED_FRAME, &created, sizeof(created), context)) return 0;
+        if (frame - created > maxAge) continue;
+        if (!read(animation + ANIM_ATTACHED_THING, &owner, sizeof(owner), context)
+            || !read(animation + ANIM_DATA, &data, sizeof(data), context)
+            || !read(animation + ANIM_SERIAL, &id, sizeof(id), context)) return 0;
+        if (owner != unit || !data) continue;
+        if (!read(data + ANIM_DATA_NAME, &guid, sizeof(guid), context) || guid >= length) return 0;
+        char actual[MAX_NAME];
+        size_t available = length - guid;
+        if (available > sizeof(actual)) available = sizeof(actual);
+        if (!read(strings + guid, actual, available, context)) return 0;
+        if (!memchr(actual, 0, available)) continue;
+        if (!matchesFxName(actual, name, family)) continue;
+        if (receivedFireFx(id)) continue;
+        if (*selected) {
+            /* Every matching beam circle belongs to this exact projectile.
+             * The caller drains fresh circles one at a time. For singular
+             * FireFx and body roots, two unseen candidates are ambiguous. */
+            if (family && !strcmp(name, "StaffTerrainCircle")) continue;
+            return 0;
+        }
+        *selected = animation;
+        *serial = id;
+    }
+    uint32_t observed;
+    return read(world + WORLD_FRAME, &observed, sizeof(observed), context) && observed == frame;
+}
+
+static int prepareFireFxScale(ReadMemory read, void *context, uintptr_t root, float factor, int projectile,
+                              uintptr_t layers[MAX_LINKED_LAYERS], float scales[MAX_LINKED_LAYERS]) {
+    int count = 0;
+    while (root) {
+        if (count == MAX_LINKED_LAYERS) return 0;
+        for (int i = 0; i < count; ++i) if (layers[i] == root) return 0;
+        layers[count] = root;
+        if (!read(root + ANIM_SCALE, &scales[count], sizeof(float), context)
+            || !read(root + ANIM_NEXT_LAYER, &root, sizeof(root), context)) return 0;
+        float layerFactor = factor;
+        if (projectile) {
+            uintptr_t data;
+            uint8_t scaleFromOwner;
+            if (!read(layers[count] + ANIM_DATA, &data, sizeof(data), context) || !data
+                || !read(data + ANIM_DATA_SCALE_FROM_OWNER, &scaleFromOwner, sizeof(scaleFromOwner), context)) return 0;
+            /* Projectile::Init applies the weapon's ProjectileScaleMultiplier
+             * to the projectile body. Animation::GetScale already includes it
+             * for layers with ScaleFromOwner=Take, including AxeSpinDouble.
+             * Apply the trainer factor only to layers that ignore their body. */
+            if (scaleFromOwner == 0) layerFactor = 1;
+        }
+        scales[count] *= layerFactor;
+        if (!isfinite(scales[count])) return 0;
+        ++count;
+    }
+    return count;
+}
+
+enum { FX_WEAPON, FX_PROJECTILE_START, FX_PROJECTILE_BODY };
+static int scaleAttachedFx(lua_State *state, int mode) {
+    int projectile = mode != FX_WEAPON;
+    int32_t id;
+    int numeric = 0;
+    double factor = api.tonumberx(state, 3, &numeric);
+    size_t length = 0;
+    const char *name = api.type(state, 2) == 4 ? api.tolstring(state, 2, &length) : NULL;
+    if (!callableThread() || !objectId(state, &id) || !name || !length || length >= MAX_NAME
+        || memchr(name, 0, length) || api.type(state, 3) != 3 || !numeric
+        || !isfinite(factor) || factor <= 0 || factor > 10 || factor == 1) return 0;
+    uintptr_t world, thing, chosen, layers[MAX_LINKED_LAYERS];
+    uint32_t frame, serial = 0;
+    float scales[MAX_LINKED_LAYERS];
+    if (!readSelf(layout.world, &world, sizeof(world), NULL) || !world
+        || !readSelf(world + WORLD_FRAME, &frame, sizeof(frame), NULL)) return 0;
+    if (projectile) {
+        /* The Lua creation event supplies the exact projectile ID. Unlike
+         * immediate PostFire effects, ARC StartFx may appear next update. */
+        int32_t storedId;
+        static const char *const supported[] = {
+            "AxeSwipeUpper", "AxeSpinDouble", "DaggerSwipe", "SuitPunchBase", "SuitPunch", "SuitPunchLarge",
+        };
+        static const char *const families[] = {
+            "StaffComboAttack1", "StaffComboAttack1Dash", "DaggerProjectileCurved",
+            "DaggerThrowMorrigan", "DaggerProjectileFx", "LobSpecialFx",
+            "StaffBallProjectileIn", "StaffBallProjectileChargedIn", "StaffBallProjectileCharged",
+            "StaffTerrainCircle", "SuitRocketExplosion",
+        };
+        if (!layout.findProjectile) return 0;
+        int body = mode == FX_PROJECTILE_BODY;
+        const char *const *names = body ? families : supported;
+        size_t count = body ? sizeof(families) / sizeof(families[0]) : sizeof(supported) / sizeof(supported[0]);
+        size_t effect = 0;
+        while (effect < count && !matchesFxName(name, names[effect], !body)) ++effect;
+        if (effect == count) return 0;
+        thing = (uintptr_t)layout.findProjectile(id);
+        if (!thing || thing > UINTPTR_MAX - 0x800
+            || !readSelf(thing + 0x48, &storedId, sizeof(storedId), NULL) || storedId != id) return 0;
+        if (!strcmp(name, "SuitRocketExplosion")) {
+            uint8_t detonated;
+            /* BounceFx can have the same name. Wait for Detonate itself,
+             * which sets this flag before creating the damage-area visual. */
+            if (!readSelf(thing + PROJECTILE_HAS_DETONATED, &detonated, sizeof(detonated), NULL)
+                || detonated != 1) return 0;
+        }
+    } else if (unitIdentity(&layout, readSelf, NULL, id, &thing) != 1) {
+        return 0;
+    }
+    if (fireFxReceipt.world != world || fireFxReceipt.frame != frame) {
+        previousFireFxReceipt = fireFxReceipt.world == world && frame - fireFxReceipt.frame == 1
+            ? fireFxReceipt : (FireFxReceipt){0};
+        fireFxReceipt = (FireFxReceipt){ .world = world, .frame = frame };
+    }
+    if (fireFxReceipt.count == MAX_SCALED_PER_FRAME
+        || !freshFireFx(&layout, readSelf, NULL, thing, world, frame, projectile ? 1 : 0,
+                        mode == FX_PROJECTILE_BODY, name, &chosen, &serial)
+        || !chosen) return 0;
+    int count = prepareFireFxScale(readSelf, NULL, chosen, (float)factor, projectile, layers, scales);
+    if (!count) return 0;
+    for (int i = 0; i < count; ++i)
+        memcpy((void *)(layers[i] + ANIM_SCALE), &scales[i], sizeof(float));
+    fireFxReceipt.serials[fireFxReceipt.count++] = serial;
+    api.pushboolean(state, 1);
+    return 1;
+}
+
+static int scaleFireFx(lua_State *state) { return scaleAttachedFx(state, FX_WEAPON); }
+static int scaleProjectileStartFx(lua_State *state) { return scaleAttachedFx(state, FX_PROJECTILE_START); }
+static int scaleProjectileBodyFx(lua_State *state) { return scaleAttachedFx(state, FX_PROJECTILE_BODY); }
+
 static int registerQueries(lua_State *state) {
     api.rawgeti(state, -1001000, 2); /* Lua 5.2 registry -> globals. */
     api.pushlstring(state, "__MGTHadesNativeV1", sizeof("__MGTHadesNativeV1") - 1);
-    api.createtable(state, 0, 3);
+    api.createtable(state, 0, 6);
     api.pushinteger(state, QUERY_ABI); api.setfield(state, -2, "abi");
     api.pushcclosure(state, queryIdentity, 0); api.setfield(state, -2, "unitIdentity");
     api.pushcclosure(state, querySnapshot, 0); api.setfield(state, -2, "snapshotEffectBlocks");
+    api.pushcclosure(state, scaleFireFx, 0); api.setfield(state, -2, "scaleFireFx");
+    api.pushcclosure(state, scaleProjectileStartFx, 0); api.setfield(state, -2, "scaleProjectileStartFx");
+    api.pushcclosure(state, scaleProjectileBodyFx, 0); api.setfield(state, -2, "scaleProjectileBodyFx");
     api.rawset(state, -3); /* Private publication must not invoke __newindex. */
     api.settop(state, -2);
     return 0;
@@ -277,7 +483,9 @@ static int configureImage(uintptr_t base, ReadMemory read, void *context, const 
 #undef RESOLVE_API
     api = candidate;
     layout = (Layout){ base + 0x511eaa8, base + 0x64b8630, base + 0x541f2a0,
-        base + 0x601f2a0, (FindUnit)(base + 0x258b70) };
+        base + 0x601f2a0, (FindUnit)(base + 0x258b70),
+        prefixMatches(base + 0xe9f9c, "1f040031c00b0054087c4093ea1f00d0", read, context) == 1
+            ? (FindProjectile)(base + 0xe9f9c) : NULL };
     return 0;
 }
 

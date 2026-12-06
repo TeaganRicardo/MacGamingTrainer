@@ -1698,6 +1698,10 @@ if __MacGamingTrainerV1 == nil then
     local function equipped()
       return type(MapState) == "table" and type(MapState.EquippedWeapons) == "table" and MapState.EquippedWeapons or {}
     end
+    local function usesProjectileRefresh(stat)
+      return stat == "specialRange" or (stat == "attackRange" and equipped().WeaponSuitDash == true
+        and M.nativeFunctionsAvailable(projectileFunctions))
+    end
     local function available(stat)
       if not M.runtimeOwners.heroAvailable() then return false end
       if stat == "dashInterval" then return equipped().WeaponBlink == true end
@@ -1732,6 +1736,229 @@ if __MacGamingTrainerV1 == nil then
     local function matches(actual, expected)
       return finite(actual) and math.abs(actual - expected) <= math.max(0.00001, math.abs(expected) * 0.000001)
     end
+    -- Native PostFire runs this event after the actual FireFx has been attached.
+    -- Only native effect names selected by the current weapon are candidates.
+    local attackFireFx = {
+      WeaponAxe = "AxeSwipe1", WeaponAxe2 = "AxeSwipe2", WeaponAxeDash = "AxeSwipeUpper",
+      WeaponDagger = "DaggerSwipeFast", WeaponDagger2 = "DaggerSwipeFastFlip",
+      WeaponDaggerDash = "DaggerSwipeFastFlipDash",
+      WeaponSuit = "SuitPunchFlare", WeaponSuit2 = "SuitPunchFlare",
+      WeaponSuitDouble = "SuitPunchFlare",
+    }
+    local axeSpecialFireFx = { "AxeSpinDouble", "AxeSwipeUpper" }
+    local function matchesFxFamily(effect, families)
+      for _, family in ipairs(families) do
+        if effect == family or effect:sub(1, #family + 1) == family .. "_" then return true end
+      end
+      return false
+    end
+    local function fireFxScale(stat, name, hero, property)
+      local record = M.statRuntime[stat]
+      if not hero or not ownsRecord(record, hero) or record.target == 100 then return nil end
+      local row = record.rows[name .. "/" .. (property or "ProjectileScaleMultiplier") .. "/"]
+      if not row or matches(row.applied, row.natural) or not matches(read(name, row.property, nil, hero), row.applied) then
+        return nil
+      end
+      return record.target / 100
+    end
+    local function scaleWeaponFireFx(trigger)
+      local name = type(trigger) == "table" and trigger.name
+      local special = name == "WeaponAxeSpecial"
+      local family = attackFireFx[name]
+      local native = __MGTHadesNativeV1
+      if (not special and not family) or type(native) ~= "table" or type(native.scaleFireFx) ~= "function" then return end
+      local hero = M.runtimeOwners.hero()
+      if not hero or trigger.OwnerTable ~= hero then return end
+      local factor = fireFxScale(special and "specialRange" or "attackRange", name, hero)
+      if not factor then return end
+      local function scale(property)
+        local effect = read(name, property, nil, hero)
+        if type(effect) ~= "string" then return end
+        if special then
+          -- The special can also emit a delayed projectile StartFx; this path
+          -- only sees the immediate weapon-attached variant.
+          if not matchesFxFamily(effect, axeSpecialFireFx) then return end
+        elseif effect ~= family and effect:sub(1, #family + 1) ~= family .. "_" then
+          return
+        end
+        native.scaleFireFx(hero.ObjectId, effect, factor)
+      end
+      scale("FireFx")
+      if name == "WeaponSuitDouble" then scale("FireFx2") end
+    end
+    local function installWeaponFireFx()
+      if type(CheckPlayerOnFirePowers) ~= "function" then return end
+      installHook("CheckPlayerOnFirePowers", function(original, trigger, ...)
+        -- A cosmetic adjustment must not interrupt the native fire event.
+        pcall(scaleWeaponFireFx, trigger)
+        return original(trigger, ...)
+      end)
+    end
+    -- Each row identifies a visual that is part of the projectile's reach,
+    -- not decorative emitters, movement trails, or separately authored blasts.
+    local suitPunchFx = { "SuitPunchBase", "SuitPunch" }
+    local suitOmegaFx = { "SuitPunchLarge" }
+    local projectileStartFx = {
+      ProjectileAxeSpecial = { stat = "specialRange", weapon = "WeaponAxeSpecial", effects = axeSpecialFireFx },
+      ProjectileDaggerBackstab = { weapon = "WeaponDagger5", effects = { "DaggerSwipe" } },
+      ProjectileSuit = { weapon = "WeaponSuit", effects = suitPunchFx },
+      ProjectileSuit2 = { weapon = "WeaponSuit2", effects = suitPunchFx },
+      ProjectileSuitDouble = { weapon = "WeaponSuitDouble", effects = suitPunchFx },
+      ProjectileSuitCharged = { weapon = "WeaponSuitCharged", effects = suitOmegaFx },
+      ProjectileSuitCharged_Stage2 = { weapon = "WeaponSuitCharged", effects = suitOmegaFx },
+    }
+    -- These effective Graphic families live on the projectile, not the weapon
+    -- flash. Prefixes are delimited so separate trail emitters do not match.
+    local suitRocketBlast = { stat = "specialRange", weapon = "WeaponSuitRanged",
+      property = "BlastRadiusMultiplier", families = { "SuitRocketExplosion" }, detonation = true }
+    local projectileBodyFx = {
+      ProjectileSuitRangedGuided = suitRocketBlast, ProjectileSuitRangedCharged = suitRocketBlast,
+      ProjectileSuitRangedGuidedSplit = suitRocketBlast, ProjectileSuitRangedChargedSplit = suitRocketBlast,
+      ProjectileSwing5 = { weapon = "WeaponStaffSwing5", families = { "StaffTerrainCircle" }, emitted = true },
+      -- AnimationManager follows ChainTo with CopyState, including the
+      -- source's scale. Target only the starting stage, never the loop again.
+      ProjectileStaffBall = { stat = "specialRange", weapon = "WeaponStaffBall",
+        families = { "StaffBallProjectileIn" } },
+      ProjectileStaffBallCharged = { stat = "specialRange", weapon = "WeaponStaffBall",
+        families = { "StaffBallProjectileChargedIn", "StaffBallProjectileCharged" } },
+      ProjectileStaffSwing1 = { weapon = "WeaponStaffSwing", families = { "StaffComboAttack1" } },
+      ProjectileStaffDash = { weapon = "WeaponStaffDash", families = { "StaffComboAttack1Dash" } },
+      ProjectileStaffDashHuge = { weapon = "WeaponStaffDash", families = { "StaffComboAttack1Dash" } },
+      ProjectileDaggerThrow = { stat = "specialRange", weapon = "WeaponDaggerThrow",
+        families = { "DaggerProjectileCurved", "DaggerThrowMorrigan" } },
+      ProjectileDaggerThrowCharged = { stat = "specialRange", weapon = "WeaponDaggerThrow",
+        families = { "DaggerProjectileFx" } },
+      ProjectileThrowCharged = { stat = "specialRange", weapon = "WeaponLobSpecial",
+        families = { "LobSpecialFx" } },
+    }
+    local function scaleProjectileVisual(trigger)
+      local route = type(trigger) == "table" and (projectileStartFx[trigger.name] or projectileBodyFx[trigger.name])
+      if not route then return end
+      local hero, id = M.runtimeOwners.hero(), trigger.ProjectileId
+      if not hero or trigger.TriggeredByTable ~= hero or not finite(id) or id % 1 ~= 0 or id <= 0 then return end
+      local stat = route.stat or "attackRange"
+      local factor = fireFxScale(stat, route.weapon, hero, route.property)
+      if not factor then return end
+      -- With Hel equipped, DoThrowEx takes CustomThrowEx; these waves only
+      -- come from the rift's native SpawnOnDetonate, not the Lua wave hook.
+      -- SpawnObject forwards the BlinkWeapon, but Projectile::Init only
+      -- takes its projectile scale from GunWeapon. Scale the wave body here.
+      if trigger.name == "ProjectileThrowCharged" and type(SetProjectileScale) == "function"
+          and type(HeroHasTrait) == "function" and HeroHasTrait("LobGunAspect") then
+        SetProjectileScale({ Id = id, Fraction = factor, Duration = 0 })
+      end
+      local native = __MGTHadesNativeV1
+      if type(native) ~= "table" then return end
+      local scale = native.scaleProjectileStartFx
+      if route.families then scale = native.scaleProjectileBodyFx end
+      if type(scale) ~= "function" then return end
+      local names = route.families
+      if not names then
+        local effect = GetProjectileDataValue({ Id = id, Property = "StartFx" })
+        if type(effect) ~= "string" or not matchesFxFamily(effect, route.effects) then return end
+        names = { effect }
+      end
+      local record = M.statRuntime[stat]
+      thread(function()
+        -- A rocket can fly for five seconds before it detonates. The native
+        -- check is a no-op before detonation; other effects appear at launch.
+        local attempts = route.detonation and 720 or 48
+        for attempt = 1, attempts do
+          if M.terminalActionUnknown or M.statRuntime[stat] ~= record or not ownsRecord(record, M.runtimeOwners.hero())
+              or not ProjectileExists({ Id = id }) then return end
+          for _, name in ipairs(names) do
+            if route.emitted then
+              -- The beam can leave several footprint circles. Each newly
+              -- attached instance has its own native scale receipt.
+              for _ = 1, 8 do if not scale(id, name, factor) then break end end
+            elseif scale(id, name, factor) then
+              return
+            end
+          end
+          if attempt < attempts then wait(1/120) end
+        end
+      end)
+    end
+    local function installProjectileStartFx()
+      if type(OnProjectileCreation) ~= "function" or type(thread) ~= "function"
+          or type(wait) ~= "function" or type(ProjectileExists) ~= "function"
+          or __MGTProjectileStartFxRegistration == OnProjectileCreation then return end
+      -- The handler does not retain a resident or run when those are replaced.
+      local register = OnProjectileCreation
+      local ok = pcall(register, { function(trigger)
+        local current = __MacGamingTrainerV1
+        if type(trigger) == "table" and current and current.weaponStats and not current.terminalActionUnknown then
+          local scale = current.weaponStats.scaleProjectileVisual
+          if scale then pcall(scale, trigger) end
+        end
+      end })
+      if ok then __MGTProjectileStartFxRegistration = register end
+    end
+    local function installIndependentWeaponProjectiles()
+      if type(CreateProjectileFromUnit) ~= "function" then return end
+      installHook("CreateProjectileFromUnit", function(original, args, ...)
+        local hero = type(args) == "table" and M.runtimeOwners.hero()
+        if hero and args.Id == hero.ObjectId then
+          local stat, weapon, property
+          if args.Name == "HammerAxeNova" and args.WeaponName == nil then
+            -- CheckAxeNova's Lua spawn has no originating weapon. Native
+            -- SpawnOnDetonate already inherits and does not pass here.
+            stat, weapon, property = "attackRange", "WeaponAxe", "BlastRadiusModifier"
+          elseif args.Name == "ProjectileThrowCharged" and args.WeaponName == "WeaponLobSpecial"
+              and not (type(HeroHasTrait) == "function" and HeroHasTrait("LobGunAspect")) then
+            -- The Skull's Lua omega waves have a BlinkWeapon origin. The
+            -- game's Lua projectile path only inherits GunWeapon scaling.
+            -- The regular BlinkWeapon projectile has its own native path.
+            stat, weapon, property = "specialRange", "WeaponLobSpecial", "ScaleMultiplier"
+          end
+          local factor = stat and fireFxScale(stat, weapon, hero)
+          local native = property and args[property]
+          if factor and (native == nil or finite(native)) then
+            local replacement = {}
+            for key, value in pairs(args) do replacement[key] = value end
+            replacement[property] = (native or 1) * factor
+            return original(replacement, ...)
+          end
+        end
+        return original(args, ...)
+      end)
+    end
+    -- Anubis finds enemies around the impact with Lua distances, not
+    -- projectile collision data. Keep the destination and force unchanged.
+    local pullScaleByThread = {}
+    local anubisPullFx = { "AnubisVacuumFxFront", "AnubisExVacuumFxFront" }
+    local function installAnubisPull()
+      if type(CheckStaffProjectilePull) ~= "function" then return end
+      if type(CreateAnimation) == "function" then
+        installHook("CreateAnimation", function(original, args, ...)
+          local factor = pullScaleByThread[coroutine.running()]
+          if factor and type(args) == "table" and type(args.Name) == "string"
+              and matchesFxFamily(args.Name, anubisPullFx) and (args.Scale == nil or finite(args.Scale)) then
+            local replacement = shallowCopy(args)
+            replacement.Scale = (args.Scale or 1) * factor
+            return original(replacement, ...)
+          end
+          return original(args, ...)
+        end)
+      end
+      installHook("CheckStaffProjectilePull", function(original, victim, args, trigger, ...)
+        local hero = M.runtimeOwners.hero()
+        local factor = hero and type(trigger) == "table" and trigger.SourceWeapon == "WeaponStaffBall"
+          and fireFxScale("specialRange", "WeaponStaffBall", hero)
+        if not (victim and factor and type(args) == "table" and finite(args.Radius) and finite(args.RadiusEx)) then
+          return original(victim, args, trigger, ...)
+        end
+        local adjusted = shallowCopy(args)
+        adjusted.Radius, adjusted.RadiusEx = args.Radius * factor, args.RadiusEx * factor
+        local co = coroutine.running()
+        local previous = pullScaleByThread[co]
+        pullScaleByThread[co] = factor
+        local values = table.pack(pcall(original, victim, adjusted, trigger, ...))
+        pullScaleByThread[co] = previous
+        if not values[1] then error(values[2], 0) end
+        return table.unpack(values, 2, values.n)
+      end)
+    end
     local function specs(stat)
       if stat == "dashInterval" then return { { weapon = "WeaponBlink", property = "ClipRegenInterval" } } end
       local result, seen = {}, {}
@@ -1754,6 +1981,17 @@ if __MacGamingTrainerV1 == nil then
               append(weapon, property, projectile)
             end
           end
+        end
+      end
+      if stat == "attackRange" then
+        -- The Coat dash uses radial damage, not punch polygon geometry.
+        -- This is the same native property used by the game's dash upgrade.
+        append("WeaponSuitDash", "BlastRadiusMultiplier", nil)
+        -- Detonate copies the authored starting radius before applying the
+        -- multiplier to growth and the ceiling. Scale that start separately,
+        -- but leave BlastSpeed to native growth so it is not multiplied twice.
+        if usesProjectileRefresh(stat) then
+          append("WeaponSuitDash", "BlastStartRadius", "ProjectileSuitDash")
         end
       end
       return result
@@ -1833,7 +2071,7 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if not ownsRecord(record, hero) or not next(record.rows) or not owns("OrderAndApplyPropertyChanges")
           or not owns("ResetWeapon") or not owns("UnequipWeapon")
-          or (stat == "specialRange" and not owns("ApplyProjectilePropertyChanges")) then return false end
+          or (record.projectileRefresh and not owns("ApplyProjectilePropertyChanges")) then return false end
       for _, row in pairs(record.rows) do
         if not matches(read(row.weapon, row.property, row.projectile, hero), row.applied) then return false end
       end
@@ -1847,11 +2085,18 @@ if __MacGamingTrainerV1 == nil then
       installHook("OrderAndApplyPropertyChanges", function(original, names, ...)
         return aroundRebuild(original, names, false, ...)
       end)
-      if stat == "specialRange" then M.ensureProjectilePropertyRefresh() end
-      if not ownsRecord(record, hero) or record.target ~= target then
+      if stat == "attackRange" or stat == "specialRange" then
+        installWeaponFireFx()
+        installProjectileStartFx()
+        installIndependentWeaponProjectiles()
+      end
+      local projectileRefresh = usesProjectileRefresh(stat)
+      if projectileRefresh then M.ensureProjectilePropertyRefresh() end
+      if stat == "specialRange" then installAnubisPull() end
+      if not ownsRecord(record, hero) or record.target ~= target or record.projectileRefresh ~= projectileRefresh then
         if ownsRecord(record, hero) then restore(record) end
         record = { hero = hero, objectId = hero.ObjectId, map = MapState, run = CurrentRun, session = SessionState,
-          target = target, specs = specs(stat), rows = {} }
+          target = target, projectileRefresh = projectileRefresh, specs = specs(stat), rows = {} }
         M.statRuntime[stat] = record
         apply(stat, record)
         if not active(stat, hero) then error("Equipped weapon did not accept the property change") end
@@ -1866,6 +2111,14 @@ if __MacGamingTrainerV1 == nil then
       local record = M.statRuntime[stat]
       if record == nil then return end
       M.statRuntime[stat] = nil
+      if stat == "specialRange" then
+        releaseHook("CheckStaffProjectilePull")
+        releaseHook("CreateAnimation")
+      end
+      if not (M.statRuntime.attackRange or M.statRuntime.specialRange) then
+        releaseHook("CheckPlayerOnFirePowers")
+        releaseHook("CreateProjectileFromUnit")
+      end
       if ownsRecord(record, M.runtimeOwners.hero()) and supported(stat) then restore(record) end
       if not (M.statRuntime.dashInterval or M.statRuntime.attackRange or M.statRuntime.specialRange) then
         releaseHook("OrderAndApplyPropertyChanges")
@@ -1879,7 +2132,8 @@ if __MacGamingTrainerV1 == nil then
       return active(stat, hero) and M.statRuntime[stat].target or 100
     end
     return { order = order, supported = supported, available = available, install = install, release = release,
-      active = active, value = value, aroundRebuild = aroundRebuild }
+      active = active, value = value, aroundRebuild = aroundRebuild,
+      scaleProjectileVisual = scaleProjectileVisual }
   end)()
 
   function M.ensureProjectilePropertyRefresh()
@@ -1895,7 +2149,9 @@ if __MacGamingTrainerV1 == nil then
     end)
   end
   function M.releaseProjectilePropertyRefreshIfUnused()
-    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil then
+    local attack = M.statRuntime.attackRange
+    if M.statRuntime.castDuration == nil and M.statRuntime.specialRange == nil
+        and not (attack and attack.projectileRefresh) then
       releaseHook("ApplyProjectilePropertyChanges")
     end
   end

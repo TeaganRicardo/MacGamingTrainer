@@ -164,7 +164,7 @@ static void *allocator(void *ud, void *ptr, size_t old, size_t size) {
     return (!p && ptr && size <= old) ? ptr : p;
 }
 static void *findFixtureUnit(void *world, int32_t id) {
-    assert(world == (void *)0x1234);
+    assert(world == (void *)fixtureWorld);
     return id == 7 ? fixtureUnit : NULL;
 }
 static int readFixture(uintptr_t address, void *destination, size_t size, void *context) {
@@ -196,11 +196,197 @@ static void setup(void) {
     memcpy(fixtureUnit + 0x778, &buckets, 4);
     fixtureBuckets[0] = 0; fixtureBuckets[1] = 0; fixtureBuckets[2] = UINTPTR_MAX;
     layout = (Layout){ (uintptr_t)&fixtureWorld, (uintptr_t)&fixtureStrings, fixtureStrings,
-        (uintptr_t)&fixtureStringLength, findFixtureUnit };
+        (uintptr_t)&fixtureStringLength, findFixtureUnit, NULL };
 #define WIRE(result, name, args, rva, prefix) api.name = lua_##name;
     LUA_APIS(WIRE)
 #undef WIRE
 }
+
+#ifdef __APPLE__
+static unsigned char fixtureProjectile[0x800];
+static void *findFixtureProjectile(int32_t id) { return id == 77 ? fixtureProjectile : NULL; }
+
+static int testScaleEffect(lua_State *L, lua_CFunction scale, int id, const char *name, double factor) {
+    lua_pushcfunction(L, scale);
+    lua_pushinteger(L, id);
+    lua_pushstring(L, name);
+    lua_pushnumber(L, factor);
+    assert(lua_pcall(L, 3, 1, 0) == LUA_OK);
+    int result = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return result;
+}
+
+static int testScaleFireFx(lua_State *L, double factor) {
+    return testScaleEffect(L, scaleFireFx, 7, "StasisStun", factor);
+}
+static void testNativeFireFx(lua_State *L) {
+    unsigned char world[32] = {0}, older[0x700] = {0}, root[0x700] = {0}, layer[0x700] = {0};
+    unsigned char otherOwner[0x700] = {0}, data[128] = {0}, childData[128] = {0};
+    uintptr_t animations[] = { (uintptr_t)older, (uintptr_t)root, (uintptr_t)otherOwner };
+    uintptr_t edges[] = { (uintptr_t)animations, (uintptr_t)(animations + 3) };
+    uintptr_t owner = (uintptr_t)fixtureUnit, authored = (uintptr_t)data, linked = (uintptr_t)layer;
+    uint32_t previous = 41, current = 42, serial = 7, other = 8;
+    float native = 2.5f, child = 0.75f, unchanged = 3.0f;
+    memcpy(fixtureUnit + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges));
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    memcpy(older + ANIM_CREATED_FRAME, &previous, sizeof(previous));
+    memcpy(older + ANIM_SCALE, &unchanged, sizeof(unchanged));
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_ATTACHED_THING, &owner, sizeof(owner));
+    memcpy(root + ANIM_DATA, &authored, sizeof(authored));
+    memcpy(root + ANIM_NEXT_LAYER, &linked, sizeof(linked));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    memcpy(otherOwner + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(otherOwner + ANIM_SERIAL, &other, sizeof(other));
+    memcpy(otherOwner + ANIM_DATA, &authored, sizeof(authored));
+    memcpy(otherOwner + ANIM_SCALE, &unchanged, sizeof(unchanged));
+    uintptr_t savedWorld = fixtureWorld;
+    fixtureWorld = (uintptr_t)world;
+    uintptr_t fixtureOwner = 0, chosen = 0, layers[MAX_LINKED_LAYERS];
+    uint32_t selectedSerial = 0;
+    float scales[MAX_LINKED_LAYERS];
+    assert(callableThread());
+    assert(unitIdentity(&layout, readSelf, NULL, 7, &fixtureOwner) == 1 && fixtureOwner == owner);
+    assert(matchesFxName("StaffTerrainCircleA", "StaffTerrainCircle", 1));
+    assert(matchesFxName("StaffTerrainCircleD_Apollo", "StaffTerrainCircle", 1));
+    assert(!matchesFxName("StaffTerrainCircleA_Apollo_Trail", "StaffTerrainCircle", 1));
+    assert(!matchesFxName("StaffTerrainCircleAScaleRadius", "StaffTerrainCircle", 1));
+    assert(!matchesFxName("StaffTerrainCircle", "StaffTerrainCircle", 1));
+    assert(matchesFxName("StaffBallProjectileCharged_Apollo", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged_Hera_Shadow", "StaffBallProjectileCharged", 1));
+    assert(!matchesFxName("StaffBallProjectileCharged_Apollo", "StaffBallProjectileChargedIn", 1));
+    assert(freshFireFx(&layout, readSelf, NULL, owner, fixtureWorld, current, 0, 0, "StasisStun", &chosen, &selectedSerial));
+    assert(chosen == (uintptr_t)root && selectedSerial == serial);
+    assert(prepareFireFxScale(readSelf, NULL, chosen, 2, 0, layers, scales) == 2);
+    memcpy(otherOwner + ANIM_ATTACHED_THING, &owner, sizeof(owner));
+    assert(!testScaleFireFx(L, 2)); /* Two otherwise valid instances. */
+    memset(otherOwner + ANIM_ATTACHED_THING, 0, sizeof(owner));
+    assert(testScaleFireFx(L, 2));
+    assert(!testScaleFireFx(L, 2));
+    float scaled, scaledChild, stale, anotherOwner;
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    memcpy(&stale, older + ANIM_SCALE, sizeof(stale));
+    memcpy(&anotherOwner, otherOwner + ANIM_SCALE, sizeof(anotherOwner));
+    assert(scaled == 5.0f && scaledChild == 1.5f && stale == unchanged && anotherOwner == unchanged);
+    ++current;
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    assert(!testScaleFireFx(L, 2));
+    ++serial;
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    assert(!testScaleFireFx(L, 1));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    assert(scaled == native);
+    /* The delayed effect is attached to the Projectile, not its Hero. */
+    char axeFx[] = "AxeSwipeUpper_Apollo";
+    uintptr_t savedStrings = fixtureStrings;
+    uint32_t savedLength = fixtureStringLength;
+    fixtureStrings = (uintptr_t)axeFx;
+    layout.staticStrings = fixtureStrings;
+    fixtureStringLength = sizeof(axeFx);
+    layout.findProjectile = findFixtureProjectile;
+    int32_t projectileId = 77, mismatchedId = 78;
+    uintptr_t projectile = (uintptr_t)fixtureProjectile;
+    memcpy(fixtureProjectile + THING_ATTACHED_ANIMATIONS, edges, sizeof(edges));
+    memcpy(root + ANIM_ATTACHED_THING, &projectile, sizeof(projectile));
+    uintptr_t childAuthored = (uintptr_t)childData;
+    memcpy(layer + ANIM_DATA, &childAuthored, sizeof(childAuthored));
+    /* AxeSpinDouble follows its body; the light layer ignores it. */
+    childData[ANIM_DATA_SCALE_FROM_OWNER] = 1;
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    memcpy(fixtureProjectile + 0x48, &mismatchedId, sizeof(mismatchedId));
+    assert(!testScaleEffect(L, scaleProjectileStartFx, projectileId, axeFx, 2));
+    memcpy(fixtureProjectile + 0x48, &projectileId, sizeof(projectileId));
+    assert(!testScaleEffect(L, scaleProjectileStartFx, projectileId, "unrelated", 2));
+    assert(testScaleEffect(L, scaleProjectileStartFx, projectileId, axeFx, 2));
+    ++current;
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    assert(!testScaleEffect(L, scaleProjectileStartFx, projectileId, axeFx, 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    assert(scaled == native && scaledChild == 1.5f);
+    /* Upward-swipe root ignores its body too, so it needs one factor. */
+    ++serial;
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    data[ANIM_DATA_SCALE_FROM_OWNER] = 1;
+    assert(testScaleEffect(L, scaleProjectileStartFx, projectileId, axeFx, 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, layer + ANIM_SCALE, sizeof(scaledChild));
+    assert(scaled == 5.0f && scaledChild == 1.5f);
+    /* Only the projectile's actual body family matches, not its trail. */
+    char graphic[] = "DaggerProjectileFx_Pan_Apollo";
+    fixtureStrings = (uintptr_t)graphic;
+    layout.staticStrings = fixtureStrings;
+    fixtureStringLength = sizeof(graphic);
+    ++serial;
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, "DaggerProjectileCurved", 2));
+    assert(testScaleEffect(L, scaleProjectileBodyFx, projectileId, "DaggerProjectileFx", 2));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, "DaggerProjectileFx", 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    assert(scaled == 5.0f);
+    char rings[] = "StaffTerrainCircleA_Apollo\0StaffTerrainCircleC";
+    fixtureStrings = (uintptr_t)rings;
+    layout.staticStrings = fixtureStrings;
+    fixtureStringLength = sizeof(rings);
+    uint32_t secondRingName = sizeof("StaffTerrainCircleA_Apollo");
+    memcpy(childData + ANIM_DATA_NAME, &secondRingName, sizeof(secondRingName));
+    memcpy(root + ANIM_ATTACHED_THING, &projectile, sizeof(projectile));
+    memcpy(otherOwner + ANIM_ATTACHED_THING, &projectile, sizeof(projectile));
+    memcpy(otherOwner + ANIM_DATA, &childAuthored, sizeof(childAuthored));
+    memcpy(otherOwner + ANIM_CREATED_FRAME, &current, sizeof(current));
+    memcpy(root + ANIM_NEXT_LAYER, &(uintptr_t){0}, sizeof(uintptr_t));
+    ++serial;
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    ++serial;
+    memcpy(otherOwner + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    memcpy(otherOwner + ANIM_SCALE, &child, sizeof(child));
+    assert(testScaleEffect(L, scaleProjectileBodyFx, projectileId, "StaffTerrainCircle", 2));
+    assert(testScaleEffect(L, scaleProjectileBodyFx, projectileId, "StaffTerrainCircle", 2));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, "StaffTerrainCircle", 2));
+    ++current;
+    memcpy(world + WORLD_FRAME, &current, sizeof(current));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, "StaffTerrainCircle", 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    memcpy(&scaledChild, otherOwner + ANIM_SCALE, sizeof(scaledChild));
+    assert(scaled == 5.0f && scaledChild == 1.5f);
+    memset(otherOwner + ANIM_ATTACHED_THING, 0, sizeof(projectile));
+    memcpy(root + ANIM_CREATED_FRAME, &current, sizeof(current));
+    char blast[] = "SuitRocketExplosion";
+    fixtureStrings = (uintptr_t)blast;
+    layout.staticStrings = fixtureStrings;
+    fixtureStringLength = sizeof(blast);
+    ++serial;
+    memcpy(root + ANIM_SERIAL, &serial, sizeof(serial));
+    memcpy(root + ANIM_SCALE, &native, sizeof(native));
+    memcpy(layer + ANIM_SCALE, &child, sizeof(child));
+    assert(!matchesFxName("SuitRocketExplosion_Apollo", blast, 1));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, blast, 2));
+    fixtureProjectile[PROJECTILE_HAS_DETONATED] = 1;
+    assert(testScaleEffect(L, scaleProjectileBodyFx, projectileId, blast, 2));
+    assert(!testScaleEffect(L, scaleProjectileBodyFx, projectileId, blast, 2));
+    memcpy(&scaled, root + ANIM_SCALE, sizeof(scaled));
+    assert(scaled == 5.0f);
+    fixtureStrings = savedStrings;
+    layout.staticStrings = savedStrings;
+    fixtureStringLength = savedLength;
+    layout.findProjectile = NULL;
+    fixtureWorld = savedWorld;
+    memset(fixtureUnit + THING_ATTACHED_ANIMATIONS, 0, sizeof(edges));
+}
+#endif
+
 int main(void) {
     testTargetProfile();
     testProfileValidation();
@@ -243,6 +429,9 @@ int main(void) {
 
     lua_State *L = lua_newstate(allocator, NULL); assert(L);
     assert(MGTNativeEffectQueryABI() == 3);
+#ifdef __APPLE__
+    testNativeFireFx(L);
+#endif
     uintptr_t mainBase = 0;
 #ifdef __APPLE__
     extern const struct mach_header_64 _mh_execute_header;
