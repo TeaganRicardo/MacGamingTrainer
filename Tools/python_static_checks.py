@@ -102,7 +102,7 @@ def _provider_source(root: Path, manifest: Path, backend: Path, provider: str) -
     parts = provider.partition(":")[0].split(".")[2:]
     if parts and all(part.isidentifier() for part in parts):
         module = backend.joinpath(*parts)
-        for source in (module.parent / f"{module.name}.py", module / "__init__.py"):
+        for source in (module / "__init__.py", module.parent / f"{module.name}.py"):
             if source.is_file():
                 return source
     raise StaticCheckError(
@@ -170,10 +170,10 @@ def _mypy(targets: Targets) -> bool:
             if entry.name != "games":
                 (view / entry.name).symlink_to(entry)
                 sources[entry.name] = targets.relative(entry)
+        # Only the resolver ships from Backend/games; each game package is a module's backend.
         (view / "games").mkdir()
-        for entry in (backend / "games").iterdir():
-            (view / "games" / entry.name).symlink_to(entry)
-            sources[f"games/{entry.name}"] = targets.relative(entry)
+        (view / "games/__init__.py").symlink_to(backend / "games/__init__.py")
+        sources["games/__init__.py"] = "Backend/games/__init__.py"
         contracts = {}
         for module in targets.modules:
             (view / "games" / module.id).symlink_to(module.backend)
@@ -192,7 +192,7 @@ def _mypy(targets: Targets) -> bool:
                 contracts[contract] = f"{targets.relative(module.manifest)} saveManagement.provider"
 
         views = {source: view_path for view_path, source in sources.items()}
-        files = [_swap_prefix(targets.relative(path), views) or str(path) for path in targets.typed]
+        files = [_swap_prefix(targets.relative(path), views) for path in targets.typed]
         completed = _run(
             [sys.executable, "-m", "mypy", "--config-file", str(targets.root / "pyproject.toml"), *files, *contracts],
             view,
@@ -226,7 +226,10 @@ def _runtime_compile(targets: Targets) -> bool:
         interpreter = ["/usr/bin/xcrun", "python3"]
     else:
         raise StaticCheckError(f"Set MGT_LLDB_PYTHON to a Python {version} interpreter.")
-    probe = _run([*interpreter, "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], targets.root)
+    try:
+        probe = _run([*interpreter, "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], targets.root)
+    except OSError as error:
+        raise StaticCheckError(f"Cannot run {' '.join(interpreter)}: {error}") from error
     if probe.returncode or probe.stdout.strip() != version:
         raise StaticCheckError(
             f"{' '.join(interpreter)} is Python {probe.stdout.strip() or '?'}, not the runtime's {version}. "
