@@ -9,7 +9,8 @@ def source_tree_entries(root: Path, directory: Path) -> list[Path]:
     directory = Path(directory).resolve()
     relative = directory.relative_to(root)
     if not (root / ".git").exists():
-        return sorted(directory.rglob("*"))
+        # Export discovery traverses directories; retain symlinks so callers can reject them.
+        return sorted(entry for entry in directory.rglob("*") if entry.is_symlink() or not entry.is_dir())
     # Use the working-tree contents of indexed paths, not the contents of HEAD.
     # Untracked and ignored files are never implicitly included in a Git build.
     try:
@@ -29,9 +30,7 @@ def runtime_source_files(root: Path, directory: Path) -> list[Path]:
             continue
         if entry.is_symlink() or entry.resolve() != entry:
             raise ValueError(f"Runtime path must not use a symlink: {relative}")
-        if entry.is_dir():
-            continue
         if not entry.is_file():
-            raise ValueError(f"Missing runtime input: {entry}")
+            raise ValueError(f"Runtime input must be a regular file: {entry}")
         files.append(entry)
     return files

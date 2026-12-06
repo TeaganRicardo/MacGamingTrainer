@@ -18,7 +18,7 @@ from core.protocol import HOST_PROTOCOL_VERSION
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
-from build_inputs import source_tree_entries
+from build_inputs import runtime_source_files
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -167,23 +167,18 @@ def _safe_relative_path(value, field):
 
 def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str, ...]:
     """List the files allowed in the runtime backend, excluding build inputs."""
+    try:
+        entries = runtime_source_files(ROOT, backend_dir)
+    except ValueError as error:
+        raise ManifestError(str(error)) from error
     files = []
-    for entry in source_tree_entries(ROOT, backend_dir):
+    for entry in entries:
         relative = entry.relative_to(backend_dir)
-        if '__pycache__' in relative.parts:
-            continue
-        if entry.is_symlink() or entry.resolve() != entry:
-            raise ManifestError(f'Backend path must not use a symlink: {relative}')
-        if entry.is_dir():
-            continue
-        if not entry.is_file():
-            raise ManifestError(f'Backend path must be a regular file: {relative}')
-        if entry == entitlements or entry.name == '.DS_Store':
+        if entry == entitlements:
             continue
         if relative == Path('module.json'):
             raise ManifestError('Place module.json beside the backend directory.')
-        if entry.suffix not in {'.pyc', '.pyo'}:
-            files.append(relative.as_posix())
+        files.append(relative.as_posix())
     if '__init__.py' not in files:
         raise ManifestError(f'Backend package initializer must be a tracked build input: {backend_dir / "__init__.py"}')
     return tuple(files)
@@ -345,7 +340,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     lua_scripts = []
     seen_lua_scripts = set()
     for raw_lua in raw_lua_scripts:
-        lua_rel = _safe_relative_path(raw_lua, 'buildRequirements.luaScripts')
+        lua_rel = Path(_safe_relative_path(raw_lua, 'buildRequirements.luaScripts')).as_posix()
         if '\\' in lua_rel or Path(lua_rel).suffix != '.lua':
             raise ManifestError(f'buildRequirements.luaScripts entries must be .lua files: {lua_rel!r}.')
         if lua_rel in seen_lua_scripts:
@@ -435,6 +430,11 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError('commandContract.defaultTimeoutSeconds must be a finite positive number.')
         command_contract = CommandContractSpec(metadata, enum_name, float(default_timeout))
 
+    backend_files = _backend_files(backend_dir, entitlement_path)
+    for lua_rel in lua_scripts:
+        if lua_rel not in backend_files:
+            raise ManifestError(f'buildRequirements.luaScripts file must be in the backend packaging inventory: {lua_rel!r}.')
+
     manifest = BuildManifest(
         runtime,
         frontend_spec,
@@ -447,7 +447,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         module_directory=module_directory,
         backend_source_directory=backend_source_directory,
         manifest_relative_path=manifest_relative_path,
-        backend_files=_backend_files(backend_dir, entitlement_path),
+        backend_files=backend_files,
     )
     _validate_module_output_paths(manifest)
     return manifest
