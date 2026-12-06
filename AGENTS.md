@@ -12,7 +12,7 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
 | `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, and optional `native/` and `evidence/`. The App stages its backend into `Contents/Resources/Backend/games/<id>/` and resources into `Contents/Resources/Modules/<id>/` |
 | `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/<id>/__init__.py` | Source-import bridges for the two Hades modules. The App stages the full Python packages at this location inside its resources |
+| `Backend/games/__init__.py` | Checkout-only resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`. Shipped Apps use ordinary staged Python packages; no per-game bridge files |
 | `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
@@ -75,7 +75,7 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 | `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
 | `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
-3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Sources/App.swift` or `build.sh`.
+3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
 4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
 6. Add a macOS behavior test `tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
