@@ -1,4 +1,5 @@
 MGT_PLATFORM = "macos"
+MGT_FOREGROUND = True
 
 import json
 """Real Hades SwiftUI text editing uses a temporary backend, never the game/save tree."""

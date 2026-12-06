@@ -39,24 +39,40 @@ HOSTED_SECONDS = {
 DEFAULT_SECONDS = 5
 
 
-def platform_for_test(path):
+def test_requirements(path):
+    """Read literal test-lane declarations from the test itself."""
     tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-    declarations = []
+    declarations = {'MGT_PLATFORM': [], 'MGT_FOREGROUND': []}
     for node in tree.body:
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.target.id == 'MGT_PLATFORM':
-                declarations.append(node.value)
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == 'MGT_PLATFORM' for target in node.targets
-        ):
-            declarations.append(node.value)
-    if declarations and (
-        len(declarations) != 1
-        or not isinstance(declarations[0], ast.Constant)
-        or declarations[0].value != 'macos'
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        elif isinstance(node, ast.Assign):
+            targets = node.targets
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in declarations:
+                declarations[target.id].append(node.value)
+    platforms = declarations['MGT_PLATFORM']
+    if platforms and (
+        len(platforms) != 1
+        or not isinstance(platforms[0], ast.Constant)
+        or platforms[0].value != 'macos'
     ):
         raise ValueError(f"{path}: expected one literal MGT_PLATFORM = 'macos' declaration")
-    return 'macos' if declarations else 'linux'
+    foreground = declarations['MGT_FOREGROUND']
+    if foreground and (
+        len(foreground) != 1
+        or not isinstance(foreground[0], ast.Constant)
+        or foreground[0].value is not True
+        or not platforms
+    ):
+        raise ValueError(f"{path}: MGT_FOREGROUND must be a literal True on a macOS test")
+    return ('macos' if platforms else 'linux', bool(foreground))
+
+
+def platform_for_test(path):
+    return test_requirements(path)[0]
 
 
 def shard(paths, part, parts):
@@ -85,16 +101,33 @@ def tracked_tests(root=ROOT):
     return [path for path in paths.split('\0') if path]
 
 
+def select_tests(platform, root=ROOT, *, foreground='include'):
+    """Discover one lane before sharding; a rename preserves its declarations."""
+    selected = []
+    for path in tracked_tests(root):
+        test_platform, needs_foreground = test_requirements(Path(root) / path)
+        if test_platform != platform:
+            continue
+        if foreground == 'only' and not needs_foreground:
+            continue
+        if foreground == 'exclude' and needs_foreground:
+            continue
+        selected.append(path)
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=('linux', 'macos'))
     parser.add_argument('--exclude', action='append', default=[], metavar='PATH',
                         help='leave out this test; may repeat')
+    parser.add_argument('--foreground', choices=('include', 'exclude', 'only'), default='include',
+                        help='select by the test-local foreground declaration')
     parser.add_argument('--shard', type=shard_argument, metavar='K/N',
                         help='select part K of N parts with similar hosted run time')
     args = parser.parse_args()
     try:
-        selected = [path for path in tracked_tests() if platform_for_test(ROOT / path) == args.platform]
+        selected = select_tests(args.platform, foreground=args.foreground)
     except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         print(f'Test discovery failed: {error}', file=sys.stderr)
         return 2

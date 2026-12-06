@@ -108,6 +108,27 @@ def test_diagnostic_resource_isolation():
 
             assert verify_module_build.verify_module_build("hades", dist) == app_path.resolve()
 
+            # The verifier must inspect the artifact, not the set of valid
+            # manifests that happen to exist in the checkout.
+            stale = res_dir / "Backend/games/obsolete"
+            stale.mkdir()
+            (stale / "__init__.py").write_text("# legacy package")
+            try:
+                verify_module_build.verify_module_build("hades", dist)
+            except ValueError as error:
+                assert "Backend/games" in str(error), error
+            else:
+                raise AssertionError("legacy packaged backend was accepted")
+            shutil.rmtree(stale)
+
+            foreign = project / "Modules/hades2/module.json"
+            original = foreign.read_bytes()
+            foreign.write_text("{malformed JSON")
+            try:
+                assert verify_module_build.verify_module_build("hades", dist) == app_path.resolve()
+            finally:
+                foreign.write_bytes(original)
+
             unrelated_native = res_dir / 'Backend/core/native/other-capability.dat'
             unrelated_native.parent.mkdir(parents=True)
             unrelated_native.write_bytes(b'unrelated shared native resource')

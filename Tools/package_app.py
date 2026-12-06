@@ -212,6 +212,19 @@ def _copy_directory_metadata(source: Path, destination: Path) -> None:
         copy_metadata(source / directory.relative_to(destination), directory)
 
 
+def stage_source_tree(root: Path, source: Path, destination: Path) -> None:
+    """Copy only indexed input files, preserving directory metadata."""
+    from build_inputs import runtime_source_files
+
+    root, source, destination = Path(root).resolve(), Path(source).resolve(), Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Expected a fresh staging directory: {destination}")
+    destination.mkdir(parents=True)
+    for entry in runtime_source_files(root, source):
+        _copy_runtime_file(entry, destination / entry.relative_to(source))
+    _copy_directory_metadata(source, destination)
+
+
 def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     """Project one build selection into a fresh App-shaped runtime tree."""
     root = Path(root).resolve()
@@ -232,11 +245,9 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     for package in shared:
         source = _runtime_source(root, f"Backend/{package}")
         destination = backend / package
-        if sys.platform == "darwin":
-            subprocess.run(("/bin/cp", "-pR", source, destination), check=True)
-        else:
-            shutil.copytree(source, destination, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        stage_source_tree(root, source, destination)
 
+    (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
     games = backend / "games"
     _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
     for module in selection["modules"]:
@@ -381,6 +392,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_loc.add_argument("source_root", type=Path)
     p_loc.add_argument("resources", type=Path)
 
+    p_tree = subparsers.add_parser("stage-source-tree")
+    p_tree.add_argument("root", type=Path)
+    p_tree.add_argument("source", type=Path)
+    p_tree.add_argument("destination", type=Path)
+
     p_stage = subparsers.add_parser("stage-runtime")
     p_stage.add_argument("manifest", type=Path)
     p_stage.add_argument("root", type=Path)
@@ -392,6 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_res.add_argument("resources", type=Path)
 
     p_smoke = subparsers.add_parser("smoke-adapters")
+    p_smoke.add_argument("backend", type=Path)
     p_smoke.add_argument("requires_lldb")
     p_smoke.add_argument("game_ids", nargs="+")
 
@@ -424,15 +441,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_python_runtime_metadata(args.source, args.output, args.architectures)
         elif args.command == "verify-host-localization":
             verify_host_localization(args.source_root, args.resources)
+        elif args.command == "stage-source-tree":
+            stage_source_tree(args.root, args.source, args.destination)
         elif args.command == "stage-runtime":
             selection = json.loads(args.manifest.read_text(encoding="utf-8"))
             stage_runtime(selection, args.root, args.resources)
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
         elif args.command == "smoke-adapters":
-            backend_env = os.environ.get("PYTHONPATH")
-            backend_dir = Path(backend_env) if backend_env else BACKEND
-            smoke_packaged_adapters(backend_dir, args.requires_lldb == "1", args.game_ids)
+            smoke_packaged_adapters(args.backend, args.requires_lldb == "1", args.game_ids)
         elif args.command == "write-game-modules":
             write_game_modules_marker(args.manifest, args.output)
         elif args.command == "patch-info-plist":

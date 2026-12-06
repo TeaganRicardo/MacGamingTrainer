@@ -1,4 +1,5 @@
 MGT_PLATFORM = "macos"
+MGT_FOREGROUND = True
 
 import json
 import os

@@ -4,39 +4,64 @@ import json
 import sys
 import unicodedata
 
-from module_inventory import ModuleInventoryError, discover_module_ids
+from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest
 from module_support import (
-    ManifestError, load_manifest, load_product_declaration, normalized_manifest,
+    ROOT, ManifestError, app_spec_from_manifest, load_manifest, load_product_declaration, normalized_manifest,
     product_app_spec,
 )
 
 
-def _validate(game_ids):
-    all_manifests = [load_manifest(game_id) for game_id in discover_module_ids()]
-    # app.json owns the unified product identity. A diagnostic App must never
-    # share it, or its output, preferences and target lease would be indistinguishable.
+def _sibling_app_identities(selected, executable):
+    """Compare declared output identities without validating unrelated build inputs."""
+    for path in sorted((ROOT / 'Modules').glob('*/module.json')):
+        game_id = path.parent.name
+        if game_id in selected:
+            continue
+        try:
+            source = find_module_manifest(game_id, root=ROOT)
+            raw = json.loads(source.read_text(encoding='utf-8'))
+            if not isinstance(raw, dict) or raw.get('id') != game_id:
+                continue
+            display_name = raw.get('displayName')
+            if not isinstance(display_name, str) or not display_name.strip():
+                continue
+            app = app_spec_from_manifest(raw, game_id, display_name.strip(), executable)
+        except (ModuleInventoryError, OSError, ValueError):
+            # Full inventory validation reports malformed unselected manifests.
+            continue
+        yield game_id, app
+
+
+def _validate(game_ids, *, strict=True):
+    manifests = [load_manifest(game_id) for game_id in game_ids]
+    selected_ids = {manifest.id for manifest in manifests}
+    identities = [(manifest.id, manifest.app) for manifest in manifests]
+    executable = manifests[0].app.executable if manifests else None
+    if not strict and executable is not None:
+        identities.extend(_sibling_app_identities(selected_ids, executable))
     product = load_product_declaration(required=False)
-    product_app = (product_app_spec(product, all_manifests[0].app.executable)
-                   if product is not None and all_manifests else None)
+    product_app = (product_app_spec(product, executable)
+                   if product is not None and executable is not None else None)
     for field in ('display_name', 'bundle_identifier'):
         owners = {}
         if product_app is not None:
             identity = unicodedata.normalize('NFC', getattr(product_app, field)).casefold()
             owners[identity] = 'the product (app.json)'
-        for manifest in all_manifests:
-            value = getattr(manifest.app, field)
+        for game_id, app in identities:
+            value = getattr(app, field)
             identity = unicodedata.normalize('NFC', value).casefold()
-            if identity in owners:
+            # Siblings are only compared against selected modules. In full
+            # validation every module is selected, so every pair is checked.
+            selected = game_id in selected_ids
+            if identity in owners and (selected or owners[identity] in selected_ids):
                 spelling = 'displayName' if field == 'display_name' else 'bundleIdentifier'
                 raise ManifestError(
-                    f'app.{spelling} {value!r} is claimed by both {owners[identity]} and {manifest.id}; '
+                    f'app.{spelling} {value!r} is claimed by both {owners[identity]} and {game_id}; '
                     'selected module app output identities must be unique.'
                 )
-            owners[identity] = manifest.id
-    selected = set(game_ids)
-    if selected - {manifest.id for manifest in all_manifests}:
-        raise ManifestError(f'Unknown game module: {sorted(selected - {manifest.id for manifest in all_manifests})}')
-    return [manifest for manifest in all_manifests if manifest.id in selected]
+            if selected:
+                owners[identity] = game_id
+    return manifests
 
 
 def main(argv=None):
@@ -52,8 +77,8 @@ def main(argv=None):
 
     try:
         game_ids = discover_module_ids() if args.all_modules else (args.game_id,)
-        manifests = _validate(game_ids)
-    except (ManifestError, ModuleInventoryError, OSError) as error:
+        manifests = _validate(game_ids, strict=args.all_modules)
+    except (ModuleInventoryError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
 

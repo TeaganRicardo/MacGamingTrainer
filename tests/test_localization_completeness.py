@@ -107,22 +107,39 @@ def literals(path):
     return found
 
 
-missing, prefixes = [], set()
-for root in ("Sources", "Modules", "Backend", "ContractFixtures"):
-    for path in sorted((ROOT / root).rglob("*")):
-        if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
-            continue
-        if root == "Modules" and path.relative_to(ROOT / root).parts[1] == "tests":
-            continue  # a module's tests name fixtures and suites, not player-visible keys
-        for token in literals(path):
-            match = KEY.match(token)
-            if not match or FILE_NAME.search(token):
+def player_source_paths(project):
+    """Scan player-facing sources, including files directly under Modules/."""
+    for root in ("Sources", "Modules", "Backend", "ContractFixtures"):
+        for path in sorted((project / root).rglob("*")):
+            if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
                 continue
-            namespace = match.group(1)
-            if match.end() < len(token) or token.endswith("."):
-                prefixes.add((namespace, token[:match.end()].rsplit(".", 1)[0] + ".", path.name))
-            elif token not in TABLES[namespace]["en"]:
-                missing.append(f"{path.relative_to(ROOT)}: {token}")
+            if root == "Modules" and path.relative_to(project / root).parts[1:2] == ("tests",):
+                continue
+            yield path
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-localization-scan-") as temporary:
+    project = Path(temporary)
+    direct = project / "Modules/shared.py"
+    module_code = project / "Modules/example/backend/adapter.py"
+    module_test = project / "Modules/example/tests/test_adapter.py"
+    for fixture in (direct, module_code, module_test):
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_text("# fixture\n", encoding="utf-8")
+    assert set(player_source_paths(project)) == {direct, module_code}
+
+
+missing, prefixes = [], set()
+for path in player_source_paths(ROOT):
+    for token in literals(path):
+        match = KEY.match(token)
+        if not match or FILE_NAME.search(token):
+            continue
+        namespace = match.group(1)
+        if match.end() < len(token) or token.endswith("."):
+            prefixes.add((namespace, token[:match.end()].rsplit(".", 1)[0] + ".", path.name))
+        elif token not in TABLES[namespace]["en"]:
+            missing.append(f"{path.relative_to(ROOT)}: {token}")
 assert not missing, "keys missing from the localization tables:\n" + "\n".join(sorted(set(missing)))
 assert len(prefixes) > 10, prefixes
 for namespace, prefix, name in sorted(prefixes):

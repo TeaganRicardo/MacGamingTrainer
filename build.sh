@@ -332,7 +332,8 @@ done
 # NSAccentColorName, so a native control redrawn outside a SwiftUI update (for
 # example after a system appearance change) keeps the product accent instead of
 # falling back to the system blue.
-ASSET_CATALOG="${ROOT}/Resources/Assets.xcassets"
+ASSET_CATALOG="$GENERATED_DIR/Assets.xcassets"
+"$PYTHON" "$PACKAGE_APP" stage-source-tree "$ROOT" "$ROOT/Resources/Assets.xcassets" "$ASSET_CATALOG"
 ACCENT_COLOR_NAME="AccentColor"
 [[ -f "${ASSET_CATALOG}/${ACCENT_COLOR_NAME}.colorset/Contents.json" ]] || {
     echo "Missing application accent color: ${ASSET_CATALOG}/${ACCENT_COLOR_NAME}.colorset" >&2; exit 1;
@@ -377,7 +378,7 @@ record_build_timing "swift-optimized"
 # HOME is isolated so build verification cannot touch developer or runner state.
 BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
 mkdir -p "$BACKEND_SMOKE_HOME"
-PYTHONPATH="$BACKEND" HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$REQUIRES_LLDB" "${GAME_IDS[@]}"
+HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$BACKEND" "$REQUIRES_LLDB" "${GAME_IDS[@]}"
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"

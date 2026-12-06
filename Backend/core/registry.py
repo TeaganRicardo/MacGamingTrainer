@@ -1,20 +1,28 @@
 from importlib import import_module
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
 from core.adapter import GameAdapter, GameAdapterContext
-from core.module_manifest import GameModuleManifest, ManifestError
+from core.module_location import ModuleLocation, current_module_location, use_module_location
+from core.module_manifest import GameModuleManifest, ManifestError, module_manifest_path
 
-_ROOT = Path(__file__).resolve().parents[2] / 'Modules'
+
+def _location(root: Optional[Path]) -> ModuleLocation:
+    current = current_module_location()
+    return current if root is None else ModuleLocation(root, current.layout)
 
 
-def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
+def discover_manifests(root: Optional[Path] = None, *, selected_game_id=None):
+    location = _location(root)
     rows = {}
-    for path in sorted(Path(root).glob('*/module.json')):
+    for path in sorted(location.root.glob('*/module.json')):
         manifest = None
         try:
-            manifest = GameModuleManifest.load(path)
+            if path.resolve() != path:
+                raise ManifestError(f'Module manifest path must not use symlinks: {path}')
+            manifest = GameModuleManifest.load(path, layout=location.layout)
             if path.parent.name != manifest.id:
                 raise ManifestError(f'Game module {manifest.id!r} must live at Modules/{manifest.id}/module.json.')
             manifest.validate_adapter_package()
@@ -31,22 +39,27 @@ def discover_manifests(root: Path = _ROOT, *, selected_game_id=None):
     return rows
 
 
-def available_games(root: Path = _ROOT):
+def available_games(root: Optional[Path] = None):
     return [manifest.public_metadata() for _, manifest in sorted(discover_manifests(root).items())]
 
 
-def create_adapter(game_id: str, root: Path = _ROOT, *, home: Optional[Path] = None) -> GameAdapter:
-    try:
-        manifest = discover_manifests(root, selected_game_id=game_id)[game_id]
-    except KeyError as error:
-        raise ValueError(f'不支持的游戏模块：{game_id}') from error
-    module_name, class_name = manifest.adapter.split(':', 1)
-    module = import_module(module_name)
-    adapter_type = getattr(module, class_name, None)
-    if not isinstance(adapter_type, type) or not issubclass(adapter_type, GameAdapter):
-        raise TypeError(f'Adapter {manifest.adapter} must inherit GameAdapter.')
-    context = GameAdapterContext.from_manifest(manifest, home=home)
-    # Do not catch TypeError here: a TypeError raised *inside* a valid adapter
-    # constructor is a real module bug and must not be misreported as a bad
-    # constructor signature.
-    return adapter_type(context=context)
+def create_adapter(game_id: str, root: Optional[Path] = None, *, home: Optional[Path] = None) -> GameAdapter:
+    location = _location(root)
+    with use_module_location(location):
+        try:
+            manifest = discover_manifests(selected_game_id=game_id)[game_id]
+        except KeyError as error:
+            raise ValueError(f'不支持的游戏模块：{game_id}') from error
+        package_name = f'games.{game_id}'
+        if package_name in sys.modules and module_manifest_path(package_name) != manifest.source_path:
+            raise ManifestError(f'Game package {package_name} is already bound to another module root.')
+        module_name, class_name = manifest.adapter.split(':', 1)
+        module = import_module(module_name)
+        if module_manifest_path(package_name) != manifest.source_path:
+            raise ManifestError(f'Game package {package_name} did not resolve from the selected module root.')
+        adapter_type = getattr(module, class_name, None)
+        if not isinstance(adapter_type, type) or not issubclass(adapter_type, GameAdapter):
+            raise TypeError(f'Adapter {manifest.adapter} must inherit GameAdapter.')
+        context = GameAdapterContext.from_manifest(manifest, home=home)
+        # Do not misreport a TypeError inside a valid adapter constructor.
+        return adapter_type(context=context)

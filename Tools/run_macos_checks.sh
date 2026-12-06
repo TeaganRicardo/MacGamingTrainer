@@ -8,7 +8,6 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-FOREGROUND="Modules/hades2/tests/test_hades2_view_state_flow.py tests/test_multi_game_contexts.py tests/test_runtime_text_edit_completion.py"
 usage() { echo "usage: run_macos_checks.sh [--skip-foreground | --foreground-only] [--shard K/N]" >&2; exit 2; }
 foreground=include
 selection=()
@@ -25,7 +24,9 @@ while (($#)); do
   shift
 done
 if [ "$foreground" = --skip-foreground ]; then
-  for test in $FOREGROUND; do selection+=(--exclude "$test"); echo "SKIP (foreground): $test"; done
+  selection+=(--foreground exclude)
+elif [ "$foreground" = --foreground-only ]; then
+  selection+=(--foreground only)
 fi
 
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
@@ -63,7 +64,6 @@ run() {
 : > "$LANE_TMP/scheduled-tests"
 if [ -n "$tests" ]; then
   while IFS= read -r test; do
-    if [ "$foreground" = --foreground-only ] && [[ " $FOREGROUND " != *" $test "* ]]; then continue; fi
     printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
     if run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"

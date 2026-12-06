@@ -2,28 +2,24 @@
 
 from importlib.abc import MetaPathFinder
 from importlib.util import spec_from_file_location
-from pathlib import Path
 import re
 import sys
 
+from core.module_location import current_module_location
 from core.module_manifest import ManifestError, module_backend_directory, read_module_manifest
 
 
 class _ModuleGameFinder(MetaPathFinder):
     """Resolve direct children of the games package on demand."""
 
-    def __init__(self, package_path, modules):
-        self.package_path = tuple(package_path)
-        self.modules = modules
-
     def find_spec(self, fullname, path=None, target=None):
-        if path is None or tuple(path) != self.package_path:
+        if path is None:
             return None
         parent, _, game_id = fullname.rpartition(".")
         if parent != __name__ or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", game_id):
             return None
 
-        manifest = self.modules / game_id / "module.json"
+        manifest = current_module_location().root / game_id / "module.json"
         if not manifest.is_file():
             raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
         try:
@@ -42,4 +38,4 @@ class _ModuleGameFinder(MetaPathFinder):
         return spec
 
 
-sys.meta_path.insert(0, _ModuleGameFinder(__path__, Path(__file__).resolve().parents[2] / "Modules"))
+sys.meta_path.insert(0, _ModuleGameFinder())

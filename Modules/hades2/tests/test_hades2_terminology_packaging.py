@@ -17,7 +17,7 @@ SUPPORTED_BUILD = MANIFEST["supportedBuild"]
 SOURCE_REFERENCE = ROOT / "Modules/hades2" / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
 
 
-def _staged_reference(resources, bundled_text):
+def _staged_reference(resources, bundled_text, *, layout):
     """Place both Hades II reference copies under a checkout or App resources root."""
     module = resources / "Modules/hades2"
     source_reference = module / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
@@ -26,7 +26,7 @@ def _staged_reference(resources, bundled_text):
     shutil.copyfile(ROOT / "Modules/hades2/module.json", module / "module.json")
     shutil.copyfile(SOURCE_REFERENCE, source_reference)
     bundled_reference.write_text(bundled_text, encoding="utf-8")
-    selected = GameModuleManifest.load(module / "module.json").module_resource_path("ui_terminology.json")
+    selected = GameModuleManifest.load(module / "module.json", layout=layout).module_resource_path("ui_terminology.json")
     return selected, bundled_reference
 
 
@@ -35,7 +35,7 @@ def test_bundled_resource_wins_over_source_tree_fallback():
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
         bundled_data = json.loads(SOURCE_REFERENCE.read_text(encoding="utf-8"))
         bundled_data["target"]["steamBuild"] = "bundled-resource"
-        selected, bundled_reference = _staged_reference(resources, json.dumps(bundled_data))
+        selected, bundled_reference = _staged_reference(resources, json.dumps(bundled_data), layout="packaged")
         assert selected == bundled_reference.resolve()
         assert TerminologyRegistry.load(selected).target["steamBuild"] == "bundled-resource"
 
@@ -49,7 +49,7 @@ def test_development_execution_falls_back_to_source_reference():
 def test_development_execution_ignores_stale_packaged_reference():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-source-") as temporary:
         checkout = Path(temporary)
-        selected, bundled_reference = _staged_reference(checkout, "{invalid")
+        selected, bundled_reference = _staged_reference(checkout, "{invalid", layout="source")
         source_reference = bundled_reference.parent / SUPPORTED_BUILD["referenceDirectory"] / "ui_terminology.json"
         assert selected == source_reference.resolve()
         assert TerminologyRegistry.load(selected).target["steamBuild"] == SUPPORTED_BUILD["steamBuildID"]
@@ -58,7 +58,7 @@ def test_development_execution_ignores_stale_packaged_reference():
 def test_present_but_invalid_bundle_is_not_hidden_by_source_fallback():
     with tempfile.TemporaryDirectory(prefix="mgt-terminology-invalid-bundle-") as temporary:
         resources = Path(temporary) / "Mac Gaming Trainer.app/Contents/Resources"
-        selected, bundled_reference = _staged_reference(resources, "{invalid")
+        selected, bundled_reference = _staged_reference(resources, "{invalid", layout="packaged")
         assert selected == bundled_reference.resolve()
         try:
             TerminologyRegistry.load(selected)
