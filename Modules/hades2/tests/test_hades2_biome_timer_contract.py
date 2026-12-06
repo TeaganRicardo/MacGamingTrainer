@@ -14,7 +14,8 @@ from games.hades2.adapter import Hades2Adapter, clear_active
 from games.hades2.command_contract import Hades2CommandContract
 from games.hades2.desired_reconciliation import Hades2DesiredStateReconciler
 from games.hades2.preferences import Hades2PreferenceStore
-from hades2_resident_session_fakes import FakeResidentSession, FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
+from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 from lua_runtime_support import require_lua52
 
 class Probe:

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from fixture_budgets.hades import JOURNEY_BUDGETS
+from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from swift_test_compiler import compile_swift_test
 

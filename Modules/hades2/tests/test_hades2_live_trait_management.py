@@ -82,7 +82,8 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, require_lua52, terminal_case_sources
+from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, terminal_case_sources
+from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"

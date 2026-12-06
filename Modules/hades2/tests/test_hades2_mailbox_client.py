@@ -214,7 +214,7 @@ class MailboxClientTests(unittest.TestCase):
             "-dynamiclib" if sys.platform == "darwin" else "-shared",
             "-I", str(ROOT / "Modules/hades2/native"), "-I", str(ROOT / "Native/CommandMailbox"),
             str(ROOT / "Modules/hades2/native/CommandMailbox.c"),
-            str(ROOT / "tests/fixtures/hades2/mailbox_client.c"),
+            str(Path(__file__).resolve().parent / "fixtures/mailbox_client.c"),
             "-o", str(cls.library_path),
         ], check=True)
         cls.native = fixture_library(cls.library_path)

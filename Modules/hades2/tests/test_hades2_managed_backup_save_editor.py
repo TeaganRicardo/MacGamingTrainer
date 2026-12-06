@@ -136,7 +136,7 @@ from core.save_restore import SaveRestoreError, SaveRollbackError
 from save_transaction_fixture import intercept_save_mutations
 from core.save_snapshots import SaveSnapshotError
 from games.hades2.adapter import Hades2Adapter
-from hades2_resident_session_fakes import hades2_adapter_context
+from hades2_adapter_fixture import hades2_adapter_context
 from games.hades2.command_contract import Hades2CommandContract
 
 

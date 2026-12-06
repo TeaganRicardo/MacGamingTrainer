@@ -81,12 +81,28 @@ def check_scenarios(root: Path) -> None:
     write(UNKNOWN, "assert True\n")
     unknown_change = commit()
     assert proposed_tests(mixed_change, FULL, root)[0] == FULL
+    assert diagnostics(mixed_change) == ["alpha", "beta"]
+
+    # Each kind of module-owned test resource can change without changing discovery.
+    previous = unknown_change
+    for owner, expected in (("alpha", ALPHA_ONLY), ("beta", [BETA, SHARED, UNKNOWN])):
+        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py"):
+            write(f"Modules/{owner}/tests/{resource}", "{}\n")
+            current = commit()
+            assert set(tracked_tests(root)) == set(FULL)
+            with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+                assert scheduled_tests(previous, FULL, root) == expected, (owner, resource)
+                assert diagnostic_modules(previous, root) == [owner], (owner, resource)
+            with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+                assert scheduled_tests(previous, FULL, root) == FULL
+                assert diagnostic_modules(previous, root) == ["alpha", "beta"]
+            previous = current
 
     # Deleting or renaming inside one module stays scoped to it.
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
-    assert proposed_tests(unknown_change, FULL, root)[0] == ALPHA_ONLY
-    assert diagnostics(unknown_change) == ["alpha"]
+    assert proposed_tests(previous, FULL, root)[0] == ALPHA_ONLY
+    assert diagnostics(previous) == ["alpha"]
 
     renamed = "Modules/alpha/tests/test_alpha_renamed.py"
     (root / ALPHA).rename(root / renamed)
