@@ -22,4 +22,5 @@ runs:
       shell: bash
       env:
         PYTHON_HIT: ${{ steps.python-restore.outputs.cache-hit }}
-      run: echo "Python archive exact cache hit: ${PYTHON_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
+      run: |
+        echo "Python archive exact cache hit: ${PYTHON_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
