@@ -9,7 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import compare_test_run, proposed_tests, scheduled_tests
+from ci_scope import compare_test_run, diagnostic_modules, proposed_tests, scheduled_tests
 from test_platform import platform_for_test, tracked_tests
 
 ALPHA = "tests/test_alpha.py"
@@ -38,6 +38,7 @@ def check_scenarios(root: Path) -> None:
     for module in ("alpha", "beta"):
         write(f"Modules/{module}/module.json", json.dumps({"id": module}))
         write(f"Modules/{module}/backend/code.py", "value = 1\n")
+    write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
     write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
     write(BETA, "MGT_TEST_OWNER = 'beta'\n")
     write(SHARED, "pass\n")
@@ -48,24 +49,44 @@ def check_scenarios(root: Path) -> None:
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
     assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(base, root) == ["alpha"]
+        assert diagnostic_modules(alpha_change, root) == ["alpha", "beta"]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+        assert diagnostic_modules(base, root) == ["alpha", "beta"]
+
+    write("Modules/beta/backend/code.py", "value = 2\n")
+    beta_change = commit()
+    assert proposed_tests(alpha_change, FULL, root)[0] == [BETA, SHARED, UNKNOWN]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(alpha_change, root) == ["beta"]
+        assert diagnostic_modules(base, root) == ["alpha", "beta"]
 
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
     assert proposed_tests(base, FULL, root)[0] == FULL
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(beta_change, root) == ["alpha", "beta"]
 
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
     assert proposed_tests(shared_change, FULL, root)[0] == ALPHA_ONLY
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(shared_change, root) == ["alpha"]
 
     (root / ALPHA).rename(root / "tests/test_alpha_renamed.py")
     renamed = commit()
     renamed_alpha = ["tests/test_alpha_renamed.py", BETA, SHARED, UNKNOWN]
     assert proposed_tests(module_deletion, renamed_alpha, root)[0] == [renamed_alpha[0], SHARED, UNKNOWN]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(module_deletion, root) == ["alpha"]
 
     (root / "tests/test_alpha_renamed.py").rename(root / "tests/fixtures/alpha.py")
     moved_to_fixture = commit()
     after_delete = [BETA, SHARED, UNKNOWN]
     assert proposed_tests(renamed, after_delete, root)[0] == after_delete
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(renamed, root) == ["alpha", "beta"]
 
     write(ALPHA, "MGT_TEST_OWNER = 'beta'\n")
     cross_owner_add = commit()
@@ -74,6 +95,8 @@ def check_scenarios(root: Path) -> None:
     write(ALPHA, "MGT_TEST_OWNER = 'alpha'\n")
     ownership_change = commit()
     assert proposed_tests(cross_owner_add, FULL, root)[0] == FULL
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert diagnostic_modules(cross_owner_add, root) == ["alpha", "beta"]
 
     (root / ALPHA).unlink()
     test_deletion = commit()
