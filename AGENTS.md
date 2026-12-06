@@ -1,6 +1,6 @@
 # Working on MacGamingTrainer
 
-MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II and Hades). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its research and supported-build evidence in its own `evidence/` folder. Incident write-ups and the supported-build runbook are in `docs/development/`.
+MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II and Hades). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its own research, coverage data, incident records and supported-build evidence in its module's `evidence/` folder; `docs/` holds only shared platform documentation.
 
 ## Where things live
 
@@ -17,6 +17,7 @@ MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python bac
 | `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
 | `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
 | `tests/` | Shared and cross-game behavior tests, named `test_<subject>.py`, and the helpers and fixtures that game tests share |
+| `docs/` | Shared platform standards, the supported-build runbook, Core references, and records that span games or Core. A record about one game belongs in that module's `evidence/` |
 
 Game meaning stays in the game's module: commands, names, rules and save fields. Core gets a mechanism once two games need it, and it never learns game words such as "boon". Core cannot import a game, and games cannot import each other; the Swift module graph (`Tools/product_support.py`) enforces both.
 
