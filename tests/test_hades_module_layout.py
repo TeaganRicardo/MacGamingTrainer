@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools")]
 
 from core.module_manifest import GameModuleManifest
-from core.registry import discover_manifests
+from core.registry import create_adapter, discover_manifests
 from games.hades import adapter as hades_adapter
 from games.hades2 import adapter as hades2_adapter
 from module_inventory import discover_module_ids, find_module_manifest
@@ -26,9 +26,7 @@ for game_id, swift_module, adapter, lua in (
     module = ROOT / "Modules" / game_id
     manifest_path = module / "module.json"
     bridge = ROOT / "Backend/games" / game_id
-    assert (bridge / "__init__.py").is_file()
-    assert not (bridge / "module.json").exists()
-    assert not (bridge / "native").exists()
+    assert not bridge.exists(), "The checkout must not need a per-game import bridge"
     assert not (ROOT / "Sources" / swift_module).exists()
     assert not (ROOT / "Tools/games" / game_id).exists()
     assert not (ROOT / "docs/reference" / game_id).exists()
@@ -36,6 +34,15 @@ for game_id, swift_module, adapter, lua in (
     assert find_module_manifest(game_id) == manifest_path
     assert discovered[game_id].source_path == manifest_path
     assert Path(adapter.__file__).resolve().parent == module / "backend"
+    assert adapter.__package__ == f"games.{game_id}"
+    with tempfile.TemporaryDirectory(prefix=f"mgt-{game_id}-adapter-") as home:
+        instance = create_adapter(game_id, home=Path(home))
+        try:
+            assert instance.metadata()["id"] == game_id
+            assert instance.context.module_dir == module
+            assert type(instance).__module__ == adapter.__name__
+        finally:
+            instance.close()
 
     build = load_manifest(game_id)
     assert ROOT / build.backend_source_directory == module / "backend"
