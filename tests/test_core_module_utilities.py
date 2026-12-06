@@ -272,7 +272,7 @@ def test_context_resource_path() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-ctx-res-") as tmp:
         project = Path(tmp)
         bundle = project / "Fixture.app/Contents/Resources"
-        module = project / "Modules/fixture"
+        module = project / "source/Contents/Resources/Modules/fixture"
         source_files = {
             "renamed.json": module / reference_dir / "original.json",
             "locale/en.json": module / "frontend/labels.json",
@@ -281,7 +281,8 @@ def test_context_resource_path() -> None:
         for declaration in (module / "module.json", bundle / "Modules/fixture/module.json"):
             declaration.parent.mkdir(parents=True)
             declaration.write_text(json.dumps(declarations), encoding="utf-8")
-            ctx = GameAdapterContext.from_manifest(GameModuleManifest.load(declaration), home=project)
+            layout = "source" if declaration.parent == module else "packaged"
+            ctx = GameAdapterContext.from_manifest(GameModuleManifest.load(declaration, layout=layout), home=project)
             for destination, source in source_files.items():
                 declared_source = declaration.parent / source.relative_to(module)
                 declared_destination = declaration.parent / destination

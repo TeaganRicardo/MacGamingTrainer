@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Iterable, Sequence
 from urllib.parse import urlparse
 
-from build_inputs import runtime_source_files
-
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 BACKEND = ROOT / "Backend"
@@ -216,6 +214,8 @@ def _copy_directory_metadata(source: Path, destination: Path) -> None:
 
 def stage_source_tree(root: Path, source: Path, destination: Path) -> None:
     """Copy only indexed input files, preserving directory metadata."""
+    from build_inputs import runtime_source_files
+
     root, source, destination = Path(root).resolve(), Path(source).resolve(), Path(destination)
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"Expected a fresh staging directory: {destination}")
@@ -247,6 +247,7 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
         destination = backend / package
         stage_source_tree(root, source, destination)
 
+    (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
     games = backend / "games"
     _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
     for module in selection["modules"]:
@@ -407,6 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_res.add_argument("resources", type=Path)
 
     p_smoke = subparsers.add_parser("smoke-adapters")
+    p_smoke.add_argument("backend", type=Path)
     p_smoke.add_argument("requires_lldb")
     p_smoke.add_argument("game_ids", nargs="+")
 
@@ -447,9 +449,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
         elif args.command == "smoke-adapters":
-            backend_env = os.environ.get("PYTHONPATH")
-            backend_dir = Path(backend_env) if backend_env else BACKEND
-            smoke_packaged_adapters(backend_dir, args.requires_lldb == "1", args.game_ids)
+            smoke_packaged_adapters(args.backend, args.requires_lldb == "1", args.game_ids)
         elif args.command == "write-game-modules":
             write_game_modules_marker(args.manifest, args.output)
         elif args.command == "patch-info-plist":

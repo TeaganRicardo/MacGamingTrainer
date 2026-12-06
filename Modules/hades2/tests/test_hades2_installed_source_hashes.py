@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-source-hashes-bundle-") as temporar
     bundled.parent.mkdir(parents=True)
     (module / "module.json").write_bytes((ROOT / "Modules/hades2/module.json").read_bytes())
     bundled.write_bytes(SNAPSHOT.read_bytes())
-    staged = GameModuleManifest.load(module / "module.json")
+    staged = GameModuleManifest.load(module / "module.json", layout="packaged")
     assert staged.module_resource_path(declared[0]["destination"]) == bundled.resolve()
 try:
     config.supported_reference_path("undeclared_reference.json")

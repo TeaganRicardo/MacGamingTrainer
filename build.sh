@@ -378,7 +378,7 @@ record_build_timing "swift-optimized"
 # HOME is isolated so build verification cannot touch developer or runner state.
 BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
 mkdir -p "$BACKEND_SMOKE_HOME"
-PYTHONPATH="$BACKEND" HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$REQUIRES_LLDB" "${GAME_IDS[@]}"
+HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$BACKEND" "$REQUIRES_LLDB" "${GAME_IDS[@]}"
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"

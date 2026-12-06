@@ -222,6 +222,9 @@ def verify_module_build(game_id, dist_dir):
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
     verify_python_runtime(resources, manifest)
+    layout = resources / 'Backend/MODULE_LAYOUT'
+    if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
+        raise ValueError(f'Invalid packaged module layout: {layout}')
     # This directory is only the manifest-driven namespace resolver. Reject
     # legacy packages even when no matching source module still exists.
     games = resources / 'Backend/games'
@@ -234,7 +237,7 @@ def verify_module_build(game_id, dist_dir):
     if any(module.requirements.lldb_python for module in manifest.modules):
         source = ROOT / 'Backend/debugger'
         packaged = resources / 'Backend/debugger'
-        expected = {path.relative_to(source): path for path in runtime_source_files(ROOT, source)
+        expected = {path.relative_to(source.resolve()): path for path in runtime_source_files(ROOT, source)
                     if path.suffix == '.py'}
         actual = {path.relative_to(packaged): path for path in packaged.rglob('*.py')}
         if packaged.is_symlink() or not expected or actual.keys() != expected.keys():
