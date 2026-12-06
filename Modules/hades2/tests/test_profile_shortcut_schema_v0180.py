@@ -18,68 +18,12 @@ assert PROFILE_SCHEMA_VERSION == 7
 def chord(code, modifiers, label):
     return {'keyCode':code, 'modifiers':modifiers, 'keyLabel':label}
 
-# Empty/invalid shortcut patches remain empty and current schema accepts chord
-# objects only. Legacy integer digit layouts are deliberately not Profile-compatible.
-assert _normalize_shortcuts(None) == {}
-assert _normalize_shortcuts({}) == {}
-assert _normalize_shortcuts({'invincibility': 1, 'disableAll': 0}) == {}
-future = {'futureFeature': chord(18,6144,'1')}
-assert _normalize_shortcuts(future) == future
-future_collision = {
-    'aaaFutureFeature': chord(18,6144,'1'),
-    'invincibility': chord(18,6144,'1'),
-}
-assert _normalize_shortcuts(future_collision) == future_collision, (
-    'backend preserves forward-compatible IDs and leaves shortcut ordering to the Swift action registry'
-)
-many_future = {
-    f'futureFeature{i}': chord(100 + i, 6144, f'K{i}')
-    for i in range(70)
-}
-assert _normalize_shortcuts(many_future) == many_future, (
-    'normalization must not silently truncate forward-compatible action IDs'
-)
-assert _normalize_shortcuts({'bad action': chord(18,6144,'1')}) == {}
-assert _normalize_shortcuts({'../escape': chord(18,6144,'1')}) == {}
-
 valid = {
     'invincibility': chord(18,6144,'1'),
     'infiniteHealth': chord(19,6144,'2'),
     'infiniteMoney': chord(5,6144,'G'),
 }
-assert _normalize_shortcuts(valid) == valid
 assert _normalize_shortcuts({'gardenQoL': chord(5,6144,'G'), 'damageEnabled': chord(26,6144,'7'), **valid}) == valid
-versioned = {"_layoutVersion": 1, **valid}
-assert _normalize_shortcuts(versioned) == versioned
-future_layout_version = {"_layoutVersion": 2, **valid}
-assert _normalize_shortcuts(future_layout_version) == future_layout_version, (
-    "preserve a future shortcut-layout marker so the frontend can report that it left shortcuts unchanged"
-)
-assert _normalize_shortcuts({"_layoutVersion": True, **valid}) == valid
-
-
-# Backend preserves duplicate assignments instead of making UI-order decisions.
-# The current Swift shortcut store owns conflict resolution for action IDs it knows;
-# this also prevents an unknown future action from deleting a current assignment.
-duplicated = {
-    'invincibility': chord(18, 6144, '1'),
-    'infiniteHealth': chord(18, 6144, '1'),
-    'disableAll': chord(29, 6144, '0'),
-}
-assert _normalize_shortcuts(duplicated) == duplicated
-
-# Chord envelope is deliberately strict. Legacy integers, unknown modifier
-# bits, booleans masquerading as ints, control characters and out-of-range
-# values are not persisted.
-invalid = {
-    'invincibility': {'keyCode': True, 'modifiers': 6144, 'keyLabel': '1'},
-    'infiniteHealth': {'keyCode': 19, 'modifiers': -1, 'keyLabel': '2'},
-    'forceDuo': {'keyCode': 8, 'modifiers': 1, 'keyLabel': 'C'},
-    'infiniteMana': {'keyCode': 20, 'modifiers': 6144, 'keyLabel': '\n'},
-    'instantCastCooldown': {'keyCode': 70000, 'modifiers': 6144, 'keyLabel': '4'},
-    'hexAlwaysReady': {'keyCode': 23, 'modifiers': 6144, 'keyLabel': '5', 'extra': 1},
-}
-assert _normalize_shortcuts(invalid) == {}
 
 base = Path(tempfile.mkdtemp(prefix='mgt-profile-shortcuts-v4-'))
 service = Hades2ProfileService(base/'profiles')

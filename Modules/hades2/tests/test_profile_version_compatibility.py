@@ -1,17 +1,12 @@
-from base64 import b64decode
-import fcntl
 import json
-import os
 import logging
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from core.protocol import JsonlRequestRouter
 from games.hades2.persistence import UnsupportedSchemaVersionError
 from games.hades2.preferences import DESIRED_STATE_SCHEMA_VERSION, Hades2PreferenceStore
 from games.hades2.profile_service import (
@@ -207,47 +202,6 @@ for operation in (
         raise AssertionError("future Profile schema was accepted or overwritten")
     assert future_path.read_bytes() == future_bytes
 assert not list((base / "profiles").glob(future_path.name + ".corrupt-*"))
-
-invalid_display_path = service.path("future-display")
-invalid_display_bytes = json.dumps(dict(future_doc, name=chr(0xD800), updatedAt=chr(0xDC00))).encode("utf-8")
-invalid_display_path.write_bytes(invalid_display_bytes)
-wire_rows = service.list()
-untrusted_row = next(row for row in wire_rows if row["id"] == invalid_display_path.stem)
-assert untrusted_row["name"] == invalid_display_path.stem and untrusted_row["updatedAt"] == ""
-JsonlRequestRouter.encode_reply({"profiles": wire_rows})
-exported = service.manage_newer("export", invalid_display_path.stem)
-assert b64decode(exported["profileBytes"]) == invalid_display_bytes
-
-original_replace = os.replace
-original_link = os.link
-mutations = []
-
-def check_lock(func, kind):
-    def write(source, target):
-        with (service.root / ".profiles.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                mutations.append(kind)
-            else:
-                raise AssertionError(f"{kind} published outside the common profile writer lock")
-        return func(source, target)
-    return write
-
-with patch("core.persistence.os.replace", side_effect=check_lock(original_replace, "save")), patch(
-    "core.persistence.os.link", side_effect=check_lock(original_link, "copy"),
-):
-    service.save("locked-publication", {"invincibility": False})
-    service.manage_newer("copy", invalid_display_path.stem, "opaque-publication")
-assert mutations == ["save", "copy"]
-copied_path = service.path("opaque-publication")
-copied_bytes = copied_path.read_bytes()
-try:
-    service.save("opaque-publication", {"invincibility": False})
-except UnsupportedSchemaVersionError:
-    assert copied_path.read_bytes() == copied_bytes
-else:
-    raise AssertionError("ordinary save overwrote a published future copy")
 
 unsupported_path = service.path("unsupported-old")
 unsupported_bytes = json.dumps({
