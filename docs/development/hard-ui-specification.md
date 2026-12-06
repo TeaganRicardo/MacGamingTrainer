@@ -1,6 +1,6 @@
 # Hard UI Specification for Game Modules
 
-This specification defines the mandatory visual, layout, input, focus, motion, naming/copy, and window-ownership rules for every game module in `MacGamingTrainer`. Read it alongside the [Hades II Control Ownership Audit](../reference/hades2/shared_ui_controls.md) and the [Game Module Engineering Standard](game-module-standard.md) before designing or modifying any module UI.
+This specification defines the mandatory visual, layout, input, focus, motion, naming/copy, and window-ownership rules for every game module in `MacGamingTrainer`. Read it alongside the [Hades II Control Ownership Audit](../../Modules/hades2/evidence/shared_ui_controls.md) and the [Game Module Engineering Standard](game-module-standard.md) before designing or modifying any module UI.
 
 Rules are tagged by how they are enforced:
 

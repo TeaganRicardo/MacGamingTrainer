@@ -1,9 +1,18 @@
+"""The picker-description coverage record is evidence for the supported Hades II build."""
 
 import json
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-report = json.loads((ROOT / "docs/development/hades2-resource-picker-coverage.json").read_text(encoding="utf-8"))
+sys.path.insert(0, str(ROOT / "Tools"))
+
+from supported_build import supported_reference_directory
+
+snapshot = supported_reference_directory("hades2")
+report = json.loads((snapshot / "resource_picker_coverage.json").read_text(encoding="utf-8"))
+target = json.loads((snapshot / "ui_terminology.json").read_text(encoding="utf-8"))["target"]
+assert (report["gameVersion"], report["steamBuild"]) == (target["gameVersion"], target["steamBuild"])
 
 selectors = {row["id"]: row for row in report["selectors"]}
 assert {key: row["count"] for key, row in selectors.items()} == {
