@@ -41,7 +41,7 @@ python3 Tools/supported_build.py
 ```
 
 - Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
-- Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `ruff check`, `ruff format --check` and `mypy` from the repo root.
+- Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `python3 Tools/python_static_checks.py` (`--format` applies formatting). It takes the shared Backend packages, module backends and declared Save providers from the manifests, and also compiles them with the Python version Xcode's LLDB runs: `xcrun python3` on macOS, otherwise `MGT_LLDB_PYTHON` (`bash Tools/ci_prerequisites/lldb_python.sh` on Linux). The portable lane needs the same setup.
 - A test's folder decides which game owns it. Put game-owned test entrypoints, fixtures, helpers and watchdog budgets under `Modules/<id>/tests/`. Keep shared and cross-game contracts and their inputs under `tests/`. Check every consumer, including tools and profiling scripts, before moving a resource. Module tests can import their sibling helpers directly and add the root `tests/` folder to `sys.path` for shared helpers.
 - PRs confined to one module run its tests and shared tests. Shared or ambiguous changes run the full suites. Apply the `full-ci` label for a full run, or set `MGT_CI_FULL=1` when using the local scope tool. The unified App build still runs for code changes. Diagnostic App builds use the same module ownership classification; isolated changes build the affected module, while full, shared and ambiguous changes build the declared product modules.
 - Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
@@ -53,7 +53,7 @@ python3 Tools/supported_build.py
 
 Every PR needs two checks, and both always run:
 
-- `backend-contracts` (`.github/workflows/linux-contracts.yml`): lint, Lua 5.2, then `Tools/run_linux_checks.sh`.
+- `backend-contracts` (`.github/workflows/linux-contracts.yml`): `Tools/python_static_checks.py`, Lua 5.2, then `Tools/run_linux_checks.sh`.
 - `build` (`.github/workflows/build2-macos.yml`): passes when its macOS jobs pass. They run at once on separate runners: `app` runs `./build.sh --all` and `codesign --verify` and uploads the App; `diagnostics` builds and strictly verifies the selected single-module Apps in separate jobs; `tests (1)` and `tests (2)` each run half of `Tools/run_macos_checks.sh --skip-foreground` (`--shard K/2`), one test at a time.
 
 A PR that changes only Markdown skips the work in both checks unless `full-ci` is set. Both workflows run their full checks on every push to `main` and on manual dispatch. There is no scheduled full run. Their summaries report test plans, executed counts, build/test durations and macOS cache restore status. The manual `macOS foreground` workflow (`.github/workflows/macos-foreground.yml`) runs only the three foreground journeys; run it on the PR branch when a change touches activation or focus. `--shard` balances the halves with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
