@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.errors import PresentableError
-from games.hades2 import operation_budgets as budgets
 import games.hades2.command_contract as command_contract_module
 from games.hades2.command_contract import Hades2CommandContract, command_metadata
 
@@ -141,26 +140,9 @@ assert names == [
     "save_editor_apply", "save_editor_close", "list_profiles", "manage_newer_profile", "save_profile", "load_profile",
     "delete_profile", "diagnostics", "prepare", "restore",
 ]
-timeouts = {row["name"]: row["timeoutSeconds"] for row in metadata}
-assert {name: value for name, value in timeouts.items() if value != budgets.DEFAULT_COMMAND_TIMEOUT_SECONDS} == {
-    "scan": budgets.POST_PREPARATION_SCAN_BUDGET_SECONDS + 5.0,
-    "status": budgets.STATUS_COMMAND_BUDGET_SECONDS + 3.0,
-    "observe_status": 2 * budgets.PROCESS_QUERY_TIMEOUT_SECONDS + 3.0,
-    "catalog": budgets.CATALOG_OPERATION_BUDGET_SECONDS + 4.0,
-    "connect": float(budgets.CONNECT_OPERATION_BUDGET_SECONDS + budgets.CONNECT_ATTACH_HEADROOM_SECONDS),
-    "disconnect": float(budgets.DISCONNECT_OPERATION_BUDGET_SECONDS + 4.0),
-    "launch": float(budgets.LAUNCH_OPERATION_BUDGET_SECONDS + 5.0),
-    "disable_all": float(budgets.DISABLE_ALL_OPERATION_BUDGET_SECONDS + 8.0),
-    "save_editor_inventory": float(budgets.SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0),
-    "save_editor_open": float(budgets.SAVE_EDITOR_OPEN_BUDGET_SECONDS + 5.0),
-    "save_editor_query": float(budgets.SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0),
-    "save_editor_detail": float(budgets.SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0),
-    "save_editor_apply": float(budgets.SAVE_EDITOR_OPERATION_BUDGET_SECONDS + 5.0),
-    "load_profile": float(budgets.LOAD_PROFILE_OPERATION_BUDGET_SECONDS + 6.0),
-    "diagnostics": float(budgets.DIAGNOSTICS_OPERATION_BUDGET_SECONDS + 5.0),
-    "prepare": float(budgets.PREPARATION_OPERATION_BUDGET_SECONDS + 45.0),
-    "restore": float(budgets.RESTORE_OPERATION_BUDGET_SECONDS + 25.0),
-}
+# Each command's Host watchdog must outlast its declared worst-case inner
+# budget; tests/test_host_watchdog_aggregate_budgets.py checks that for every
+# row of command_budget_audit() instead of restating each headroom here.
 
 
 # Direct routing is contract-owned.
