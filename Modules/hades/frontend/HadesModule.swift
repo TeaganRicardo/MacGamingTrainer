@@ -1052,8 +1052,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
         var payload = extraParams
         payload["target"] = captured.payload
-        send(request, extraParams: payload, operation: operation, repeatableSpawn: repeatableSpawn,
-             completion: resolvedCompletion)
+        send(request, extraParams: payload, operation: operation, announceSuccess: !shouldWarn,
+             repeatableSpawn: repeatableSpawn, completion: resolvedCompletion)
         return true
     }
 
