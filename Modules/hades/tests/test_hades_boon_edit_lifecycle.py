@@ -63,6 +63,8 @@ function Save()
   _saveData = copy(selected)
 end
 GameState = { Resources = {}, RunHistory = {}, KeepsakeChambers = {}, AssistUnlocks = {} }
+-- Native run-room availability requires the loaded RoomSetData owner.
+RoomSetData = {}
 CurrentRun = { Hero = { ObjectId = 42, Health = 50, MaxHealth = 50,
   Traits = {}, TraitDictionary = {}, IncomingDamageModifiers = {}, OutgoingDamageModifiers = {}, Weapons = {} },
   Money = 25, NumRerolls = 3, CurrentRoom = { Name = 'A_Shop01' } }
