@@ -1686,6 +1686,7 @@ function runtime.submit_trait_command(id, name, arguments)
       command.unit = unit
       command.objectId = unit.ObjectId
       command.room = activeRunRoom()
+      command.roomName = command.room and command.room.Name or nil
       command.scene = sceneName()
       command.deathAreaRoom = CurrentDeathAreaRoom
       command.deathAreaRoomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil
@@ -1695,6 +1696,7 @@ function runtime.submit_trait_command(id, name, arguments)
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
         and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
+        and (activeRunRoom() and activeRunRoom().Name or nil) == command.roomName
         and sceneName() == command.scene and CurrentDeathAreaRoom == command.deathAreaRoom
         and (type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil) == command.deathAreaRoomName
         and (type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil) == command.menu
@@ -1721,6 +1723,7 @@ function runtime.submit_world_command(id, name, arguments)
       command.unit = unit
       command.objectId = unit.ObjectId
       command.room = activeRunRoom()
+      command.roomName = command.room and command.room.Name or nil
       command.scene = sceneName()
       command.deathAreaRoom = CurrentDeathAreaRoom
       command.deathAreaRoomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil
@@ -1729,6 +1732,7 @@ function runtime.submit_world_command(id, name, arguments)
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
         and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
+        and (activeRunRoom() and activeRunRoom().Name or nil) == command.roomName
         and sceneName() == command.scene and CurrentDeathAreaRoom == command.deathAreaRoom
         and (type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil) == command.deathAreaRoomName
     end,
