@@ -812,7 +812,13 @@ local function installHooks()
         runtime.trainerMoneyGrantDepth = runtime.trainerMoneyGrantDepth + 1
         local ok, packed = pcall(function() return table.pack(original(amount, source, ...)) end)
         runtime.trainerMoneyGrantDepth = math.max(0, runtime.trainerMoneyGrantDepth - 1)
-        if not ok then error(packed, 0) end
+        if not ok then
+          if hero() and finite(runtime.moneyLock) and type(CurrentRun) == "table" and finite(CurrentRun.Money) then
+            CurrentRun.Money = runtime.moneyLock
+            if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(runtime.moneyLock) end
+          end
+          error(packed, 0)
+        end
         result = packed
         if sameOwner(run, owner) and type(run) == "table" and finite(run.Money) then
           runtime.moneyLock = run.Money

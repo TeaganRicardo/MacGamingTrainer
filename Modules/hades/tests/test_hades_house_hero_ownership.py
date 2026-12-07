@@ -45,7 +45,10 @@ function RunWeaponMethod(args)
 end
 function UpdateAmmoUI(args) updates.castAmmo = args and args.Ammo end
 function AddIncomingDamageModifier(unit, modifier) table.insert(unit.IncomingDamageModifiers, modifier) end
-function AddResource(name, amount) GameState.Resources[name] = (GameState.Resources[name] or 0) + amount end
+function AddResource(name, amount)
+  GameState.Resources[name] = (GameState.Resources[name] or 0) + amount
+  if type(UpdateResourceUI) == "function" then UpdateResourceUI(name, GameState.Resources[name]) end
+end
 local nextObjectId = 40000
 local function baseProperties() return { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4 } end
 -- RoomManager.lua SetupHeroObject: bind this map's _PlayerUnit, then clear
