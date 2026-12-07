@@ -29,7 +29,10 @@ local trainerFlag = "MacGamingTrainer.Hades"
 RoomSetData = { Tartarus = {} }
 local nativeMetaSelected = false
 function IsMetaUpgradeSelected() return nativeMetaSelected end
-function CreateBoonLootButtons() return IsMetaUpgradeSelected("RerollPanelMetaUpgrade") end
+function CreateBoonLootButtons()
+  local allowed = IsMetaUpgradeSelected("RerollPanelMetaUpgrade")
+  return allowed
+end
 function AssignRoomToExitDoor(door, room) door.Room = room; return door end
 function AddMoney(amount, source)
   CurrentRun.Money = (CurrentRun.Money or 0) + amount
