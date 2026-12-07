@@ -778,8 +778,13 @@ local function installHooks()
         local result = table.pack(pcall(original, loot, args, ...))
         if boosted then loot.RarityChances = odds end
         if not result[1] then error(result[2], 0) end
-        forceSpecialBoonOption(loot, args, "Legendary")
-        forceSpecialBoonOption(loot, args, "Duo")
+        -- Legendary/Duo are sub-options of the run-owned rarity feature.
+        -- Keep them dormant outside an active run room just like the minimum
+        -- rarity override above.
+        if active then
+          forceSpecialBoonOption(loot, args, "Legendary")
+          forceSpecialBoonOption(loot, args, "Duo")
+        end
         return table.unpack(result, 2, result.n)
       end
       return original(loot, args, ...)
