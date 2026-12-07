@@ -448,10 +448,14 @@ check(not deadRun.capabilities.setHealth and not deadRun.capabilities.setMana,
 -- KillHero clears HandlingDeath before the map transition. OnPreThingCreation
 -- then runs RunStateInit (clearing ObjectId) before the Hub is published.
 SessionMapState.HandlingDeath = false
+local afterDeathHandling = status()
+check(not afterDeathHandling.capabilities.setHealth and not afterDeathHandling.capabilities.setMana,
+  "dead Hero became available after HandlingDeath cleared but before Hub publication")
+
 CurrentRun.Hero.ObjectId = nil
 local beforeHubAttach = status()
 check(not beforeHubAttach.capabilities.setHealth and not beforeHubAttach.capabilities.setMana,
-  "map loading exposed a dead Hero after HandlingDeath cleared but before Hub attachment")
+  "map loading exposed a dead Hero after ObjectId was cleared but before Hub attachment")
 CurrentHubRoom = { Name = "Hub_Main" }
 local awaitingHubAttach = status()
 check(not awaitingHubAttach.capabilities.setHealth and not awaitingHubAttach.capabilities.setMana,
