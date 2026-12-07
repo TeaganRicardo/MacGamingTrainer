@@ -655,6 +655,7 @@ local function installHooks()
   hook("AssignRoomToExitDoor", function(original)
     runtime.nativeAssignRoom = original
     return function(door, room, ...)
+      local ownerRun, ownerHero, ownerRoom = CurrentRun, hero(), activeRunRoom()
       local previous = door.Room
       local lease = runtime.rerollDoors[door]
       if lease then
@@ -665,9 +666,11 @@ local function installHooks()
       end
       local native = door.CanBeRerolled
       local result = table.pack(original(door, room, ...))
-      if runtime.features.forceRerolls and activeRunRoom() ~= nil and door.CanBeRerolled and not native
+      if runtime.features.forceRerolls and ownerRoom ~= nil
+          and CurrentRun == ownerRun and hero() == ownerHero and activeRunRoom() == ownerRoom
+          and door.CanBeRerolled and not native
           and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
-        runtime.rerollDoors[door] = { run = CurrentRun, room = activeRunRoom(), targetRoom = room, native = native }
+        runtime.rerollDoors[door] = { run = ownerRun, room = ownerRoom, targetRoom = room, native = native }
       end
       world.didAssignDoor(door, previous, room)
       return table.unpack(result, 1, result.n)
@@ -754,7 +757,8 @@ local function installHooks()
   end
   hook("SetTraitsOnLoot", function(original)
     return function(loot, args, ...)
-      local active = runtime.features.boonRarityEnabled and activeRunRoom() ~= nil
+      local ownerRun, ownerHero, ownerRoom = CurrentRun, hero(), activeRunRoom()
+      local active = runtime.features.boonRarityEnabled and ownerRoom ~= nil
         and type(loot) == "table" and rarityLootNames[loot.Name] and not loot.ForceCommon
         and not (type(args) == "table" and args.ForceCommon)
       if active then
@@ -781,7 +785,7 @@ local function installHooks()
         -- Legendary/Duo are sub-options of the run-owned rarity feature.
         -- Keep them dormant outside an active run room just like the minimum
         -- rarity override above.
-        if active then
+        if active and CurrentRun == ownerRun and hero() == ownerHero and activeRunRoom() == ownerRoom then
           forceSpecialBoonOption(loot, args, "Legendary")
           forceSpecialBoonOption(loot, args, "Duo")
         end
@@ -973,8 +977,10 @@ function runtime.status()
       and runtime.hooks.AttemptPanelReroll ~= nil
       and runtime.hooks.AttemptReroll ~= nil
       and runtime.hooks.UpdateRerollUI ~= nil,
+    -- Either native permission query or door assignment can produce a forced
+    -- reroll path; status must reflect partial hook availability accurately.
     forceRerolls = runtime.hooks.IsMetaUpgradeSelected ~= nil
-      and runtime.hooks.AssignRoomToExitDoor ~= nil,
+      or runtime.hooks.AssignRoomToExitDoor ~= nil,
     boonRarityEnabled = runtime.hooks.SetTraitsOnLoot ~= nil,
     moneyMultiplierEnabled = runtime.hooks.AddMoney ~= nil,
   }
@@ -3122,7 +3128,8 @@ world = (function()
       end
       assert(type(ConsumableData) == "table" and type(ConsumableData[nativeReward]) == "table"
         and type(SpawnObstacle) == "function" and type(CreateConsumableItem) == "function"
-        and type(ExtractValues) == "function" and type(ActivatedObjects) == "table",
+        and type(ExtractValues) == "function" and type(ActivatedObjects) == "table"
+        and (room == nil or type(ApplyConsumableItemResourceMultiplier) == "function"),
         "hades.error.worldUnavailable")
       beginWorldMutation()
       local id = SpawnObstacle({ Name = nativeReward, DestinationId = unit.ObjectId, Group = "Standing", OffsetX = 100 })
