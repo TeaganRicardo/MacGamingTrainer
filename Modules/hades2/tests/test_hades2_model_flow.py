@@ -77,6 +77,116 @@ for raw in sys.stdin:
     }), flush=True)
 '''
 
+FEEDBACK_AND_EDIT_WORKER = r'''
+import argparse, json, pathlib, sys, time
+p = argparse.ArgumentParser()
+p.add_argument('--game', required=True)
+args, _ = p.parse_known_args()
+count = 0
+status_count = 0
+state = {
+    'connected': True, 'status': 'ready', 'scene': 'run', 'health': 73,
+    'capabilities': {
+        'sellTraits': True, 'setResource': True, 'setHealth': True, 'setMana': True,
+        'setArmor': True, 'setRerolls': True, 'setSpellCharge': True, 'setStats': True,
+        'setElements': True, 'setBiomeTime': True,
+    },
+    'featureSupport': {'gameSpeed': True},
+    'money': 123, 'maxHealth': 120, 'mana': 44, 'maxMana': 60,
+    'armor': 7, 'spellCharge': 12, 'biomeTime': 300, 'rerolls': 3,
+    'damageMultiplier': 2, 'moneyMultiplier': 3, 'resourceMultiplier': 4, 'gameSpeed': 1,
+    'gatheringProbabilities': {'mining': 25}, 'chaosGateProbability': 50,
+    'gatheringTargets': {'mining': {'available': True, 'scopeToken': 'fixture-mining'}},
+    'resources': [{'id': 'MetaCurrency', 'name': 'Ashes', 'englishName': 'Ashes', 'count': 17, 'locked': False}],
+    'elements': [{'id': 'Fire', 'name': 'Fire', 'count': 18, 'locked': False}],
+    'stats': {'dodge': {'value': 19, 'locked': True}, 'crit': {'value': 20, 'locked': False}, 'grasp': {'value': 21, 'locked': True}},
+}
+for raw in sys.stdin:
+    req = json.loads(raw)
+    with pathlib.Path(__file__).with_suffix('.commands.jsonl').open('a', encoding='utf-8') as log:
+        log.write(json.dumps(req) + '\n')
+    payload = json.loads(json.dumps(state))
+    issues_path = pathlib.Path(__file__).with_name('issues.json')
+    if issues_path.exists():
+        payload.update(json.loads(issues_path.read_text(encoding='utf-8')))
+    reply = {'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+             'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': True}
+    cmd = req['command']
+    params = req.get('params', {})
+    if cmd == 'open_sell_traits':
+        outcomes = ['accepted', 'opened', 'completed', 'completed', 'failed', 'outcome_unknown']
+        ack_loss = 'ack_loss_' in pathlib.Path(__file__).name
+        observation_failure = 'observation_failure_' in pathlib.Path(__file__).name
+        outcome = ('accepted' if 'accepted' in pathlib.Path(__file__).name else 'completed') if ack_loss or observation_failure else outcomes[count]
+        count += 1
+        payload['lastAction'] = {'requestId': req['id'], 'command': cmd,
+                                 'outcome': outcome, 'duplicate': False}
+        if outcome in ('failed', 'outcome_unknown'):
+            reply['ok'] = False
+            reply['error'] = {'code': outcome, 'presentation': 'hades2.error.exactNotEligible'}
+            if outcome == 'outcome_unknown':
+                payload['status'] = 'restart_required'
+        if ack_loss:
+            reply['ok'] = False
+            reply['error'] = {'code': 'restart_required',
+                              'presentation': 'hades2.error.commandResultConnectionLost'}
+            payload.update(connected=False, status='restart_required', capabilities={'sellTraits': False})
+        if observation_failure:
+            reply['ok'] = False
+            reply['error'] = {'code': 'action_observation_failed',
+                              'presentation': 'hades2.error.actionObservationFailed'}
+    elif cmd == 'observe_status':
+        payload = {'connected': False, 'status': 'restart_required', 'scene': 'unknown',
+                   'hasCurrentRuntimeObservations': False, 'recovery': {'outcome': 'unknown'}}
+    elif cmd == 'status':
+        status_count += 1
+        if status_count == 1 and not issues_path.exists() and 'status_error' in pathlib.Path(__file__).name:
+            reply['ok'] = False
+            reply['error'] = {'code': 'unrelated_failure', 'presentation': 'hades2.error.exactNotEligible'}
+    elif cmd == 'set_resource':
+        if params['resource'] == 'Money':
+            state['money'] = params['amount']
+        else:
+            state['resources'][0]['count'] = params['amount']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_rerolls':
+        state['rerolls'] = params['amount']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_counter':
+        state[params['counter']] = params['value']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'lock_biome_time':
+        state['biomeTimeLocked'] = params['locked']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_element':
+        state['elements'][0]['count'] = params['amount']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_stat':
+        prev = state['stats'].get(params['stat'], {})
+        state['stats'][params['stat']] = {
+            'value': params.get('value', prev.get('value')),
+            'locked': params.get('locked', prev.get('locked', False)),
+        }
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_desired':
+        state[params['feature']] = params['value']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_gathering_desired':
+        state['gatheringProbabilities'][params['family']] = params['probability']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'set_chaos_gate_desired':
+        state['chaosGateProbability'] = params['probability']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'disconnect':
+        state['connected'] = False
+        payload = json.loads(json.dumps(state))
+    reply['result' if reply['ok'] else 'state'] = payload
+    print(json.dumps(reply), flush=True)
+    if cmd == 'open_sell_traits' and 'protocol_fault' in pathlib.Path(__file__).name:
+        time.sleep(0.05)
+        print('{malformed-json', flush=True)
+'''
+
 harness = r'''
 import Combine
 import Foundation
@@ -670,19 +780,416 @@ struct Main {
             check(model.canEditDesired, "detached edits require ownership, not a connection")
             model.feature(.invincibility, value: true)
         }
+
+        // Headless feedback receipts, unknown-outcome non-replay, ACK loss,
+        // observation failure, and structured currentIssues projection.
+        try exerciseFeedbackAndRecoveryContracts(python: python, folder: folder)
+        // Headless numeric command families, lockStat/lockBiomeTime, and
+        // capability-scoped workbenchSearch availability.
+        try exerciseNumericCompletionAndSearchContracts(python: python, folder: folder)
+
         print("hades2_live_trait_model_flow_ok")
+    }
+
+    @MainActor
+    static func exerciseFeedbackAndRecoveryContracts(python: URL, folder: URL) throws {
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        let worker = folder.appendingPathComponent("status_error_feedback_worker.py")
+        let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10
+        )))
+        let model = makeFixtureModel(Hades2GameModule.self, session: session,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("feedback-trainer.log")),
+            backendScriptURL: worker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("feedback-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+        func waitFeedback(_ msg: String, timeout: TimeInterval = 4.0, _ cond: () -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while !cond() && Date() < deadline { pump(0.02) }
+            check(cond(), msg)
+        }
+        waitFeedback("initial feedback notice") { model.backendAvailable && !model.busy && model.feedbackNotice != nil }
+        model.dismissFeedback(model.feedbackNotice!.id)
+        check(model.currentIssues.isEmpty, "routine success became a retained issue")
+        model.showFeedbackDetails()
+        check(!model.feedbackDetailsPresented, "details opened with no unresolved owner state")
+
+        var feedbackEvents: [UUID] = []
+        let observation = model.feedbackCenter.$notice.compactMap { $0 }.sink { feedbackEvents.append($0.id) }
+        func nextNotice(_ expectedKey: String) -> TrainerFeedbackNotice {
+            let previousID = model.feedbackNotice?.id
+            let eventCount = feedbackEvents.count
+            check(model.openSellTraits(), "openSellTraits was rejected for \(expectedKey)")
+            waitFeedback("missing \(expectedKey)") {
+                !model.busy && model.feedbackNotice?.id != previousID && model.feedbackNotice != nil
+            }
+            let notice = model.feedbackNotice!
+            check(notice.text.key == expectedKey, "receipt meaning changed: \(notice.text.key)")
+            check(feedbackEvents.count == eventCount + 1, "one reply produced duplicate feedback events")
+            return notice
+        }
+        let accepted = nextNotice("hades2.receipt.accepted")
+        model.refreshFromHost()
+        waitFeedback("unrelated backend failure after accepted") { !model.busy && model.feedbackNotice?.id != accepted.id }
+        check(model.feedbackNotice?.text.key == "hades2.error.exactNotEligible",
+              "receipt suppression hid a later unrelated backend failure")
+        let opened = nextNotice("hades2.receipt.opened")
+        model.dismissFeedback(accepted.id)
+        check(model.feedbackNotice?.id == opened.id, "stale dismissal removed newer receipt")
+        let completed = nextNotice("hades2.receipt.completed")
+        let repeated = nextNotice("hades2.receipt.completed")
+        check(repeated.id != completed.id, "identical completion text reused notice identity")
+        let failed = nextNotice("hades2.receipt.failed")
+        model.dismissFeedback(failed.id)
+        check(model.feedbackNotice == nil && !model.errorText.key.isEmpty && !model.currentIssues.isEmpty,
+              "dismissing overlay erased retained failure")
+        model.showFeedbackDetails(for: failed.id)
+        check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
+
+        let unknown = nextNotice("hades2.receipt.outcomeUnknown")
+        check(model.currentIssues.contains { $0.id == "recovery" }, "outcome-unknown omitted restart requirement")
+        let originalLanguage = localization.language
+        let uncertainMessages = [unknown.text] + [
+            "hades2.error.outcomeUnknownEmpty", "hades2.error.outcomeUnknownGeneric",
+            "hades2.error.outcomeUnknownRuntime", "hades2.error.outcomeUnknownTransport",
+            "hades2.error.outcomeUnknownUnreadable", "hades2.error.restartRequired",
+        ].map { TrainerTextToken(key: $0, arguments: ["fixture diagnostic"]) }
+        for language in [TrainerPresentationLanguage.zhCN, .en] {
+            localization.language = language
+            let required = language == .en
+                ? ["may have executed", "Do not repeat", "Inspect the game state", "restart Hades II", "before reconnecting"]
+                : ["可能已执行", "请勿重复", "检查游戏状态", "重新启动 Hades II", "后再连接"]
+            for token in uncertainMessages {
+                let rendered = localization.string(token)
+                check(required.allSatisfy { rendered.contains($0) },
+                      "unknown-action feedback conflicts with restart recovery in \(language): \(rendered)")
+            }
+            check(localization.string(model.statusTitle).contains(language == .en ? "Restarted" : "重启"),
+                  "terminal session status lost restart meaning")
+            check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text },
+                  "retained details lost the uncertain action receipt")
+            check(!localization.string(completed.text).contains(language == .en ? "restart" : "重启")
+                    && !localization.string(failed.text).contains(language == .en ? "restart" : "重启"),
+                  "completed or ordinary failed receipts acquired terminal recovery instructions")
+        }
+        localization.language = originalLanguage
+        model.dismissFeedback(unknown.id)
+        check(model.feedbackNotice == nil, "dismissing overlay did not clear active unknown notice")
+
+        check(model.canRefreshFromHost && !model.hostActionsEnabled,
+              "unknown outcome did not allow refresh independently of runtime actions")
+        check(model.health == 73, "fixture did not start with a previous runtime observation")
+        model.refreshFromHost()
+        waitFeedback("read-only refresh projects recovery") {
+            !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
+        }
+        check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
+              "read-only refresh released recovery or announced a successful operation")
+        check(model.health == nil, "unverified process identity retained a previous runtime observation")
+
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1))
+        session.targetLifetimeChanged()
+        waitFeedback("replacement target restores healthy state") { model.backendAvailable && !model.busy }
+        check(model.status == "disconnected" && model.recoveryText == nil && model.hostActionsEnabled,
+              "replacement process did not release recovery")
+
+        let issues = folder.appendingPathComponent("issues.json")
+        try JSONSerialization.data(withJSONObject: [
+            "warnings": ["host.backend.error.unavailable"],
+            "featureErrors": ["invincibility": "runtime refusal"],
+            "featureErrorPresentations": [
+                "gameSpeed": ["presentation": "host.timeWarp.error.setFailed", "arguments": [-7]],
+            ],
+        ]).write(to: issues)
+        model.backendWillRestart()
+        session.restart()
+        waitFeedback("worker restart ready") { model.backendAvailable && !model.busy }
+        model.refreshFromHost()
+        waitFeedback("structured runtime issues reached currentIssues") {
+            !model.busy && model.currentIssues.contains { $0.id == "runtime.gameSpeed" }
+        }
+        let speedIssue = model.currentIssues.first { $0.id == "runtime.gameSpeed" }
+        check(speedIssue?.text.arguments == ["-7"] && speedIssue?.title != nil,
+              "details flattened Host error arguments or lost feature title")
+        check(model.currentIssues.contains { $0.id == "warning" }, "details omitted current warnings")
+        model.showFeedbackDetails()
+        try JSONSerialization.data(withJSONObject: [
+            "warnings": [String](), "featureErrors": [String: String](),
+            "featureErrorPresentations": [String: Any](),
+        ]).write(to: issues)
+        model.refreshFromHost()
+        waitFeedback("resolved issues clear details") {
+            !model.busy && model.currentIssues.isEmpty && !model.feedbackDetailsPresented
+        }
+        model.status = "incompatible"
+        check(model.currentIssues.map(\.id) == ["compatibility"], "details omitted incompatible target")
+        model.status = "ready"
+        check(model.currentIssues.isEmpty, "resolved compatibility remained as issue history")
+        session.stop(suppressTerminationError: true)
+        observation.cancel()
+        try? FileManager.default.removeItem(at: issues)
+
+        // Protocol fault after accepted triggers asynchronous backend recovery without duplicating receipt.
+        let faultWorker = folder.appendingPathComponent("protocol_fault_worker.py")
+        try FileManager.default.copyItem(at: worker, to: faultWorker)
+        let faultSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10
+        )))
+        let faultModel = makeFixtureModel(Hades2GameModule.self, session: faultSession,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("fault.log")),
+            backendScriptURL: faultWorker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("fault-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+        var faultEvents: [String] = []
+        let faultObservation = faultModel.feedbackCenter.$notice.compactMap { $0 }.sink { faultEvents.append($0.text.key) }
+        waitFeedback("fault model ready") { faultModel.backendAvailable && !faultModel.busy }
+        faultModel.openSellTraits()
+        waitFeedback("protocol fault recovering") { faultEvents.contains("host.backend.notice.recovering") }
+        check(faultEvents.filter { $0 == "hades2.receipt.accepted" }.count == 1,
+              "accepted receipt was duplicated before asynchronous recovery")
+        waitFeedback("protocol fault recovered") { faultEvents.contains("host.backend.notice.recovered") }
+        faultSession.stop(suppressTerminationError: true)
+        faultObservation.cancel()
+
+        // ACK loss after completed/accepted receipt preserves receipt + restart requirement.
+        for outcome in ["completed", "accepted"] {
+            let ackWorker = folder.appendingPathComponent("ack_loss_\(outcome)_worker.py")
+            try FileManager.default.copyItem(at: worker, to: ackWorker)
+            let ackSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+                executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10
+            )))
+            let ackModel = makeFixtureModel(Hades2GameModule.self, session: ackSession,
+                logSink: TrainerLogSink(url: folder.appendingPathComponent("ack-\(outcome).log")),
+                backendScriptURL: ackWorker) {
+                Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("ack-\(outcome)-game-log"),
+                    shortcutDefaults: InMemoryDefaults())
+            }
+            waitFeedback("ack model ready") { ackModel.backendAvailable && !ackModel.busy }
+            ackModel.openSellTraits()
+            waitFeedback("known receipt surfaced commandResultConnectionLost") {
+                !ackModel.busy && ackModel.feedbackNotice?.text.key == "hades2.error.commandResultConnectionLost"
+            }
+            check(ackModel.noticeText.key == "hades2.receipt.\(outcome)"
+                    && ackModel.feedbackNotice?.tone == .warning && !ackModel.connected
+                    && ackModel.status == "restart_required" && !ackModel.canOpenSellTraits,
+                  "ACK failure lost receipt or kept mutation controls")
+            check(ackModel.currentIssues.contains { $0.id == "result" && $0.text == ackModel.noticeText }
+                    && ackModel.currentIssues.contains { $0.id == "recovery" }
+                    && ackModel.currentIssues.contains { $0.text.key == "hades2.error.commandResultConnectionLost" },
+                  "ACK recovery details incomplete")
+            let feedback = ackModel.feedbackNotice!
+            ackModel.showFeedbackDetails(for: feedback.id)
+            check(ackModel.feedbackDetailsPresented, "ACK recovery details unreachable")
+            ackModel.dismissFeedback(feedback.id)
+            check(ackModel.currentIssues.contains { $0.id == "result" } && ackModel.status == "restart_required",
+                  "dismissing ACK feedback erased result or recovery")
+            ackSession.stop(suppressTerminationError: true)
+        }
+
+        // Observation failure after completed action keeps session ready and receipt intact.
+        let obsWorker = folder.appendingPathComponent("observation_failure_completed_worker.py")
+        try FileManager.default.copyItem(at: worker, to: obsWorker)
+        let obsSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10
+        )))
+        let obsModel = makeFixtureModel(Hades2GameModule.self, session: obsSession,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("obs-failure.log")),
+            backendScriptURL: obsWorker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("obs-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+        waitFeedback("obs model ready") { obsModel.backendAvailable && !obsModel.busy }
+        obsModel.openSellTraits()
+        waitFeedback("observation failure surfaced") {
+            !obsModel.busy && obsModel.feedbackNotice?.text.key == "hades2.error.actionObservationFailed"
+        }
+        check(obsModel.currentIssues.contains { $0.id == "result" && $0.text.key == "hades2.receipt.completed" }
+                && obsModel.connected && obsModel.status == "ready" && obsModel.canOpenSellTraits,
+              "observation failure with known result demanded unnecessary restart or erased receipt")
+        obsSession.stop(suppressTerminationError: true)
+        try? FileManager.default.removeItem(at: commandLog)
+    }
+
+    @MainActor
+    static func exerciseNumericCompletionAndSearchContracts(python: URL, folder: URL) throws {
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        let worker = folder.appendingPathComponent("edit_worker.py")
+        try FileManager.default.copyItem(at: folder.appendingPathComponent("status_error_feedback_worker.py"), to: worker)
+        let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+        try? FileManager.default.removeItem(at: commandLog)
+        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10
+        )))
+        let model = makeFixtureModel(Hades2GameModule.self, session: session,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("edit-trainer.log")),
+            backendScriptURL: worker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("edit-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+        func waitEdit(_ msg: String, _ cond: () -> Bool) {
+            let deadline = Date().addingTimeInterval(4.0)
+            while !cond() && Date() < deadline { pump(0.02) }
+            check(cond(), msg)
+        }
+        func sent(_ command: String) -> [[String: Any]] {
+            commands(at: commandLog).filter { $0["command"] as? String == command }
+        }
+        waitEdit("edit model ready") { model.canSetResource && !model.busy }
+
+        // Capability-scoped workbenchSearch availability.
+        guard let searchCatalog = Hades2GameModule.workbenchSearch(model: model) else {
+            fail("Hades II workbench search catalog is missing")
+        }
+        func searchResult(_ key: String, id: String? = nil) -> TrainerWorkbenchSearchCatalog.Result? {
+            searchCatalog.search(localization.string(key), localization).first { $0.id == (id ?? key) }
+        }
+        check(searchResult("hades2.stat.dashInterval")?.isAvailable == false
+                && searchResult("hades2.stat.dashInterval")?.unavailableReason == localization.string("hades2.stat.dashIntervalUnavailable"),
+              "dash interval search did not explain its unavailable metric")
+        model.statSupport = ["dashInterval": true]
+        model.statAvailable = ["dashInterval": true]
+        check(searchResult("hades2.stat.dashInterval")?.isAvailable == true && searchResult("hades2.stat.dashInterval")?.unavailableReason == nil,
+              "search retained refusal for available dash")
+        model.capabilities["spawnReward"] = true
+        model.capabilities["specialChoice"] = false
+        model.capabilities["traitMutation"] = true
+        model.applyBackendPayload([
+            "boons": [
+                ["id": "choice", "name": "Choice", "group": "special", "kind": "native_choice"],
+                ["id": "drop", "name": "Drop", "group": "special", "kind": "loot"],
+            ],
+            "currentRunTraits": [
+                ["generationId": "g", "runId": "r", "instanceId": "fixed", "name": "Fixed", "levelReason": "permanentProgressionOwned"],
+                ["generationId": "g", "runId": "r", "instanceId": "editable", "name": "Editable",
+                 "levelCapability": "increaseOne", "removalCapability": "singleInstanceForce"],
+            ],
+            "chaosGateProbability": 50.0,
+        ])
+        model.selectedSpecialReward = "choice"
+        check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == false,
+              "search used wrong character reward capability")
+        model.selectedSpecialReward = "drop"
+        check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == true,
+              "search refused spawnable reward")
+        model.selectedManagedTraitID = "g:r:fixed"
+        check(searchResult("hades2.traits.remove")?.isAvailable == false
+                && searchResult("hades2.traits.targetLevel")?.unavailableReason == localization.string("hades2.traits.limitation.permanentProgressionOwned"),
+              "search used wrong trait capability or limitation")
+        model.selectedManagedTraitID = "g:r:editable"
+        check(searchResult("hades2.traits.remove")?.isAvailable == true && searchResult("hades2.traits.targetLevel")?.isAvailable == true,
+              "search refused editable/removable trait")
+        check(searchResult("hades2.gathering.restoreNative", id: "hades2.chaosGate.restoreNative")?.isAvailable == true,
+              "search omitted Chaos Gate reset")
+
+        // Numeric command families, biomeTime seconds & unlock without live observation, lockStat lifecycle.
+        func complete(_ edit: Hades2RuntimeTextEdit, _ draft: String, command: String) {
+            let before = sent(command).count
+            _ = model.completeTextEdit(edit, text: draft, generation: model.editGeneration)
+            waitEdit("command \(command) sent") { sent(command).count == before + 1 && !model.busy }
+        }
+        complete(.resource("MetaCurrency"), "23", command: "set_resource")
+        complete(.rerolls, "24", command: "set_rerolls")
+        complete(.counter("spellCharge"), "25.5", command: "set_counter")
+        complete(.biomeTime, "06:30", command: "set_counter")
+        check((sent("set_counter").last?["params"] as? [String: Any])?["value"] as? Double == 390 && model.biomeTime == 390,
+              "biomeTime did not normalize 06:30 to 390 seconds")
+        model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
+        model.lockBiomeTime(false)
+        waitEdit("unlock unavailable biome timer") { !model.biomeTimeLocked && !model.busy && sent("lock_biome_time").count == 1 }
+        complete(.element("Fire"), "26", command: "set_element")
+        complete(.stat("dodge"), "27.5", command: "set_stat")
+
+        model.critValue = nil
+        model.critLocked = false
+        let statCountBeforeNil = sent("set_stat").count
+        check(!model.canLockStat("crit"), "unedited crit should not allow locking")
+        model.lockStat("crit", locked: true)
+        pump(0.10)
+        check(sent("set_stat").count == statCountBeforeNil, "locking unedited crit sent set_stat")
+        complete(.stat("crit"), "28", command: "set_stat")
+        check((sent("set_stat").last?["params"] as? [String: Any])?["locked"] == nil && !model.critLocked && model.critValue == 28,
+              "unlocked stat edit must not engage lock")
+        check(model.canLockStat("crit"), "edited crit should allow locking")
+        let beforeCritLock = sent("set_stat").count
+        model.lockStat("crit", locked: true)
+        waitEdit("lock crit") { sent("set_stat").count == beforeCritLock + 1 && !model.busy && model.critLocked }
+        model.lockStat("crit", locked: false)
+        waitEdit("unlock crit preserves value") { sent("set_stat").count == beforeCritLock + 2 && !model.busy }
+        let unlockParams = sent("set_stat").last?["params"] as? [String: Any]
+        check(!model.critLocked && model.critValue == 28 && unlockParams?["preserveValue"] as? Bool == true,
+              "unlocking crit did not preserve value or clear lock")
+
+        check(model.completeTextEdit(.stat("grasp"), text: "21.5", generation: model.editGeneration) == "21",
+              "integer stat silently truncated")
+        for (feature, value) in [("damageMultiplier", "5.5"), ("moneyMultiplier", "6.5"), ("resourceMultiplier", "7.5")] {
+            complete(.multiplier(feature), value, command: "set_desired")
+            check((sent("set_desired").last?["params"] as? [String: Any])?["feature"] as? String == feature,
+                  "multiplier completion misrouted")
+        }
+        let speedCount = sent("set_desired").count
+        check(model.completeTextEdit(.gameSpeed, text: "10.04", generation: model.editGeneration) == "1.0",
+              "out-of-range speed rounded into range")
+        pump(0.15)
+        check(sent("set_desired").count == speedCount, "invalid speed submitted")
+        complete(.gameSpeed, "2.36", command: "set_desired")
+        check(model.gameSpeed == 2.4, "speed precision did not normalize once")
+        complete(.gathering(.mining), "35.5", command: "set_gathering_desired")
+        complete(.chaosGate, "65.5", command: "set_chaos_gate_desired")
+
+        // Queued lock/unlock order + disconnected live-vs-desired gating.
+        let beforeLocks = sent("set_stat").count
+        model.refreshFromHost()
+        model.setStat("dodge", text: "33.3")
+        model.lockStat("dodge", locked: true)
+        model.lockStat("dodge", locked: false)
+        model.setStat("dodge", text: "44.4")
+        model.lockStat("dodge", locked: true)
+        waitEdit("queued stat locks ordered") { sent("set_stat").count == beforeLocks + 5 && !model.busy }
+        let locks = sent("set_stat").suffix(5).compactMap { $0["params"] as? [String: Any] }
+        check(locks.map { $0["locked"] as? Bool } == [nil, true, false, nil, true] && model.dodgeLocked && model.dodgeValue == 44.4,
+              "queued lock/unlock/lock changed order or dropped final intent")
+
+        model.disconnectFromHost()
+        waitEdit("disconnected") { !model.connected && !model.busy }
+        let moneyBeforeDisconnect = sent("set_resource").count
+        check(model.completeTextEdit(.resource("Money"), text: "999", generation: model.editGeneration) == "123",
+              "disconnected direct edit did not restore current state")
+        pump(0.10)
+        check(sent("set_resource").count == moneyBeforeDisconnect, "disconnected runtime edit submitted")
+        let desiredBeforeDisconnect = sent("set_desired").count
+        _ = model.completeTextEdit(.multiplier("damageMultiplier"), text: "8", generation: model.editGeneration)
+        waitEdit("detached desired accepted") { sent("set_desired").count == desiredBeforeDisconnect + 1 && !model.busy }
+        check(!model.connected && model.damageMultiplier == 8, "detached desired configuration rejected")
+        session.stop(suppressTerminationError: true)
+        try? FileManager.default.removeItem(at: commandLog)
     }
 }
 '''
 
 with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
     td = Path(td)
+    for language in ("en", "zh-CN"):
+        destination = td / f"{language}.lproj"
+        destination.mkdir()
+        shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj/Host.strings", destination / "Host.strings")
     worker_path = td / "worker.py"
+    feedback_worker_path = td / "status_error_feedback_worker.py"
     main_path = td / "main.swift"
     binary = td / "live_trait_model_flow"
     home = td / "home"
     home.mkdir()
-    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
+    proto = str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])
+    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", proto)), encoding="utf-8")
+    feedback_worker_path.write_text(textwrap.dedent(FEEDBACK_AND_EDIT_WORKER.replace("__MGT_MODULE_PROTOCOL__", proto)), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
 
     compile_swift_test(
