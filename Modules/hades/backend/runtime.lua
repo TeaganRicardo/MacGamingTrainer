@@ -63,6 +63,20 @@ local function playable(unit)
   return unit ~= nil and (unit.IsDead ~= true
     or (type(CurrentDeathAreaRoom) == "table" and unit.HandlingDeath ~= true))
 end
+-- CurrentRun survives the end of a run, and in the House and the Courtyard its
+-- CurrentRoom still names the ended run's last chamber. That room is current
+-- only while no death-area room is published.
+local function activeRunRoom()
+  if type(CurrentDeathAreaRoom) == "table" or hero() == nil then return nil end
+  local room = CurrentRun.CurrentRoom
+  if type(room) == "table" then return room end
+end
+-- These toggles act only on a run room's loot, shops, money and rerolls. In the
+-- House and the Courtyard they wait for the next run.
+local runOnlyFeatures = {
+  moneyNoDecrease = true, rerollsNoDecrease = true, forceRerolls = true,
+  boonRarityEnabled = true, moneyMultiplierEnabled = true,
+}
 local function requireHero()
   local value = hero()
   assert(value, "hades.error.heroNotReady")
@@ -626,7 +640,7 @@ local function installHooks()
   hook("IsMetaUpgradeSelected", function(original)
     runtime.nativeMetaSelected = original
     return function(name, ...)
-      if runtime.features.forceRerolls and hero()
+      if runtime.features.forceRerolls and activeRunRoom()
           and (name == "RerollPanelMetaUpgrade" or name == "RerollMetaUpgrade") then
         local caller = debug.getinfo(2, "f").func
         -- Query-local permission: Mirror selection, ranks and saved state are
@@ -651,7 +665,7 @@ local function installHooks()
       end
       local native = door.CanBeRerolled
       local result = table.pack(original(door, room, ...))
-      if runtime.features.forceRerolls and door.CanBeRerolled and not native
+      if runtime.features.forceRerolls and activeRunRoom() and door.CanBeRerolled and not native
           and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
         runtime.rerollDoors[door] = { run = CurrentRun, room = CurrentRun.CurrentRoom, targetRoom = room, native = native }
       end
@@ -740,7 +754,7 @@ local function installHooks()
   end
   hook("SetTraitsOnLoot", function(original)
     return function(loot, args, ...)
-      local active = runtime.features.boonRarityEnabled
+      local active = runtime.features.boonRarityEnabled and activeRunRoom() ~= nil
         and type(loot) == "table" and rarityLootNames[loot.Name] and not loot.ForceCommon
         and not (type(args) == "table" and args.ForceCommon)
       if active then
@@ -773,8 +787,7 @@ local function installHooks()
   end)
   hook("AddMoney", function(original)
     return function(amount, source, ...)
-      local unit = hero()
-      if runtime.features.moneyMultiplierEnabled and unit and source ~= trainerFlag
+      if runtime.features.moneyMultiplierEnabled and activeRunRoom() and source ~= trainerFlag
           and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.moneyMultiplier + 0.5)
       end
@@ -799,7 +812,8 @@ local function installHooks()
   hook("SpendMoney", function(original)
     return function(amount, ...)
       local run, unit = CurrentRun, hero()
-      local protect = runtime.features.moneyNoDecrease and unit and finite(amount) and amount > 0
+      local protect = runtime.features.moneyNoDecrease and activeRunRoom() ~= nil
+        and unit and finite(amount) and amount > 0
       local result = table.pack(original(amount, ...))
       if protect and sameOwner(run, unit) then
         run.Money = run.Money + amount
@@ -845,14 +859,15 @@ local function installHooks()
     hook(name, function(original)
       return function(...)
         local args = table.pack(...)
-        if not runtime.features.forceRerolls
+        local runRoom = activeRunRoom() ~= nil
+        if not (runtime.features.forceRerolls and runRoom)
             and (name == "AttemptBoonLootReroll" or name == "AttemptPanelReroll")
             and not runtime.nativeMetaSelected("RerollPanelMetaUpgrade") then return end
         local run, unit = getRun(args), hero()
         local key = coroutine.running() or mainThread
         local previous = runtime.rerollLeases[key]
         local cost = getCost(args)
-        if runtime.features.rerollsNoDecrease and run and unit and finite(cost) and cost > 0 then
+        if runtime.features.rerollsNoDecrease and runRoom and run and unit and finite(cost) and cost > 0 then
           runtime.rerollLeases[key] = { run = run, unit = unit, before = run.NumRerolls or 0, cost = cost }
         end
         local result = table.pack(original(table.unpack(args, 1, args.n)))
@@ -936,11 +951,15 @@ function runtime.status()
   local ready = unit ~= nil
   local resources, traits, features, activeFeatures, dormantFeatures = {}, array(), {}, {}, {}
   local alive = playable(unit)
+  local runRoom = activeRunRoom() ~= nil
   for name, value in pairs(runtime.features) do
     features[name] = value
-    activeFeatures[name] = alive and value ~= defaults[name]
-    -- Desired intent waits for its native owner: no hero, or one dying in a run.
-    dormantFeatures[name] = value ~= defaults[name] and not alive
+    local requested = value ~= defaults[name]
+    -- Desired intent waits for its native owner: no hero, one dying in a run,
+    -- or, for a run-only toggle, no run room.
+    local owned = alive and (runRoom or not runOnlyFeatures[name])
+    activeFeatures[name] = requested and owned
+    dormantFeatures[name] = requested and not owned
   end
   activeFeatures.invincibility = activeFeatures.invincibility
     and type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] == true or false
@@ -1646,13 +1665,13 @@ function runtime.submit_trait_command(id, name, arguments)
       command.run = CurrentRun
       command.unit = unit
       command.objectId = unit.ObjectId
-      command.room = CurrentRun.CurrentRoom
+      command.room = activeRunRoom()
       command.menu = type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil
       return command
     end,
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
-        and command.unit.ObjectId == command.objectId and CurrentRun.CurrentRoom == command.room
+        and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
         and (type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil) == command.menu
     end,
   })
@@ -1676,12 +1695,12 @@ function runtime.submit_world_command(id, name, arguments)
       command.run = CurrentRun
       command.unit = unit
       command.objectId = unit.ObjectId
-      command.room = CurrentRun.CurrentRoom
+      command.room = activeRunRoom()
       return command
     end,
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
-        and command.unit.ObjectId == command.objectId and CurrentRun.CurrentRoom == command.room
+        and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
     end,
   })
 end
@@ -1719,8 +1738,7 @@ world = (function()
     return runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":room:" .. instanceId(room)
   end
   local function currentRoom()
-    local unit = hero()
-    local room = unit and CurrentRun.CurrentRoom
+    local room = activeRunRoom()
     if type(room) == "table" and type(room.Name) == "string" and type(RoomSetData) == "table" then return room end
   end
   local function requireRoom(params)
@@ -3021,10 +3039,18 @@ world = (function()
     return runtime.status()
   end
   function runtime.spawn_reward(params)
-    requireRoom(params)
-    local data = definition(params.reward)
-    assert(rewardSourceEligible(data), "hades.error.worldUnavailable")
     local unit = requireHero()
+    local room = currentRoom()
+    if room ~= nil or params.roomId ~= nil then
+      requireRoom(params)
+    else
+      -- The House and the Courtyard have no run room: the reward is Hero-owned,
+      -- with no room token, room-source eligibility or room resource multiplier.
+      local scene = sceneName()
+      assert(scene == "house" or scene == "courtyard", "hades.error.worldUnavailable")
+    end
+    local data = definition(params.reward)
+    if room ~= nil then assert(rewardSourceEligible(data), "hades.error.worldUnavailable") end
     if data.kind == "loot" then
       beginWorldMutation()
       if params.reward == "WeaponUpgrade" then
@@ -3039,7 +3065,7 @@ world = (function()
       beginWorldMutation()
       local id = SpawnObstacle({ Name = params.reward, DestinationId = unit.ObjectId, Group = "Standing", OffsetX = 100 })
       local reward = CreateConsumableItem(id, params.reward, 0)
-      ApplyConsumableItemResourceMultiplier(CurrentRun.CurrentRoom, reward)
+      if room ~= nil then ApplyConsumableItemResourceMultiplier(room, reward) end
       ExtractValues(unit, reward, reward)
       ActivatedObjects[id] = reward
     end
