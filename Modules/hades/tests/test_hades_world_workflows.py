@@ -23,6 +23,10 @@ SaveIgnores = {}
 GameState = { Resources = { MetaPoints = 10 }, LifetimeResourcesGained = { MetaPoints = 20 } }
 CurrentRun = { Hero = { ObjectId = 10, Health = 50, MaxHealth = 50, Traits = {} }, Money = 5,
   BiomeDepthCache = 8, RoomCreations = {}, CurrentRoom = { Name = "A_Combat01", RoomSetName = "Tartarus" } }
+-- RoomManager.lua SetupHeroObject rebinds the House Hero to the active map.
+function SetupHeroObject(run)
+  run.Hero.ObjectId = run.Hero.ObjectId + 1000
+end
 local originalRoom = CurrentRun.CurrentRoom
 originalRoom.ChallengeEncounterName = "NativeDefault"
 RoomSetData = { Tartarus = {
@@ -416,6 +420,15 @@ assert(#loot == 3, "native source gating was bypassed")
 runtime.spawn_reward(params({ reward = "GemDrop" }))
 assert(consumable.Cost == 0 and consumable.multiplied and consumable.extracted == 10)
 assert(ActivatedObjects[consumable.ObjectId] == consumable)
+local originalResourceMultiplier = ApplyConsumableItemResourceMultiplier
+ApplyConsumableItemResourceMultiplier = nil
+local beforeMissingMultiplierSpawn = spawned
+local missingMultiplierOk, missingMultiplierError = pcall(runtime.spawn_reward, params({ reward = "GemDrop" }))
+assert(not missingMultiplierOk
+    and tostring(missingMultiplierError):find("hades.error.worldUnavailable", 1, true)
+    and spawned == beforeMissingMultiplierSpawn,
+  "a missing run-room multiplier was discovered only after spawning the pickup")
+ApplyConsumableItemResourceMultiplier = originalResourceMultiplier
 local rewardDoor = world().doors[1]
 runtime.apply_world_exit({
   roomId = originalRoomId, doorToken = rewardDoor.doorToken,
@@ -1433,44 +1446,94 @@ CurrentRun.CurrentRoom.Name = runRoomName
 
 local endedRunRoomId = world().roomId
 local endedRunRoom = CurrentRun.CurrentRoom
-CurrentDeathAreaRoom = { Name = "DeathArea" }
+local previousHouseHeroId = CurrentRun.Hero.ObjectId
 CurrentRun.Hero.IsDead = true
+CurrentDeathAreaRoom = { Name = "DeathArea" }
+SetupHeroObject(CurrentRun)
+assert(CurrentRun.Hero.ObjectId ~= previousHouseHeroId and CurrentRun.Hero.IsDead == true,
+  "House fixture did not rebind the dead run Hero to its native House owner")
 local houseObservation = runtime.status()
 assert(houseObservation.scene == "house" and houseObservation.roomName == "DeathArea"
     and houseObservation.world == nil,
   "House observation exposed the ended run's stale room")
+local originalResourceMultiplier = ApplyConsumableItemResourceMultiplier
+ApplyConsumableItemResourceMultiplier = nil
+local beforeHouseSpawn = spawned
 consumable = nil
 local houseRewardOk, houseRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
 assert(houseRewardOk, tostring(houseRewardError))
-assert(consumable ~= nil and consumable.Name == "GemDropRunProgress"
+assert(spawned == beforeHouseSpawn + 1 and consumable ~= nil and consumable.Name == "GemDropRunProgress"
     and consumable.Cost == 0 and consumable.multiplied ~= true,
   "House reward generation must resolve the native run-progress pickup without a stale room multiplier")
+ApplyConsumableItemResourceMultiplier = originalResourceMultiplier
 assert(CurrentRun.CurrentRoom == endedRunRoom, "House reward generation rewrote the ended run room")
+
+local beforeStaleRoomSpawn = spawned
 local staleHouseRewardOk, staleHouseRewardError = pcall(runtime.spawn_reward,
   { roomId = endedRunRoomId, reward = "GemDrop" })
-assert(not staleHouseRewardOk and tostring(staleHouseRewardError):find("hades.error.staleRoom", 1, true),
-  "a stale ended-run room token was accepted in the House")
+assert(not staleHouseRewardOk and tostring(staleHouseRewardError):find("hades.error.staleRoom", 1, true)
+    and spawned == beforeStaleRoomSpawn,
+  "a stale ended-run room token was accepted or spawned a pickup in the House")
+
+local beforeHouseLoot = #loot
+local houseLootOk, houseLootError = pcall(runtime.spawn_reward, { reward = "AthenaUpgrade" })
+assert(houseLootOk, tostring(houseLootError))
+assert(#loot == beforeHouseLoot + 1 and loot[#loot].ForceLootName == "AthenaUpgrade"
+    and loot[#loot].SpawnPoint == CurrentRun.Hero.ObjectId,
+  "House loot generation did not use the reattached Hero as its native owner")
 
 _threads = {}
+local beforeQueuedHouseSpawn = spawned
+consumable = nil
 local pendingHouseReward = runtime.submit_world_command("house-reward", "spawn_reward",
   { [1] = { reward = "GemDrop" }, n = 1 })
 assert(pendingHouseReward.state == "pending" and #_threads == 1,
   "roomless House reward command was not queued for the live Hero")
-assert(coroutine.resume(_threads[1].thread))
+local queuedHouseResumeOk = coroutine.resume(_threads[1].thread)
+assert(queuedHouseResumeOk)
 local completedHouseReward = runtime.world_command_result("house-reward")
-assert(completedHouseReward.state == "complete",
-  "roomless House reward command did not complete")
+assert(completedHouseReward.state == "complete" and spawned == beforeQueuedHouseSpawn + 1
+    and consumable ~= nil,
+  "roomless House reward command did not complete exactly one pickup spawn")
 
 _threads = {}
+local beforeStaleHouseSpawn = spawned
+consumable = nil
 local pendingHouseRebind = runtime.submit_world_command("house-rebind", "spawn_reward",
   { [1] = { reward = "GemDrop" }, n = 1 })
 assert(pendingHouseRebind.state == "pending")
 CurrentDeathAreaRoom.Name = "DeathAreaBedroom"
-coroutine.resume(_threads[1].thread)
+local staleHouseResumeOk = coroutine.resume(_threads[1].thread)
+assert(staleHouseResumeOk)
 local staleHouseCommand = runtime.world_command_result("house-rebind")
-assert(staleHouseCommand.state == "error" and staleHouseCommand.error == "hades.error.staleTarget",
-  "deferred House reward command survived an in-place scene owner change")
+assert(staleHouseCommand.state == "error" and staleHouseCommand.error == "hades.error.staleTarget"
+    and spawned == beforeStaleHouseSpawn and consumable == nil,
+  "deferred House reward command survived an in-place scene owner change or spawned a pickup")
 CurrentDeathAreaRoom.Name = "DeathArea"
+
+local previousCourtyardHeroId = CurrentRun.Hero.ObjectId
+CurrentDeathAreaRoom.Name = "RoomPreRun"
+SetupHeroObject(CurrentRun)
+assert(CurrentRun.Hero.ObjectId ~= previousCourtyardHeroId)
+local beforeCourtyardSpawn = spawned
+consumable = nil
+ApplyConsumableItemResourceMultiplier = nil
+local courtyardRewardOk, courtyardRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
+assert(courtyardRewardOk, tostring(courtyardRewardError))
+assert(spawned == beforeCourtyardSpawn + 1 and consumable ~= nil
+    and consumable.Name == "GemDropRunProgress" and consumable.multiplied ~= true,
+  "Courtyard reward generation did not use the reattached Hero without a stale run-room multiplier")
+ApplyConsumableItemResourceMultiplier = originalResourceMultiplier
+CurrentDeathAreaRoom.Name = "DeathArea"
+
+local liveHouseHero = CurrentRun.Hero
+CurrentRun.Hero = nil
+local beforeMissingHeroSpawn = spawned
+local missingHeroOk, missingHeroError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
+assert(not missingHeroOk and tostring(missingHeroError):find("hades.error.heroNotReady", 1, true)
+    and spawned == beforeMissingHeroSpawn,
+  "roomless reward generation succeeded after the native House Hero owner disappeared")
+CurrentRun.Hero = liveHouseHero
 
 -- A roomless reward is valid only while a live hub scene owns the Hero.
 CurrentDeathAreaRoom = nil
