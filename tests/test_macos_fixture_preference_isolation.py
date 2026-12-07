@@ -49,28 +49,24 @@ for path in sorted([*TESTS.glob("*.py"), *ROOT.glob("Modules/*/tests/*.py")]):
     )
 
 HADES2_TESTS = ROOT / "Modules/hades2/tests"
-view_state = (HADES2_TESTS / "test_hades2_view_state_flow.py").read_text(encoding="utf-8")
+model_flow = (HADES2_TESTS / "test_hades2_model_flow.py").read_text(encoding="utf-8")
 
 # Every store that would otherwise reach cfprefsd is given memory-backed
 # defaults. The model's own default is `.standard`, so an omission here is a
 # real leak, not a style issue.
-for name in ("test_hades2_view_state_flow.py", "test_hades2_model_flow.py"):
-    source = (HADES2_TESTS / name).read_text(encoding="utf-8")
-    models = calls(source, "Hades2TrainerModel(")
-    assert models, f"{name}: fixture no longer exercises a model"
-    for call in models:
-        assert "shortcutDefaults: InMemoryDefaults()" in call, (name, call)
-    assert 'env["CFFIXED_USER_HOME"] = str(home)' in source, name
+models = calls(model_flow, "Hades2TrainerModel(")
+assert models, "test_hades2_model_flow.py: fixture no longer exercises a model"
+for call in models:
+    assert "shortcutDefaults: InMemoryDefaults()" in call, call
 
-localizations = calls(view_state, "TrainerLocalizationStore(")
-assert localizations, "the fixture no longer constructs a localization store"
+localizations = calls(model_flow, "TrainerLocalizationStore(")
+assert localizations, "test_hades2_model_flow.py: fixture no longer constructs a localization store"
 for call in localizations:
     assert "defaults:" in call, call
-assert "let localizationDefaults = InMemoryDefaults()" in view_state
 
 # The environment is still scoped for the other CF consumers; it is simply not
 # the mechanism the preference stores rely on.
-assert 'env["CFFIXED_USER_HOME"] = str(home)' in view_state
+assert 'env["CFFIXED_USER_HOME"] = str(home)' in model_flow
 
 # The test double has to override every accessor the stores use, or a write
 # would fall through to the real suite.

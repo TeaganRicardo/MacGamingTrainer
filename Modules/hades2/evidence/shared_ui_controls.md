@@ -95,8 +95,8 @@ focus, resource identity and lock semantics remain unchanged.
 
 ## Verification boundary
 
-`test_runtime_text_edit_completion.py` exercises native controls, bilingual row
-geometry/clipping, rarity toggles, occurrence edits and reset/generation.
+`Modules/hades2/tests/test_hades2_model_flow.py` exercises headless numeric completion,
+validation, lock lifecycles, feedback issues, and workbench search contracts.
 `test_hades2_boon_rarity_control.py` covers fresh/legacy preference projection,
 the native rarity floor, preservation of special/higher rarities, native return
 values and disabling the effect. These isolated fixtures do not establish

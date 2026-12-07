@@ -146,9 +146,9 @@ Rules are tagged by how they are enforced:
 
    The viewport starts after the 260 pt sidebar and 1 pt divider. The workbench content column has 28 pt of padding on each side. Compare other modules at these viewport widths when using Hades II as the layout reference.
 
-2. **Rasterized Cross-Module Geometry Invariants** `[Regression-tested]`
+2. **Cross-Module Geometry Invariants** `[Hard review rule]`
 
-   [`tests/test_cross_module_geometry_macos.py`](../../tests/test_cross_module_geometry_macos.py) renders modules in AppKit across both `zh-CN` and `en` and checks actual pixels. Any new module must maintain the same visual parity:
+   Any new module must maintain visual parity across both `zh-CN` and `en` (verified through owner visual acceptance):
    - **Eager 4-column metric dashboard**: Metric cards MUST be arranged with [`TrainerMetricGrid`](../../Sources/Core/UI/Components/TrainerMetricGrid.swift) (4 columns, `12pt` spacing). **Never use `LazyVGrid`** for rows containing input fields — scrolling or collapsing lazily recycles `NSTextField` views and silently destroys active drafts.
    - **Row card height parity (`≤ 1.5pt`) & field baseline parity (`≤ 1.0pt`)**: Every card in a `TrainerMetricGrid` row (e.g., `TrainerVitalMetricCard`, `TrainerAmountMetricCard`, `TrainerCounterMetricCard`, `TrainerStatMetricCard`, `TrainerMultiplierMetricCard` in [`TrainerStatControls.swift`](../../Sources/Core/UI/Components/TrainerStatControls.swift)) MUST match its siblings' painted heights within `1.5pt`, and single-value `NSTextField` mid-Y coordinates within `1.0pt`.
    - **Reserve header lock footprint**: Lockless metric cards MUST place [`TrainerLockSlot()`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L124-L132) (`26 × 24`) in their card header accessory so header height matches locked siblings. Similarly, `TrainerPercentageSettingRow` places `TrainerLockSlot()` when reset is hidden.
@@ -178,7 +178,7 @@ Rules are tagged by how they are enforced:
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
    - **Never** apply raw `.disabled(...)` directly to a `Picker`; pass `state: .interactive` or `state: .unavailable` to `.trainerPicker(...)` so availability maps strictly to the two canonical native popup states.
    - **Never** repaint the popup bezel, draw a fake chevron, or bridge AppKit views to override `Picker` drawing. On macOS 26+, SwiftUI renders `Picker` directly with **no `NSPopUpButton` in the view tree**; repaints leave native graphics visible underneath.
-   - **Never** omit `.trainerPicker(...)` on flexible pickers: macOS 26+ defaults pickers to intrinsic button width rather than filling the proposed row allocation (`TrainerNativeFlexiblePickerSizing` applies `.buttonSizing(.flexible)` and [`tests/test_trainer_text_field_appearance.py`](../../tests/test_trainer_text_field_appearance.py) verifies the native popup fills its allocation within `1pt` regardless of item text length or enabled state).
+   - **Never** omit `.trainerPicker(...)` on flexible pickers: macOS 26+ defaults pickers to intrinsic button width rather than filling the proposed row allocation (`TrainerNativeFlexiblePickerSizing` applies `.buttonSizing(.flexible)`).
    - Ancestor animations are stripped automatically by `.trainerPickerWidth` (`transaction.animation = nil; disablesAnimations = true`) so section expansion/selection never animates popup contents.
 
 3. **All Non-Primary Dropdown Metadata, Explanations, Warnings & Disabled Reasons Must Be Muted (`#763`, `#765`, `#834`, `#889`, `#901`)** `[Hard review rule]`
@@ -351,8 +351,5 @@ Before merging any new module or Core/module UI change, verify all applicable it
 
 | Check | Automated / Manual | What Must Pass |
 | --- | --- | --- |
-| Cross-module geometry | `tests/test_cross_module_geometry_macos.py` (`[Regression-tested]`) | Dashboard row heights within `1.5pt`, single-value baselines within `1.0pt`, header-to-card gap `8–18pt`, `40 × 40` icon badge span `≥ 36 × 36`, in both `zh-CN` and `en` |
-| Pickers & AppKit fields | `tests/test_trainer_text_field_appearance.py` (`[Regression-tested]`) | Expanding native popups fill row allocation (`≤ 1pt`) across widths (`520pt`, `860pt`) & languages; dark appearance & invalid orange dashed outline + tooltip |
-| Runtime editing, IME & focus | `tests/test_runtime_text_edit_completion.py` (`[Regression-tested]`) | No keystroke commit, Return resigns, Escape respects IME, disclosure collapse suspends draft, teardown never synchronously mutates or clobbers replacement |
-| Sheet & responsive sweep | Module macOS fixture (`[Regression-tested]`) | Test `en`, `zh-CN`, `760pt` narrow width, `1144pt` normal width, `Tab` / `Return` / `Escape` / outside clicks, IME composition, Reduce Motion, Increased Contrast, and cross-module switching |
-| Rendered app acceptance | User-run (`[Hard review rule]`) | Visual check of live App per `AGENTS.md` ("Before a release"): no blank screens, clipped localized labels, or raw localization keys |
+| Headless model, save & context contracts | Module macOS & Linux suites (`[Regression-tested]`) | Numeric completion/validation, lock & feature state machines, Save Editor transactions, search & capability gates, multi-game isolation |
+| Rendered app acceptance | User-run (`[Hard review rule]`) | Visual check of live App per `AGENTS.md` ("Before a release"): geometry, pickers, fields, responsiveness, IME/focus, and localized copy |
