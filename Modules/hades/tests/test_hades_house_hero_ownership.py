@@ -124,7 +124,42 @@ for _, name in ipairs(runOnly) do
   assert(runState.activeFeatures[name] == true and runState.dormantFeatures[name] == false,
     "run-only feature was not active in a run room: " .. name)
 end
+-- Partial native hook installation still has a real forced-reroll path.
+local assignRoomHook = runtime.hooks.AssignRoomToExitDoor
+runtime.hooks.AssignRoomToExitDoor = nil
+assert(runtime.status().activeFeatures.forceRerolls == true,
+  "force rerolls was reported dormant while the native menu permission hook remained available")
+runtime.hooks.AssignRoomToExitDoor = assignRoomHook
+local metaSelectionHook = runtime.hooks.IsMetaUpgradeSelected
+runtime.hooks.IsMetaUpgradeSelected = nil
+assert(runtime.status().activeFeatures.forceRerolls == true,
+  "force rerolls was reported dormant while the native door assignment hook remained available")
+runtime.hooks.IsMetaUpgradeSelected = metaSelectionHook
 assert(CreateBoonLootButtons() == true, "force rerolls did not reach the native run menu owner")
+
+-- The same Legendary/Duo candidates must be forced in a run and dormant in a hub.
+GetEligibleUpgrades = function()
+  return {
+    { ItemName = "LegendaryTrait", Type = "Trait" },
+    { ItemName = "DuoTrait", Type = "Trait" },
+  }
+end
+runtime.set_boon_rarity("Heroic", true, true)
+local runForcedBoon = {
+  Name = "ZeusUpgrade",
+  RarityChances = { Common = 0, Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
+  allowed = { Rare = true, Epic = true },
+  seedOptions = {
+    { ItemName = "ZeusTrait", Rarity = "Heroic" },
+    { ItemName = "AthenaTrait", Rarity = "Heroic" },
+    { ItemName = "PoseidonTrait", Rarity = "Heroic" },
+  },
+}
+SetTraitsOnLoot(runForcedBoon)
+assert(runForcedBoon.UpgradeOptions[1].ItemName == "ZeusTrait"
+    and runForcedBoon.UpgradeOptions[2].ItemName == "DuoTrait"
+    and runForcedBoon.UpgradeOptions[3].ItemName == "LegendaryTrait",
+  "Legendary/Duo sub-options did not produce their native run-room offer")
 CurrentRun.Money = 100
 AddMoney(10, "RoomReward")
 assert(CurrentRun.Money == 120, "money multiplier did not affect a run reward")
@@ -187,15 +222,7 @@ local _, _, houseRarity = SetTraitsOnLoot({
 }, {})
 assert(houseRarity == "Common", "boon rarity hook leaked into the House")
 
--- Legendary/Duo are sub-options of the run-owned rarity feature. A live Hero
--- in the House must keep them dormant even if a transient reward is generated.
-GetEligibleUpgrades = function()
-  return {
-    { ItemName = "LegendaryTrait", Type = "Trait" },
-    { ItemName = "DuoTrait", Type = "Trait" },
-  }
-end
-runtime.set_boon_rarity("Heroic", true, true)
+-- The same forced-boon candidates stay dormant in the House.
 local houseForcedBoon = {
   Name = "ZeusUpgrade",
   RarityChances = { Common = 0, Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
