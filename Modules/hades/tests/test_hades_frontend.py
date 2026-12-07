@@ -1513,14 +1513,32 @@ func pump(_ seconds: TimeInterval = 0.1) {
                   && (houseRewardParams?["target"] as? [String: String])?["heroId"] == "run:hero:1",
                   "House reward request retained an ended-run room token or lost its Hero owner")
 
-            // Permanent equipment selection uses GameState's native owner and
-            // must not be described as a transient run edit.
+            // Ordinary traits are run-owned and must warn; Keepsake and
+            // Companion selections are persistent equipment-owner mutations.
+            let boon = model.catalog.first { $0.kind == "boon" && $0.acquirable != false }!
+            model.selectedExactTrait = boon.id
+            model.acquisitionRarity = boon.rarities.first!
+            _ = model.activateAcquisition(.exact, confirmationRequired: false)
+            check(model.acquireSelectedTrait(), "House boon acquisition did not dispatch")
+            wait("ordinary House boon acquisition produces a reset warning") {
+                !model.busy && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+
             let keepsake = model.catalog.first { $0.kind == "keepsake" && $0.acquirable != false }!
             model.selectedExactTrait = keepsake.id
             model.acquisitionRarity = keepsake.rarities.first!
             _ = model.activateAcquisition(.exact, confirmationRequired: false)
             check(model.acquireSelectedTrait(), "House Keepsake acquisition did not dispatch")
             wait("persistent Keepsake acquisition does not emit a run-reset warning") {
+                !model.busy && model.feedback?.text.key != warningKey
+                    && model.feedback?.text.key != rewardWarningKey
+            }
+            let companion = model.catalog.first { $0.kind == "companion" && $0.acquirable != false }!
+            model.selectedExactTrait = companion.id
+            model.acquisitionRarity = companion.rarities.first!
+            _ = model.activateAcquisition(.exact, confirmationRequired: false)
+            check(model.acquireSelectedTrait(), "House Companion acquisition did not dispatch")
+            wait("persistent Companion acquisition does not emit a run-reset warning") {
                 !model.busy && model.feedback?.text.key != warningKey
                     && model.feedback?.text.key != rewardWarningKey
             }
