@@ -91,6 +91,12 @@ local function castRefills(unit)
   UpdateAmmoUI({ Ammo = 0 })
   return #refills == 1 and refills[1] == tostring(unit.ObjectId) .. ":RangedWeapon"
 end
+local function hasTrait(unit, name)
+  for _, trait in pairs(unit.Traits or {}) do
+    if trait.Name == name then return true, trait end
+  end
+  return false
+end
 
 -- In a run: every Hero-owned control is mounted and observed.
 local unit = CurrentRun.Hero
@@ -183,6 +189,50 @@ AddResource("Gems", 3, "NativeReward")
 assert(GameState.Resources.Gems == gems + 6, "House resource gain was not multiplied")
 assert(castRefills(unit), "House Cast was not refilled")
 
+-- Hero- and run-owned one-shots remain available while their native owners
+-- exist. Their values/ordinary traits are replaced by StartNewRun.
+runtime.set_value("health", 37)
+runtime.set_value("money", 77)
+runtime.set_value("rerolls", 4)
+assert(unit.Health == 37 and CurrentRun.Money == 77 and CurrentRun.NumRerolls == 4,
+  "House one-shot edits were blocked despite live native owners")
+runtime.set_resource("Gems", 40)
+runtime.gain_resource({ resource = "Gems", amount = 5 })
+local permanentGems = GameState.Resources.Gems
+assert(permanentGems == 45, "permanent resources remain editable in the House")
+runtime.gain_resource({ resource = "Money", amount = 5 })
+assert(CurrentRun.Money == 82, "House run money can be granted while CurrentRun exists")
+
+runtime.add_trait("ChaosTrait", "Rare", 1)
+runtime.add_trait("KeepsakeTrait", "Rare", 1)
+runtime.add_trait("FuryAssistTrait", "Legendary", 1)
+assert(hasTrait(unit, "ChaosTrait"), "ordinary run traits remain editable in the House")
+assert(GameState.LastAwardTrait == "KeepsakeTrait"
+  and GameState.KeepsakeChambers.KeepsakeTrait == 25,
+  "Keepsake acquisition must update the native selection and chamber-progress owners")
+assert(GameState.LastAssistTrait == "FuryAssistTrait"
+  and GameState.AssistUnlocks.FuryAssistTrait == 4,
+  "Companion acquisition must update the native selection and unlock owners")
+assert(unit.Weapons.FuryAssistWeapon == true and #unit.AssistWeapons == 1,
+  "Companion acquisition must use the native referenced-weapon and assist owners")
+
+local chaosID
+for _, trait in ipairs(runtime.status().traits) do
+  if trait.name == "ChaosTrait" then chaosID = trait.instanceId end
+end
+assert(chaosID ~= nil, "House trait observation omitted the ordinary trait")
+_threads = {}
+local pendingTrait = runtime.submit_trait_command(
+  "house-room-change", "remove_trait", { [1] = chaosID, n = 1 })
+assert(pendingTrait.state == "pending", "House trait commands should queue with a live Hero owner")
+CurrentDeathAreaRoom.Name = "DeathAreaBedroom"
+coroutine.resume(_threads[1].thread)
+local staleTrait = runtime.trait_command_result("house-room-change")
+assert(staleTrait.state == "error" and staleTrait.error == "hades.error.staleTarget",
+  "a deferred trait command must reject an in-place House room change")
+assert(hasTrait(unit, "ChaosTrait"), "a stale House trait command mutated the Hero")
+CurrentDeathAreaRoom.Name = "DeathArea"
+
 -- The Courtyard: a new map binds a new unit; combat controls follow it.
 unit.Health = 30
 deathAreaRoomTransition("RoomPreRun")
@@ -229,6 +279,26 @@ local newState = assertActive("new run", newHero, heroOwned)
 assert(newState.scene == "run" and newState.heroId ~= courtyardState.heroId)
 assert(castRefills(newHero), "the new run's Cast was not refilled")
 assert(houseHero.properties.Speed == houseSpeed, "the new run's mount changed the House Hero")
+assert(CurrentRun.Money == 0 and CurrentRun.NumRerolls == 0,
+  "run-owned balances must reset with StartNewRun")
+assert(newHero.Health == 50 and not hasTrait(newHero, "ChaosTrait"),
+  "Hero health and ordinary run traits must not transfer into the new run")
+assert(GameState.Resources.Gems == permanentGems,
+  "permanent resource edits must survive StartNewRun")
+assert(GameState.LastAwardTrait == "KeepsakeTrait" and GameState.LastAssistTrait == "FuryAssistTrait",
+  "native Keepsake and Companion selections must survive StartNewRun")
+EquipKeepsake(newHero)
+EquipReferencedWeapons(TraitData.FuryAssistTrait)
+EquipAssist(newHero)
+local equippedKeepsake, keepsakeTrait = hasTrait(newHero, "KeepsakeTrait")
+local equippedCompanion, companionTrait = hasTrait(newHero, "FuryAssistTrait")
+assert(equippedKeepsake and keepsakeTrait.Rarity == "Rare",
+  "native EquipKeepsake must re-equip the persistent selection at its stored rank")
+assert(equippedCompanion and companionTrait.Rarity == "Legendary",
+  "native EquipAssist must re-equip the persistent selection at its stored rank")
+AddAssistWeapons(newHero, companionTrait)
+assert(newHero.Weapons.FuryAssistWeapon == true and #newHero.AssistWeapons == 1,
+  "the native Companion equipment path must restore its referenced weapon")
 
 print("hades_house_hero_ownership_ok")
 '''
