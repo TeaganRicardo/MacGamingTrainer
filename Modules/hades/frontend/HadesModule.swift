@@ -944,7 +944,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func setTraitUses(_ trait: HadesCurrentTrait, uses: Int, target: HadesHeroTarget?) {
-        let removesPersistentEquipment = uses == 0 && trait.canExpire && isPersistentEquipmentTrait(trait.name)
+        let removesPersistentEquipment = uses == 0 && trait.canExpire == true
+            && isPersistentEquipmentTrait(trait.name)
         sendToHero(
             .setTraitUses(instanceID: trait.instanceId, uses: uses),
             target: target, operation: "hades.remainingUses",
