@@ -1146,6 +1146,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 defer { model.applyBackendPayload(liveState) }
 
                 let resourceToggle = HadesFeature.resourceMultiplierEnabled
+                let resourceMultiplier = HadesFeature.resourceMultiplier
                 let moneyToggle = HadesFeature.moneyMultiplierEnabled
                 var ownerState = liveState
                 ownerState["features"] = [resourceToggle.rawValue: true, moneyToggle.rawValue: true]
@@ -1158,6 +1159,8 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 check(phase(resourceToggle) == .mismatch
                       && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .unconfirmed,
                       "a loaded save without a Hero hid the unconfirmed resource multiplier")
+                check(model.featurePresentation(resourceMultiplier).canActivate,
+                      "the numeric resource multiplier did not follow the loaded save owner")
                 check(phase(moneyToggle) == .waiting
                       && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .deferred,
                       "a loaded save made the Hero-owned money multiplier ready")
@@ -1169,6 +1172,8 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 check(phase(resourceToggle) == .waiting
                       && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .deferred,
                       "a ready Hero made the resource multiplier ready without a loaded save")
+                check(!model.featurePresentation(resourceMultiplier).canActivate,
+                      "the numeric resource multiplier ignored the missing save owner")
                 check(phase(moneyToggle) == .mismatch
                       && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .unconfirmed,
                       "a ready Hero lost its unconfirmed money multiplier without a loaded save")
