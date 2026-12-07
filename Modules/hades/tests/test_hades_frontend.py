@@ -1484,16 +1484,23 @@ func pump(_ seconds: TimeInterval = 0.1) {
             // A status/SwiftUI transition can briefly retain the ended run's
             // world observation. Hub dispatch must still prefer Hero ownership.
             houseState["world"] = [
-                "roomId": "run:ended:room", "doors": [],
-                "canFish": false, "canChaos": false, "objects": []
+                "roomId": "run:ended:room",
+                "doors": [["id": "ended-door", "number": 1, "reward": "AthenaUpgrade"]],
+                "canFish": true, "canChaos": true, "objects": ["trove"],
+                "occurrenceTargets": [["id": "ended-occurrence", "kind": "character", "sourceId": "Achilles"]]
             ]
+            houseState["canOpenSellTraits"] = true
             houseState["moneyLocked"] = false
             try JSONSerialization.data(withJSONObject: houseState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("House scene retains the ended room observation without enabling room ownership") {
+            wait("House scene discards the ended run's world and keeps Hero-owned rewards available") {
                 !model.busy && model.scene == "house" && model.heroReady
-                    && model.world?.roomId == "run:ended:room" && model.canSpawnReward
+                    && model.world == nil && model.canSpawnReward
+                    && !model.canSelectWorldExit && !model.canSelectWorldOccurrence
+                    && !model.canSelectChamberObject && !model.canOpenSellTraitsAction
             }
+            check(!model.generateFishing() && !model.generateChaosGate(),
+                  "House retained an enabled run-owned fishing or Chaos Gate action")
             let warningKey = "hades.warning.runOwnedReset"
             let rewardWarningKey = "hades.warning.spawnedRewardReset"
             let healthFeedbackBefore = model.feedback?.id
@@ -1587,6 +1594,22 @@ func pump(_ seconds: TimeInterval = 0.1) {
             }
             check(commands().filter { $0["command"] as? String == "update_trait" }.count == companionUpdateCount + 1,
                   "Companion update did not dispatch exactly once")
+
+            var courtyardState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            courtyardState["scene"] = "courtyard"
+            courtyardState["roomName"] = "RoomPreRun"
+            courtyardState["world"] = houseState["world"]
+            courtyardState["canOpenSellTraits"] = true
+            try JSONSerialization.data(withJSONObject: courtyardState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("Courtyard also discards retained run-world observations") {
+                !model.busy && model.scene == "courtyard" && model.world == nil && model.canSpawnReward
+                    && !model.canSelectWorldExit && !model.canSelectWorldOccurrence
+                    && !model.canSelectChamberObject && !model.canOpenSellTraitsAction
+            }
+            check(!model.generateFishing() && !model.generateChaosGate(),
+                  "Courtyard retained an enabled run-owned fishing or Chaos Gate action")
+
             for connected in [true,false] {
                 try setConnection(connected,heroReady:false)
                 model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }

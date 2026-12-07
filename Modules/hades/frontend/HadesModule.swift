@@ -184,7 +184,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         return world?.objects.contains(selectedChamberObject) == true
     }
     var canOpenSellTraitsAction: Bool {
-        canMutate && canAcceptRuntimeAction && canOpenSellTraits
+        scene == "run" && canMutate && canAcceptRuntimeAction && canOpenSellTraits
     }
     func showWorkbenchSection(_ section: HadesWorkbenchSection) {
         if section == .values { numericControlsExpanded = true }
@@ -695,7 +695,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @discardableResult
     func worldAction(_ request: HadesRequest, roomID: String?, operation: String,
                      repeatableSpawn: Bool = false, completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard let roomID, roomID == world?.roomId else {
+        guard scene == "run", let roomID, roomID == world?.roomId else {
             presentFeedback(TrainerTextToken(key: "hades.error.staleRoom"), tone: .warning)
             return false
         }
@@ -1415,8 +1415,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         resources = heroObserved ? (state.resources ?? [:]) : [:]
         resourceLocks = state.resourceLocks ?? [:]
         traits = state.traits ?? []
-        canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)
-        world = state.world
+        // Hub scenes can briefly receive a retained world observation from the ended run.
+        // Keep all room-owned UI and actions tied to an actual run scene.
+        canOpenSellTraits = heroObserved && scene == "run" && (state.canOpenSellTraits ?? false)
+        world = scene == "run" ? state.world : nil
         repairWorldActionSelection()
     }
 
