@@ -1415,6 +1415,22 @@ runtime.cancel_world_exit({
 })
 
 -- House/Courtyard retain CurrentRun, but no longer own its previous room.
+-- A run-room object can retain identity while its native Name changes.
+-- Deferred work must still reject that stale source-room observation.
+local runRoomName = CurrentRun.CurrentRoom.Name
+consumable = nil
+_threads = {}
+local pendingRunRoomRename = runtime.submit_world_command("run-room-rename", "spawn_reward",
+  { [1] = { roomId = world().roomId, reward = "GemDrop" }, n = 1 })
+assert(pendingRunRoomRename.state == "pending")
+CurrentRun.CurrentRoom.Name = "A_CombatRenamed"
+coroutine.resume(_threads[1].thread)
+local staleRunRoomCommand = runtime.world_command_result("run-room-rename")
+assert(staleRunRoomCommand.state == "error" and staleRunRoomCommand.error == "hades.error.staleTarget",
+  "deferred world action survived an in-place run-room change")
+assert(consumable == nil, "stale deferred run-room action spawned a reward")
+CurrentRun.CurrentRoom.Name = runRoomName
+
 local endedRunRoomId = world().roomId
 local endedRunRoom = CurrentRun.CurrentRoom
 CurrentDeathAreaRoom = { Name = "DeathArea" }
