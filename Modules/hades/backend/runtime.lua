@@ -666,13 +666,17 @@ local function installHooks()
       end
       local native = door.CanBeRerolled
       local result = table.pack(original(door, room, ...))
+      local nativeMetaQueryAvailable = type(runtime.nativeMetaSelected) == "function"
+      local nativeRerollSelected = nativeMetaQueryAvailable
+        and runtime.nativeMetaSelected("RerollMetaUpgrade") == true
       if runtime.features.forceRerolls and ownerRoom ~= nil
           and CurrentRun == ownerRun and hero() == ownerHero and activeRunRoom() == ownerRoom
-          and door.CanBeRerolled and not native
-          and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
+          and nativeMetaQueryAvailable and door.CanBeRerolled and not native and not nativeRerollSelected then
         runtime.rerollDoors[door] = { run = ownerRun, room = ownerRoom, targetRoom = room, native = native }
       end
-      world.didAssignDoor(door, previous, room)
+      if ownerRoom ~= nil and CurrentRun == ownerRun and hero() == ownerHero and activeRunRoom() == ownerRoom then
+        world.didAssignDoor(door, previous, room)
+      end
       return table.unpack(result, 1, result.n)
     end
   end)
@@ -980,7 +984,7 @@ function runtime.status()
     -- Either native permission query or door assignment can produce a forced
     -- reroll path; status must reflect partial hook availability accurately.
     forceRerolls = runtime.hooks.IsMetaUpgradeSelected ~= nil
-      or runtime.hooks.AssignRoomToExitDoor ~= nil,
+      or (runtime.hooks.AssignRoomToExitDoor ~= nil and type(runtime.nativeMetaSelected) == "function"),
     boonRarityEnabled = runtime.hooks.SetTraitsOnLoot ~= nil,
     moneyMultiplierEnabled = runtime.hooks.AddMoney ~= nil,
   }
