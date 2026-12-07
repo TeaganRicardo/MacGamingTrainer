@@ -1450,6 +1450,17 @@ assert(#loot == lootBefore + 1 and loot[#loot].ForceLootName == "HermesUpgrade"
     and loot[#loot].SpawnPoint == CurrentRun.Hero.ObjectId,
   "the House evaluated reward eligibility against the ended run")
 
+-- Outside mailbox mode a Generate request is a deferred world command; one
+-- queued in the House completes there.
+_threads = {}
+consumable = nil
+local houseQueued = runtime.submit_world_command("house-reward", "spawn_reward",
+  { [1] = { reward = "GemDrop" }, n = 1 })
+assert(houseQueued.state == "pending" and #_threads == 1)
+assert(coroutine.resume(_threads[1].thread))
+assert(runtime.world_command_result("house-reward").state == "complete" and consumable ~= nil,
+  "a roomless reward queued in the House did not complete")
+
 CurrentDeathAreaRoom = { Name = "RoomPreRun" }
 local courtyard = runtime.status()
 assert(courtyard.scene == "courtyard" and courtyard.world == nil)

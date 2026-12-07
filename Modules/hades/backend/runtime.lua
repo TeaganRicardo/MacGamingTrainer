@@ -665,7 +665,7 @@ local function installHooks()
       end
       local native = door.CanBeRerolled
       local result = table.pack(original(door, room, ...))
-      if runtime.features.forceRerolls and activeRunRoom() and door.CanBeRerolled and not native
+      if runtime.features.forceRerolls and door.CanBeRerolled and not native
           and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
         runtime.rerollDoors[door] = { run = CurrentRun, room = CurrentRun.CurrentRoom, targetRoom = room, native = native }
       end
@@ -859,15 +859,14 @@ local function installHooks()
     hook(name, function(original)
       return function(...)
         local args = table.pack(...)
-        local runRoom = activeRunRoom() ~= nil
-        if not (runtime.features.forceRerolls and runRoom)
+        if not runtime.features.forceRerolls
             and (name == "AttemptBoonLootReroll" or name == "AttemptPanelReroll")
             and not runtime.nativeMetaSelected("RerollPanelMetaUpgrade") then return end
         local run, unit = getRun(args), hero()
         local key = coroutine.running() or mainThread
         local previous = runtime.rerollLeases[key]
         local cost = getCost(args)
-        if runtime.features.rerollsNoDecrease and runRoom and run and unit and finite(cost) and cost > 0 then
+        if runtime.features.rerollsNoDecrease and activeRunRoom() and run and unit and finite(cost) and cost > 0 then
           runtime.rerollLeases[key] = { run = run, unit = unit, before = run.NumRerolls or 0, cost = cost }
         end
         local result = table.pack(original(table.unpack(args, 1, args.n)))
