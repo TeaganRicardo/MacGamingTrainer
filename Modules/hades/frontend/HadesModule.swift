@@ -639,7 +639,17 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         return Self.displayText(value)
     }
     func setValue(_ field: String, value: Double, target: HadesHeroTarget?) {
-        sendToHero(.setValue(field: field, value: value), target: target, operation: "hades.values")
+        let persistsThroughLock =
+            ((field == "health" || field == "maxHealth") && healthLocked)
+            || (field == "money" && moneyLocked)
+            || (field == "rerolls" && rerollsLocked)
+        let runOwned = ["health", "maxHealth", "godGauge", "money", "rerolls"].contains(field)
+        sendToHero(
+            .setValue(field: field, value: value),
+            target: target,
+            operation: "hades.values",
+            warnIfRunOwned: runOwned && !persistsThroughLock
+        )
     }
     func setResource(_ resource: String, value: Double, target: HadesHeroTarget?) {
         sendToHero(.setResource(resource: resource, value: value), target: target, operation: "hades.resources")
@@ -675,7 +685,12 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         )
     }
     func gainResource(_ resource: String, amount: Double, target: HadesHeroTarget?) {
-        sendToHero(.gainResource(resource: resource, amount: amount), target: target, operation: "hades.gainResource")
+        sendToHero(
+            .gainResource(resource: resource, amount: amount),
+            target: target,
+            operation: "hades.gainResource",
+            warnIfRunOwned: resource == "Money" && !moneyLocked
+        )
     }
     @discardableResult
     func worldAction(_ request: HadesRequest, roomID: String?, operation: String,
@@ -774,17 +789,38 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         guard canMutate && canAcceptRuntimeAction && world?.canChaos == true else { return false }
         return worldAction(.generateChaosGate, roomID: world?.roomId, operation: "hades.generateChaosGate", completion: completion)
     }
-    /// A Generate row acts for a ready hero in an observed room.
-    var canSpawnReward: Bool { canMutate && world != nil && canQueueAnotherSpawn }
+    /// A Generate row acts for a ready Hero in a run room, House or Courtyard.
+    var canSpawnReward: Bool {
+        canMutate && canQueueAnotherSpawn
+            && (world != nil || scene == "house" || scene == "courtyard")
+    }
     var canAcquireExactTrait: Bool { canMutate && canQueueAnotherSpawn }
     /// One Generate row's rewards, in world-catalog order.
     func rewards(in group: HadesRewardGroup) -> [HadesWorldReward] { worldRewards.filter { $0.group == group } }
     /// Generates one reward of a row in the current room; false when the row cannot act on it.
     @discardableResult
     func spawnReward(_ reward: String, in group: HadesRewardGroup, completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard canSpawnReward, rewards(in: group).contains(where: { $0.id == reward }) else { return false }
-        return worldAction(.spawnReward(reward), roomID: world?.roomId,
-                           operation: "hades.spawnReward", repeatableSpawn: true, completion: completion)
+        guard canSpawnReward, rewards(in: group).contains(where: { $0.id == reward }) else {
+            completion?(false)
+            return false
+        }
+        if let roomID = world?.roomId {
+            return worldAction(.spawnReward(reward), roomID: roomID,
+                               operation: "hades.spawnReward", repeatableSpawn: true, completion: completion)
+        }
+        guard scene == "house" || scene == "courtyard" else {
+            completion?(false)
+            return false
+        }
+        return sendToHero(
+            .spawnReward(reward),
+            target: target,
+            operation: "hades.spawnReward",
+            repeatableSpawn: true,
+            warnIfRunOwned: true,
+            warningKey: "hades.warning.spawnedRewardReset",
+            completion: completion
+        )
     }
     private func acquisitionOption(_ target: HadesAcquisitionTarget) -> HadesCatalogEntry? {
         switch target {
@@ -847,6 +883,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         return options.contains(acquisitionRarity) ? acquisitionRarity : nil
     }
 
+    private func isPersistentEquipmentTrait(_ traitID: String) -> Bool {
+        guard let kind = catalog.first(where: { $0.id == traitID })?.kind else { return false }
+        return kind == "keepsake" || kind == "companion"
+    }
+
     @discardableResult
     func acquireSelectedTrait(completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canAcquireExactTrait,
@@ -862,7 +903,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
         return sendToHero(
             .addTrait(trait: trait.id, rarity: rarity, level: level),
-            target: target, operation: "hades.acquire", repeatableSpawn: true, completion: completion
+            target: target, operation: "hades.acquire", repeatableSpawn: true,
+            warnIfRunOwned: !isPersistentEquipmentTrait(trait.id), completion: completion
         )
     }
 
@@ -876,7 +918,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
               let encounters = Int(acquisitionEncounters), (1...100).contains(encounters) else { return false }
         return sendToHero(
             .addChaosPair(blessing: blessing.id, curse: selectedChaosCurse, rarity: rarity, encounters: encounters),
-            target: target, operation: "hades.chaosPair", completion: completion
+            target: target, operation: "hades.chaosPair", warnIfRunOwned: true, completion: completion
         )
     }
 
@@ -887,23 +929,42 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func updateTrait(_ trait: HadesCurrentTrait, rarity: String, level: Int, target: HadesHeroTarget?) {
-        sendToHero(.updateTrait(instanceID: trait.instanceId, rarity: rarity, level: level), target: target, operation: "hades.apply")
+        sendToHero(
+            .updateTrait(instanceID: trait.instanceId, rarity: rarity, level: level),
+            target: target, operation: "hades.apply",
+            warnIfRunOwned: !isPersistentEquipmentTrait(trait.name)
+        )
     }
     func removeTrait(_ trait: HadesCurrentTrait) {
-        sendToHero(.removeTrait(instanceID: trait.instanceId), target: target, operation: "hades.remove")
+        sendToHero(
+            .removeTrait(instanceID: trait.instanceId),
+            target: target, operation: "hades.remove",
+            warnIfRunOwned: !isPersistentEquipmentTrait(trait.name)
+        )
     }
 
     func setTraitUses(_ trait: HadesCurrentTrait, uses: Int, target: HadesHeroTarget?) {
-        sendToHero(.setTraitUses(instanceID: trait.instanceId, uses: uses),
-                   target: target, operation: "hades.remainingUses")
+        let removesPersistentEquipment = uses == 0 && trait.canExpire && isPersistentEquipmentTrait(trait.name)
+        sendToHero(
+            .setTraitUses(instanceID: trait.instanceId, uses: uses),
+            target: target, operation: "hades.remainingUses",
+            warnIfRunOwned: !removesPersistentEquipment
+        )
     }
     func expireTrait(_ trait: HadesCurrentTrait) {
-        sendToHero(.expireTrait(instanceID: trait.instanceId), target: target,
-                   operation: trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing")
+        sendToHero(
+            .expireTrait(instanceID: trait.instanceId),
+            target: target,
+            operation: trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing",
+            warnIfRunOwned: !isPersistentEquipmentTrait(trait.name)
+        )
     }
     func refreshTrait(_ trait: HadesCurrentTrait) {
-        sendToHero(.refreshTrait(instanceID: trait.instanceId), target: target,
-                   operation: "hades.refreshEffect")
+        sendToHero(
+            .refreshTrait(instanceID: trait.instanceId),
+            target: target, operation: "hades.refreshEffect",
+            warnIfRunOwned: true
+        )
     }
     func disableAll(completion: ((Bool) -> Void)? = nil) {
         guard hostActionsEnabled else {
@@ -968,15 +1029,31 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     @discardableResult
     private func sendToHero(_ request: HadesRequest, extraParams: [String: Any] = [:], target captured: HadesHeroTarget?,
-                            operation: String, repeatableSpawn: Bool = false, completion: ((Bool) -> Void)? = nil) -> Bool {
+                            operation: String, repeatableSpawn: Bool = false,
+                            warnIfRunOwned: Bool = false,
+                            warningKey: String = "hades.warning.runOwnedReset",
+                            completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canMutate else { return false }
         guard let captured, captured == target else {
             presentFeedback(TrainerTextToken(key: "hades.error.staleHero"), tone: .warning)
             return false
         }
+        let shouldWarn = warnIfRunOwned && (scene == "house" || scene == "courtyard")
+        let resolvedCompletion: ((Bool) -> Void)?
+        if shouldWarn || completion != nil {
+            resolvedCompletion = { [weak self] success in
+                if success && shouldWarn {
+                    self?.presentFeedback(TrainerTextToken(key: warningKey), tone: .warning)
+                }
+                completion?(success)
+            }
+        } else {
+            resolvedCompletion = nil
+        }
         var payload = extraParams
         payload["target"] = captured.payload
-        send(request, extraParams: payload, operation: operation, repeatableSpawn: repeatableSpawn, completion: completion)
+        send(request, extraParams: payload, operation: operation, repeatableSpawn: repeatableSpawn,
+             completion: resolvedCompletion)
         return true
     }
 
