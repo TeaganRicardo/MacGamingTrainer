@@ -135,8 +135,8 @@ assert(runtime.status().activeFeatures.forceRerolls == true,
 runtime.hooks.AssignRoomToExitDoor = assignRoomHook
 local metaSelectionHook = runtime.hooks.IsMetaUpgradeSelected
 runtime.hooks.IsMetaUpgradeSelected = nil
-assert(runtime.status().activeFeatures.forceRerolls == true,
-  "force rerolls was reported dormant while the native door assignment hook remained available")
+assert(runtime.status().activeFeatures.forceRerolls == false,
+  "force rerolls was reported active without its native permission-query hook")
 runtime.hooks.IsMetaUpgradeSelected = metaSelectionHook
 assert(CreateBoonLootButtons() == true, "force rerolls did not reach the native run menu owner")
 

@@ -1026,10 +1026,9 @@ function runtime.status()
       and runtime.hooks.AttemptPanelReroll ~= nil
       and runtime.hooks.AttemptReroll ~= nil
       and runtime.hooks.UpdateRerollUI ~= nil,
-    -- Either native permission query or door assignment can produce a forced
-    -- reroll path; status must reflect partial hook availability accurately.
-    forceRerolls = runtime.hooks.IsMetaUpgradeSelected ~= nil
-      or (runtime.hooks.AssignRoomToExitDoor ~= nil and type(runtime.nativeMetaSelected) == "function"),
+    -- The permission-query hook is the forcing mechanism. Door assignment
+    -- captures/restores the resulting lease; it cannot force a reroll by itself.
+    forceRerolls = runtime.hooks.IsMetaUpgradeSelected ~= nil,
     boonRarityEnabled = runtime.hooks.SetTraitsOnLoot ~= nil,
     moneyMultiplierEnabled = runtime.hooks.AddMoney ~= nil,
   }
