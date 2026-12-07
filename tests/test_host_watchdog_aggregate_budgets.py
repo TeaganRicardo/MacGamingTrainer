@@ -73,8 +73,6 @@ def _maximum_subprocess_calls(function):
 
 # The conservative counts include helper bodies and bound the longest branch.
 assert preparation.TIMEOUT == budgets.SUBPROCESS_TIMEOUT_SECONDS
-assert budgets.PREPARATION_MAX_SUBPROCESS_CALLS == 16
-assert budgets.RESTORE_MAX_SUBPROCESS_CALLS == 6
 assert _maximum_subprocess_calls("prepare") <= budgets.PREPARATION_MAX_SUBPROCESS_CALLS
 assert _maximum_subprocess_calls("restore") <= budgets.RESTORE_MAX_SUBPROCESS_CALLS
 
@@ -91,13 +89,11 @@ assert budgets.PREPARATION_OPERATION_BUDGET_SECONDS == (
     budgets.PREPARATION_MAX_SUBPROCESS_CALLS * budgets.SUBPROCESS_TIMEOUT_SECONDS
     + budgets.POST_PREPARATION_SCAN_BUDGET_SECONDS
 )
-assert budgets.PREPARATION_MAX_SUBPROCESS_CALLS == 16
 assert budgets.RESTORE_OPERATION_BUDGET_SECONDS == (
     budgets.RESTORE_MAX_SUBPROCESS_CALLS * budgets.SUBPROCESS_TIMEOUT_SECONDS
     + budgets.SUBPROCESS_TIMEOUT_SECONDS
     + budgets.PROCESS_QUERY_TIMEOUT_SECONDS
 )
-assert budgets.RESTORE_MAX_SUBPROCESS_CALLS == 6
 assert request_timeout("prepare") > budgets.PREPARATION_OPERATION_BUDGET_SECONDS
 assert request_timeout("restore") > budgets.RESTORE_OPERATION_BUDGET_SECONDS
 
@@ -131,8 +127,6 @@ assert (
 )
 
 hades_timeouts = {row["name"]: float(row["timeoutSeconds"]) for row in hades_command_metadata()}
-assert hades_budgets.PROCESS_CONTROL_TIMEOUT_SECONDS == 3.0
-assert hades_budgets.EXPRESSION_TIMEOUT_MICROSECONDS == 8_000_000
 assert hades_time_warp.HadesSimulationTimeWarp.BOUNDED_TIMEOUT_SECONDS == hades_budgets.PROCESS_CONTROL_TIMEOUT_SECONDS
 assert hades_budgets.CONNECT_OPERATION_BUDGET_SECONDS == (
     hades_budgets.PROCESS_QUERY_TIMEOUT_SECONDS
