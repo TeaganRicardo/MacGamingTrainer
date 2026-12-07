@@ -1525,25 +1525,10 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 !model.busy && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
 
-            let keepsake = model.catalog.first { $0.kind == "keepsake" && $0.acquirable != false }!
-            model.selectedExactTrait = keepsake.id
-            model.acquisitionRarity = keepsake.rarities.first!
-            _ = model.activateAcquisition(.exact, confirmationRequired: false)
-            check(model.acquireSelectedTrait(), "House Keepsake acquisition did not dispatch")
-            wait("persistent Keepsake acquisition does not emit a run-reset warning") {
-                !model.busy && model.feedback?.text.key != warningKey
-                    && model.feedback?.text.key != rewardWarningKey
-            }
-            let companion = model.catalog.first { $0.kind == "companion" && $0.acquirable != false }!
-            model.selectedExactTrait = companion.id
-            model.acquisitionRarity = companion.rarities.first!
-            _ = model.activateAcquisition(.exact, confirmationRequired: false)
-            check(model.acquireSelectedTrait(), "House Companion acquisition did not dispatch")
-            wait("persistent Companion acquisition does not emit a run-reset warning") {
-                !model.busy && model.feedback?.text.key != warningKey
-                    && model.feedback?.text.key != rewardWarningKey
-            }
-
+            // Persistent Keepsake/Companion ownership is exercised in the
+            // Lua native-owner journey. This AppKit journey keeps the exact
+            // acquisition workbench's source-group selection under its own
+            // SwiftUI picker instead of bypassing it by mutating the model.
             for connected in [true,false] {
                 try setConnection(connected,heroReady:false)
                 model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
