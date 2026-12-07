@@ -1991,6 +1991,16 @@ func pump(_ seconds: TimeInterval = 0.1) {
             print("hades_management_native_workflows_ok")
             return
         }
+        func searchFunctions(_ query: String) -> [HadesWorkbenchEntry] {
+            HadesWorkbenchCatalog.matches(query,resources:model.resourceCatalog,worldTerms:model.worldTerms) { key in
+                TrainerPresentationLanguage.allCases.map {
+                    localization.string(key,language:$0)
+                }
+            }
+        }
+        // The recovery journey owns these runtime checks. The frontend journey
+        // opens the Save Editor on its own fresh worker without replaying them.
+        if journey == "recovery" {
         check(HadesWorkbenchSection.visible == [.values,.common,.boons,.resources,.rooms,.management],
             "workbench order lost the implemented native rooms panel")
         check(HadesWorkbenchCatalog.orderedShortcutActions == [.invincibility,.infiniteHealth,.infiniteMoney,
@@ -2023,13 +2033,6 @@ func pump(_ seconds: TimeInterval = 0.1) {
               && HadesPresentation.text("hades.shortcut.acquireExactBoon", language: .zhCN) == "获取所选奖励"
               && HadesPresentation.text("hades.shortcut.acquireExactBoon", language: .en) == "Acquire Selected Reward",
               "Exact Boons search/shortcut copy drifted from Hades II parity")
-        func searchFunctions(_ query: String) -> [HadesWorkbenchEntry] {
-            HadesWorkbenchCatalog.matches(query,resources:model.resourceCatalog,worldTerms:model.worldTerms) { key in
-                TrainerPresentationLanguage.allCases.map {
-                    localization.string(key,language:$0)
-                }
-            }
-        }
         check(searchFunctions("profile").contains { $0.section == .management && $0.id == "hades.manage.profiles" },
             "profile manager was absent from bilingual workbench discovery")
         let diagnosticsZh = localization.string("hades.manage.diagnostics",language:.zhCN)
@@ -2581,6 +2584,11 @@ func pump(_ seconds: TimeInterval = 0.1) {
             "language switch failed to relabel native fields")
         check(commands().count==count,"language switch performed a runtime operation")
         localization.language = .en;host.layoutSubtreeIfNeeded();pump()
+        stopBackend()
+        window.close()
+        print("hades_frontend_native_drafts_and_target_ownership_ok")
+        return
+        }
         if journey == "frontend" {
         check(searchFunctions("存档编辑器").contains { $0.id == "hades.saveEditor.title" },
             "Save Editor was absent from bilingual Management discovery")
@@ -3121,13 +3129,7 @@ func pump(_ seconds: TimeInterval = 0.1) {
         reusedModel.close()
         print("hades_save_editor_native_control_journeys_ok")
         stopBackend()
-        window.close()
-        return
         }
-
-        stopBackend()
-        window.close()
-        print("hades_frontend_native_drafts_and_target_ownership_ok")
     }
 }
 '''
