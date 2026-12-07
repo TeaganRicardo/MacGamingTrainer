@@ -1442,8 +1442,9 @@ assert(houseObservation.scene == "house" and houseObservation.roomName == "Death
 consumable = nil
 local houseRewardOk, houseRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
 assert(houseRewardOk, tostring(houseRewardError))
-assert(consumable ~= nil and consumable.Cost == 0 and consumable.multiplied ~= true,
-  "House reward generation must use the Hero owner without the stale run-room multiplier")
+assert(consumable ~= nil and consumable.Name == "GemDropRunProgress"
+    and consumable.Cost == 0 and consumable.multiplied ~= true,
+  "House reward generation must resolve the native run-progress pickup without a stale room multiplier")
 assert(CurrentRun.CurrentRoom == endedRunRoom, "House reward generation rewrote the ended run room")
 local staleHouseRewardOk, staleHouseRewardError = pcall(runtime.spawn_reward,
   { roomId = endedRunRoomId, reward = "GemDrop" })
