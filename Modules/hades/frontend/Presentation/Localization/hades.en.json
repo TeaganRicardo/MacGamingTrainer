@@ -464,6 +464,6 @@
     "hades.catalogHelp": "Acquires the selected boon with its native weapon and slot requirements.",
     "hades.equipmentAcquireHelp": "Keepsakes and Companions replace the equipped item and save progression for the selected rarity.",
     "hades.warning.runOwnedReset": "This change applies to the current Hero or run and will be reset when the next run starts.",
-    "hades.warning.spawnedRewardReset": "This reward will remain in the House of Hades or Courtyard only until the next run starts. Permanent resources collected from it will remain."
+    "hades.warning.spawnedRewardReset": "In the House of Hades or Courtyard, this reward and any run-only effects gained from it will be lost when the next run starts. Permanent resources collected from it will remain."
   }
 }
