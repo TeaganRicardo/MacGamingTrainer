@@ -51,7 +51,11 @@ for raw in sys.stdin:
   else: state['resources'][0]['count']=params['amount']
  if command=='set_vital': state[{'health':{'current':'health','max':'maxHealth'},'mana':{'current':'mana','max':'maxMana'},'armor':{'current':'armor'}}[params['vital']][params['field']]]=params['value']
  if command=='lock_vital': state[params['vital']+'Locked']=params['locked']
- if command=='set_counter': state[params['counter']]=params['value']
+ if command=='set_counter':
+  if params['counter']=='biomeTime':
+   value=params['value']
+   assert type(value) in (int, float) and value == 390, 'biomeTime must be 390 whole seconds'
+  state[params['counter']]=params['value']
  if command=='lock_biome_time': state['biomeTimeLocked']=params['locked']
  if command=='set_rerolls': state['rerolls']=params['amount']
  if command=='set_element': state['elements'][0]['count']=params['amount']
@@ -524,10 +528,11 @@ struct HeaderFixture: View {
          "biome timer did not submit exactly one unlock")
    let timerRequests = recordedRequests.filter { $0["command"] as? String == "set_counter" }
    let timerParams = timerRequests.first?["params"] as? [String: Any]
+   let timerValue = timerParams?["value"] as? NSNumber
    check(timerRequests.count == 1
          && timerParams?["counter"] as? String == "biomeTime"
-         && timerParams?["value"] as? Int == 390,
-         "biome timer edit did not submit exactly one set_counter with 390 seconds")
+         && timerValue?.doubleValue == 390,
+         "biome timer edit did not submit exactly one set_counter with 390 whole seconds")
    valuesWindow.close()
    session.stop(); phase("controls:complete"); return
   }
