@@ -125,9 +125,14 @@ def main():
                         help='select by the test-local foreground declaration')
     parser.add_argument('--shard', type=shard_argument, metavar='K/N',
                         help='select part K of N parts with similar hosted run time')
+    parser.add_argument('--only', type=Path, metavar='FILE',
+                        help='keep only the discovered tests listed in FILE, before sharding')
     args = parser.parse_args()
     try:
         selected = select_tests(args.platform, foreground=args.foreground)
+        if args.only is not None:
+            listed = set(args.only.read_text(encoding='utf-8').splitlines())
+            selected = [path for path in selected if path in listed]
     except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         print(f'Test discovery failed: {error}', file=sys.stderr)
         return 2
