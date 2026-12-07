@@ -39,7 +39,7 @@ local runtime = {
   boonRarityTarget = "Heroic",
   boonForceLegendary = false, boonForceDuo = false,
   fishingChance = nil, chaosGateChance = nil,
-  resourceLocks = {},
+  resourceLocks = {}, trainerMoneyGrantDepth = 0, trainerResourceGrantDepth = {},
 }
 runtime.generationId = tostring(runtime)
 for name, value in pairs(defaults) do runtime.features[name] = value end
@@ -805,7 +805,21 @@ local function installHooks()
           and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.moneyMultiplier + 0.5)
       end
-      local result = table.pack(original(amount, source, ...))
+      local lockedTrainerGrant = source == trainerFlag and finite(runtime.moneyLock)
+      local run, owner = CurrentRun, unit
+      local result
+      if lockedTrainerGrant then
+        runtime.trainerMoneyGrantDepth = runtime.trainerMoneyGrantDepth + 1
+        local ok, packed = pcall(function() return table.pack(original(amount, source, ...)) end)
+        runtime.trainerMoneyGrantDepth = math.max(0, runtime.trainerMoneyGrantDepth - 1)
+        if not ok then error(packed, 0) end
+        result = packed
+        if sameOwner(run, owner) and type(run) == "table" and finite(run.Money) then
+          runtime.moneyLock = run.Money
+        end
+      else
+        result = table.pack(original(amount, source, ...))
+      end
       if hero() and finite(runtime.moneyLock) and type(CurrentRun) == "table" and finite(CurrentRun.Money) then
         CurrentRun.Money = runtime.moneyLock
         if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(runtime.moneyLock) end
@@ -816,7 +830,8 @@ local function installHooks()
   hook("UpdateMoneyUI", function(original)
     return function(value, ...)
       local run, unit = CurrentRun, hero()
-      if unit and finite(runtime.moneyLock) and finite(run and run.Money) then
+      if unit and finite(runtime.moneyLock) and finite(run and run.Money)
+          and runtime.trainerMoneyGrantDepth == 0 then
         run.Money = runtime.moneyLock
         value = runtime.moneyLock
       end
@@ -842,7 +857,25 @@ local function installHooks()
           and source ~= trainerFlag and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.resourceMultiplier + 0.5)
       end
-      local result = table.pack(original(name, amount, source, ...))
+      local lockedTrainerGrant = source == trainerFlag and finite(runtime.resourceLocks[name])
+      local result
+      if lockedTrainerGrant then
+        runtime.trainerResourceGrantDepth[name] = (runtime.trainerResourceGrantDepth[name] or 0) + 1
+        local ok, packed = pcall(function() return table.pack(original(name, amount, source, ...)) end)
+        local depth = (runtime.trainerResourceGrantDepth[name] or 1) - 1
+        runtime.trainerResourceGrantDepth[name] = depth > 0 and depth or nil
+        if not ok then
+          enforceResource(name)
+          error(packed, 0)
+        end
+        result = packed
+        if type(GameState) == "table" and type(GameState.Resources) == "table"
+            and finite(GameState.Resources[name]) then
+          runtime.resourceLocks[name] = GameState.Resources[name]
+        end
+      else
+        result = table.pack(original(name, amount, source, ...))
+      end
       enforceResource(name)
       return table.unpack(result, 1, result.n)
     end
@@ -861,8 +894,8 @@ local function installHooks()
   end)
   hook("UpdateResourceUI", function(original)
     return function(name, value, ...)
-      if finite(runtime.resourceLocks[name]) and type(GameState) == "table"
-          and type(GameState.Resources) == "table" then
+      if finite(runtime.resourceLocks[name]) and (runtime.trainerResourceGrantDepth[name] or 0) == 0
+          and type(GameState) == "table" and type(GameState.Resources) == "table" then
         GameState.Resources[name] = runtime.resourceLocks[name]
         value = runtime.resourceLocks[name]
       end

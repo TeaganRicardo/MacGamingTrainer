@@ -252,11 +252,21 @@ runtime.set_value("rerolls", 4)
 assert(unit.Health == 37 and CurrentRun.Money == 77 and CurrentRun.NumRerolls == 4,
   "House one-shot edits were blocked despite live native owners")
 runtime.set_resource("Gems", 40)
+runtime.lock_resource("Gems", true)
 runtime.gain_resource({ resource = "Gems", amount = 5 })
 local permanentGems = GameState.Resources.Gems
-assert(permanentGems == 45, "permanent resources remain editable in the House")
+assert(permanentGems == 45 and runtime.status().resourceLocks.Gems == 45,
+  "an explicit permanent-resource grant must advance its active lock")
+AddResource("Gems", 10, "NativeReward")
+assert(GameState.Resources.Gems == 45, "native resource gains must remain blocked by the advanced lock")
+runtime.lock_resource("Money", true)
 runtime.gain_resource({ resource = "Money", amount = 5 })
-assert(CurrentRun.Money == 82, "House run money can be granted while CurrentRun exists")
+assert(CurrentRun.Money == 82 and runtime.status().moneyLock == 82,
+  "an explicit House money grant must advance its active lock")
+AddMoney(10, "NativeReward")
+assert(CurrentRun.Money == 82, "native money gains must remain blocked by the advanced lock")
+runtime.lock_resource("Money", false)
+runtime.lock_resource("Gems", false)
 
 runtime.add_trait("ChaosTrait", "Rare", 1)
 runtime.add_trait("KeepsakeTrait", "Rare", 1)
