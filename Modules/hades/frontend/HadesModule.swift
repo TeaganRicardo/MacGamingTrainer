@@ -792,7 +792,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// A Generate row acts for a ready Hero in a run room, House or Courtyard.
     var canSpawnReward: Bool {
         canMutate && canQueueAnotherSpawn
-            && (world != nil || scene == "house" || scene == "courtyard")
+            && (scene == "house" || scene == "courtyard" || (scene == "run" && world?.roomId != nil))
     }
     var canAcquireExactTrait: Bool { canMutate && canQueueAnotherSpawn }
     /// One Generate row's rewards, in world-catalog order.
@@ -804,23 +804,23 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             completion?(false)
             return false
         }
-        if let roomID = world?.roomId {
-            return worldAction(.spawnReward(reward), roomID: roomID,
-                               operation: "hades.spawnReward", repeatableSpawn: true, completion: completion)
+        if scene == "house" || scene == "courtyard" {
+            return sendToHero(
+                .spawnReward(reward),
+                target: target,
+                operation: "hades.spawnReward",
+                repeatableSpawn: true,
+                warnIfRunOwned: true,
+                warningKey: "hades.warning.spawnedRewardReset",
+                completion: completion
+            )
         }
-        guard scene == "house" || scene == "courtyard" else {
+        guard scene == "run", let roomID = world?.roomId else {
             completion?(false)
             return false
         }
-        return sendToHero(
-            .spawnReward(reward),
-            target: target,
-            operation: "hades.spawnReward",
-            repeatableSpawn: true,
-            warnIfRunOwned: true,
-            warningKey: "hades.warning.spawnedRewardReset",
-            completion: completion
-        )
+        return worldAction(.spawnReward(reward), roomID: roomID,
+                           operation: "hades.spawnReward", repeatableSpawn: true, completion: completion)
     }
     private func acquisitionOption(_ target: HadesAcquisitionTarget) -> HadesCatalogEntry? {
         switch target {
