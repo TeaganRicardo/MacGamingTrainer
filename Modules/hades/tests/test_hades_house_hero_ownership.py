@@ -312,6 +312,10 @@ assert(unit.Health == 60, "the Health lock was not reapplied in the House")
 runtime.lock_vital("health", false)
 runtime.set_feature("fullHealth", true)
 local houseSpeed = unit.properties.Speed
+unit.Health = 40
+assert(unit.Health == 40 and CurrentRun.Money == 82 and CurrentRun.NumRerolls == 4
+    and hasTrait(unit, "ChaosTrait"),
+  "House-owned one-shot values were not still present immediately before StartNewRun")
 
 -- DeathLoop.lua StartOver clears the House room before RunManager.lua
 -- StartNewRun; CreateNewHero leaves ObjectId unset until the first room.
