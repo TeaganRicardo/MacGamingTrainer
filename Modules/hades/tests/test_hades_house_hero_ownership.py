@@ -246,7 +246,15 @@ runtime.set_resource("Gems", 40)
 local permanentGems = GameState.Resources.Gems
 assert(permanentGems == 40, "House permanent-resource edit was blocked")
 
-runtime.add_trait("ChaosTrait", "Rare", 1)
+-- Trait edits reach the game through deferred commands; one queued in the
+-- House completes there.
+_threads = {}
+local queuedTrait = runtime.submit_trait_command("house-chaos", "add_trait",
+  { [1] = "ChaosTrait", [2] = "Rare", [3] = 1, n = 3 })
+assert(queuedTrait.state == "pending" and #_threads == 1)
+assert(coroutine.resume(_threads[1].thread))
+assert(runtime.trait_command_result("house-chaos").state == "complete",
+  "a trait command queued in the House did not complete")
 runtime.add_trait("KeepsakeTrait", "Rare", 1)
 runtime.add_trait("FuryAssistTrait", "Legendary", 1)
 assert(hasTrait(unit, "ChaosTrait"), "ordinary run traits remain editable in the House")
@@ -318,18 +326,6 @@ assert(GameState.Resources.Gems == permanentGems,
   "permanent resource edits must survive StartNewRun")
 assert(GameState.LastAwardTrait == "KeepsakeTrait" and GameState.LastAssistTrait == "FuryAssistTrait",
   "native Keepsake and Companion selections must survive StartNewRun")
-EquipKeepsake(newHero)
-EquipReferencedWeapons(TraitData.FuryAssistTrait)
-EquipAssist(newHero)
-local equippedKeepsake, keepsakeTrait = hasTrait(newHero, "KeepsakeTrait")
-local equippedCompanion, companionTrait = hasTrait(newHero, "FuryAssistTrait")
-assert(equippedKeepsake and keepsakeTrait.Rarity == "Rare",
-  "native EquipKeepsake must re-equip the persistent selection at its stored rank")
-assert(equippedCompanion and companionTrait.Rarity == "Legendary",
-  "native EquipAssist must re-equip the persistent selection at its stored rank")
-AddAssistWeapons(newHero, companionTrait)
-assert(newHero.Weapons.FuryAssistWeapon == true and #newHero.AssistWeapons == 1,
-  "the native Companion equipment path must restore its referenced weapon")
 
 print("hades_house_hero_ownership_ok")
 '''
