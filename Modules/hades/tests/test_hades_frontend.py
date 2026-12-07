@@ -255,6 +255,15 @@ for raw in sys.stdin:
             if params['field']=='money' and state.get('moneyLocked'):state['moneyLock']=params['value']
             if params['field']=='rerolls' and state.get('rerollsLocked'):state['rerollsLock']=params['value']
             (folder/'state.json').write_text(json.dumps(state))
+        if command=='gain_resource':
+            resource=params['resource']
+            if resource=='Money':
+                state['money']=state.get('money',0)+params['amount']
+            else:
+                resources=dict(state.get('resources') or {})
+                resources[resource]=resources.get(resource,0)+params['amount']
+                state['resources']=resources
+            (folder/'state.json').write_text(json.dumps(state))
         if command=='set_resource':
             res=params['resource']
             state['resources'][res]=params['value']
@@ -1465,6 +1474,57 @@ func pump(_ seconds: TimeInterval = 0.1) {
             try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
             wait("restored pre-check state") { !model.busy }
+
+            // House/Courtyard one-shots are still sent to the live Hero. The
+            // receipt is followed by a bilingual reset warning only for effects
+            // whose owner is replaced by StartNewRun.
+            var houseState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            houseState["scene"] = "house"
+            houseState["roomName"] = "DeathArea"
+            houseState["world"] = NSNull()
+            houseState["moneyLocked"] = false
+            try JSONSerialization.data(withJSONObject: houseState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("House scene with a live Hero and no run-room observation") {
+                !model.busy && model.scene == "house" && model.heroReady && model.world == nil
+                    && model.canSpawnReward
+            }
+            let warningKey = "hades.warning.runOwnedReset"
+            let rewardWarningKey = "hades.warning.spawnedRewardReset"
+            model.setValue("health", value: 42, target: model.target)
+            wait("House Hero health edit produces a reset warning") {
+                !model.busy && model.health == 42
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+            model.gainResource("Money", amount: 5, target: model.target)
+            wait("House run-money gain produces a reset warning") {
+                !model.busy && model.money == 30
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+            let houseReward = model.rewards(in: .olympian).first!
+            check(model.spawnReward(houseReward.id, in: .olympian),
+                  "House Generate reward did not dispatch without a room observation")
+            wait("House reward spawn warns that the object is transient") {
+                !model.busy && model.feedback?.text.key == rewardWarningKey && model.feedback?.tone == .warning
+            }
+            let houseRewardRequest = commands().last { $0["command"] as? String == "spawn_reward" }
+            let houseRewardParams = houseRewardRequest?["params"] as? [String: Any]
+            check(houseRewardParams?["roomId"] == nil
+                  && (houseRewardParams?["target"] as? [String: String])?["heroId"] == "run:hero:1",
+                  "House reward request retained an ended-run room token or lost its Hero owner")
+
+            // Permanent equipment selection uses GameState's native owner and
+            // must not be described as a transient run edit.
+            let keepsake = model.catalog.first { $0.kind == "keepsake" && $0.acquirable != false }!
+            model.selectedExactTrait = keepsake.id
+            model.acquisitionRarity = keepsake.rarities.first!
+            _ = model.activateAcquisition(.exact, confirmationRequired: false)
+            check(model.acquireSelectedTrait(), "House Keepsake acquisition did not dispatch")
+            wait("persistent Keepsake acquisition does not emit a run-reset warning") {
+                !model.busy && model.feedback?.text.key != warningKey
+                    && model.feedback?.text.key != rewardWarningKey
+            }
+
             for connected in [true,false] {
                 try setConnection(connected,heroReady:false)
                 model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
