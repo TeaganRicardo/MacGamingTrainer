@@ -63,6 +63,20 @@ local function playable(unit)
   return unit ~= nil and (unit.IsDead ~= true
     or (type(CurrentDeathAreaRoom) == "table" and unit.HandlingDeath ~= true))
 end
+-- CurrentRun survives the House transition. A run room exists only while the
+-- live Hero is in a real run scene; the ended CurrentRun.CurrentRoom is stale.
+local function activeRunRoom()
+  local unit = hero()
+  if unit == nil or unit.HandlingDeath == true or unit.IsDead == true
+      or type(CurrentDeathAreaRoom) == "table" then
+    return nil
+  end
+  local run = type(CurrentRun) == "table" and CurrentRun or nil
+  local room = run and run.CurrentRoom
+  if type(room) == "table" and type(room.Name) == "string" and type(RoomSetData) == "table" then
+    return room
+  end
+end
 local function requireHero()
   local value = hero()
   assert(value, "hades.error.heroNotReady")
@@ -626,7 +640,7 @@ local function installHooks()
   hook("IsMetaUpgradeSelected", function(original)
     runtime.nativeMetaSelected = original
     return function(name, ...)
-      if runtime.features.forceRerolls and hero()
+      if runtime.features.forceRerolls and activeRunRoom() ~= nil
           and (name == "RerollPanelMetaUpgrade" or name == "RerollMetaUpgrade") then
         local caller = debug.getinfo(2, "f").func
         -- Query-local permission: Mirror selection, ranks and saved state are
@@ -651,9 +665,9 @@ local function installHooks()
       end
       local native = door.CanBeRerolled
       local result = table.pack(original(door, room, ...))
-      if runtime.features.forceRerolls and door.CanBeRerolled and not native
+      if runtime.features.forceRerolls and activeRunRoom() ~= nil and door.CanBeRerolled and not native
           and not runtime.nativeMetaSelected("RerollMetaUpgrade") then
-        runtime.rerollDoors[door] = { run = CurrentRun, room = CurrentRun.CurrentRoom, targetRoom = room, native = native }
+        runtime.rerollDoors[door] = { run = CurrentRun, room = activeRunRoom(), targetRoom = room, native = native }
       end
       world.didAssignDoor(door, previous, room)
       return table.unpack(result, 1, result.n)
@@ -740,7 +754,7 @@ local function installHooks()
   end
   hook("SetTraitsOnLoot", function(original)
     return function(loot, args, ...)
-      local active = runtime.features.boonRarityEnabled
+      local active = runtime.features.boonRarityEnabled and activeRunRoom() ~= nil
         and type(loot) == "table" and rarityLootNames[loot.Name] and not loot.ForceCommon
         and not (type(args) == "table" and args.ForceCommon)
       if active then
@@ -774,7 +788,7 @@ local function installHooks()
   hook("AddMoney", function(original)
     return function(amount, source, ...)
       local unit = hero()
-      if runtime.features.moneyMultiplierEnabled and unit and source ~= trainerFlag
+      if runtime.features.moneyMultiplierEnabled and activeRunRoom() ~= nil and unit and source ~= trainerFlag
           and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.moneyMultiplier + 0.5)
       end
@@ -799,7 +813,8 @@ local function installHooks()
   hook("SpendMoney", function(original)
     return function(amount, ...)
       local run, unit = CurrentRun, hero()
-      local protect = runtime.features.moneyNoDecrease and unit and finite(amount) and amount > 0
+      local protect = runtime.features.moneyNoDecrease and activeRunRoom() ~= nil
+        and unit and finite(amount) and amount > 0
       local result = table.pack(original(amount, ...))
       if protect and sameOwner(run, unit) then
         run.Money = run.Money + amount
@@ -845,14 +860,17 @@ local function installHooks()
     hook(name, function(original)
       return function(...)
         local args = table.pack(...)
-        if not runtime.features.forceRerolls
+        local runRoom = activeRunRoom()
+        local forceRerolls = runtime.features.forceRerolls and runRoom ~= nil
+        if not forceRerolls
             and (name == "AttemptBoonLootReroll" or name == "AttemptPanelReroll")
             and not runtime.nativeMetaSelected("RerollPanelMetaUpgrade") then return end
         local run, unit = getRun(args), hero()
         local key = coroutine.running() or mainThread
         local previous = runtime.rerollLeases[key]
         local cost = getCost(args)
-        if runtime.features.rerollsNoDecrease and run and unit and finite(cost) and cost > 0 then
+        if runtime.features.rerollsNoDecrease and runRoom ~= nil and run == CurrentRun
+            and run and unit and finite(cost) and cost > 0 then
           runtime.rerollLeases[key] = { run = run, unit = unit, before = run.NumRerolls or 0, cost = cost }
         end
         local result = table.pack(original(table.unpack(args, 1, args.n)))
@@ -922,7 +940,7 @@ local function sceneName()
   local unit = hero()
   if unit ~= nil then
     if unit.HandlingDeath == true or unit.IsDead == true then return "loading" end
-    if type(CurrentRun.CurrentRoom) == "table" then return "run" end
+    if activeRunRoom() ~= nil then return "run" end
     return "loading"
   end
   if type(CurrentRun) == "table" then return "loading" end
@@ -936,11 +954,32 @@ function runtime.status()
   local ready = unit ~= nil
   local resources, traits, features, activeFeatures, dormantFeatures = {}, array(), {}, {}, {}
   local alive = playable(unit)
+  local runRoom = activeRunRoom()
+  local runOnlyFeatures = {
+    moneyNoDecrease = true,
+    rerollsNoDecrease = true,
+    forceRerolls = true,
+    boonRarityEnabled = true,
+    moneyMultiplierEnabled = true,
+  }
+  local runOnlyHooks = {
+    moneyNoDecrease = runtime.hooks.SpendMoney ~= nil,
+    rerollsNoDecrease = runtime.hooks.AttemptBoonLootReroll ~= nil
+      and runtime.hooks.AttemptPanelReroll ~= nil
+      and runtime.hooks.AttemptReroll ~= nil
+      and runtime.hooks.UpdateRerollUI ~= nil,
+    forceRerolls = runtime.hooks.IsMetaUpgradeSelected ~= nil
+      and runtime.hooks.AssignRoomToExitDoor ~= nil,
+    boonRarityEnabled = runtime.hooks.SetTraitsOnLoot ~= nil,
+    moneyMultiplierEnabled = runtime.hooks.AddMoney ~= nil,
+  }
   for name, value in pairs(runtime.features) do
     features[name] = value
-    activeFeatures[name] = alive and value ~= defaults[name]
-    -- Desired intent waits for its native owner: no hero, or one dying in a run.
-    dormantFeatures[name] = value ~= defaults[name] and not alive
+    local requested = value ~= defaults[name]
+    local runOwnerReady = not runOnlyFeatures[name]
+      or (runRoom ~= nil and runOnlyHooks[name] == true)
+    activeFeatures[name] = alive and requested and runOwnerReady
+    dormantFeatures[name] = requested and (not alive or not runOwnerReady)
   end
   activeFeatures.invincibility = activeFeatures.invincibility
     and type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] == true or false
@@ -997,7 +1036,7 @@ function runtime.status()
   end
   local scene = sceneName()
   local roomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name
-    or (type(CurrentRun) == "table" and type(CurrentRun.CurrentRoom) == "table" and CurrentRun.CurrentRoom.Name or nil)
+    or (runRoom and runRoom.Name or nil)
   local status = (ready and (scene == "house" or scene == "courtyard" or scene == "run")) and "ready" or "waiting"
   return {
     status = status, scene = scene, roomName = roomName,
@@ -1646,13 +1685,18 @@ function runtime.submit_trait_command(id, name, arguments)
       command.run = CurrentRun
       command.unit = unit
       command.objectId = unit.ObjectId
-      command.room = CurrentRun.CurrentRoom
+      command.room = activeRunRoom()
+      command.scene = sceneName()
+      command.deathAreaRoom = CurrentDeathAreaRoom
+      command.deathAreaRoomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil
       command.menu = type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil
       return command
     end,
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
-        and command.unit.ObjectId == command.objectId and CurrentRun.CurrentRoom == command.room
+        and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
+        and sceneName() == command.scene and CurrentDeathAreaRoom == command.deathAreaRoom
+        and (type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil) == command.deathAreaRoomName
         and (type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil) == command.menu
     end,
   })
@@ -1676,12 +1720,17 @@ function runtime.submit_world_command(id, name, arguments)
       command.run = CurrentRun
       command.unit = unit
       command.objectId = unit.ObjectId
-      command.room = CurrentRun.CurrentRoom
+      command.room = activeRunRoom()
+      command.scene = sceneName()
+      command.deathAreaRoom = CurrentDeathAreaRoom
+      command.deathAreaRoomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil
       return command
     end,
     ownsContext = function(command)
       return CurrentRun == command.run and hero() == command.unit
-        and command.unit.ObjectId == command.objectId and CurrentRun.CurrentRoom == command.room
+        and command.unit.ObjectId == command.objectId and activeRunRoom() == command.room
+        and sceneName() == command.scene and CurrentDeathAreaRoom == command.deathAreaRoom
+        and (type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name or nil) == command.deathAreaRoomName
     end,
   })
 end
@@ -1719,14 +1768,13 @@ world = (function()
     return runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":room:" .. instanceId(room)
   end
   local function currentRoom()
-    local unit = hero()
-    local room = unit and CurrentRun.CurrentRoom
-    if type(room) == "table" and type(room.Name) == "string" and type(RoomSetData) == "table" then return room end
+    return activeRunRoom()
   end
   local function requireRoom(params)
     requireHero()
     local room = currentRoom()
-    assert(room and roomId(room) == params.roomId, "hades.error.staleRoom")
+    assert(room, "hades.error.worldUnavailable")
+    assert(roomId(room) == params.roomId, "hades.error.staleRoom")
     return room
   end
   -- Physical owner and mutable reward fields have separate identities.
@@ -2663,7 +2711,7 @@ world = (function()
             local run, room = ...
             local captured = type(room) == "table" and chaosRooms[room] or nil
             if captured and captured.run == CurrentRun and run == CurrentRun
-                and room == CurrentRun.CurrentRoom and captured.hero == hero()
+                and room == activeRunRoom() and captured.hero == hero()
                 and not room.ForceSecretDoor then
               if captured.probability == 0 then return false end
               if (captured.probability or 0) > 0 then
@@ -3021,11 +3069,29 @@ world = (function()
     return runtime.status()
   end
   function runtime.spawn_reward(params)
-    requireRoom(params)
-    local data = definition(params.reward)
-    assert(rewardSourceEligible(data), "hades.error.worldUnavailable")
     local unit = requireHero()
+    local room = currentRoom()
+    if room ~= nil then
+      assert(roomId(room) == params.roomId, "hades.error.staleRoom")
+    else
+      assert(params.roomId == nil, "hades.error.staleRoom")
+    end
+    local data = definition(params.reward)
+    -- Room-specific source eligibility has no meaning in the House/Courtyard.
+    -- Preserve it in runs; in hubs only require the native reward owner itself.
+    if room ~= nil then
+      assert(rewardSourceEligible(data), "hades.error.worldUnavailable")
+    end
     if data.kind == "loot" then
+      assert(type(LootData) == "table" and type(LootData[params.reward]) == "table",
+        "hades.error.worldUnavailable")
+      if params.reward == "WeaponUpgrade" then
+        assert(type(CreateWeaponLoot) == "function", "hades.error.worldUnavailable")
+      elseif params.reward == "StackUpgrade" then
+        assert(type(CreateStackLoot) == "function", "hades.error.worldUnavailable")
+      else
+        assert(type(GiveLoot) == "function", "hades.error.worldUnavailable")
+      end
       beginWorldMutation()
       if params.reward == "WeaponUpgrade" then
         CreateWeaponLoot({ SpawnPoint = unit.ObjectId, OffsetX = 100 })
@@ -3035,11 +3101,16 @@ world = (function()
         GiveLoot({ ForceLootName = params.reward, SpawnPoint = unit.ObjectId, OffsetX = 100 })
       end
     else
-      assert(ConsumableData[params.reward], "hades.error.worldUnavailable")
+      assert(type(ConsumableData) == "table" and type(ConsumableData[params.reward]) == "table"
+        and type(SpawnObstacle) == "function" and type(CreateConsumableItem) == "function"
+        and type(ExtractValues) == "function" and type(ActivatedObjects) == "table",
+        "hades.error.worldUnavailable")
       beginWorldMutation()
       local id = SpawnObstacle({ Name = params.reward, DestinationId = unit.ObjectId, Group = "Standing", OffsetX = 100 })
       local reward = CreateConsumableItem(id, params.reward, 0)
-      ApplyConsumableItemResourceMultiplier(CurrentRun.CurrentRoom, reward)
+      if room ~= nil then
+        ApplyConsumableItemResourceMultiplier(room, reward)
+      end
       ExtractValues(unit, reward, reward)
       ActivatedObjects[id] = reward
     end
