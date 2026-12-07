@@ -1427,6 +1427,7 @@ runtime.cancel_world_exit({
   requestId = "deferred-poseidon-cancel",
 })
 
+do
 -- House/Courtyard retain CurrentRun, but no longer own its previous room.
 -- A run-room object can retain identity while its native Name changes.
 -- Deferred work must still reject that stale source-room observation.
@@ -1443,7 +1444,9 @@ assert(staleRunRoomCommand.state == "error" and staleRunRoomCommand.error == "ha
   "deferred world action survived an in-place run-room change")
 assert(consumable == nil, "stale deferred run-room action spawned a reward")
 CurrentRun.CurrentRoom.Name = runRoomName
+end
 
+do
 local endedRunRoomId = world().roomId
 local endedRunRoom = CurrentRun.CurrentRoom
 local previousHouseHeroId = CurrentRun.Hero.ObjectId
@@ -1456,7 +1459,6 @@ local houseObservation = runtime.status()
 assert(houseObservation.scene == "house" and houseObservation.roomName == "DeathArea"
     and houseObservation.world == nil,
   "House observation exposed the ended run's stale room")
-local originalResourceMultiplier = ApplyConsumableItemResourceMultiplier
 ApplyConsumableItemResourceMultiplier = nil
 local beforeHouseSpawn = spawned
 consumable = nil
@@ -1510,7 +1512,9 @@ assert(staleHouseCommand.state == "error" and staleHouseCommand.error == "hades.
     and spawned == beforeStaleHouseSpawn and consumable == nil,
   "deferred House reward command survived an in-place scene owner change or spawned a pickup")
 CurrentDeathAreaRoom.Name = "DeathArea"
+end
 
+do
 local previousCourtyardHeroId = CurrentRun.Hero.ObjectId
 CurrentDeathAreaRoom.Name = "RoomPreRun"
 SetupHeroObject(CurrentRun)
@@ -1525,7 +1529,9 @@ assert(spawned == beforeCourtyardSpawn + 1 and consumable ~= nil
   "Courtyard reward generation did not use the reattached Hero without a stale run-room multiplier")
 ApplyConsumableItemResourceMultiplier = originalResourceMultiplier
 CurrentDeathAreaRoom.Name = "DeathArea"
+end
 
+do
 local liveHouseHero = CurrentRun.Hero
 CurrentRun.Hero = nil
 local beforeMissingHeroSpawn = spawned
@@ -1534,7 +1540,9 @@ assert(not missingHeroOk and tostring(missingHeroError):find("hades.error.heroNo
     and spawned == beforeMissingHeroSpawn,
   "roomless reward generation succeeded after the native House Hero owner disappeared")
 CurrentRun.Hero = liveHouseHero
+end
 
+do
 -- A roomless reward is valid only while a live hub scene owns the Hero.
 CurrentDeathAreaRoom = nil
 CurrentRun.Hero.IsDead = false
@@ -1542,6 +1550,7 @@ CurrentRun.CurrentRoom = nil
 local loadingRewardOk, loadingRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
 assert(not loadingRewardOk and tostring(loadingRewardError):find("hades.error.worldUnavailable", 1, true),
   "roomless reward generation was accepted outside the House/Courtyard")
+end
 
 LootData, RewardStoreData, GameState.Cosmetics, ConsumableData =
   previousLoot, previousStore, previousCosmetics, previousConsumables
