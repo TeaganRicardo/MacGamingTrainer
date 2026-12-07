@@ -800,6 +800,7 @@ local function installHooks()
   end)
   hook("AddMoney", function(original)
     return function(amount, source, ...)
+      local extra = table.pack(...)
       local unit = hero()
       if runtime.features.moneyMultiplierEnabled and activeRunRoom() ~= nil and unit and source ~= trainerFlag
           and finite(amount) and amount > 0 then
@@ -810,7 +811,9 @@ local function installHooks()
       local result
       if lockedTrainerGrant then
         runtime.trainerMoneyGrantDepth = runtime.trainerMoneyGrantDepth + 1
-        local ok, packed = pcall(function() return table.pack(original(amount, source, ...)) end)
+        local ok, packed = pcall(function()
+          return table.pack(original(amount, source, table.unpack(extra, 1, extra.n)))
+        end)
         runtime.trainerMoneyGrantDepth = math.max(0, runtime.trainerMoneyGrantDepth - 1)
         if not ok then
           if hero() and finite(runtime.moneyLock) and type(CurrentRun) == "table" and finite(CurrentRun.Money) then
@@ -824,7 +827,7 @@ local function installHooks()
           runtime.moneyLock = run.Money
         end
       else
-        result = table.pack(original(amount, source, ...))
+        result = table.pack(original(amount, source, table.unpack(extra, 1, extra.n)))
       end
       if hero() and finite(runtime.moneyLock) and type(CurrentRun) == "table" and finite(CurrentRun.Money) then
         CurrentRun.Money = runtime.moneyLock
@@ -859,6 +862,7 @@ local function installHooks()
   end)
   hook("AddResource", function(original)
     return function(name, amount, source, ...)
+      local extra = table.pack(...)
       if runtime.features.resourceMultiplierEnabled and knownResource(name)
           and source ~= trainerFlag and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.resourceMultiplier + 0.5)
@@ -867,7 +871,9 @@ local function installHooks()
       local result
       if lockedTrainerGrant then
         runtime.trainerResourceGrantDepth[name] = (runtime.trainerResourceGrantDepth[name] or 0) + 1
-        local ok, packed = pcall(function() return table.pack(original(name, amount, source, ...)) end)
+        local ok, packed = pcall(function()
+          return table.pack(original(name, amount, source, table.unpack(extra, 1, extra.n)))
+        end)
         local depth = (runtime.trainerResourceGrantDepth[name] or 1) - 1
         runtime.trainerResourceGrantDepth[name] = depth > 0 and depth or nil
         if not ok then
@@ -880,7 +886,7 @@ local function installHooks()
           runtime.resourceLocks[name] = GameState.Resources[name]
         end
       else
-        result = table.pack(original(name, amount, source, ...))
+        result = table.pack(original(name, amount, source, table.unpack(extra, 1, extra.n)))
       end
       enforceResource(name)
       return table.unpack(result, 1, result.n)
