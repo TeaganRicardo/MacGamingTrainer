@@ -575,8 +575,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         value.rounded() == value ? String(format: "%.0f", value) : String(value)
     }
     /// Validation and game meaning stay with Hades; Core only owns completion.
-    /// A live edit applies to the hero captured when editing began. Invalid,
-    /// unavailable or stale edits restore the observed value and emit one notice.
+    /// Hero-owned value edits apply to the Hero captured when editing began;
+    /// permanent resource edits apply to the loaded save. Invalid, unavailable
+    /// or stale edits restore the observed value and emit one notice.
     func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
                           onRejection: (String) -> Void) -> String {
         let current: Double?
@@ -1389,8 +1390,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         scene = (state.scene?.isEmpty == false ? state.scene : nil) ?? "unknown"
         roomName = state.roomName
         invincible = state.invincible ?? false
-        // Without a ready hero the runtime and detached projections report
-        // placeholder zeros; they are not observations.
+        // Without a ready Hero, Hero-owned runtime fields report placeholder
+        // zeros; they are not observations.
         let heroObserved = state.connected && state.heroReady
         health = heroObserved ? state.health : nil
         maxHealth = heroObserved ? state.maxHealth : nil

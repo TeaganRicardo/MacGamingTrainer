@@ -91,8 +91,8 @@ struct HadesTrainerView: View {
         $drafts.binding(field)
     }
 
-    /// Commits route to the hero observed when this field's edit began: the
-    /// edit captures the closure rendered for that hero.
+    /// Hero-owned value edits retain the Hero observed when editing began.
+    /// Permanent resource edits commit against the loaded save and carry no Hero identity.
     private func completing(_ edit: HadesTextEdit) -> (TrainerTextField.Completion) -> String {
         let target = model.target
         return { draft in
