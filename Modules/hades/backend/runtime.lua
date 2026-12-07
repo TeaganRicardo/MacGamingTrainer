@@ -932,8 +932,8 @@ local function installHooks()
 end
 
 local function sceneName()
-  -- CurrentRun.CurrentRoom stays non-nil in the House of Hades and IsDead stays
-  -- true there; inspect CurrentDeathAreaRoom before CurrentRun.CurrentRoom.
+  -- The retained CurrentRun room is not a run-room owner in House/Courtyard.
+  -- CurrentDeathAreaRoom takes precedence over the active run-room resolver.
   if type(CurrentDeathAreaRoom) == "table" then
     return CurrentDeathAreaRoom.Name == "RoomPreRun" and "courtyard" or "house"
   end
