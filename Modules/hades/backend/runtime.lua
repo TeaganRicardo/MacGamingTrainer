@@ -82,14 +82,31 @@ local function requireHero()
   assert(value, "hades.error.heroNotReady")
   return value
 end
+-- Permanent resources belong to GameState, not to the Hero. A run or a
+-- death-area room proves that GameState is a loaded save rather than an empty
+-- profile container; neither needs a bound Hero.
+local function resourceOwner()
+  if type(GameState) ~= "table" or type(GameState.Resources) ~= "table" then return nil end
+  if type(CurrentRun) ~= "table" and type(CurrentDeathAreaRoom) ~= "table" then return nil end
+  return GameState.Resources
+end
+local function requireResources()
+  local resources = resourceOwner()
+  assert(resources, "hades.error.resourcesNotReady")
+  return resources
+end
 local function sameOwner(run, unit)
   return CurrentRun == run and hero() == unit
 end
 local function enforceResource(name)
   local target = runtime.resourceLocks and runtime.resourceLocks[name]
-  if not finite(target) or type(GameState) ~= "table" or type(GameState.Resources) ~= "table" then return end
-  GameState.Resources[name] = target
+  local resources = resourceOwner()
+  if not finite(target) or not resources then return end
+  resources[name] = target
   if type(UpdateResourceUI) == "function" then UpdateResourceUI(name, target) end
+end
+local function enforceResourceLocks()
+  for name in pairs(runtime.resourceLocks or {}) do enforceResource(name) end
 end
 local function healthLockValid(lock)
   return type(lock) == "table" and finite(lock.current) and finite(lock.max)
@@ -301,9 +318,7 @@ local function mount(unit, rebuilt)
     CurrentRun.NumRerolls = runtime.rerollsLock
     if type(UpdateRerollUI) == "function" then UpdateRerollUI(runtime.rerollsLock) end
   end
-  for name, _ in pairs(runtime.resourceLocks or {}) do
-    enforceResource(name)
-  end
+  enforceResourceLocks()
   fillGauge(unit)
 end
 suspendProperties = function(unit)
@@ -824,7 +839,7 @@ local function installHooks()
   end)
   hook("AddResource", function(original)
     return function(name, amount, source, ...)
-      if runtime.features.resourceMultiplierEnabled and knownResource(name)
+      if resourceOwner() and runtime.features.resourceMultiplierEnabled and knownResource(name)
           and source ~= trainerFlag and finite(amount) and amount > 0 then
         amount = math.floor(amount * runtime.features.resourceMultiplier + 0.5)
       end
@@ -835,7 +850,7 @@ local function installHooks()
   end)
   hook("SpendResource", function(original)
     return function(name, amount, source, ...)
-      if finite(runtime.resourceLocks[name]) and finite(amount) and amount > 0 then
+      if resourceOwner() and finite(runtime.resourceLocks[name]) and finite(amount) and amount > 0 then
         local result = table.pack(original(name, 0, source, ...))
         enforceResource(name)
         return table.unpack(result, 1, result.n)
@@ -847,10 +862,11 @@ local function installHooks()
   end)
   hook("UpdateResourceUI", function(original)
     return function(name, value, ...)
-      if finite(runtime.resourceLocks[name]) and type(GameState) == "table"
-          and type(GameState.Resources) == "table" then
-        GameState.Resources[name] = runtime.resourceLocks[name]
-        value = runtime.resourceLocks[name]
+      local resources = resourceOwner()
+      local target = runtime.resourceLocks[name]
+      if finite(target) and resources then
+        resources[name] = target
+        value = target
       end
       return original(name, value, ...)
     end
@@ -951,12 +967,15 @@ function runtime.status()
   local resources, traits, features, activeFeatures, dormantFeatures = {}, array(), {}, {}, {}
   local alive = playable(unit)
   local runRoom = activeRunRoom() ~= nil
+  local resourcesReady = resourceOwner() ~= nil
   for name, value in pairs(runtime.features) do
     features[name] = value
     local requested = value ~= defaults[name]
     -- Desired intent waits for its native owner: no hero, one dying in a run,
-    -- or, for a run-only toggle, no run room.
+    -- or, for a run-only toggle, no run room. The resource multiplier's owner
+    -- is the loaded save's resources.
     local owned = alive and (runRoom or not runOnlyFeatures[name])
+    if name == "resourceMultiplierEnabled" or name == "resourceMultiplier" then owned = resourcesReady end
     activeFeatures[name] = requested and owned
     dormantFeatures[name] = requested and not owned
   end
@@ -1019,7 +1038,7 @@ function runtime.status()
   local status = (ready and (scene == "house" or scene == "courtyard" or scene == "run")) and "ready" or "waiting"
   return {
     status = status, scene = scene, roomName = roomName,
-    heroReady = ready, heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or "",
+    heroReady = ready, resourcesReady = resourcesReady, heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or "",
     invincible = ready and type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] == true or false,
     health = ready and tonumber(unit.Health) or 0, maxHealth = ready and tonumber(unit.MaxHealth) or 0,
     money = ready and tonumber(CurrentRun.Money) or 0, rerolls = ready and tonumber(CurrentRun.NumRerolls) or 0,
@@ -1139,7 +1158,11 @@ function runtime.configure_locks(health, money, rerolls, resourceLocks)
   end
   runtime.moneyLock, runtime.rerollsLock = money, rerolls
   runtime.resourceLocks = nextResourceLocks
-  if unit then mount(unit, false) end
+  if unit then
+    mount(unit, false)
+  else
+    enforceResourceLocks()
+  end
   return runtime.status()
 end
 function runtime.lock_vital(name, locked)
@@ -1159,9 +1182,9 @@ function runtime.lock_vital(name, locked)
   return runtime.status()
 end
 function runtime.lock_resource(name, locked)
-  local unit = requireHero()
   assert(type(locked) == "boolean", "hades.error.invalidValue")
   if name == "Money" then
+    local unit = requireHero()
     if locked then
       assert(not runtime.features.moneyNoDecrease and finite(CurrentRun.Money),
         "hades.error.invalidValue")
@@ -1169,20 +1192,22 @@ function runtime.lock_resource(name, locked)
     else
       runtime.moneyLock = nil
     end
+    installHooks()
+    mount(unit, false)
   elseif knownResource(name) then
-    assert(type(GameState) == "table" and type(GameState.Resources) == "table", "hades.error.unsupportedRuntime")
+    local resources = requireResources()
     if locked then
-      local current = tonumber(GameState.Resources[name]) or 0
+      local current = tonumber(resources[name]) or 0
       assert(finite(current) and current >= 0 and current <= 1000000000, "hades.error.invalidValue")
       runtime.resourceLocks[name] = math.floor(current)
     else
       runtime.resourceLocks[name] = nil
     end
+    installHooks()
+    enforceResource(name)
   else
     error("hades.error.invalidValue")
   end
-  installHooks()
-  mount(unit, false)
   return runtime.status()
 end
 function runtime.lock_rerolls(locked)
@@ -1265,13 +1290,10 @@ function runtime.set_value(field, value)
   return runtime.status()
 end
 function runtime.set_resource(name, value)
-  requireHero()
-  local known = false
-  for _, resource in ipairs(resourceNames) do if name == resource then known = true end end
-  assert(known and finite(value) and value == math.floor(value) and value >= 0 and value <= 1000000000,
+  assert(knownResource(name) and finite(value) and value == math.floor(value) and value >= 0 and value <= 1000000000,
     "hades.error.invalidValue")
-  assert(type(GameState) == "table" and type(GameState.Resources) == "table", "hades.error.unsupportedRuntime")
-  GameState.Resources[name] = value
+  local resources = requireResources()
+  resources[name] = value
   if runtime.resourceLocks[name] ~= nil then runtime.resourceLocks[name] = value end
   if type(UpdateResourceUI) == "function" then UpdateResourceUI(name, value) end
   return runtime.status()

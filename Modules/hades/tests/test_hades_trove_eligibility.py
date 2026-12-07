@@ -172,9 +172,10 @@ assert(not IsGameStateEligible(CurrentRun, template, template.Requirements),
 forceNilSpawn = false
 
 -- Pre-mutation native refusals stay distinct from post-mutation failures.
+-- Without a resource table nothing owns the save's resources (#1174).
 local savedResources = GameState.Resources
 GameState.Resources = nil
-fails("hades.error.unsupportedRuntime", function()
+fails("hades.error.resourcesNotReady", function()
   runtime.set_resource("MetaPoints", 10)
 end)
 GameState.Resources = savedResources

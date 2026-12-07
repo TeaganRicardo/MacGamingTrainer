@@ -239,6 +239,7 @@
     "hades.input.unavailable": "当前无法应用此修改，已恢复当前值。",
     "hades.error.unknownCommand": "当前模块不支持此操作。",
     "hades.error.heroNotReady": "当前没有可修改的角色，请进入游戏后刷新。",
+    "hades.error.resourcesNotReady": "尚未载入存档，请载入存档后刷新。",
     "hades.error.unsupportedRuntime": "当前角色状态不兼容，未执行修改。",
     "hades.error.unsupportedBuild": "此 Hades 镜像尚未适配，未执行修改。",
     "hades.error.attachDenied": "系统拒绝连接 Hades；请确认调试权限并重新连接。",

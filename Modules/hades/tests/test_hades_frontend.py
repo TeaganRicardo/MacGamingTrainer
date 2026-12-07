@@ -420,7 +420,13 @@ func pump(_ seconds: TimeInterval = 0.1) {
         }
         func updateState(hero: String, health: Double) throws {
             var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
-            state["health"]=health;state["target"]=["heroId":hero]
+            state["health"]=health;state["target"]=["heroId":hero];state["heroReady"]=true
+            try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
+        }
+        func updateStateWithoutHero(health: Double) throws {
+            var state=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+            state["health"]=health;state["heroReady"]=false;state["heroId"]=""
+            state["target"]=NSNull();state["resourcesReady"]=true
             try JSONSerialization.data(withJSONObject:state).write(to:stateURL,options:.atomic)
         }
         func setFixtureError(_ error: String?, code: String = "fixture") throws {
@@ -540,6 +546,33 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 model.refreshFromHost()
                 wait("feedback setup: no hero, connected=\(connected)") {
                     !model.busy && model.connected==connected && !model.heroReady
+                }
+                // Permanent resources follow the loaded save, not the Hero.
+                check(!model.canMutate && model.canMutateResources==connected && (model.resources["Gems"] != nil)==connected,
+                    "permanent resources did not follow the loaded save without a Hero (connected=\(connected))")
+                if connected {
+                    let locks=commands().filter { $0["command"] as? String == "lock_resource" }.count
+                    model.lockResource("Gems", locked: true)
+                    wait("Hero-less resource lock reply: request received, trainer idle") {
+                        !model.busy && commands().filter { $0["command"] as? String == "lock_resource" }.count==locks+1
+                    }
+                    let lock=commands().last(where: { $0["command"] as? String == "lock_resource" })
+                    check((lock?["params"] as? [String:Any])?["target"]==nil && model.resourceLocks["Gems"]==12,
+                        "a Hero-less resource lock carried a Hero identity or was not observed")
+                    model.lockResource("Gems", locked: false)
+                    wait("Hero-less resource unlock reply") { !model.busy && model.resourceLocks["Gems"]==nil }
+                    // Connected with no save loaded: nothing owns the resources.
+                    var noSave=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
+                    noSave["resourcesReady"]=false
+                    try JSONSerialization.data(withJSONObject:noSave).write(to:stateURL,options:.atomic)
+                    model.refreshFromHost()
+                    wait("no-save status reply: resources unowned") { !model.busy && !model.canMutateResources }
+                    check(model.connected && model.resources.isEmpty,
+                        "resources stayed observed or editable with no save loaded")
+                    noSave["resourcesReady"]=true
+                    try JSONSerialization.data(withJSONObject:noSave).write(to:stateURL,options:.atomic)
+                    model.refreshFromHost()
+                    wait("loaded-save status reply: resources owned again") { !model.busy && model.canMutateResources }
                 }
                 let disabled=commands().filter { $0["command"] as? String == "disable_all" }.count
                 model.performShortcut(HadesShortcutAction.disableAll.rawValue)
@@ -1106,6 +1139,46 @@ func pump(_ seconds: TimeInterval = 0.1) {
             waitPhase(.infiniteHealth,.off,help:nil)
             check(requests("set_feature").suffix(2).compactMap { ($0["params"] as? [String:Any])?["value"] as? Bool } == [true,false],
                   "the native switch did not send one enable and one disable intent")
+
+            // Without active or dormant evidence, each toggle follows its own runtime owner.
+            do {
+                let liveState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+                defer { model.applyBackendPayload(liveState) }
+
+                let resourceToggle = HadesFeature.resourceMultiplierEnabled
+                let resourceMultiplier = HadesFeature.resourceMultiplier
+                let moneyToggle = HadesFeature.moneyMultiplierEnabled
+                var ownerState = liveState
+                ownerState["features"] = [resourceToggle.rawValue: true, moneyToggle.rawValue: true]
+                ownerState["activeFeatures"] = [String: Bool]()
+                ownerState["dormantFeatures"] = [String: Bool]()
+                ownerState["heroReady"] = false
+                ownerState["resourcesReady"] = true
+                ownerState.removeValue(forKey: "target")
+                model.applyBackendPayload(ownerState)
+                check(phase(resourceToggle) == .mismatch
+                      && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .unconfirmed,
+                      "a loaded save without a Hero hid the unconfirmed resource multiplier")
+                check(model.featurePresentation(resourceMultiplier).canActivate,
+                      "the numeric resource multiplier did not follow the loaded save owner")
+                check(phase(moneyToggle) == .waiting
+                      && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .deferred,
+                      "a loaded save made the Hero-owned money multiplier ready")
+
+                ownerState["heroReady"] = true
+                ownerState["resourcesReady"] = false
+                ownerState["target"] = liveState["target"]
+                model.applyBackendPayload(ownerState)
+                check(phase(resourceToggle) == .waiting
+                      && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .deferred,
+                      "a ready Hero made the resource multiplier ready without a loaded save")
+                check(!model.featurePresentation(resourceMultiplier).canActivate,
+                      "the numeric resource multiplier ignored the missing save owner")
+                check(phase(moneyToggle) == .mismatch
+                      && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .unconfirmed,
+                      "a ready Hero lost its unconfirmed money multiplier without a loaded save")
+            }
+
             var worldState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
             worldState["slowFeature"]=true
             worldState["world"]=[
@@ -1271,8 +1344,8 @@ func pump(_ seconds: TimeInterval = 0.1) {
             let resourceParams = requests("set_resource").last?["params"] as? [String: Any]
             check(requests("set_resource").count == resourceBaseline + 1 && resourceParams?["resource"] as? String == "Gems"
                   && resourceParams?["value"] as? Double == 40
-                  && (resourceParams?["target"] as? [String: String])?["heroId"] == liveHero,
-                  "Core resource editor commit lost its resource, amount or captured hero")
+                  && resourceParams?["target"] == nil,
+                  "Core resource editor commit lost its resource or amount, or carried a Hero target")
             host.layoutSubtreeIfNeeded(); pump()
             check(resourceAmountField()?.stringValue == "40", "TrainerResourceEditor did not refresh its committed count")
 
@@ -1297,12 +1370,40 @@ func pump(_ seconds: TimeInterval = 0.1) {
             amountCoordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: amountField))
             try updateState(hero: "run:hero:3", health: model.health ?? 1)
             model.refreshFromHost(); wait("resource hero replacement status") { !model.busy && model.target?.heroId == "run:hero:3" }
-            amountCoordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: amountField)); pump()
-            check(requests("set_resource").count == resourceBaseline + 1 && amountField.stringValue == "40"
-                  && model.feedback?.text.key == "hades.error.staleHero",
-                  "a stale resource draft mutated the replacement hero or kept its draft")
+            // A resource draft belongs to the loaded save, so a Hero replacement does not make it stale.
+            amountCoordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: amountField))
+            wait("resource draft after a Hero replacement: 41 Gemstones observed") { !model.busy && model.resources["Gems"] == 41 }
+            let survivingParams = requests("set_resource").last?["params"] as? [String: Any]
+            check(requests("set_resource").count == resourceBaseline + 2 && survivingParams?["value"] as? Double == 41
+                  && survivingParams?["target"] == nil && model.feedback?.text.key != "hades.error.staleHero",
+                  "a resource draft followed the Hero instead of the loaded save")
             try updateState(hero: liveHero, health: model.health ?? 1)
             model.refreshFromHost(); wait("resource editor hero restored") { !model.busy && model.target?.heroId == liveHero }
+
+            // A resource draft remains focused while the loaded save temporarily
+            // has no Hero, and can still commit against the resource owner.
+            amountCoordinator.begin(); amountField.stringValue = "42"
+            amountCoordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: amountField))
+            try updateStateWithoutHero(health: model.health ?? 1)
+            model.refreshFromHost()
+            wait("resource owner remains available without a Hero") {
+                !model.busy && model.connected && !model.heroReady && model.resourcesReady
+                    && model.canMutateResources && model.target == nil
+            }
+            host.layoutSubtreeIfNeeded(); pump()
+            check(amountField.stringValue == "42", "Hero-less status replaced the focused resource draft")
+            amountCoordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: amountField))
+            wait("resource draft committed while no Hero was bound") { !model.busy && model.resources["Gems"] == 42 }
+            let noHeroResourceParams = requests("set_resource").last?["params"] as? [String: Any]
+            check(requests("set_resource").count == resourceBaseline + 3
+                  && noHeroResourceParams?["value"] as? Double == 42
+                  && noHeroResourceParams?["target"] == nil,
+                  "a focused resource draft was lost or treated as Hero-owned during a map transition")
+
+            try updateState(hero: liveHero, health: model.health ?? 1)
+            model.refreshFromHost(); wait("resource editor Hero restored after map transition") {
+                !model.busy && model.target?.heroId == liveHero && model.heroReady
+            }
 
             var lifetimeState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
             lifetimeState["traits"]=[["instanceId":"effect:temporary:1","name":"TemporaryImprovedWeaponTrait",
@@ -1578,9 +1679,10 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 check(model.hostActionsEnabled && !model.canMutate,"offline shortcut fixture retained a hero")
                 // Without an observation each live card reads "—" and refuses edits,
                 // while the desired multiplier stays visible and editable.
+                // Permanent resources follow the loaded save, so they stay observed while connected.
                 check(model.health == nil && model.maxHealth == nil && model.money == nil
-                      && model.rerolls == nil && model.godGauge == nil && model.resources.isEmpty,
-                      "no-hero status retained a live observation (connected=\(connected))")
+                      && model.rerolls == nil && model.godGauge == nil && model.resources.isEmpty == !connected,
+                      "no-hero status retained a Hero observation or lost the save's resources (connected=\(connected))")
                 check(model.number(.dashBonus) == 3,
                       "no-hero status lost the durable desired multiplier (connected=\(connected))")
                 model.numericControlsExpanded=true
@@ -1600,8 +1702,11 @@ func pump(_ seconds: TimeInterval = 0.1) {
                     }
                     let desiredDash=mounted.first { $0.accessibilityLabel()==HadesPresentation.text("hades.dashBonus",language:.en) }
                     let resource=resourceAmountField()
+                    let resourceFollowsSave = connected
+                        ? resource?.stringValue.isEmpty==false && resource?.isEnabled==true
+                        : resource?.stringValue=="" && resource?.isEnabled==false
                     return liveFieldsCleared && desiredDash?.stringValue=="3" && desiredDash?.isEnabled==true
-                        && resource?.stringValue=="" && resource?.isEnabled==false
+                        && resourceFollowsSave
                 }
                 model.numericControlsExpanded=false;host.layoutSubtreeIfNeeded();pump()
                 let beforeOneShot=commands().count
@@ -3037,7 +3142,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
                      destination / 'Host.strings')
     worker_source = WORKER.replace('HOST_VERSION', str(HOST_PROTOCOL_VERSION)).replace(
         'MODULE_VERSION', str(json.loads((ROOT / 'Modules/hades/module.json').read_text())['protocolVersion']))
-    initial_state = {'connected': True, 'pid': 42, 'heroReady': True,
+    initial_state = {'connected': True, 'pid': 42, 'heroReady': True, 'resourcesReady': True,
         'health': 50, 'maxHealth': 100, 'money': 25, 'rerolls': 3, 'target': {'heroId': 'run:hero:1'},
         'healthLocked': False, 'healthLock': None,
         'moneyLocked': False, 'moneyLock': None, 'rerollsLocked': False, 'rerollsLock': None,

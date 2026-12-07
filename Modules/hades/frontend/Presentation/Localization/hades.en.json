@@ -239,6 +239,7 @@
     "hades.input.unavailable": "This edit cannot be applied now. The current value has been restored.",
     "hades.error.unknownCommand": "This module does not support this action.",
     "hades.error.heroNotReady": "No hero is ready. Enter the game and refresh.",
+    "hades.error.resourcesNotReady": "No save is loaded. Load a save and refresh.",
     "hades.error.unsupportedRuntime": "The current hero state is incompatible. No change was made.",
     "hades.error.unsupportedBuild": "This Hades image is unsupported. No change was made.",
     "hades.error.attachDenied": "The system denied attaching to Hades. Check debugger access and reconnect.",

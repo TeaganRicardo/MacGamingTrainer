@@ -131,6 +131,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     preferences.save(DEFAULT_PREFERENCES)
     offline = adapter.dispatch('load_profile', {'name': '战斗'}, 'load-offline')
     assert not offline['connected'] and preferences.load() == desired
+    assert offline['resourcesReady'] is False
     assert offline['features']['gameSpeed']['desired'] == 2
     assert offline['features']['gameSpeed']['actual'] is None and runtime.calls == []
     with patched_environment(root):

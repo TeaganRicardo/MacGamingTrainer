@@ -330,6 +330,8 @@ struct HadesObservation: Decodable {
     let roomName: String?
     let runtimeRevision: String?
     let heroReady: Bool
+    /// The loaded save's permanent resources can be edited; no Hero is needed.
+    let resourcesReady: Bool?
     let invincible: Bool?
     let health: Double?
     let maxHealth: Double?
