@@ -78,7 +78,14 @@ jobs:
           ./build.sh --all
           app="$(python3 Tools/verify_module_build.py all --print-app)"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/MacGamingTrainer.zip"
+          archive="$RUNNER_TEMP/MacGamingTrainer.zip"
+          extraction="$RUNNER_TEMP/verify-deliverable"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          mkdir -p "$extraction"
+          ditto -x -k "$archive" "$extraction"
+          delivered_app="$(python3 Tools/verify_module_build.py all --dist-dir "$extraction" --print-app)"
+          codesign --verify --deep --strict "$delivered_app"
+          shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
