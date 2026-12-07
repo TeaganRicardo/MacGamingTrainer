@@ -1472,6 +1472,14 @@ assert(staleHouseCommand.state == "error" and staleHouseCommand.error == "hades.
   "deferred House reward command survived an in-place scene owner change")
 CurrentDeathAreaRoom.Name = "DeathArea"
 
+-- A roomless reward is valid only while a live hub scene owns the Hero.
+CurrentDeathAreaRoom = nil
+CurrentRun.Hero.IsDead = false
+CurrentRun.CurrentRoom = nil
+local loadingRewardOk, loadingRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
+assert(not loadingRewardOk and tostring(loadingRewardError):find("hades.error.worldUnavailable", 1, true),
+  "roomless reward generation was accepted outside the House/Courtyard")
+
 LootData, RewardStoreData, GameState.Cosmetics, ConsumableData =
   previousLoot, previousStore, previousCosmetics, previousConsumables
 print("hades_world_native_shaped_journeys_ok")
