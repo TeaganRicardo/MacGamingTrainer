@@ -58,6 +58,8 @@ function UpdateSuperMeterUI() updates.gauge = CurrentRun.Hero.SuperMeter end
 GameState = { Resources = { MetaPoints = 17, Gems = 9 }, LifetimeResourcesGained = { MetaPoints = 200 }, RunHistory = {},
   KeepsakeChambers = {}, AssistUnlocks = {} }
 WeaponSets = { HeroRushWeapons = { "RushWeapon", "RamWeapon" } }
+-- Native run-room availability requires the loaded RoomSetData owner.
+RoomSetData = {}
 TraitData = {
   HermesWeaponTrait = { PropertyChanges = {
     { WeaponNames = { "SwordWeapon" }, WeaponProperty = "ChargeTime", ChangeType = "Multiply", BaseValue = 0.7, ExcludeLinked = true },
