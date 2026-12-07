@@ -445,21 +445,23 @@ check(not deadRun.capabilities.setHealth and not deadRun.capabilities.setMana,
 -- Native map loading clears ObjectId before publishing the Hub and rebinding
 -- the playable unit. A stale pre-load Hero remains unavailable even if a Hub
 -- object is already visible; no MapLoads generation bookkeeping is needed.
+-- KillHero clears HandlingDeath before the map transition. OnPreThingCreation
+-- then runs RunStateInit (clearing ObjectId) before the Hub is published.
+SessionMapState.HandlingDeath = false
 CurrentRun.Hero.ObjectId = nil
 local beforeHubAttach = status()
-check(not beforeHubAttach.capabilities.setMana,
-  "Hub transition fabricated a Hero before SetupHeroObject reattached it")
+check(not beforeHubAttach.capabilities.setHealth and not beforeHubAttach.capabilities.setMana,
+  "map loading exposed a dead Hero after HandlingDeath cleared but before Hub attachment")
 CurrentHubRoom = { Name = "Hub_Main" }
 local awaitingHubAttach = status()
 check(not awaitingHubAttach.capabilities.setHealth and not awaitingHubAttach.capabilities.setMana,
   "Hub pointer was treated as a bound Hero before SetupHeroObject")
 
 -- SetupHeroObject attaches the new Hub player; IDs may be recycled (101).
--- Historical IsDead persists, while the native death-handling flag is clear.
+-- Historical IsDead persists, while the native death-handling flag is already clear.
 CurrentRun.Hero.ObjectId = 101
 CurrentRun.Hero.InvulnerableFlags = {}
 CurrentRun.Hero.ImmuneToForceFlags = {}
-SessionMapState.HandlingDeath = false
 local resumedHub = status()
 check(resumedHub.capabilities.setHealth and resumedHub.capabilities.setMana,
   "post-death reattached Hub Hero lost Health/Mana owners")
