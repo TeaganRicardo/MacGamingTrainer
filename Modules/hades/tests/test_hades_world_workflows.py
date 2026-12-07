@@ -1414,6 +1414,47 @@ runtime.cancel_world_exit({
   requestId = "deferred-poseidon-cancel",
 })
 
+-- House/Courtyard retain CurrentRun, but no longer own its previous room.
+local endedRunRoomId = world().roomId
+local endedRunRoom = CurrentRun.CurrentRoom
+CurrentDeathAreaRoom = { Name = "DeathArea" }
+CurrentRun.Hero.IsDead = true
+local houseObservation = runtime.status()
+assert(houseObservation.scene == "house" and houseObservation.roomName == "DeathArea"
+    and houseObservation.world == nil,
+  "House observation exposed the ended run's stale room")
+consumable = nil
+local houseRewardOk, houseRewardError = pcall(runtime.spawn_reward, { reward = "GemDrop" })
+assert(houseRewardOk, tostring(houseRewardError))
+assert(consumable ~= nil and consumable.Cost == 0 and consumable.multiplied ~= true,
+  "House reward generation must use the Hero owner without the stale run-room multiplier")
+assert(CurrentRun.CurrentRoom == endedRunRoom, "House reward generation rewrote the ended run room")
+local staleHouseRewardOk, staleHouseRewardError = pcall(runtime.spawn_reward,
+  { roomId = endedRunRoomId, reward = "GemDrop" })
+assert(not staleHouseRewardOk and tostring(staleHouseRewardError):find("hades.error.staleRoom", 1, true),
+  "a stale ended-run room token was accepted in the House")
+
+_threads = {}
+local pendingHouseReward = runtime.submit_world_command("house-reward", "spawn_reward",
+  { [1] = { reward = "GemDrop" }, n = 1 })
+assert(pendingHouseReward.state == "pending" and #_threads == 1,
+  "roomless House reward command was not queued for the live Hero")
+assert(coroutine.resume(_threads[1].thread))
+local completedHouseReward = runtime.world_command_result("house-reward")
+assert(completedHouseReward.state == "complete",
+  "roomless House reward command did not complete")
+
+_threads = {}
+local pendingHouseRebind = runtime.submit_world_command("house-rebind", "spawn_reward",
+  { [1] = { reward = "GemDrop" }, n = 1 })
+assert(pendingHouseRebind.state == "pending")
+CurrentDeathAreaRoom.Name = "DeathAreaBedroom"
+coroutine.resume(_threads[1].thread)
+local staleHouseCommand = runtime.world_command_result("house-rebind")
+assert(staleHouseCommand.state == "error" and staleHouseCommand.error == "hades.error.staleTarget",
+  "deferred House reward command survived an in-place scene owner change")
+CurrentDeathAreaRoom.Name = "DeathArea"
+
 LootData, RewardStoreData, GameState.Cosmetics, ConsumableData =
   previousLoot, previousStore, previousCosmetics, previousConsumables
 print("hades_world_native_shaped_journeys_ok")
