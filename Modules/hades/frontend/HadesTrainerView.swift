@@ -63,10 +63,13 @@ struct HadesTrainerView: View {
     }
 
     private var focusedObservation: EditField? {
-        guard !model.connected || !model.heroReady else { return focusedField }
         switch focusedField {
-        case .value, .resource: return nil
-        case .feature, nil: return focusedField
+        case .value:
+            return model.connected && model.heroReady ? focusedField : nil
+        case .resource:
+            return model.connected && model.resourcesReady ? focusedField : nil
+        case .feature, nil:
+            return focusedField
         }
     }
 
@@ -88,8 +91,8 @@ struct HadesTrainerView: View {
         $drafts.binding(field)
     }
 
-    /// Commits route to the hero observed when this field's edit began: the
-    /// edit captures the closure rendered for that hero.
+    /// Hero-owned value edits retain the Hero observed when editing began.
+    /// Permanent resource edits commit against the loaded save and carry no Hero identity.
     private func completing(_ edit: HadesTextEdit) -> (TrainerTextField.Completion) -> String {
         let target = model.target
         return { draft in
@@ -416,7 +419,7 @@ struct HadesTrainerView: View {
                 selection: $selectedResource,
                 amount: draft(.resource(selectedResource)),
                 sections: resourceGroups(filteredResources),
-                enabled: model.canMutate && !model.busy && !model.resources.isEmpty,
+                enabled: model.canMutateResources && !model.busy && !model.resources.isEmpty,
                 lock: TrainerResourceLock(locked: selectedLocked) {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)

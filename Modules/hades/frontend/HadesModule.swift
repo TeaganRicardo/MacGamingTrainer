@@ -15,8 +15,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var recoveryText: TrainerTextToken?
     private var recoveryTargetPID: Int?
     @Published private(set) var heroReady = false
+    @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
-    /// Hero and save values are observations of a ready hero; nil means none.
+    /// Hero values are observed while the Hero is ready. Nil means no observation.
     @Published private(set) var health: Double?
     @Published private(set) var maxHealth: Double?
     @Published private(set) var money: Double?
@@ -40,6 +41,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var boonForceDuo = false
     @Published private(set) var fishingChance: Double?
     @Published private(set) var chaosGateChance: Double?
+    /// Permanent resource balances are observed while a save is loaded.
     @Published private(set) var resources: [String: Double] = [:]
     @Published private(set) var resourceLocks: [String: Int] = [:]
     @Published private(set) var traits: [HadesCurrentTrait] = []
@@ -145,6 +147,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             (!requiresExplicitReconnect || (!connected && backendStatus.requiresTargetRestart))
     }
     var canMutate: Bool { canEditIntent && connected && heroReady }
+    /// Permanent resources follow the loaded save, not the Hero.
+    var canMutateResources: Bool { canEditIntent && connected && resourcesReady }
     var selectedWorldExit: HadesWorldDoor? {
         world?.doors.first { $0.effectiveDoorToken == selectedWorldExitToken }
     }
@@ -459,9 +463,15 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         case .godGauge: godGauge
         }
     }
+    private func isFeatureOwnerReady(_ feature: HadesFeature) -> Bool {
+        switch feature {
+        case .resourceMultiplierEnabled, .resourceMultiplier: resourcesReady
+        default: heroReady
+        }
+    }
+
     /// Hades I observations of one feature intent in the shared Core phase model.
-    /// Every feature is supported on the verified image (the adapter refuses
-    /// any other), and the runtime applies an intent only to a ready hero.
+    /// The verified game image supports every feature. Readiness follows the feature's runtime owner.
     func featurePresentation(_ feature: HadesFeature) -> TrainerFeaturePresentation {
         TrainerFeaturePresentation(
             enabled: isEnabled(feature),
@@ -470,7 +480,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             active: isActive(feature),
             dormant: dormantFeatures[feature.rawValue] ?? false,
             activationPending: pendingFeatureIntents[feature] != nil,
-            canActivate: heroReady,
+            canActivate: isFeatureOwnerReady(feature),
             canEditDesired: canEditIntent
         )
     }
@@ -565,8 +575,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         value.rounded() == value ? String(format: "%.0f", value) : String(value)
     }
     /// Validation and game meaning stay with Hades; Core only owns completion.
-    /// A live edit applies to the hero captured when editing began. Invalid,
-    /// unavailable or stale edits restore the observed value and emit one notice.
+    /// Hero-owned value edits apply to the Hero captured when editing began;
+    /// permanent resource edits apply to the loaded save. Invalid, unavailable
+    /// or stale edits restore the observed value and emit one notice.
     func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
                           onRejection: (String) -> Void) -> String {
         let current: Double?
@@ -584,8 +595,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             apply = { self.setValue(value.rawValue, value: $0, target: captured) }
         case let .resource(id):
             current = resources[id]
-            available = canMutate
-            apply = { self.setResource(id, value: $0, target: captured) }
+            available = canMutateResources
+            heroOwned = false
+            apply = { self.setResource(id, value: $0) }
         case let .feature(feature):
             current = number(feature)
             if feature == .dashBonus {
@@ -651,15 +663,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             warnIfRunOwned: runOwned && !persistsThroughLock
         )
     }
-    func setResource(_ resource: String, value: Double, target: HadesHeroTarget?) {
-        sendToHero(.setResource(resource: resource, value: value), target: target, operation: "hades.resources")
+    func setResource(_ resource: String, value: Double) {
+        guard canMutateResources else { return }
+        send(.setResource(resource: resource, value: value), operation: "hades.resources")
     }
     func lockResource(_ resource: String, locked: Bool) {
-        sendToHero(
-            .lockResource(resource: resource, locked: locked),
-            target: target,
-            operation: "hades.resources"
-        )
+        guard canMutateResources else { return }
+        send(.lockResource(resource: resource, locked: locked), operation: "hades.resources")
     }
     func lockHealth(_ locked: Bool) {
         sendToHero(
@@ -1107,7 +1117,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func featureHotkeyFeedback(_ feature: HadesFeature, targetEnabled: Bool) -> TrainerHotkeyFeedback {
         guard targetEnabled else { return .disabled }
         if activeFeatures[feature.rawValue] == true { return .enabled }
-        if dormantFeatures[feature.rawValue] == true || !connected || !heroReady { return .deferred }
+        if dormantFeatures[feature.rawValue] == true || !connected || !isFeatureOwnerReady(feature) { return .deferred }
         return .unconfirmed
     }
 
@@ -1367,6 +1377,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         connected = state.connected
         heroReady = state.heroReady
+        resourcesReady = state.connected && state.resourcesReady == true
         if recoveryText != nil && !state.connected {
             status = "restart_required"
         } else if let decodedStatus = state.status, !decodedStatus.isEmpty {
@@ -1379,8 +1390,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         scene = (state.scene?.isEmpty == false ? state.scene : nil) ?? "unknown"
         roomName = state.roomName
         invincible = state.invincible ?? false
-        // Without a ready hero the runtime and detached projections report
-        // placeholder zeros; they are not observations.
+        // Without a ready Hero, Hero-owned runtime fields report placeholder
+        // zeros; they are not observations.
         let heroObserved = state.connected && state.heroReady
         health = heroObserved ? state.health : nil
         maxHealth = heroObserved ? state.maxHealth : nil
@@ -1400,7 +1411,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         boonForceDuo = state.boonForceDuo ?? boonForceDuo
         if payload.keys.contains("fishingChance") { fishingChance = state.fishingChance }
         if payload.keys.contains("chaosGateChance") { chaosGateChance = state.chaosGateChance }
-        resources = heroObserved ? (state.resources ?? [:]) : [:]
+        resources = resourcesReady ? (state.resources ?? [:]) : [:]
         resourceLocks = state.resourceLocks ?? [:]
         traits = state.traits ?? []
         canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)
@@ -1452,7 +1463,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     private func resetObservation() {
         releaseMetadataAdvisory = nil
-        connected = false; heroReady = false; invincible = false
+        connected = false; heroReady = false; resourcesReady = false; invincible = false
         status = recoveryText != nil || backendStatus.requiresTargetRestart ? "restart_required" : "disconnected"
         scene = "unknown"; roomName = nil
         health = nil; maxHealth = nil; money = nil; rerolls = nil

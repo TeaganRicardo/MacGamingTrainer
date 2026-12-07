@@ -37,6 +37,7 @@ from .schema import (
     WORLD_COMMANDS,
     default_preferences,
     feature_value,
+    hero_targeted,
     preference_value,
     invalid_value,
     number,
@@ -312,9 +313,7 @@ class HadesAdapter(GameAdapter):
         if command in ('lock_vital', 'lock_resource', 'lock_rerolls'):
             if not self.connected:
                 raise AdapterError('not_connected', 'hades.error.notConnected')
-            target = params.get('target')
-            if not isinstance(target, dict) or not isinstance(target.get('heroId'), str) or not target['heroId']:
-                raise AdapterError('stale_target', 'hades.error.staleTarget')
+            target = self._hero_target(command, params)
             locked = params.get('locked')
             if type(locked) is not bool:
                 raise invalid_value()
@@ -330,7 +329,7 @@ class HadesAdapter(GameAdapter):
                     runtime_params = {'resource': 'Money', 'locked': locked, 'target': target}
                     key, state_key, flag_key = 'moneyLock', 'moneyLock', 'moneyLocked'
                 elif isinstance(resource, str) and resource in RESOURCE_IDS:
-                    runtime_params = {'resource': resource, 'locked': locked, 'target': target}
+                    runtime_params = {'resource': resource, 'locked': locked}
                     key, state_key, flag_key = 'resourceLocks', 'resourceLocks', None
                 else:
                     raise invalid_value()
@@ -410,9 +409,7 @@ class HadesAdapter(GameAdapter):
         if command in ONE_SHOT_COMMANDS:
             if not self.connected:
                 raise AdapterError('not_connected', 'hades.error.notConnected')
-            target = params.get('target')
-            if not isinstance(target, dict) or not isinstance(target.get('heroId'), str) or not target['heroId']:
-                raise AdapterError('stale_target', 'hades.error.staleTarget')
+            target = self._hero_target(command, params)
             mutation_input = dict(params)
             if command in (
                 'apply_world_exit',
@@ -422,7 +419,8 @@ class HadesAdapter(GameAdapter):
             ):
                 mutation_input['requestId'] = request_id
             values = self._mutation_params(command, mutation_input)
-            values['target'] = target
+            if target is not None:
+                values['target'] = target
             values['requestId'] = request_id
             previous = {**self.features, 'resourceLocks': dict(self.features.get('resourceLocks') or {})}
             state = self.runtime.command(command, values)
@@ -493,6 +491,16 @@ class HadesAdapter(GameAdapter):
             raise AdapterError(
                 'save_editor_invalid', 'hades.saveEditor.error.operationFailed', diagnostic=str(error)
             ) from error
+
+    @staticmethod
+    def _hero_target(command, params):
+        """Return the Hero identity a command must match, or None for a resource edit."""
+        if not hero_targeted(command, params):
+            return None
+        target = params.get('target')
+        if not isinstance(target, dict) or not isinstance(target.get('heroId'), str) or not target['heroId']:
+            raise AdapterError('stale_target', 'hades.error.staleTarget')
+        return target
 
     @staticmethod
     def _mutation_params(command, params):
@@ -805,6 +813,7 @@ class HadesAdapter(GameAdapter):
         return {
             'connected': False,
             'heroReady': False,
+            'resourcesReady': False,
             'invincible': False,
             'health': 0,
             'maxHealth': 0,
