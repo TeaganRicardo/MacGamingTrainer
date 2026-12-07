@@ -28,7 +28,8 @@ with pathlib.Path(__file__).with_suffix('.startups').open('a') as startup:
  startup.write('started\n')
 state={'connected':True, 'status':'ready', 'scene':'run',
        'capabilities':{'setResource':True,'setHealth':True,'setMana':True,'setArmor':True,
-                       'setRerolls':True,'setSpellCharge':True,'setStats':True,'setElements':True},
+                       'setRerolls':True,'setSpellCharge':True,'setStats':True,'setElements':True,
+                       'setBiomeTime':True},
        'featureSupport':{'gameSpeed':True},
        'money':123,'health':99,'maxHealth':120,'mana':44,'maxMana':60,'armor':7,'spellCharge':12,'rerolls':3,
        'damageMultiplier':2,'moneyMultiplier':3,'resourceMultiplier':4,'gameSpeed':1,
@@ -465,15 +466,6 @@ struct HeaderFixture: View {
     shows(currentName, "45", enabled: true) && shows(maximumName, "80", enabled: true)
    }
    valuesWindow.makeKeyAndOrderFront(nil)
-   let timerTitle = localization.string("hades2.metric.biomeTime")
-   guard let timerField = fields(valuesHost).first(where: { $0.accessibilityLabel() == timerTitle })
-    else { fatalError("biome timer editor missing") }
-   let timerEditor = edit(timerField, to: "06:30", in: valuesWindow)
-   check(timerEditor.string == "06:30", "biome timer draft did not reach the native editor")
-   valuesWindow.makeFirstResponder(nil)
-   wait("biome timer edit did not reach the fixture worker") {
-    model.biomeTime == 390 && !model.busy && shows(timerTitle, "06:30", enabled: true)
-   }
    guard let currentHealth = fields(valuesHost).first(where: { $0.accessibilityLabel() == currentName })
     else { fatalError("current health editor missing") }
    let healthEditor = edit(currentHealth, to: "46", in: valuesWindow)
@@ -501,6 +493,17 @@ struct HeaderFixture: View {
    ])
    wait("explicitly cleared crit retained stale or focused draft") {
     shows(critName, "", enabled: false) && critField.currentEditor() == nil
+   }
+   let timerTitle = localization.string("hades2.metric.biomeTime")
+   guard let timerField = fields(valuesHost).first(where: { $0.accessibilityLabel() == timerTitle })
+    else { fatalError("biome timer editor missing") }
+   // The worker's reply replaces the injected observations above, so the
+   // timer round trip runs after them.
+   let timerEditor = edit(timerField, to: "06:30", in: valuesWindow)
+   check(timerEditor.string == "06:30", "biome timer draft did not reach the native editor")
+   valuesWindow.makeFirstResponder(nil)
+   wait("biome timer edit did not reach the fixture worker") {
+    model.biomeTime == 390 && !model.busy && shows(timerTitle, "06:30", enabled: true)
    }
    phase("controls:unlock-unavailable-biome-timer")
    model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
