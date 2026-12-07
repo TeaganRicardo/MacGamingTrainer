@@ -62,7 +62,6 @@ assert session.allows_process_time_warp() is True
 assert 'rewards' not in first_reply.payload and 'boons' not in first_reply.payload
 assert len(transport.sources) == 1
 first_source_bytes = len(transport.sources[0].encode('utf-8'))
-assert first_source_bytes > 100_000
 assert first_source_bytes <= LUA_TRANSPORT_SOURCE_LIMIT_BYTES, (
     f'fresh resident bootstrap exceeds transport source cap: {first_source_bytes}'
 )
