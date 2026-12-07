@@ -262,6 +262,7 @@ assert(permanentGems == 45 and runtime.status().resourceLocks.Gems == 45,
   "an explicit permanent-resource grant must advance its active lock")
 AddResource("Gems", 10, "NativeReward")
 assert(GameState.Resources.Gems == 45, "native resource gains must remain blocked by the advanced lock")
+runtime.set_feature("moneyNoDecrease", false)
 runtime.lock_resource("Money", true)
 runtime.gain_resource({ resource = "Money", amount = 5 })
 assert(CurrentRun.Money == 82 and runtime.status().moneyLock == 82,
@@ -270,6 +271,7 @@ AddMoney(10, "NativeReward")
 assert(CurrentRun.Money == 82, "native money gains must remain blocked by the advanced lock")
 runtime.lock_resource("Money", false)
 runtime.lock_resource("Gems", false)
+runtime.set_feature("moneyNoDecrease", true)
 
 runtime.add_trait("ChaosTrait", "Rare", 1)
 runtime.add_trait("KeepsakeTrait", "Rare", 1)
