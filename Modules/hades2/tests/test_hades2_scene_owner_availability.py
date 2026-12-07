@@ -453,6 +453,7 @@ check(not afterDeathHandling.capabilities.setHealth and not afterDeathHandling.c
   "dead Hero became available after HandlingDeath cleared but before Hub publication")
 
 CurrentRun.Hero.ObjectId = nil
+SessionMapState = {} -- SessionMapStateInit replaces the map-local state table.
 local beforeHubAttach = status()
 check(not beforeHubAttach.capabilities.setHealth and not beforeHubAttach.capabilities.setMana,
   "map loading exposed a dead Hero after ObjectId was cleared but before Hub attachment")
