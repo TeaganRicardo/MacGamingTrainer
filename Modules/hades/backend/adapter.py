@@ -813,6 +813,7 @@ class HadesAdapter(GameAdapter):
         return {
             'connected': False,
             'heroReady': False,
+            'resourcesReady': False,
             'invincible': False,
             'health': 0,
             'maxHealth': 0,

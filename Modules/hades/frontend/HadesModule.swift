@@ -17,7 +17,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var heroReady = false
     @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
-    /// Hero and save values are observations of a ready hero; nil means none.
+    /// Hero values are observed while the Hero is ready. Nil means no observation.
     @Published private(set) var health: Double?
     @Published private(set) var maxHealth: Double?
     @Published private(set) var money: Double?
@@ -41,6 +41,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var boonForceDuo = false
     @Published private(set) var fishingChance: Double?
     @Published private(set) var chaosGateChance: Double?
+    /// Permanent resource balances are observed while a save is loaded.
     @Published private(set) var resources: [String: Double] = [:]
     @Published private(set) var resourceLocks: [String: Int] = [:]
     @Published private(set) var traits: [HadesCurrentTrait] = []
@@ -462,9 +463,15 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         case .godGauge: godGauge
         }
     }
+    private func isFeatureOwnerReady(_ feature: HadesFeature) -> Bool {
+        switch feature {
+        case .resourceMultiplierEnabled, .resourceMultiplier: resourcesReady
+        default: heroReady
+        }
+    }
+
     /// Hades I observations of one feature intent in the shared Core phase model.
-    /// Every feature is supported on the verified image (the adapter refuses
-    /// any other), and the runtime applies an intent only to a ready hero.
+    /// The verified game image supports every feature. Readiness follows the feature's runtime owner.
     func featurePresentation(_ feature: HadesFeature) -> TrainerFeaturePresentation {
         TrainerFeaturePresentation(
             enabled: isEnabled(feature),
@@ -473,7 +480,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             active: isActive(feature),
             dormant: dormantFeatures[feature.rawValue] ?? false,
             activationPending: pendingFeatureIntents[feature] != nil,
-            canActivate: heroReady,
+            canActivate: isFeatureOwnerReady(feature),
             canEditDesired: canEditIntent
         )
     }
@@ -1109,7 +1116,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func featureHotkeyFeedback(_ feature: HadesFeature, targetEnabled: Bool) -> TrainerHotkeyFeedback {
         guard targetEnabled else { return .disabled }
         if activeFeatures[feature.rawValue] == true { return .enabled }
-        if dormantFeatures[feature.rawValue] == true || !connected || !heroReady { return .deferred }
+        if dormantFeatures[feature.rawValue] == true || !connected || !isFeatureOwnerReady(feature) { return .deferred }
         return .unconfirmed
     }
 

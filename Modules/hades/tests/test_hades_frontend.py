@@ -1139,6 +1139,41 @@ func pump(_ seconds: TimeInterval = 0.1) {
             waitPhase(.infiniteHealth,.off,help:nil)
             check(requests("set_feature").suffix(2).compactMap { ($0["params"] as? [String:Any])?["value"] as? Bool } == [true,false],
                   "the native switch did not send one enable and one disable intent")
+
+            // Without active or dormant evidence, each toggle follows its own runtime owner.
+            do {
+                let liveState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+                defer { model.applyBackendPayload(liveState) }
+
+                let resourceToggle = HadesFeature.resourceMultiplierEnabled
+                let moneyToggle = HadesFeature.moneyMultiplierEnabled
+                var ownerState = liveState
+                ownerState["features"] = [resourceToggle.rawValue: true, moneyToggle.rawValue: true]
+                ownerState["activeFeatures"] = [String: Bool]()
+                ownerState["dormantFeatures"] = [String: Bool]()
+                ownerState["heroReady"] = false
+                ownerState["resourcesReady"] = true
+                ownerState.removeValue(forKey: "target")
+                model.applyBackendPayload(ownerState)
+                check(phase(resourceToggle) == .mismatch
+                      && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .unconfirmed,
+                      "a loaded save without a Hero hid the unconfirmed resource multiplier")
+                check(phase(moneyToggle) == .waiting
+                      && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .deferred,
+                      "a loaded save made the Hero-owned money multiplier ready")
+
+                ownerState["heroReady"] = true
+                ownerState["resourcesReady"] = false
+                ownerState["target"] = liveState["target"]
+                model.applyBackendPayload(ownerState)
+                check(phase(resourceToggle) == .waiting
+                      && model.featureHotkeyFeedback(resourceToggle, targetEnabled: true) == .deferred,
+                      "a ready Hero made the resource multiplier ready without a loaded save")
+                check(phase(moneyToggle) == .mismatch
+                      && model.featureHotkeyFeedback(moneyToggle, targetEnabled: true) == .unconfirmed,
+                      "a ready Hero lost its unconfirmed money multiplier without a loaded save")
+            }
+
             var worldState=try JSONSerialization.jsonObject(with:Data(contentsOf:stateURL)) as! [String:Any]
             worldState["slowFeature"]=true
             worldState["world"]=[
