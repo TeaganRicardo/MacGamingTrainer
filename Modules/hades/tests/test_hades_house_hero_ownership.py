@@ -186,6 +186,31 @@ local _, _, houseRarity = SetTraitsOnLoot({
   allowed = { Rare = true, Epic = true },
 }, {})
 assert(houseRarity == "Common", "boon rarity hook leaked into the House")
+
+-- Legendary/Duo are sub-options of the run-owned rarity feature. A live Hero
+-- in the House must keep them dormant even if a transient reward is generated.
+GetEligibleUpgrades = function()
+  return {
+    { ItemName = "LegendaryTrait", Type = "Trait" },
+    { ItemName = "DuoTrait", Type = "Trait" },
+  }
+end
+runtime.set_boon_rarity("Heroic", true, true)
+local houseForcedBoon = {
+  Name = "ZeusUpgrade",
+  RarityChances = { Common = 0, Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
+  allowed = { Rare = true, Epic = true },
+  seedOptions = {
+    { ItemName = "ZeusTrait", Rarity = "Heroic" },
+    { ItemName = "AthenaTrait", Rarity = "Heroic" },
+    { ItemName = "PoseidonTrait", Rarity = "Heroic" },
+  },
+}
+SetTraitsOnLoot(houseForcedBoon)
+assert(houseForcedBoon.UpgradeOptions[1].ItemName == "ZeusTrait"
+    and houseForcedBoon.UpgradeOptions[2].ItemName == "AthenaTrait"
+    and houseForcedBoon.UpgradeOptions[3].ItemName == "PoseidonTrait",
+  "forced Legendary/Duo sub-options leaked into a House reward")
 assertActive("house", unit, { "resourceMultiplierEnabled" })
 local gems = GameState.Resources.Gems
 AddResource("Gems", 3, "NativeReward")
