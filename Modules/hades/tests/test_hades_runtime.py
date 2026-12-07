@@ -104,7 +104,8 @@ local function newHero(id)
     properties = { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4 },
   }
 end
-CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
+CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true },
+  CurrentRoom = { Name = "A_Combat01" } }
 function SetPlayerInvulnerable(flag)
   CurrentRun.Hero.InvulnerableFlags[flag] = true
   CurrentRun.InvulnerableFlags[flag] = true
