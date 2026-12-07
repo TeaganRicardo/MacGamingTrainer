@@ -15,6 +15,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var recoveryText: TrainerTextToken?
     private var recoveryTargetPID: Int?
     @Published private(set) var heroReady = false
+    @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
     /// Hero and save values are observations of a ready hero; nil means none.
     @Published private(set) var health: Double?
@@ -145,6 +146,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             (!requiresExplicitReconnect || (!connected && backendStatus.requiresTargetRestart))
     }
     var canMutate: Bool { canEditIntent && connected && heroReady }
+    /// Permanent resources follow the loaded save, not the Hero.
+    var canMutateResources: Bool { canEditIntent && connected && resourcesReady }
     var selectedWorldExit: HadesWorldDoor? {
         world?.doors.first { $0.effectiveDoorToken == selectedWorldExitToken }
     }
@@ -584,8 +587,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             apply = { self.setValue(value.rawValue, value: $0, target: captured) }
         case let .resource(id):
             current = resources[id]
-            available = canMutate
-            apply = { self.setResource(id, value: $0, target: captured) }
+            available = canMutateResources
+            heroOwned = false
+            apply = { self.setResource(id, value: $0) }
         case let .feature(feature):
             current = number(feature)
             if feature == .dashBonus {
@@ -651,15 +655,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             warnIfRunOwned: runOwned && !persistsThroughLock
         )
     }
-    func setResource(_ resource: String, value: Double, target: HadesHeroTarget?) {
-        sendToHero(.setResource(resource: resource, value: value), target: target, operation: "hades.resources")
+    func setResource(_ resource: String, value: Double) {
+        guard canMutateResources else { return }
+        send(.setResource(resource: resource, value: value), operation: "hades.resources")
     }
     func lockResource(_ resource: String, locked: Bool) {
-        sendToHero(
-            .lockResource(resource: resource, locked: locked),
-            target: target,
-            operation: "hades.resources"
-        )
+        guard canMutateResources else { return }
+        send(.lockResource(resource: resource, locked: locked), operation: "hades.resources")
     }
     func lockHealth(_ locked: Bool) {
         sendToHero(
@@ -1367,6 +1369,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         connected = state.connected
         heroReady = state.heroReady
+        resourcesReady = state.connected && state.resourcesReady == true
         if recoveryText != nil && !state.connected {
             status = "restart_required"
         } else if let decodedStatus = state.status, !decodedStatus.isEmpty {
@@ -1400,7 +1403,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         boonForceDuo = state.boonForceDuo ?? boonForceDuo
         if payload.keys.contains("fishingChance") { fishingChance = state.fishingChance }
         if payload.keys.contains("chaosGateChance") { chaosGateChance = state.chaosGateChance }
-        resources = heroObserved ? (state.resources ?? [:]) : [:]
+        resources = resourcesReady ? (state.resources ?? [:]) : [:]
         resourceLocks = state.resourceLocks ?? [:]
         traits = state.traits ?? []
         canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)
@@ -1452,7 +1455,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     private func resetObservation() {
         releaseMetadataAdvisory = nil
-        connected = false; heroReady = false; invincible = false
+        connected = false; heroReady = false; resourcesReady = false; invincible = false
         status = recoveryText != nil || backendStatus.requiresTargetRestart ? "restart_required" : "disconnected"
         scene = "unknown"; roomName = nil
         health = nil; maxHealth = nil; money = nil; rerolls = nil

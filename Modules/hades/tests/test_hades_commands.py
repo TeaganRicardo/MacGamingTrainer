@@ -600,15 +600,31 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
             raise AssertionError('invalid input reached the runtime')
     assert len(runtime.events) == calls and store.path.read_bytes() == before
     try:
-        adapter.dispatch('set_resource', {'resource': 'Gems', 'value': 123}, 'stale')
+        adapter.dispatch('set_value', {'field': 'money', 'value': 123}, 'stale')
     except AdapterError as error:
         assert error.code == 'stale_target'
     else:
         raise AssertionError('one-shot action without a captured hero was accepted')
+    try:
+        adapter.dispatch('lock_resource', {'resource': 'Money', 'locked': True}, 'stale-money-lock')
+    except AdapterError as error:
+        assert error.code == 'stale_target'
+    else:
+        raise AssertionError('run Money lock without a captured hero was accepted')
     assert len(runtime.events) == calls
+    # Permanent resources belong to the save, so their edits carry no Hero token,
+    # with or without a Hero bound.
+    adapter.dispatch('set_resource', {'resource': 'Gems', 'value': 123}, 'heroless-edit')
+    assert runtime.events[-1] == ('set_resource', {'resource': 'Gems', 'value': 123, 'requestId': 'heroless-edit'})
+    locked = adapter.dispatch('lock_resource', {'resource': 'Gems', 'locked': True}, 'heroless-lock')
+    assert runtime.events[-1] == ('lock_resource', {'resource': 'Gems', 'locked': True})
+    assert locked['resourceLocks'].get('Gems') == 123
+    unlocked = adapter.dispatch('lock_resource', {'resource': 'Gems', 'locked': False}, 'heroless-unlock')
+    assert runtime.events[-1] == ('lock_resource', {'resource': 'Gems', 'locked': False})
+    assert 'Gems' not in unlocked['resourceLocks']
     params = {'resource': 'Gems', 'value': 123, 'target': {'heroId': 'generation:run:hero'}}
     adapter.dispatch('set_resource', params, 'edit')
-    assert runtime.events[-1] == ('set_resource', {**params, 'requestId': 'edit'})
+    assert runtime.events[-1] == ('set_resource', {'resource': 'Gems', 'value': 123, 'requestId': 'edit'})
     long_token = 'trait:AmmoBoltTrait:' + ','.join(map(str, range(1, 101)))
     adapter.dispatch('remove_trait', {'instanceId': long_token, 'target': params['target']}, 'level-100-remove')
     assert runtime.events[-1] == ('remove_trait', {

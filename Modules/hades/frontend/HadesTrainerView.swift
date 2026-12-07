@@ -63,10 +63,13 @@ struct HadesTrainerView: View {
     }
 
     private var focusedObservation: EditField? {
-        guard !model.connected || !model.heroReady else { return focusedField }
         switch focusedField {
-        case .value, .resource: return nil
-        case .feature, nil: return focusedField
+        case .value:
+            return model.connected && model.heroReady ? focusedField : nil
+        case .resource:
+            return model.connected && model.resourcesReady ? focusedField : nil
+        case .feature, nil:
+            return focusedField
         }
     }
 
@@ -416,7 +419,7 @@ struct HadesTrainerView: View {
                 selection: $selectedResource,
                 amount: draft(.resource(selectedResource)),
                 sections: resourceGroups(filteredResources),
-                enabled: model.canMutate && !model.busy && !model.resources.isEmpty,
+                enabled: model.canMutateResources && !model.busy && !model.resources.isEmpty,
                 lock: TrainerResourceLock(locked: selectedLocked) {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)

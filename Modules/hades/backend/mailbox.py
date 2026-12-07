@@ -35,6 +35,7 @@ LUA_RESULT_LIMIT_BYTES = 262144
 
 KNOWN_LUA_REFUSAL_KEYS = (
     'heroNotReady',
+    'resourcesNotReady',
     'runtimeNotReady',
     'invalidValue',
     'staleTarget',

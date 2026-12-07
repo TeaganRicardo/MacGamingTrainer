@@ -21,11 +21,11 @@ from .schema import (
     DEFERRED_WORLD_COMMANDS,
     LOCK_FIELDS,
     MUTATING_COMMANDS,
-    ONE_SHOT_COMMANDS,
     RESOURCE_IDS,
     WORLD_COMMANDS,
     boon_rarity_target,
     feature_value,
+    hero_targeted,
     invalid_value,
     preference_value,
     spawn_chance,
@@ -694,7 +694,7 @@ class HadesLLDBWorker:
             if not self.transport.alive():
                 raise AdapterError('not_connected', 'hades.error.notConnected')
             target = None
-            if method in ONE_SHOT_COMMANDS or method in ('lock_vital', 'lock_resource', 'lock_rerolls'):
+            if hero_targeted(method, params):
                 target = params.get('target')
                 if not isinstance(target, dict) or not isinstance(target.get('heroId'), str) or not target['heroId']:
                     raise AdapterError('stale_target', 'hades.error.staleTarget')

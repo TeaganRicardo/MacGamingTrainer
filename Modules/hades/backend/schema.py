@@ -77,6 +77,21 @@ DEFERRED_TRAIT_COMMANDS = frozenset(
 ONE_SHOT_COMMANDS = (
     WORLD_COMMANDS | DEFERRED_TRAIT_COMMANDS | frozenset(('set_value', 'set_resource', 'open_sell_traits'))
 )
+
+
+def hero_targeted(command, params):
+    """Whether a command needs the observed Hero identity.
+
+    Permanent resources belong to GameState, so editing or locking them carries
+    no Hero token. Money and every other one-shot or lock stays Hero-owned.
+    """
+    if command == 'set_resource':
+        return False
+    if command == 'lock_resource':
+        return isinstance(params, dict) and params.get('resource') == 'Money'
+    return command in ONE_SHOT_COMMANDS or command in ('lock_vital', 'lock_rerolls')
+
+
 MUTATING_COMMANDS = ONE_SHOT_COMMANDS | {
     'set_feature',
     'set_boon_rarity',
