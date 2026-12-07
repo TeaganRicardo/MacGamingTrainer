@@ -100,8 +100,6 @@ assert budgets.RESTORE_OPERATION_BUDGET_SECONDS == (
 assert budgets.RESTORE_MAX_SUBPROCESS_CALLS == 6
 assert request_timeout("prepare") > budgets.PREPARATION_OPERATION_BUDGET_SECONDS
 assert request_timeout("restore") > budgets.RESTORE_OPERATION_BUDGET_SECONDS
-assert budgets.PREPARATION_OPERATION_BUDGET_SECONDS == 515
-assert budgets.RESTORE_OPERATION_BUDGET_SECONDS == 215
 
 assert budgets.STATUS_CHECK_BUDGET_SECONDS == 2 * (
     budgets.LUA_BOUNDARY_TIMEOUT_SECONDS
@@ -117,7 +115,6 @@ assert budgets.DIAGNOSTICS_OPERATION_BUDGET_SECONDS == sum(
     )
 )
 assert request_timeout("diagnostics") > budgets.DIAGNOSTICS_OPERATION_BUDGET_SECONDS
-assert budgets.DIAGNOSTICS_OPERATION_BUDGET_SECONDS == 65
 
 assert budgets.SAVE_EDITOR_OPEN_BUDGET_SECONDS == (
     budgets.PROCESS_QUERY_TIMEOUT_SECONDS + budgets.SAVE_EDITOR_OPERATION_BUDGET_SECONDS

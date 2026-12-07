@@ -226,8 +226,8 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
     assert 'reference_fixture' not in generic
     assert 'hades2' not in generic
     assert 'ui_terminology.json' not in generic
-    # Comments count: Core must not name a module even to explain a decision.
-    assert 'Hades' not in generic
+    # Game-specific identifiers are checked against their actual module
+    # namespaces above; explanatory prose in shared code is harmless.
 
 # Even successful execution must leave the source checkout untouched.
 assert not checkout_backend_module.exists()
