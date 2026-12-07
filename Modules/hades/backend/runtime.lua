@@ -73,7 +73,7 @@ local function activeRunRoom()
   end
   local run = type(CurrentRun) == "table" and CurrentRun or nil
   local room = run and run.CurrentRoom
-  if type(room) == "table" and type(room.Name) == "string" and type(RoomSetData) == "table" then
+  if type(room) == "table" and type(room.Name) == "string" then
     return room
   end
 end
@@ -3107,13 +3107,18 @@ world = (function()
         GiveLoot({ ForceLootName = params.reward, SpawnPoint = unit.ObjectId, OffsetX = 100 })
       end
     else
-      assert(type(ConsumableData) == "table" and type(ConsumableData[params.reward]) == "table"
+      local nativeReward = params.reward
+      if type(ConsumableData) == "table" and type(ConsumableData[nativeReward]) ~= "table" then
+        local runProgressReward = data.rewardType .. "RunProgress"
+        if type(ConsumableData[runProgressReward]) == "table" then nativeReward = runProgressReward end
+      end
+      assert(type(ConsumableData) == "table" and type(ConsumableData[nativeReward]) == "table"
         and type(SpawnObstacle) == "function" and type(CreateConsumableItem) == "function"
         and type(ExtractValues) == "function" and type(ActivatedObjects) == "table",
         "hades.error.worldUnavailable")
       beginWorldMutation()
-      local id = SpawnObstacle({ Name = params.reward, DestinationId = unit.ObjectId, Group = "Standing", OffsetX = 100 })
-      local reward = CreateConsumableItem(id, params.reward, 0)
+      local id = SpawnObstacle({ Name = nativeReward, DestinationId = unit.ObjectId, Group = "Standing", OffsetX = 100 })
+      local reward = CreateConsumableItem(id, nativeReward, 0)
       if room ~= nil then
         ApplyConsumableItemResourceMultiplier(room, reward)
       end
