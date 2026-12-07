@@ -1481,54 +1481,112 @@ func pump(_ seconds: TimeInterval = 0.1) {
             var houseState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
             houseState["scene"] = "house"
             houseState["roomName"] = "DeathArea"
-            houseState["world"] = NSNull()
+            // A status/SwiftUI transition can briefly retain the ended run's
+            // world observation. Hub dispatch must still prefer Hero ownership.
+            houseState["world"] = [
+                "roomId": "run:ended:room", "doors": [],
+                "canFish": false, "canChaos": false, "objects": []
+            ]
             houseState["moneyLocked"] = false
             try JSONSerialization.data(withJSONObject: houseState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("House scene with a live Hero and no run-room observation") {
-                !model.busy && model.scene == "house" && model.heroReady && model.world == nil
-                    && model.canSpawnReward
+            wait("House scene retains the ended room observation without enabling room ownership") {
+                !model.busy && model.scene == "house" && model.heroReady
+                    && model.world?.roomId == "run:ended:room" && model.canSpawnReward
             }
             let warningKey = "hades.warning.runOwnedReset"
             let rewardWarningKey = "hades.warning.spawnedRewardReset"
+            let healthFeedbackBefore = model.feedback?.id
+            let healthCommandsBefore = commands().filter { $0["command"] as? String == "set_value" }.count
             model.setValue("health", value: 42, target: model.target)
-            wait("House Hero health edit produces a reset warning") {
+            wait("House Hero health edit produces a fresh reset warning") {
                 !model.busy && model.health == 42
+                    && model.feedback?.id != healthFeedbackBefore
                     && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
+            check(commands().filter { $0["command"] as? String == "set_value" }.count == healthCommandsBefore + 1,
+                  "House Hero health edit did not dispatch exactly once")
+
             let moneyBeforeGain = model.money ?? 0
+            let moneyFeedbackBefore = model.feedback?.id
+            let moneyCommandsBefore = commands().filter { $0["command"] as? String == "gain_resource" }.count
             model.gainResource("Money", amount: 5, target: model.target)
-            wait("House run-money gain produces a reset warning") {
+            wait("House run-money gain produces a fresh reset warning") {
                 !model.busy && model.money == moneyBeforeGain + 5
+                    && model.feedback?.id != moneyFeedbackBefore
                     && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
+            check(commands().filter { $0["command"] as? String == "gain_resource" }.count == moneyCommandsBefore + 1,
+                  "House run-money gain did not dispatch exactly once")
+
             let houseReward = model.rewards(in: .olympian).first!
+            let rewardFeedbackBefore = model.feedback?.id
+            let rewardCommandsBefore = commands().filter { $0["command"] as? String == "spawn_reward" }.count
             check(model.spawnReward(houseReward.id, in: .olympian),
-                  "House Generate reward did not dispatch without a room observation")
-            wait("House reward spawn warns that the object is transient") {
-                !model.busy && model.feedback?.text.key == rewardWarningKey && model.feedback?.tone == .warning
+                  "House Generate reward did not dispatch with a retained stale world observation")
+            wait("House reward spawn produces a fresh transient warning") {
+                !model.busy && model.feedback?.id != rewardFeedbackBefore
+                    && model.feedback?.text.key == rewardWarningKey && model.feedback?.tone == .warning
             }
+            check(commands().filter { $0["command"] as? String == "spawn_reward" }.count == rewardCommandsBefore + 1,
+                  "House reward did not dispatch exactly once")
             let houseRewardRequest = commands().last { $0["command"] as? String == "spawn_reward" }
             let houseRewardParams = houseRewardRequest?["params"] as? [String: Any]
             check(houseRewardParams?["roomId"] == nil
                   && (houseRewardParams?["target"] as? [String: String])?["heroId"] == "run:hero:1",
                   "House reward request retained an ended-run room token or lost its Hero owner")
 
-            // Ordinary traits are run-owned and must warn; Keepsake and
-            // Companion selections are persistent equipment-owner mutations.
+            // Ordinary traits are run-owned and must warn; the Lua journey
+            // independently verifies persistent equipment acquisition owners.
             let boon = model.catalog.first { $0.kind == "boon" && $0.acquirable != false }!
             model.selectedExactTrait = boon.id
             model.acquisitionRarity = boon.rarities.first!
             _ = model.activateAcquisition(.exact, confirmationRequired: false)
+            let boonFeedbackBefore = model.feedback?.id
+            let boonCommandsBefore = commands().filter { $0["command"] as? String == "add_trait" }.count
             check(model.acquireSelectedTrait(), "House boon acquisition did not dispatch")
-            wait("ordinary House boon acquisition produces a reset warning") {
-                !model.busy && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            wait("ordinary House boon acquisition produces a fresh reset warning") {
+                !model.busy && model.feedback?.id != boonFeedbackBefore
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
+            check(commands().filter { $0["command"] as? String == "add_trait" }.count == boonCommandsBefore + 1,
+                  "House boon acquisition did not dispatch exactly once")
+            let boonRequest = commands().last { $0["command"] as? String == "add_trait" }
+            check((boonRequest?["params"] as? [String: Any])?["trait"] as? String == boon.id,
+                  "House boon acquisition dispatched a different trait")
 
-            // Persistent Keepsake/Companion ownership is exercised in the
-            // Lua native-owner journey. This AppKit journey keeps the exact
-            // acquisition workbench's source-group selection under its own
-            // SwiftUI picker instead of bypassing it by mutating the model.
+            // Current-trait edits for Keepsakes and Companions use persistent
+            // equipment owners and must not receive a run-reset warning.
+            if let noticeID = model.feedback?.id { model.dismissFeedback(noticeID) }
+            var equipmentState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            equipmentState["traits"] = [
+                ["instanceId": "keepsake:ReincarnationTrait:1", "name": "ReincarnationTrait",
+                 "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""],
+                ["instanceId": "companion:FuryAssistTrait:1", "name": "FuryAssistTrait",
+                 "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""]
+            ]
+            try JSONSerialization.data(withJSONObject: equipmentState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("persistent equipment traits observed in House") { !model.busy && model.traits.count == 2 }
+            let keepsakeTrait = model.traits.first { $0.name == "ReincarnationTrait" }!
+            let keepsakeUpdateCount = commands().filter { $0["command"] as? String == "update_trait" }.count
+            model.updateTrait(keepsakeTrait, rarity: "Rare", level: 1, target: model.target)
+            wait("Keepsake update does not produce a run-reset warning") {
+                !model.busy && model.feedback?.text.key != warningKey
+                    && model.feedback?.text.key != rewardWarningKey
+            }
+            check(commands().filter { $0["command"] as? String == "update_trait" }.count == keepsakeUpdateCount + 1,
+                  "Keepsake update did not dispatch exactly once")
+            if let noticeID = model.feedback?.id { model.dismissFeedback(noticeID) }
+            let companionTrait = model.traits.first { $0.name == "FuryAssistTrait" }!
+            let companionUpdateCount = commands().filter { $0["command"] as? String == "update_trait" }.count
+            model.updateTrait(companionTrait, rarity: "Common", level: 1, target: model.target)
+            wait("Companion update does not produce a run-reset warning") {
+                !model.busy && model.feedback?.text.key != warningKey
+                    && model.feedback?.text.key != rewardWarningKey
+            }
+            check(commands().filter { $0["command"] as? String == "update_trait" }.count == companionUpdateCount + 1,
+                  "Companion update did not dispatch exactly once")
             for connected in [true,false] {
                 try setConnection(connected,heroReady:false)
                 model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
