@@ -1,4 +1,4 @@
-"""CI shadow mode keeps shared coverage and accounts for both ends of a rename."""
+"""CI scoping keeps shared coverage, and App builds follow build inputs, not test ownership."""
 
 import json
 import os
@@ -9,7 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import compare_test_run, diagnostic_modules, documentation_only, proposed_tests, scheduled_tests
+from ci_scope import artifact_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
 from test_platform import platform_for_test, select_tests, tracked_tests
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
@@ -35,9 +35,13 @@ def check_scenarios(root: Path) -> None:
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
         return git("rev-parse", "HEAD")
 
-    def diagnostics(base: str) -> list[str]:
+    def builds(base: str) -> tuple[bool, list[str]]:
         with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-            return diagnostic_modules(base, root)
+            plan = artifact_plan(base, root)
+        return plan["app"], plan["diagnostics"]
+
+    NO_BUILD = (False, [])
+    FULL_BUILD = (True, ["alpha", "beta"])
 
     git("init", "-q")
     for module in ("alpha", "beta"):
@@ -53,10 +57,11 @@ def check_scenarios(root: Path) -> None:
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
     assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
-    assert diagnostics(base) == ["alpha"]
-    assert diagnostics(alpha_change) == ["alpha", "beta"], "an empty diff builds every product module"
+    assert builds(base) == (True, ["alpha"])
+    assert builds(alpha_change) == FULL_BUILD, "an empty diff builds every product module"
     with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        assert diagnostic_modules(base, root) == ["alpha", "beta"]
+        assert artifact_plan(base, root)["diagnostics"] == ["alpha", "beta"]
+        assert artifact_plan(base, root)["app"] is True
         assert scheduled_tests(base, FULL, root) == FULL
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
         assert scheduled_tests(base, FULL, root) == ALPHA_ONLY
@@ -64,24 +69,24 @@ def check_scenarios(root: Path) -> None:
     write(BETA, "assert True\n")
     beta_test_change = commit()
     assert proposed_tests(alpha_change, FULL, root)[0] == [BETA, SHARED, UNKNOWN]
-    assert diagnostics(alpha_change) == ["beta"]
+    assert builds(alpha_change) == NO_BUILD, "a module test change builds no App"
 
-    # Shared files, both modules at once, or a folder that is not a module run everything.
+    # Shared files, both modules at once, or a folder that is not a module run every test.
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
     assert proposed_tests(beta_test_change, FULL, root)[0] == FULL
-    assert diagnostics(beta_test_change) == ["alpha", "beta"]
+    assert builds(beta_test_change) == NO_BUILD, "a shared test helper builds no App"
 
     write("Modules/alpha/backend/code.py", "value = 3\n")
     write("Modules/beta/backend/code.py", "value = 3\n")
     mixed_change = commit()
     assert proposed_tests(shared_change, FULL, root)[0] == FULL
-    assert diagnostics(shared_change) == ["alpha", "beta"]
+    assert builds(shared_change) == FULL_BUILD
 
     write(UNKNOWN, "assert True\n")
     unknown_change = commit()
     assert proposed_tests(mixed_change, FULL, root)[0] == FULL
-    assert diagnostics(mixed_change) == ["alpha", "beta"]
+    assert builds(mixed_change) == FULL_BUILD, "a folder without a manifest is an uncertain build input"
 
     # Each kind of module-owned test resource can change without changing discovery.
     previous = unknown_change
@@ -92,17 +97,35 @@ def check_scenarios(root: Path) -> None:
             assert set(tracked_tests(root)) == set(FULL)
             with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
                 assert scheduled_tests(previous, FULL, root) == expected, (owner, resource)
-                assert diagnostic_modules(previous, root) == [owner], (owner, resource)
+            assert builds(previous) == NO_BUILD, (owner, resource)
             with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
                 assert scheduled_tests(previous, FULL, root) == FULL
-                assert diagnostic_modules(previous, root) == ["alpha", "beta"]
+                assert artifact_plan(previous, root)["diagnostics"] == ["alpha", "beta"]
             previous = current
+
+    # Tests and build inputs are classified independently: a test in one module and
+    # code in another run every test but build only the module whose code changed.
+    write("Modules/alpha/tests/sample_helper.py", "changed = True\n")
+    write("Modules/beta/backend/code.py", "value = 4\n")
+    split_change = commit()
+    assert proposed_tests(previous, FULL, root)[0] == FULL
+    assert builds(previous) == (True, ["beta"])
+
+    # Shared build inputs and documentation mixed with tests keep their own meaning.
+    write("Sources/Core/Shared.swift", "// shared\n")
+    write("Modules/alpha/tests/sample_helper.py", "changed = 2\n")
+    shared_input = commit()
+    assert builds(split_change) == FULL_BUILD
+    write("docs/development/guide.md", "Documentation")
+    write("tests/fixtures/shared.py", "value = 3\n")
+    previous = commit()
+    assert builds(shared_input) == NO_BUILD, "documentation and tests build no App"
 
     # Deleting or renaming inside one module stays scoped to it.
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
     assert proposed_tests(previous, FULL, root)[0] == ALPHA_ONLY
-    assert diagnostics(previous) == ["alpha"]
+    assert builds(previous) == (True, ["alpha"])
 
     renamed = "Modules/alpha/tests/test_alpha_renamed.py"
     (root / ALPHA).rename(root / renamed)
@@ -115,6 +138,14 @@ def check_scenarios(root: Path) -> None:
     commit()
     moved_full = ["tests/test_alpha_moved.py", BETA, SHARED, UNKNOWN]
     assert proposed_tests(alpha_rename, moved_full, root)[0] == moved_full
+    assert builds(alpha_rename) == NO_BUILD
+
+    # Moving code into a module's tests changes only that module's App inputs.
+    write("Modules/beta/backend/fixture_data.py", "value = 1\n")
+    before_move = commit()
+    (root / "Modules/beta/backend/fixture_data.py").rename(root / "Modules/beta/tests/fixture_data.py")
+    commit()
+    assert builds(before_move) == (True, ["beta"])
 
     # Only known non-build documentation can skip the required lanes.
     before_docs = git("rev-parse", "HEAD")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select and report CI tests for a verifiably single-module change."""
+"""Plan CI: scoped tests for a single-module change, and App builds from build inputs."""
 
 from __future__ import annotations
 
@@ -26,21 +26,37 @@ def path_owner(path: str, modules: set[str]) -> str | None:
     return None
 
 
-def isolated_module(base: str, modules: set[str], root: Path) -> tuple[str | None, str]:
-    """Classify a change once for test selection and diagnostic App builds."""
+def changed_paths(base: str, root: Path) -> list[str]:
     base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
-    # Without rename detection a move lists both paths, so each end supplies its owner.
+    # Without rename detection a move lists both paths, so each end is classified.
     changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
+    return list(filter(None, changes.split("\0")))
+
+
+def isolated_module(paths: list[str], modules: set[str]) -> tuple[str | None, str]:
+    """Return the one module that owns every path, or None for shared, mixed or no paths."""
     owners: set[str] = set()
-    for path in filter(None, changes.split("\0")):
+    for path in paths:
         owner = path_owner(path, modules)
         if owner is None:
-            return None, f"full suite for shared or unknown ownership in {path}"
+            return None, f"shared or unknown ownership in {path}"
         owners.add(owner)
     if len(owners) != 1:
-        return None, "full suite for mixed modules or an empty diff"
-    owner = owners.pop()
-    return owner, f"{owner} and shared tests"
+        return None, "mixed modules or an empty diff"
+    return owners.pop(), ""
+
+
+def non_build_documentation(path: str) -> bool:
+    return path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md"))
+
+
+def build_input(path: str, modules: set[str]) -> bool:
+    """Tests, their helpers and non-build documentation never enter an App."""
+    parts = path.split("/")
+    test_only = parts[0] == "tests" or (
+        len(parts) > 3 and path_owner(path, modules) is not None and parts[2] == "tests"
+    )
+    return not (test_only or non_build_documentation(path))
 
 
 _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInventoryError)
@@ -49,32 +65,32 @@ _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInven
 def documentation_only(base: str, root: Path = ROOT) -> bool:
     """Skip only known documentation paths, never module or build inputs."""
     try:
-        base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
-        changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
+        paths = changed_paths(base, root)
     except _SCOPE_ERRORS:
         return False
-    paths = list(filter(None, changes.split("\0")))
-    return bool(paths) and all(
-        path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md"))
-        for path in paths
-    )
+    return bool(paths) and all(non_build_documentation(path) for path in paths)
 
 
 def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[str], str]:
     """Return the full list for any shared, mixed-module or uncertain change."""
     try:
         modules = set(discover_module_ids(root))
-        owner, reason = isolated_module(base, modules, root)
+        owner, reason = isolated_module(changed_paths(base, root), modules)
         if owner is None:
-            return full, reason
+            return full, f"full suite for {reason}"
         proposed = [test for test in full if path_owner(test, modules) in (owner, None)]
     except _SCOPE_ERRORS as error:
         return full, f"full suite because scope could not be determined ({error})"
-    return proposed, reason
+    return proposed, f"{owner} and shared tests"
 
 
-def diagnostic_modules(base: str, root: Path = ROOT) -> list[str]:
-    """Build the isolated module, or all declared product modules on a full run."""
+def artifact_plan(base: str, root: Path = ROOT) -> dict:
+    """Decide App builds from build inputs only; test ownership never selects an App.
+
+    Build inputs inside one module build the unified App and that module's
+    diagnostic App. Shared, mixed or uncertain build inputs, an empty diff and a
+    full run build the unified App and every product module.
+    """
     modules = set(discover_module_ids(root))
     product = json.loads((root / "app.json").read_text(encoding="utf-8"))
     selected = product.get("modules") if isinstance(product, dict) else None
@@ -84,13 +100,20 @@ def diagnostic_modules(base: str, root: Path = ROOT) -> list[str]:
         or len(set(selected)) != len(selected)
     ):
         raise ValueError("app.json must declare unique, discoverable product modules")
+    full = {"app": True, "diagnostics": selected}
     if os.environ.get("MGT_CI_FULL") == "1":
-        return selected
+        return {**full, "reason": "full run"}
     try:
-        owner, _ = isolated_module(base, modules, root)
-    except _SCOPE_ERRORS:
-        return selected
-    return [owner] if owner is not None else selected
+        paths = changed_paths(base, root)
+    except _SCOPE_ERRORS as error:
+        return {**full, "reason": f"build inputs could not be determined ({error})"}
+    inputs = [path for path in paths if build_input(path, modules)]
+    if paths and not inputs:
+        return {"app": False, "diagnostics": [], "reason": "only tests or non-build documentation changed"}
+    owner, reason = isolated_module(inputs, modules)
+    if owner is None or owner not in selected:
+        return {**full, "reason": reason or f"{owner} is not a product module"}
+    return {"app": True, "diagnostics": [owner], "reason": f"build inputs only in {owner}"}
 
 
 def scheduled_tests(base: str, full: list[str], root: Path = ROOT) -> list[str]:
@@ -146,15 +169,15 @@ def main() -> None:
     parser.add_argument("--full", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--select", action="store_true")
-    mode.add_argument("--diagnostics", action="store_true")
+    mode.add_argument("--artifacts", action="store_true")
     mode.add_argument("--documentation-only", action="store_true")
     parser.add_argument("--results", type=Path)
     parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
     if args.documentation_only:
         raise SystemExit(0 if documentation_only(args.base) else 1)
-    if args.diagnostics:
-        print(json.dumps(diagnostic_modules(args.base)))
+    if args.artifacts:
+        print(json.dumps(artifact_plan(args.base)))
         return
     if args.full is None:
         parser.error("test selection and reporting require --full")

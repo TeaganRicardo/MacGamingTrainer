@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -39,6 +40,7 @@ jobs:
         run: |
           run=true
           base=HEAD
+          app=false
           diagnostics='[]'
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # A pull_request checkout is the merge commit, so HEAD^1 is the base.
@@ -50,15 +52,19 @@ jobs:
             fi
           fi
           if [ "$run" = true ]; then
-            diagnostics="$(python3 Tools/ci_scope.py --base "$base" --diagnostics)"
-            echo "Diagnostic modules: $diagnostics" >> "$GITHUB_STEP_SUMMARY"
+            # App builds follow build inputs; a test-only change builds no App.
+            plan="$(python3 Tools/ci_scope.py --base "$base" --artifacts)"
+            app="$(jq -r '.app' <<< "$plan")"
+            diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
+            echo "App builds: unified=$app, diagnostic modules=$diagnostics ($(jq -r '.reason' <<< "$plan"))." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
 
   app:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -95,7 +101,7 @@ jobs:
 
   diagnostics:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.diagnostics != '[]'
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -189,8 +195,8 @@ jobs:
           echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
-  # The required check. It passes only when the unified and selected diagnostic
-  # builds and both test halves passed, or for documentation-only changes.
+  # The required check. It passes only when both test halves and every planned
+  # App build passed, or for documentation-only changes.
   build:
     needs: [scope, app, diagnostics, tests]
     if: always()
@@ -201,6 +207,8 @@ jobs:
         env:
           SCOPE: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
+          APP_PLANNED: ${{ needs.scope.outputs.app }}
+          DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           DIAGNOSTICS: ${{ needs.diagnostics.result }}
@@ -208,4 +216,7 @@ jobs:
           echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
           [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
-          [ "$APP" = success ] && [ "$DIAGNOSTICS" = success ] && [ "$TESTS" = success ]
+          [ "$TESTS" = success ] || exit 1
+          # A build that was not planned must have been skipped, not lost.
+          if [ "$APP_PLANNED" = true ]; then [ "$APP" = success ]; else [ "$APP" = skipped ]; fi || exit 1
+          if [ "$DIAGNOSTICS_PLANNED" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi
