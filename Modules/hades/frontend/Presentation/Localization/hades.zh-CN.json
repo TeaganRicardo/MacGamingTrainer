@@ -464,6 +464,6 @@
     "hades.catalogHelp": "直接获取所选祝福，保留其原生武器与位置要求。",
     "hades.equipmentAcquireHelp": "信物与伴偶会切换当前装备，并保存所选稀有度对应的进度。",
     "hades.warning.runOwnedReset": "此修改仅作用于当前角色或本局，并会在下一局开始时重置。",
-    "hades.warning.spawnedRewardReset": "此奖励只会留在当前冥王圣殿或庭院场景中，下一局开始时将消失；从中获得的永久资源会保留。"
+    "hades.warning.spawnedRewardReset": "在冥王圣殿或庭院中生成的此奖励及其带来的本局效果会在下一局开始时消失；从中获得的永久资源会保留。"
   }
 }
