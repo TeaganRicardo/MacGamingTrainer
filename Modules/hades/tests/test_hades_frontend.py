@@ -1496,9 +1496,10 @@ func pump(_ seconds: TimeInterval = 0.1) {
                 !model.busy && model.health == 42
                     && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
+            let moneyBeforeGain = model.money ?? 0
             model.gainResource("Money", amount: 5, target: model.target)
             wait("House run-money gain produces a reset warning") {
-                !model.busy && model.money == 30
+                !model.busy && model.money == moneyBeforeGain + 5
                     && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
             }
             let houseReward = model.rewards(in: .olympian).first!
