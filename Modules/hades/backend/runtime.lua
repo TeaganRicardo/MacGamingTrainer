@@ -73,7 +73,7 @@ local function activeRunRoom()
   end
   local run = type(CurrentRun) == "table" and CurrentRun or nil
   local room = run and run.CurrentRoom
-  if type(room) == "table" and type(room.Name) == "string" then
+  if type(room) == "table" and type(room.Name) == "string" and type(RoomSetData) == "table" then
     return room
   end
 end
