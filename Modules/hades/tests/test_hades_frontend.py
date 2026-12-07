@@ -3075,7 +3075,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
                      destination / 'Host.strings')
     worker_source = WORKER.replace('HOST_VERSION', str(HOST_PROTOCOL_VERSION)).replace(
         'MODULE_VERSION', str(json.loads((ROOT / 'Modules/hades/module.json').read_text())['protocolVersion']))
-    initial_state = {'connected': True, 'pid': 42, 'heroReady': True,
+    initial_state = {'connected': True, 'pid': 42, 'heroReady': True, 'scene': 'run',
         'health': 50, 'maxHealth': 100, 'money': 25, 'rerolls': 3, 'target': {'heroId': 'run:hero:1'},
         'healthLocked': False, 'healthLock': None,
         'moneyLocked': False, 'moneyLock': None, 'rerollsLocked': False, 'rerollsLock': None,

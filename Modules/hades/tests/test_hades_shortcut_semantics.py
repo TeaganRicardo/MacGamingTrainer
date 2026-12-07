@@ -381,6 +381,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-shortcuts-") as td:
         "connected": True,
         "pid": 42,
         "heroReady": True,
+        "scene": "run",
         "health": 50,
         "maxHealth": 100,
         "money": 25,
