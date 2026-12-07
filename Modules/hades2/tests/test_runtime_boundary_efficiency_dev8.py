@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -65,7 +66,14 @@ first_source_bytes = len(transport.sources[0].encode('utf-8'))
 assert first_source_bytes <= LUA_TRANSPORT_SOURCE_LIMIT_BYTES, (
     f'fresh resident bootstrap exceeds transport source cap: {first_source_bytes}'
 )
-assert LUA_TRANSPORT_RESULT_LIMIT_BYTES == 262_144
+# The Python result page and the native mailbox result buffer are one protocol
+# limit; read the native side from its owner instead of freezing a number.
+mailbox_capacity = re.search(
+    r"#define MGT_MAILBOX_RESULT_CAPACITY UINT32_C\((\d+)\)",
+    (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8"),
+)
+assert mailbox_capacity, "native mailbox result capacity is not declared"
+assert LUA_TRANSPORT_RESULT_LIMIT_BYTES == int(mailbox_capacity.group(1))
 revision = hashlib.sha256(runtime_source.encode("utf-8")).hexdigest()
 assert revision in transport.sources[0]
 assert '["includeCatalogs"]=false' in transport.sources[0]

@@ -11,33 +11,11 @@ if not SWIFTC:
     raise SystemExit("swiftc required")
 
 mapping = ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"
-component = ROOT / "Sources/Core/UI/Primitives/TrainerMappedSlider.swift"
-time_warp_row = (ROOT / "Sources/Core/UI/Components/TrainerTimeWarpRow.swift").read_text()
-view = (ROOT / "Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift").read_text()
-model = (ROOT / "Modules/hades2/frontend/Hades2Model.swift").read_text()
-snapshots = (ROOT / "Modules/hades2/frontend/Views/Hades2ViewSnapshots.swift").read_text()
 
-assert mapping.is_file()
-assert component.is_file()
-assert "accessibilityLabel:" in time_warp_row and "accessibilityLabel:" in view
-assert "accessibilityHint:" in time_warp_row and "accessibilityHint:" in view
-# Pointer lifecycle and commit counts are exercised below and by the native
-# input fixture. Do not freeze an obsolete DragGesture implementation in text.
-assert "TrainerMappedSlider(" in time_warp_row
-assert ".frame(width: 200)" in time_warp_row
-assert "text: gameSpeedInputBinding" in view or "input: gameSpeedInputBinding" in view
-assert "gameSpeedSliderValue" in view
-assert "gameSpeedPreview" in view
-assert "onPreviewValue:" in time_warp_row and "onPreviewValue:" in view
-for path in ("Modules/hades/frontend/HadesTrainerView.swift", "Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift"):
-    adapter = (ROOT / path).read_text()
-    assert "TrainerTimeWarpRow(" in adapter
-    assert "onPreviewValue:" in adapter
-    assert "preview == nil" in adapter
-assert "model.setGameSpeed(gameSpeedInput)" in view
-assert "ForEach([0.25, 0.5, 1.0, 1.5, 2.0, 3.0]" not in view
-assert "Hades2ViewInputSnapshot" not in snapshots
-assert "gameSpeedInputRange = Hades2MultiplierKey.gameSpeed.range" in model
+# This portable test owns the mapping and gesture math. The rendered control's
+# accessibility, preview and single-commit behaviour belong to
+# test_mapped_slider_interaction.py and each module's exerciseModuleSlider
+# journey (tests/slider_ui_harness.py), which drive the real views.
 
 harness = r"""
 import Foundation

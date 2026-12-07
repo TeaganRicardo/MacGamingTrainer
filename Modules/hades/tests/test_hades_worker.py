@@ -191,15 +191,15 @@ result = subprocess.run([lua, '-e', probe], capture_output=True, text=True)
 assert result.returncode == 0, result.stderr
 print('hades_worker_native_target_capture_and_lua_encoding_ok')
 
-# Fast-path invocation skips repeating the >64 KiB runtime bootstrap on subsequent calls
+# Fast-path invocation skips repeating the resident runtime bootstrap on subsequent calls
 # for the same process, and falls back to full bootstrap automatically after a Lua VM reset.
 class FastPathTransport(LuaStateTransport):
     def __init__(self):
         super().__init__()
-        self.sizes = []
+        self.sources = []
 
     def execute(self, source, *, mutating):
-        self.sizes.append(len(source.encode('utf-8')))
+        self.sources.append(source)
         return super().execute(source, mutating=mutating)
 
 
@@ -207,13 +207,17 @@ fast_transport = FastPathTransport()
 fast_worker = HadesLLDBWorker(fast_transport)
 fast_first = fast_worker.dispatch('status', {})
 fast_second = fast_worker.dispatch('status', {})
-assert fast_transport.sizes[0] > 64 * 1024, f'first call too small: {fast_transport.sizes[0]}'
-assert fast_transport.sizes[1] < 2048, f'fast path did not avoid full bootstrap: {fast_transport.sizes[1]}'
+bootstraps = [fast_worker.source in source for source in fast_transport.sources]
+assert bootstraps == [True, False], f'resident runtime was not bootstrapped exactly once: {bootstraps}'
+second_bytes = len(fast_transport.sources[1].encode('utf-8'))
+assert second_bytes < 2048, f'fast path did not use the small request path: {second_bytes}'
 assert fast_second['target'] == fast_first['target']
 fast_transport.history.clear()
 fast_after_reset = fast_worker.dispatch('status', {})
 assert fast_after_reset['target'] != fast_first['target']
-assert max(fast_transport.sizes[-2:]) > 64 * 1024, 'Lua VM reset did not trigger full re-bootstrap'
+assert any(fast_worker.source in source for source in fast_transport.sources[2:]), (
+    'Lua VM reset did not trigger full re-bootstrap'
+)
 print('hades_worker_fast_path_and_reset_ok')
 
 # A deferred world command cancelled before starting (e.g. while PauseScreen is open)

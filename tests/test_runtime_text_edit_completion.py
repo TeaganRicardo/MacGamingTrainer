@@ -448,12 +448,13 @@ struct HeaderFixture: View {
    model.applyBackendPayload([
     "connected": true,
     "capabilities": ["setHealth": true, "setBiomeTime": true, "setStats": true],
-    "health": 45, "maxHealth": 75, "healthLocked": true,
+    "health": 45, "maxHealth": 75, "healthLocked": true, "biomeTime": 300,
     "stats": ["crit": ["value": 20, "locked": false]],
    ])
-   wait("partial observations were not projected into health and crit fields") {
+   wait("partial observations were not projected into health, crit and biome timer fields") {
     shows(currentName, "45", enabled: true) && shows(maximumName, "75", enabled: true)
       && shows(critName, "20", enabled: true)
+      && shows(localization.string("hades2.metric.biomeTime"), "05:00", enabled: true)
    }
    model.applyBackendPayload(["maxHealth": 80])
    wait("a sparse observation cleared the previously observed current health") {

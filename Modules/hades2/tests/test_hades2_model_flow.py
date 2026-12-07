@@ -36,6 +36,11 @@ for raw in sys.stdin:
         handle.write(json.dumps(req, sort_keys=True) + '\n')
     observation = pathlib.Path(__file__).with_suffix('.observation.json')
     result = json.loads(observation.read_text()) if observation.exists() else {'connected':True}
+    if req['command'] == 'hold':
+        release = pathlib.Path(__file__).with_suffix('.release_hold')
+        deadline = time.monotonic() + 5
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
     if req['command'] == 'late-observation':
         release = pathlib.Path(__file__).with_suffix('.release')
         deadline = time.monotonic() + 5
@@ -496,9 +501,14 @@ struct Main {
         }
         detached.hostTargetLifetimeChanged(observation: target)
         check(!observedSession.isStarted, "a module lifetime notification started the worker")
+        // A temporary stand-in for the game's own log; never the real one.
+        let runLogFolder = folder.appendingPathComponent("run-log", isDirectory: true)
+        try FileManager.default.createDirectory(at: runLogFolder, withIntermediateDirectories: true)
+        let runLog = runLogFolder.appendingPathComponent("Hades II.log")
+        try Data("seed\n".utf8).write(to: runLog)
         let context = TrainerGameContext<Hades2GameModule>(session: observedSession,
             backendScriptURL: worker, logSink: logSink, targetMonitor: monitor) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("run-log"),
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: runLogFolder,
                 shortcutDefaults: InMemoryDefaults())
         }
         let observedModel = context.model
@@ -512,6 +522,43 @@ struct Main {
         guard logSink.currentSessionURL() != nil else { fail("startup did not open a target log session") }
         let startupLog = try String(contentsOf: logSink.currentLogURL(), encoding: .utf8)
         check(startupLog.contains("请求 scan · "), "startup request was not recorded in the target session")
+
+        // Runtime refresh is event-driven. A connected, idle model sends no
+        // background requests. One observed reset/ready cycle in the game log
+        // yields one status refresh, and that refresh waits for the session to
+        // become idle instead of being dropped or repeated.
+        let idleBaseline = commands(at: commandLog).count
+        pump(0.6)
+        check(commands(at: commandLog).count == idleBaseline,
+              "idle connected model sent background requests: \(Array(commands(at: commandLog).dropFirst(idleBaseline)))")
+        let releaseHold = worker.deletingPathExtension().appendingPathExtension("release_hold")
+        var holdDone: Bool?
+        observedSession.send("hold", operation: "hold", announceSuccess: false, completion: { holdDone = $0 })
+        waitFor("held request did not start") { commands(at: commandLog).last?["command"] as? String == "hold" }
+        let runLogHandle = try FileHandle(forWritingTo: runLog)
+        try runLogHandle.seekToEnd()
+        try runLogHandle.write(contentsOf: Data((
+            "[MainThread] App.cpp INFO| App.Reset Start\n"
+            + "[MainThread] World.cpp INFO| Finished loadScreen onExit (0.25 seconds)\n").utf8))
+        try runLogHandle.close()
+        waitFor("runtime-ready event was not observed while the session was busy") {
+            logSink.flush()
+            guard let session = logSink.currentSessionURL() else { return false }
+            let runtimeLog = session.appendingPathComponent("runtime.log")
+            return ((try? String(contentsOf: runtimeLog, encoding: .utf8)) ?? "").contains("runtime event=runtime_ready")
+        }
+        check(holdDone == nil && observedModel.busy, "the held request settled before the lifecycle event arrived")
+        try Data().write(to: releaseHold)
+        waitFor("deferred lifecycle refresh did not run once the session was idle") {
+            holdDone != nil && !observedModel.busy
+                && commands(at: commandLog).dropFirst(idleBaseline).contains { $0["command"] as? String == "status" }
+        }
+        pump(0.6)
+        let lifecycleCommands = commands(at: commandLog).dropFirst(idleBaseline).compactMap { $0["command"] as? String }
+        check(lifecycleCommands == ["hold", "runtime_reset", "status"],
+              "one lifecycle event did not yield exactly one deferred refresh: \(lifecycleCommands)")
+        check(observedModel.connected && observedModel.status == "ready",
+              "the lifecycle refresh did not restore the observed runtime state")
         let beforeCommit = commands(at: commandLog).count
         let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
         check(commit == "1.7", "explicit numeric commit was not normalized")

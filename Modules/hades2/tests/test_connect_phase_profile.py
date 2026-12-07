@@ -1,3 +1,4 @@
+import ast
 import json
 import logging
 import sys
@@ -148,8 +149,30 @@ assert 'firstLuaBoundary=0.000s' in failed_log
 assert 'jsonDecode=0.000s' in failed_log
 assert 'catalogLocalization=0.000s' in failed_log
 
-transport_source = (ROOT / 'Modules/hades2/backend/transport.py').read_text()
-assert "self.last_attach_profile = {'reused': True, 'total': 0.0}" in transport_source
+# Reusing a live attachment must not repeat the previous attach phases in
+# ConnectProfile. Run the shipped attach method without LLDB to show it.
+transport_path = ROOT / 'Modules/hades2/backend/transport.py'
+transport_class = next(
+    node for node in ast.parse(transport_path.read_text()).body
+    if isinstance(node, ast.ClassDef) and node.name == 'Hades2LuaTransport'
+)
+attach_method = next(
+    node for node in transport_class.body if isinstance(node, ast.FunctionDef) and node.name == 'attach'
+)
+attach_module = ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(
+    name='AttachOnly', bases=[], keywords=[], body=[attach_method], decorator_list=[],
+)], type_ignores=[]))
+attach_namespace = {}
+exec(compile(attach_module, str(transport_path), 'exec'), attach_namespace)
+reused = attach_namespace['AttachOnly']()
+reused.cleanup_pending = False
+reused.process, reused.pid = object(), 4242
+reused.alive = lambda: True
+reused.detach = lambda: (_ for _ in ()).throw(AssertionError('a live attachment was detached'))
+reused.last_attach_profile = {'attachProcess': 0.100, 'total': 0.200}
+reused.attach(4242)
+assert reused.last_attach_profile.get('total') == 0.0, reused.last_attach_profile
+assert 'attachProcess' not in reused.last_attach_profile, reused.last_attach_profile
 
 print('connect_phase_profile_failure_paths_ok')
 

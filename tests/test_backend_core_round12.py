@@ -1,3 +1,4 @@
+import ast
 import io
 import json
 import logging
@@ -265,7 +266,19 @@ except ManifestError: pass
 else: raise AssertionError('runtime manifest accepted adapter outside its game package')
 
 # Kept (structural): shared backend code names no game, game data or debugger.
-core_text = '\n'.join(path.read_text() for path in (root/'Backend/core').glob('*.py'))
+# Comments and docstrings are prose, not dependencies, so only code is checked.
+def core_code(path):
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    for node in ast.walk(tree):
+        body = getattr(node, 'body', None)
+        if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body
+                and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            body[0] = ast.Pass()
+    return ast.unparse(tree)
+
+
+core_text = '\n'.join(core_code(path) for path in (root/'Backend/core').glob('*.py'))
 for token in ('Hades II','WeaponCast','CurrentRun','TraitData','1145350','import lldb','SteamSpec'):
     assert token not in core_text, token
 

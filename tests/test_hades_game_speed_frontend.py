@@ -55,15 +55,10 @@ with tempfile.TemporaryDirectory(prefix='hades-speed-swift-') as temp:
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout.strip())
 
-view = (ROOT / 'Modules/hades/frontend/HadesTrainerView.swift').read_text()
+# Both real module views drive the shared slider and commit through their
+# own model in exerciseModuleSlider (Hades I frontend and Hades II view-state
+# journeys). This test keeps the decode, search placement and title parity.
 nav = (ROOT / 'Modules/hades/frontend/HadesWorkbenchNavigation.swift').read_text()
-time_warp_row = (ROOT / 'Sources/Core/UI/Components/TrainerTimeWarpRow.swift').read_text()
-assert 'TrainerMappedSlider(' in time_warp_row
-assert 'TrainerTimeWarpRow(' in view and 'model.setFeature(.gameSpeed' in view
-hades2_view = (ROOT / 'Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift').read_text()
-assert 'TrainerTimeWarpRow(' in hades2_view
-assert 'host.timeWarp.actual' not in time_warp_row
-assert 'host.timeWarp.pending' not in time_warp_row
 assert '(.common, ["hades.gameSpeed"])' in nav
 # Both modules title the same control identically; each owns its own pair.
 hades_titles = {
