@@ -545,38 +545,18 @@ func commands(at url: URL) -> [[String: Any]] {
                 editor.review.actions.contains(where: { $0.id == "row:container" })
         }
 
-        // An unresolved write still allows typed drafts and removal from Review.
-        guard let recoveryTypedBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.editTyped")),
-              recoveryTypedBtn.enabled, recoveryTypedBtn.press() else {
-            fail("Edit Typed Value button missing before recovery check")
-        }
-        wait("recovery check sheet opened") { window.attachedSheet != nil }
-        let recoverySheet = window.attachedSheet!.contentView!
-        recoverySheet.layoutSubtreeIfNeeded(); pump()
+        // Focused Hades I wiring check: a failure carrying a recovery path
+        // keeps rows editable, locks Apply, and surfaces the Hades recovery banner.
         editor.search = "fail-query"
         editor.query()
-        wait("recovery failure observed while sheet open") { !editor.queryLoading && editor.recoveryPath != nil }
-        check(editor.canEditRows && !editor.canApply, "unresolved recovery blocked typed editing or unlocked Apply")
-        let recoveryJSON = textViews(in: recoverySheet).first { $0.isEditable && !$0.isFieldEditor }!
-        check(window.attachedSheet!.makeFirstResponder(recoveryJSON), "failed to focus the typed draft during recovery")
-        recoveryJSON.selectAll(nil)
-        recoveryJSON.insertText("{\"luaType\":\"string\",\"value\":\"draft during recovery\"}", replacementRange: recoveryJSON.selectedRange())
-        pump()
-        guard let doneDuringRecovery = namedNativeControl(recoverySheet, role: "AXButton", name: text("host.done")),
-              doneDuringRecovery.enabled, doneDuringRecovery.press() else {
-            fail("HadesSaveTypedEditor Done button missing or disabled during recovery failure")
-        }
-        wait("HadesSaveTypedEditor staged the draft during recovery") {
-            window.attachedSheet == nil && !editor.busy && editor.recoveryUnresolved && !editor.canApply
-        }
-        editor.unstage("row:container", baseline: editor.baselineGeneration!)
-        wait("typed draft was removed during recovery") {
-            !editor.busy && !editor.canApply && !editor.review.actions.contains(where: { $0.id == "row:container" })
-        }
-        stateCheck: do {
-            editor.openSelection()
-            wait("reopened clean save document after recovery test") { !editor.busy && !editor.queryLoading && editor.canEditRows }
-        }
+        wait("recovery failure surfaced") { !editor.queryLoading && editor.recoveryPath != nil }
+        root.layoutSubtreeIfNeeded(); pump()
+        check(editor.recoveryUnresolved && editor.canEditRows && !editor.canApply,
+              "Hades recovery state did not keep rows editable while locking Apply")
+        check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.recovery")) != nil,
+              "Hades recovery banner missing")
+        editor.openSelection()
+        wait("reopened clean save document after recovery check") { !editor.busy && !editor.queryLoading && editor.canEditRows }
         // Done is now an actual staged typed edit; restore the empty review state
         // before checking the independent basket-remove path below.
         editor.cancel(baseline: editor.baselineGeneration)

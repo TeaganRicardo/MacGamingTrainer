@@ -183,17 +183,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     assert tracked_tests(root) == [local, shared]
     assert platform_for_test(root / local) == "macos"
     assert platform_for_test(root / shared) == "linux"
-
-    foreground = "Modules/alpha/tests/test_foreground.py"
-    renamed = "tests/test_renamed_foreground.py"
-    (root / foreground).write_text('MGT_PLATFORM = "macos"\nMGT_FOREGROUND = True\n')
-    subprocess.run(["git", "-C", root, "add", "--", foreground], check=True)
-    assert select_tests("macos", root, foreground="only") == [foreground]
-    assert select_tests("macos", root, foreground="exclude") == [local]
-    subprocess.run(["git", "-C", root, "mv", foreground, renamed], check=True)
-    assert select_tests("macos", root, foreground="only") == [renamed]
-    assert select_tests("macos", root, foreground="exclude") == [local]
-    assert set(select_tests("macos", root)) == {local, renamed}
+    assert select_tests("macos", root) == [local]
 
 evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",

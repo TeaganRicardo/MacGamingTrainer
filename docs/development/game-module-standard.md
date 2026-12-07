@@ -263,12 +263,11 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 2. **`git ls-files` Discovery & Platform Split** `[CI-enforced]`
    - Both check runners collect tests via **`git ls-files`** — newly written untracked `tests/test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
-   - Tag macOS-only tests with `MGT_PLATFORM = "macos"` at module top level; keep all pure backend/codec/manifest/contract tests portable so Linux CI (`backend-contracts`) executes them.
-   - Add the literal `MGT_FOREGROUND = True` only to macOS tests requiring foreground activation; the manual foreground lane follows the declaration when a test is renamed. Native AppKit/SwiftUI UI journey tests inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
+   - Tag macOS-only tests with `MGT_PLATFORM = "macos"` at module top level; keep all pure backend/codec/manifest/contract tests portable so Linux CI (`backend-contracts`) executes them. Native macOS fixture journeys inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
 
 3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
    - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, which covers the module's backend package and declared Save provider from its manifest. CI verifies generated Swift bindings through the parity test in §2.2.
-   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh --skip-foreground` (plus the manual `macOS foreground` workflow when touching activation/focus flows).
+   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh`.
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 
 ---

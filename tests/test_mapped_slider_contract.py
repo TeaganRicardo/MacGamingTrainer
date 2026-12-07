@@ -12,10 +12,8 @@ if not SWIFTC:
 
 mapping = ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"
 
-# This portable test owns the mapping and gesture math. The rendered control's
-# accessibility, preview and single-commit behaviour belong to
-# test_mapped_slider_interaction.py and each module's exerciseModuleSlider
-# journey (tests/slider_ui_harness.py), which drive the real views.
+# This portable test owns the mapping and gesture math. Visual slider
+# appearance and live desktop interaction belong to owner acceptance.
 
 harness = r"""
 import Foundation

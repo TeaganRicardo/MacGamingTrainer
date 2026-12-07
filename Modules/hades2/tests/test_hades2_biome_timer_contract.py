@@ -143,7 +143,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-biome-timer-") as temp:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "biome_timer_lua_ok" in proc.stdout
 
-# The rendered Values row is driven through the real view in
-# test_runtime_text_edit_completion.py: an observed timer is edited and
-# committed as one set_counter request, then unlocked exactly once.
+# Headless biomeTime text completion and unlock contracts live in
+# Modules/hades2/tests/test_hades2_model_flow.py.
 print("hades2_biome_timer_contract_ok")
