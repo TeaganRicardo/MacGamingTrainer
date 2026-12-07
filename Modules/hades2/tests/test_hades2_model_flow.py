@@ -527,8 +527,10 @@ struct Main {
         // background requests. One observed reset/ready cycle in the game log
         // yields one status refresh, and that refresh waits for the session to
         // become idle instead of being dropped or repeated.
+        // Keep the observation window long enough to expose delayed recurring requests.
+        let noPollingObservationWindow: TimeInterval = 3.0
         let idleBaseline = commands(at: commandLog).count
-        pump(0.6)
+        pump(noPollingObservationWindow)
         check(commands(at: commandLog).count == idleBaseline,
               "idle connected model sent background requests: \(Array(commands(at: commandLog).dropFirst(idleBaseline)))")
         let releaseHold = worker.deletingPathExtension().appendingPathExtension("release_hold")
@@ -553,7 +555,7 @@ struct Main {
             holdDone != nil && !observedModel.busy
                 && commands(at: commandLog).dropFirst(idleBaseline).contains { $0["command"] as? String == "status" }
         }
-        pump(0.6)
+        pump(noPollingObservationWindow)
         let lifecycleCommands = commands(at: commandLog).dropFirst(idleBaseline).compactMap { $0["command"] as? String }
         check(lifecycleCommands == ["hold", "runtime_reset", "status"],
               "one lifecycle event did not yield exactly one deferred refresh: \(lifecycleCommands)")

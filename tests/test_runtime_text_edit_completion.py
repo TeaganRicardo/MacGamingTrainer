@@ -51,7 +51,11 @@ for raw in sys.stdin:
   else: state['resources'][0]['count']=params['amount']
  if command=='set_vital': state[{'health':{'current':'health','max':'maxHealth'},'mana':{'current':'mana','max':'maxMana'},'armor':{'current':'armor'}}[params['vital']][params['field']]]=params['value']
  if command=='lock_vital': state[params['vital']+'Locked']=params['locked']
- if command=='set_counter': state[params['counter']]=params['value']
+ if command=='set_counter':
+  if params['counter']=='biomeTime':
+   value=params['value']
+   assert type(value) in (int, float) and value == 390, 'biomeTime must be 390 whole seconds'
+  state[params['counter']]=params['value']
  if command=='lock_biome_time': state['biomeTimeLocked']=params['locked']
  if command=='set_rerolls': state['rerolls']=params['amount']
  if command=='set_element': state['elements'][0]['count']=params['amount']
@@ -461,6 +465,15 @@ struct HeaderFixture: View {
     shows(currentName, "45", enabled: true) && shows(maximumName, "80", enabled: true)
    }
    valuesWindow.makeKeyAndOrderFront(nil)
+   let timerTitle = localization.string("hades2.metric.biomeTime")
+   guard let timerField = fields(valuesHost).first(where: { $0.accessibilityLabel() == timerTitle })
+    else { fatalError("biome timer editor missing") }
+   let timerEditor = edit(timerField, to: "06:30", in: valuesWindow)
+   check(timerEditor.string == "06:30", "biome timer draft did not reach the native editor")
+   valuesWindow.makeFirstResponder(nil)
+   wait("biome timer edit did not reach the fixture worker") {
+    model.biomeTime == 390 && !model.busy && shows(timerTitle, "06:30", enabled: true)
+   }
    guard let currentHealth = fields(valuesHost).first(where: { $0.accessibilityLabel() == currentName })
     else { fatalError("current health editor missing") }
    let healthEditor = edit(currentHealth, to: "46", in: valuesWindow)
@@ -491,7 +504,6 @@ struct HeaderFixture: View {
    }
    phase("controls:unlock-unavailable-biome-timer")
    model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
-   let timerTitle = localization.string("hades2.metric.biomeTime")
    let unlockTitle = localization.localized("host.unlockValue", arguments: [timerTitle])
    var unlock: NativeAccessibilityControl?
    wait("active biome timer lock could not be changed without a current timer") {
@@ -514,6 +526,13 @@ struct HeaderFixture: View {
    let unlockRequests = recordedRequests.filter { $0["command"] as? String == "lock_biome_time" }
    check(unlockRequests.count == 1 && (unlockRequests[0]["params"] as? [String: Any])?["locked"] as? Bool == false,
          "biome timer did not submit exactly one unlock")
+   let timerRequests = recordedRequests.filter { $0["command"] as? String == "set_counter" }
+   let timerParams = timerRequests.first?["params"] as? [String: Any]
+   let timerValue = timerParams?["value"] as? NSNumber
+   check(timerRequests.count == 1
+         && timerParams?["counter"] as? String == "biomeTime"
+         && timerValue?.doubleValue == 390,
+         "biome timer edit did not submit exactly one set_counter with 390 whole seconds")
    valuesWindow.close()
    session.stop(); phase("controls:complete"); return
   }
