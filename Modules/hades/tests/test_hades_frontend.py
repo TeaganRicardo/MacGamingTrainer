@@ -3085,7 +3085,9 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
     selected = next(row for row in data['entries'] if row['id'] == 'AmmoBoltTrait')
     picker_entries = [next(row for row in data['entries'] if row['id'] == name)
                       for name in ('ArtemisWeaponTrait', 'ArtemisSecondaryTrait')]
-    catalog = {'catalog': [selected, *picker_entries], 'resourceCatalog': data['resources'],
+    equipment_entries = [next(row for row in data['entries'] if row['id'] == name)
+                         for name in ('ReincarnationTrait', 'FuryAssistTrait')]
+    catalog = {'catalog': [selected, *picker_entries, *equipment_entries], 'resourceCatalog': data['resources'],
         'traitNames': data['traitNames'], 'worldRewards': list(json.loads(
             (ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['rewards'].values()),
         'worldTerms': json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['terms']}
