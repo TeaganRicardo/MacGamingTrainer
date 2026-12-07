@@ -157,7 +157,7 @@ def test_cast_stats():
                 assert(LastRadius == nil and LastProjectile.DamageRadius == 860)
                 assert(#GetHeroTraitValues("CastProjectileModifiers") == 0)
                 local hestiaArgs = {
-                    Name = "HestiaSprintDefense", Id = 2, DestinationId = 2,
+                    Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
                     BlastRadiusModifier = 1.4,
                     DataProperties = { StartDelay = 0.1, AttachToOwner = false },
                 }
@@ -198,7 +198,7 @@ def test_cast_stats():
                 assert(LastRadius.Fraction == 1.4 and LastRadius.Duration == 1.5)
                 assert(math.abs(LastProjectile.DamageRadius - 430 * 1.1 * 0.75 * 1.4) < 0.00001)
                 local hestiaArgs = {
-                    Name = "HestiaSprintDefense", Id = 2, DestinationId = 2,
+                    Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
                     BlastRadiusModifier = 1.4,
                     DataProperties = { StartDelay = 0.1, AttachToOwner = false },
                 }
@@ -258,7 +258,7 @@ def test_cast_stats():
                 assert(LastRadius.Fraction == 1.75 and LastRadius.Duration == 6.5)
                 assert(math.abs(LastProjectile.DamageRadius - 430 * 1.2 * 1.75) < 0.00001)
                 local hestiaArgs = {
-                    Name = "HestiaSprintDefense", Id = 2, DestinationId = 2,
+                    Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
                     DataProperties = { StartDelay = 0.1, AttachToOwner = false },
                 }
                 LastCreatedProjectileArgs = nil
