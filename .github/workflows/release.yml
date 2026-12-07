@@ -1,6 +1,6 @@
 name: Release
 
-# Manual: build main, verify the signature, and publish a GitHub release whose
+# Manual: build main, verify the extracted ZIP, and publish a GitHub release whose
 # tag comes from Info.plist (vX.Y.Z, or vX.Y.Z+bN for a later build of X.Y.Z).
 on:
   workflow_dispatch:
@@ -53,10 +53,9 @@ jobs:
           }
           check_release_build
           ./build.sh --all
-          app="$(python3 Tools/verify_module_build.py all --print-app)"
-          codesign --verify --deep --strict "$app"
           zip="MacGamingTrainer-$version-b$build-${GITHUB_SHA:0:8}.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          # Verify a fresh extraction of the ZIP; the release publishes this file unchanged.
+          python3 Tools/verify_module_build.py all --archive "$zip"
           shasum -a 256 "$zip" > "$zip.sha256"
           check_release_build
           tag="v$version"

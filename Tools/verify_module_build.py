@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -301,21 +302,43 @@ def verify_module_build(game_id, dist_dir):
     return app
 
 
+def write_archive(app, archive):
+    """Write the App to the ZIP that users download."""
+    subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(archive)], check=True)
+
+
+def verify_archive(game_id, archive):
+    """Verify the App that a fresh extraction of the delivered ZIP yields."""
+    with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
+        subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
+        app = verify_module_build(game_id, extraction)
+        signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
+                                   capture_output=True, text=True)
+        if signature.returncode:
+            raise ValueError(f'Delivered App failed strict signature verification: {archive}\n'
+                             f'{signature.stderr.strip()}')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Verify the exact module app output.')
     parser.add_argument('game_id')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
-    parser.add_argument('--print-app', action='store_true', help='print the verified app path')
+    parser.add_argument('--archive', type=Path,
+                        help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
+                             'including its strict code signature, instead of the App itself')
     args = parser.parse_args(argv)
     try:
-        app = verify_module_build(args.game_id, args.dist_dir)
-    except (ModuleInventoryError, ManifestError, OSError, ValueError) as error:
+        if args.archive:
+            app, _manifest = expected_app_path(args.game_id, args.dist_dir)
+            write_archive(app, args.archive)
+            verify_archive(args.game_id, args.archive)
+            verified = args.archive
+        else:
+            verified = verify_module_build(args.game_id, args.dist_dir)
+    except (ModuleInventoryError, ManifestError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 2
-    if args.print_app:
-        print(app)
-    else:
-        print(f'{args.game_id}: verified {app}')
+    print(f'{args.game_id}: verified {verified}')
     return 0
 
 
