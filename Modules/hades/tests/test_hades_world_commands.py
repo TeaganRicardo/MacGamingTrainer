@@ -19,6 +19,10 @@ valid = {'roomId': 'runtime:run:room', 'reward': 'AthenaUpgrade'}
 for retired in ('set_door_reward', 'set_door_route', 'restore_door'):
     assert retired not in WORLD_COMMANDS
 assert mutation_params('gain_resource', {'resource': 'Gems', 'amount': 20}) == {'resource': 'Gems', 'amount': 20}
+assert mutation_params('spawn_reward', {'reward': 'AthenaUpgrade'}) == {'reward': 'AthenaUpgrade'}
+assert mutation_params('spawn_reward', {'roomId': 'runtime:run:room', 'reward': 'AthenaUpgrade'}) == {
+    'roomId': 'runtime:run:room', 'reward': 'AthenaUpgrade'
+}
 apply_exit = {
     'roomId': 'runtime:run:room',
     'doorToken': 'door:room:reward',
@@ -64,6 +68,7 @@ assert mutation_params('cancel_world_occurrence', cancel_occurrence) == cancel_o
 for command, payload, expected in (
     ('apply_world_exit', {**apply_exit, 'roomId': ''}, 'stale_room'),
     ('spawn_reward', {**valid, 'reward': 'ArbitraryLua'}, 'invalid_value'),
+    ('spawn_reward', {'roomId': '', 'reward': 'AthenaUpgrade'}, 'stale_room'),
     ('apply_world_exit', {**apply_exit, 'doorToken': ''}, 'stale_door'),
     ('apply_world_exit', {**apply_exit, 'requestId': ''}, 'invalid_value'),
     ('apply_world_exit', {**apply_exit, 'room': ''}, 'invalid_value'),

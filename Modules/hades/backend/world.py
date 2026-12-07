@@ -55,6 +55,19 @@ def mutation_params(command, params):
         if not isinstance(resource, str) or resource not in RESOURCE_IDS | {'Money'}:
             raise invalid_value()
         return {'resource': resource, 'amount': number(params.get('amount'), 1, 1_000_000, integer=True)}
+    if command == 'spawn_reward':
+        # Reward placement is Hero-owned; roomId scopes only run-room eligibility.
+        result = {}
+        room_id = params.get('roomId')
+        if room_id is not None:
+            if not isinstance(room_id, str) or not room_id:
+                raise AdapterError('stale_room', 'hades.error.staleRoom')
+            result['roomId'] = room_id
+        reward = params.get('reward')
+        if not isinstance(reward, str) or reward not in REWARDS:
+            raise invalid_value()
+        result['reward'] = reward
+        return result
     room_id = params.get('roomId')
     if not isinstance(room_id, str) or not room_id:
         raise AdapterError('stale_room', 'hades.error.staleRoom')
@@ -73,11 +86,6 @@ def mutation_params(command, params):
         if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
             raise invalid_value()
         result['requestId'] = request_id
-    if command == 'spawn_reward':
-        reward = params.get('reward')
-        if not isinstance(reward, str) or reward not in REWARDS:
-            raise invalid_value()
-        result['reward'] = reward
     if command == 'apply_world_exit':
         room = params.get('room')
         if not isinstance(room, str) or room not in (GENERIC_ROUTES | {'current'}):

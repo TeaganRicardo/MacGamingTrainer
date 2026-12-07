@@ -1416,6 +1416,53 @@ runtime.cancel_world_exit({
 
 LootData, RewardStoreData, GameState.Cosmetics, ConsumableData =
   previousLoot, previousStore, previousCosmetics, previousConsumables
+
+do
+-- DeathLoop.lua keeps CurrentRun and its last room through the House stay;
+-- CurrentDeathAreaRoom owns the House (DeathArea) and the Courtyard (RoomPreRun).
+local endedRoom = CurrentRun.CurrentRoom
+local endedRoomId = world().roomId
+-- A run-room reward still queued when the run ends does not act in the House.
+_threads = {}
+consumable = nil
+local queued = runtime.submit_world_command("ended-run-reward", "spawn_reward",
+  { [1] = { roomId = endedRoomId, reward = "GemDrop" }, n = 1 })
+assert(queued.state == "pending" and #_threads == 1)
+CurrentDeathAreaRoom = { Name = "DeathArea" }
+assert(coroutine.resume(_threads[1].thread))
+local stale = runtime.world_command_result("ended-run-reward")
+assert(stale.state == "error" and stale.error == "hades.error.staleTarget" and consumable == nil,
+  "a run-room reward queued before the run ended spawned in the House")
+
+local house = runtime.status()
+assert(house.scene == "house" and house.roomName == "DeathArea" and house.world == nil,
+  "the House exposed the ended run's room as current")
+local spawnedBefore = spawned
+fails("staleRoom", function() runtime.spawn_reward({ roomId = endedRoomId, reward = "GemDrop" }) end)
+assert(spawned == spawnedBefore, "an ended-run room token spawned a House reward")
+runtime.spawn_reward({ reward = "GemDrop" })
+assert(spawned == spawnedBefore + 1 and consumable.Cost == 0 and consumable.multiplied == nil
+    and consumable.extracted == CurrentRun.Hero.ObjectId and ActivatedObjects[consumable.ObjectId] == consumable,
+  "the House reward was not a Hero-owned pickup free of the ended room's multiplier")
+local lootBefore = #loot
+runtime.spawn_reward({ reward = "HermesUpgrade" })
+assert(#loot == lootBefore + 1 and loot[#loot].ForceLootName == "HermesUpgrade"
+    and loot[#loot].SpawnPoint == CurrentRun.Hero.ObjectId,
+  "the House evaluated reward eligibility against the ended run")
+
+CurrentDeathAreaRoom = { Name = "RoomPreRun" }
+local courtyard = runtime.status()
+assert(courtyard.scene == "courtyard" and courtyard.world == nil)
+runtime.spawn_reward({ reward = "ZeusUpgrade" })
+assert(#loot == lootBefore + 2 and loot[#loot].ForceLootName == "ZeusUpgrade")
+
+-- StartOver clears the House room before StartNewRun: until the first room
+-- there is neither a run room nor a hub to own a roomless reward.
+CurrentDeathAreaRoom = nil
+CurrentRun.CurrentRoom = nil
+fails("worldUnavailable", function() runtime.spawn_reward({ reward = "GemDrop" }) end)
+CurrentRun.CurrentRoom = endedRoom
+end
 print("hades_world_native_shaped_journeys_ok")
 '''
 harness = harness.replace('RUNTIME', lua_literal(str(ROOT / 'Modules/hades/backend/runtime.lua')))

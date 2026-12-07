@@ -50,3 +50,7 @@ Trainer flags/modifiers and forced door permissions are stripped during native `
 Owning contracts are in `Modules/hades/tests/test_hades_combat_parity.py`, `test_hades_effect_corrections.py`, `test_hades_runtime.py`, `test_hades_catalog.py`, `test_hades_commands.py`, `test_hades_game_speed.py` and the native-control journey in `test_hades_frontend.py`. The correction contract covers earned Feather/Butterfly bonuses, consumed force-boon uses, room state, repeated rank changes with mounted movement, Companion consumed charges and exact Patroclus acquisition/initial counts/removal. Catalog extraction loads only NPCData's `PresetEventArgs` data chunk before actor initialization.
 
 Executed automation evidence belongs to each exact-source PR. Native gameplay, rendered UI, timing and save/load acceptance belong to the owner (see `AGENTS.md`); source inspection and fixture coverage do not establish those outcomes.
+
+## Run-only toggles in the House and Courtyard
+
+`moneyNoDecrease`, `rerollsNoDecrease`, `forceRerolls`, `boonRarityEnabled` and `moneyMultiplierEnabled` act on a run room's loot, shops, money and rerolls. Their hooks act only while `activeRunRoom()` returns a room, so in the House and the Courtyard status reports them dormant, not active (hard rule 6), and they resume in the next run. Hero-owned controls follow the playable Hero there, and `resourceMultiplierEnabled` stays active because it multiplies `GameState.Resources`.

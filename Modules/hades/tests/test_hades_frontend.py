@@ -255,6 +255,15 @@ for raw in sys.stdin:
             if params['field']=='money' and state.get('moneyLocked'):state['moneyLock']=params['value']
             if params['field']=='rerolls' and state.get('rerollsLocked'):state['rerollsLock']=params['value']
             (folder/'state.json').write_text(json.dumps(state))
+        if command=='gain_resource':
+            resource=params['resource']
+            if resource=='Money':
+                state['money']=state.get('money',0)+params['amount']
+            else:
+                resources=dict(state.get('resources') or {})
+                resources[resource]=resources.get(resource,0)+params['amount']
+                state['resources']=resources
+            (folder/'state.json').write_text(json.dumps(state))
         if command=='set_resource':
             res=params['resource']
             state['resources'][res]=params['value']
@@ -1465,6 +1474,104 @@ func pump(_ seconds: TimeInterval = 0.1) {
             try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
             wait("restored pre-check state") { !model.busy }
+
+            // The House and the Courtyard have no run room: the backend sends no
+            // world. Run-owned one-shots still reach the live Hero, and their
+            // success notice is a bilingual warning that the next run resets them.
+            let preHouseState = try Data(contentsOf: stateURL)
+            var houseState = try JSONSerialization.jsonObject(with: preHouseState) as! [String: Any]
+            houseState["scene"] = "house"
+            houseState["roomName"] = "DeathArea"
+            houseState["world"] = NSNull()
+            houseState["moneyLocked"] = false
+            try JSONSerialization.data(withJSONObject: houseState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("House scene keeps Hero-owned rewards available without a room") {
+                !model.busy && model.scene == "house" && model.heroReady && model.world == nil && model.canSpawnReward
+            }
+            let warningKey = "hades.warning.runOwnedReset"
+            let rewardWarningKey = "hades.warning.spawnedRewardReset"
+            let healthFeedbackBefore = model.feedback?.id
+            let healthCommandsBefore = commands().filter { $0["command"] as? String == "set_value" }.count
+            model.setValue("health", value: 42, target: model.target)
+            wait("House Hero health edit produces a fresh reset warning") {
+                !model.busy && model.health == 42
+                    && model.feedback?.id != healthFeedbackBefore
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+            check(commands().filter { $0["command"] as? String == "set_value" }.count == healthCommandsBefore + 1,
+                  "House Hero health edit did not dispatch exactly once")
+
+            let moneyBeforeGain = model.money ?? 0
+            let moneyFeedbackBefore = model.feedback?.id
+            model.gainResource("Money", amount: 5, target: model.target)
+            wait("House run-money gain produces a fresh reset warning") {
+                !model.busy && model.money == moneyBeforeGain + 5
+                    && model.feedback?.id != moneyFeedbackBefore
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+
+            let houseReward = model.rewards(in: .olympian).first!
+            let rewardFeedbackBefore = model.feedback?.id
+            let rewardCommandsBefore = commands().filter { $0["command"] as? String == "spawn_reward" }.count
+            check(model.spawnReward(houseReward.id, in: .olympian), "House Generate reward did not dispatch")
+            wait("House reward spawn produces a fresh transient warning") {
+                !model.busy && model.feedback?.id != rewardFeedbackBefore
+                    && model.feedback?.text.key == rewardWarningKey && model.feedback?.tone == .warning
+            }
+            check(commands().filter { $0["command"] as? String == "spawn_reward" }.count == rewardCommandsBefore + 1,
+                  "House reward did not dispatch exactly once")
+            let houseRewardParams = commands().last { $0["command"] as? String == "spawn_reward" }?["params"] as? [String: Any]
+            check(houseRewardParams?["roomId"] == nil
+                  && (houseRewardParams?["target"] as? [String: String])?["heroId"] == "run:hero:1",
+                  "House reward request carried a room token or lost its Hero owner")
+
+            // Ordinary boons are run-owned and warn.
+            let boon = model.catalog.first { $0.kind == "boon" && $0.acquirable != false }!
+            model.selectedExactTrait = boon.id
+            model.acquisitionRarity = boon.rarities.first!
+            _ = model.activateAcquisition(.exact, confirmationRequired: false)
+            let boonFeedbackBefore = model.feedback?.id
+            check(model.acquireSelectedTrait(), "House boon acquisition did not dispatch")
+            wait("ordinary House boon acquisition produces a fresh reset warning") {
+                !model.busy && model.feedback?.id != boonFeedbackBefore
+                    && model.feedback?.text.key == warningKey && model.feedback?.tone == .warning
+            }
+
+            // Keepsakes and Companions persist through their GameState owners: no reset warning.
+            if let noticeID = model.feedback?.id { model.dismissFeedback(noticeID) }
+            var equipmentState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            equipmentState["traits"] = [
+                ["instanceId": "keepsake:ReincarnationTrait:1", "name": "ReincarnationTrait",
+                 "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""],
+                ["instanceId": "companion:FuryAssistTrait:1", "name": "FuryAssistTrait",
+                 "rarity": "Common", "level": 1, "canEdit": true, "canRemove": true, "limitation": ""]
+            ]
+            try JSONSerialization.data(withJSONObject: equipmentState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("persistent equipment traits observed in House") { !model.busy && model.traits.count == 2 }
+            for name in ["ReincarnationTrait", "FuryAssistTrait"] {
+                let trait = model.traits.first { $0.name == name }!
+                let updates = commands().filter { $0["command"] as? String == "update_trait" }.count
+                model.updateTrait(trait, rarity: "Common", level: 1, target: model.target)
+                wait("\(name) update does not produce a run-reset warning") {
+                    !model.busy && commands().filter { $0["command"] as? String == "update_trait" }.count == updates + 1
+                        && model.feedback?.text.key != warningKey && model.feedback?.text.key != rewardWarningKey
+                }
+                if let noticeID = model.feedback?.id { model.dismissFeedback(noticeID) }
+            }
+
+            var courtyardState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            courtyardState["scene"] = "courtyard"
+            courtyardState["roomName"] = "RoomPreRun"
+            try JSONSerialization.data(withJSONObject: courtyardState).write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("Courtyard keeps Hero-owned rewards available without a room") {
+                !model.busy && model.scene == "courtyard" && model.world == nil && model.canSpawnReward
+            }
+            try preHouseState.write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("restored run state after the House") { !model.busy && model.world != nil }
             for connected in [true,false] {
                 try setConnection(connected,heroReady:false)
                 model.refreshFromHost();wait("no-hero status reply: connected=\(connected), trainer idle") { !model.busy && model.connected==connected && !model.heroReady }
@@ -2940,7 +3047,9 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-frontend-') as directory:
     selected = next(row for row in data['entries'] if row['id'] == 'AmmoBoltTrait')
     picker_entries = [next(row for row in data['entries'] if row['id'] == name)
                       for name in ('ArtemisWeaponTrait', 'ArtemisSecondaryTrait')]
-    catalog = {'catalog': [selected, *picker_entries], 'resourceCatalog': data['resources'],
+    equipment_entries = [next(row for row in data['entries'] if row['id'] == name)
+                         for name in ('ReincarnationTrait', 'FuryAssistTrait')]
+    catalog = {'catalog': [selected, *picker_entries, *equipment_entries], 'resourceCatalog': data['resources'],
         'traitNames': data['traitNames'], 'worldRewards': list(json.loads(
             (ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['rewards'].values()),
         'worldTerms': json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())['terms']}
