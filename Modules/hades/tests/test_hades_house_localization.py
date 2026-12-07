@@ -19,7 +19,7 @@ WARNING_KEYS = (
 for key in WARNING_KEYS:
     assert ENGLISH.get(key), f"Missing English warning: {key}"
     assert CHINESE.get(key), f"Missing Simplified Chinese warning: {key}"
-    assert re.findall(r"\\{[^{}]+\\}", ENGLISH[key]) == re.findall(r"\\{[^{}]+\\}", CHINESE[key]), (
+    assert re.findall(r"\{[^{}]+\}", ENGLISH[key]) == re.findall(r"\{[^{}]+\}", CHINESE[key]), (
         f"Localization placeholders diverged: {key}"
     )
 
