@@ -26,6 +26,15 @@ fixture = fixture.split('\nlocal runtime = assert(load(SOURCE))()', 1)[0]
 
 journey = r'''
 local trainerFlag = "MacGamingTrainer.Hades"
+RoomSetData = { Tartarus = {} }
+local nativeMetaSelected = false
+function IsMetaUpgradeSelected() return nativeMetaSelected end
+function CreateBoonLootButtons() return IsMetaUpgradeSelected("RerollPanelMetaUpgrade") end
+function AssignRoomToExitDoor(door, room) door.Room = room; return door end
+function AddMoney(amount, source)
+  CurrentRun.Money = (CurrentRun.Money or 0) + amount
+  UpdateMoneyUI(CurrentRun.Money)
+end
 local refills = {}
 function RunWeaponMethod(args)
   assert(args.Method == "RefillAmmo")
@@ -93,9 +102,35 @@ runtime.configure({
   invincibility = true, fullHealth = true, infiniteAmmo = true, damageMultiplier = 2,
   incomingDamageMultiplier = 0.5, moveSpeedMultiplier = 1.5, attackSpeedMultiplier = 2, dashBonus = 2,
   resourceMultiplierEnabled = true,
+  moneyNoDecrease = true, rerollsNoDecrease = true, forceRerolls = true,
+  boonRarityEnabled = true, moneyMultiplierEnabled = true,
 })
 local runState = assertActive("run", unit, heroOwned)
 assert(runState.scene == "run" and castRefills(unit), "run Cast was not refilled")
+local runOnly = {
+  "moneyNoDecrease", "rerollsNoDecrease", "forceRerolls",
+  "boonRarityEnabled", "moneyMultiplierEnabled",
+}
+for _, name in ipairs(runOnly) do
+  assert(runState.activeFeatures[name] == true and runState.dormantFeatures[name] == false,
+    "run-only feature was not active in a run room: " .. name)
+end
+assert(CreateBoonLootButtons() == true, "force rerolls did not reach the native run menu owner")
+CurrentRun.Money = 100
+AddMoney(10, "RoomReward")
+assert(CurrentRun.Money == 120, "money multiplier did not affect a run reward")
+CurrentRun.Money = 100
+SpendMoney(10)
+assert(CurrentRun.Money == 100, "money no-decrease did not preserve a run purchase")
+CurrentRun.NumRerolls = 3
+AttemptBoonLootReroll()
+assert(CurrentRun.NumRerolls == 3, "rerolls no-decrease did not preserve a run reroll")
+local _, _, runRarity = SetTraitsOnLoot({
+  Name = "ZeusUpgrade",
+  RarityChances = { Common = 1, Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
+  allowed = { Rare = true, Epic = true },
+}, {})
+assert(runRarity == "Heroic", "boon rarity hook did not affect a run offer")
 
 -- DeathLoop.lua HandleDeath, still on the run map: the dying Hero is not a
 -- playable owner, even while a House room is already published.
@@ -117,7 +152,31 @@ deathAreaRoomTransition("DeathArea")
 assert(unit.IsDead == true and CurrentRun.Hero == unit)
 local houseState = assertActive("house", unit, heroOwned)
 assert(houseState.scene == "house" and houseState.status == "ready")
+assert(houseState.world == nil and houseState.roomName == "DeathArea",
+  "the House exposed the ended run's room as its current room")
 assert(houseState.heroId ~= runState.heroId, "House kept the run's Hero object identity")
+for _, name in ipairs(runOnly) do
+  assert(houseState.activeFeatures[name] == false and houseState.dormantFeatures[name] == true,
+    "run-only feature was reported active in the House: " .. name)
+end
+assert(CreateBoonLootButtons() == false, "force rerolls leaked into the House native menu")
+CurrentRun.Money = 100
+AddMoney(10, "RoomReward")
+assert(CurrentRun.Money == 110, "money multiplier leaked into the House")
+CurrentRun.Money = 100
+SpendMoney(10)
+assert(CurrentRun.Money == 90, "money no-decrease leaked into the House")
+nativeMetaSelected = true
+CurrentRun.NumRerolls = 3
+AttemptBoonLootReroll()
+assert(CurrentRun.NumRerolls == 2, "House native rerolls were changed by the Trainer no-decrease hook")
+nativeMetaSelected = false
+local _, _, houseRarity = SetTraitsOnLoot({
+  Name = "ZeusUpgrade",
+  RarityChances = { Common = 1, Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
+  allowed = { Rare = true, Epic = true },
+}, {})
+assert(houseRarity == "Common", "boon rarity hook leaked into the House")
 assertActive("house", unit, { "resourceMultiplierEnabled" })
 local gems = GameState.Resources.Gems
 AddResource("Gems", 3, "NativeReward")
@@ -130,6 +189,12 @@ deathAreaRoomTransition("RoomPreRun")
 assert(unit.Health == unit.MaxHealth, "Full Health was not reapplied in the Courtyard")
 local courtyardState = assertActive("courtyard", unit, heroOwned)
 assert(courtyardState.scene == "courtyard" and courtyardState.heroId ~= houseState.heroId)
+assert(courtyardState.world == nil and courtyardState.roomName == "RoomPreRun",
+  "the Courtyard exposed the ended run's room as current")
+for _, name in ipairs(runOnly) do
+  assert(courtyardState.activeFeatures[name] == false and courtyardState.dormantFeatures[name] == true,
+    "run-only feature was reported active in the Courtyard: " .. name)
+end
 assert(castRefills(unit), "Courtyard Cast was not refilled")
 Damage(unit, { DamageAmount = 40 })
 assert(unit.Health == unit.MaxHealth, "Full Health let Courtyard damage through")
