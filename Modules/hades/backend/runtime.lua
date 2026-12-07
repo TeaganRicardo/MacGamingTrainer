@@ -3076,11 +3076,14 @@ world = (function()
   end
   function runtime.spawn_reward(params)
     local unit = requireHero()
+    assert(playable(unit), "hades.error.heroNotReady")
     local room = currentRoom()
     if room ~= nil then
       assert(roomId(room) == params.roomId, "hades.error.staleRoom")
     else
-      assert(params.roomId == nil, "hades.error.staleRoom")
+      local scene = sceneName()
+      assert(params.roomId == nil and (scene == "house" or scene == "courtyard"),
+        "hades.error.worldUnavailable")
     end
     local data = definition(params.reward)
     -- Room-specific source eligibility has no meaning in the House/Courtyard.
