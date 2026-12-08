@@ -43,6 +43,15 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
             self.calls.append((command, dict(params), request_id))
             if command == "fail":
                 raise ValueError("bad fake request")
+            if command == "durable-fail":
+                error = RuntimeError("live step failed after a durable write")
+                error.durable_state = {"shortcuts": {"_layoutVersion": 1}}
+                raise error
+            if command == "durable-wrapped":
+                try:
+                    self.dispatch("durable-fail", params, request_id)
+                except RuntimeError as error:
+                    raise ValueError("presented failure") from error
             if command == "scalar":
                 return 1
             if command == "nan":
@@ -91,6 +100,13 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
         assert failed["error"]["presentation"] == "host.backend.error.invalidRequest"
         assert failed["error"]["diagnostic"] == "bad fake request"
         assert failed["state"] == {"connected": False}
+        durable = router.handle({"id": "b-durable", "command": "durable-fail", "params": {}})
+        assert durable["error"]["code"] == "operation_failed"
+        assert durable["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 1}}, durable
+        assert adapter.state == {"connected": False}, "durable reply fields leaked into adapter state"
+        wrapped = router.handle({"id": "b-wrapped", "command": "durable-wrapped", "params": {}})
+        assert wrapped["error"]["code"] == "invalid_request"
+        assert wrapped["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 1}}, wrapped
         scalar = router.handle({"id": "c", "command": "scalar", "params": {}})
         assert scalar["error"]["code"] == "outcome_unknown"
         assert scalar["error"]["outcomeUnknown"] and scalar["error"]["terminal"]

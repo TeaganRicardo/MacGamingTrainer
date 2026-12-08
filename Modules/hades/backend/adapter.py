@@ -167,20 +167,26 @@ class HadesAdapter(GameAdapter):
             self._preferences_error = None
             self.features = features
             state = {**self._offline(), 'features': self.features}
-            if self.connected:
-                runtime_features = to_runtime_features(features, DEFAULT_FEATURES)
-                try:
-                    state = self.runtime.command('configure', {'features': runtime_features})
-                    state = self._reconcile_locks(state)
-                    state = self._reconcile_rarity_and_occurrence(state)
-                except AdapterError as error:
-                    if error.code in ('outcome_unknown', 'restart_required') or not self.runtime.connected:
-                        self.connected = False
-                    raise
-                self._observe(state)
-                speed_error = self._reconcile_game_speed()
-                if speed_error:
-                    raise speed_error
+            try:
+                if self.connected:
+                    runtime_features = to_runtime_features(features, DEFAULT_FEATURES)
+                    try:
+                        state = self.runtime.command('configure', {'features': runtime_features})
+                        state = self._reconcile_locks(state)
+                        state = self._reconcile_rarity_and_occurrence(state)
+                    except AdapterError as error:
+                        if error.code in ('outcome_unknown', 'restart_required') or not self.runtime.connected:
+                            self.connected = False
+                        raise
+                    self._observe(state)
+                    speed_error = self._reconcile_game_speed()
+                    if speed_error:
+                        raise speed_error
+            except Exception as error:
+                # The Profile is stored. Its shortcuts go out with the failure;
+                # the live effect stays pending and is never retried here.
+                error.durable_state = {'shortcuts': profile['shortcuts']}
+                raise
             observed = self._observe(state)
             observed['shortcuts'] = profile['shortcuts']
             return observed

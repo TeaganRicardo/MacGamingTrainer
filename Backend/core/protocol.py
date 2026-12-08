@@ -47,6 +47,23 @@ APP_BACKEND_VERSION = _product_version()
 _CORE_SAVE_PREFIX = 'core.save.'
 
 
+def _durable_state(error):
+    """Return the durable fields an operation committed before it failed.
+
+    A module sets `durable_state` on the failure, for example a loaded
+    Profile's shortcuts, so the Host keeps that selection while the live
+    effect stays pending. Presentation wrappers raised `from` it keep it.
+    """
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        durable = getattr(error, 'durable_state', None)
+        if isinstance(durable, dict) and durable:
+            return durable
+        error = error.__cause__
+    return None
+
+
 class JsonlRequestRouter:
     def __init__(self, adapter: GameAdapter, save_data_root=None, target_running_probe=None):
         self.adapter = adapter
@@ -301,6 +318,9 @@ class JsonlRequestRouter:
         except Exception as error:
             logging.exception('request %s failed game=%s', request_id, self.adapter.game_id)
             state = self._state_for_error()
+            durable = _durable_state(error)
+            if durable:
+                state = {**(state or {}), **durable}
             if dispatch_returned:
                 reply = self.core_error_reply(request_id, 'outcome_unknown', str(error), state)
                 reply['error'].update(outcomeUnknown=True, terminal=True)
