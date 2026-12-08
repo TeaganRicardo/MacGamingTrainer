@@ -1074,14 +1074,25 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func shortcutText(_ action: HadesShortcutAction) -> String { shortcuts.chord(action).displayText }
     @discardableResult
     func setShortcut(_ action: HadesShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
-        if let conflict = shortcuts.set(action, chord: chord) {
+        switch shortcuts.set(action, chord: chord) {
+        case .applied:
+            shortcutRevision += 1
+            installShortcuts()
+            return .applied
+        case .conflict(let conflict):
             return .conflict(actionID: conflict.rawValue)
+        case .storageUnavailable:
+            return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
         }
+    }
+    func resetShortcuts() {
+        guard shortcuts.reset() else { return }
         shortcutRevision += 1
         installShortcuts()
-        return .applied
     }
-    func resetShortcuts() { shortcuts.reset(); shortcutRevision += 1; installShortcuts() }
+    var shortcutEditingUnavailableKey: String? {
+        shortcuts.canEdit ? nil : "host.hotkeys.layoutUnavailable"
+    }
     private func installShortcuts() {
         hotkeys.register(HadesWorkbenchCatalog.orderedShortcutActions.map { HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0)) })
     }
@@ -1336,6 +1347,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                     key: "hades.error.profileShortcutLayoutUnsupported",
                     arguments: [String(version)]
                 )
+            case .storageUnavailable:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }
         }
         if (acceptsTargetObservation || payload["lastRuntimeObservation"] == nil),
