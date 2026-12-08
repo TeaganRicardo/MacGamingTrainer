@@ -164,6 +164,8 @@ struct Main {
             }
         }
         precondition(first.appearance?.name == .darkAqua, "tool window did not own darkAqua appearance")
+        precondition(first.titlebarAppearsTransparent, "tool window titlebar did not appear transparent")
+        precondition(first.titlebarSeparatorStyle == .none, "tool window titlebar did not hide separator")
         pump(0.2)
         wait("initial tool did not become the active key window") {
             NSApp.isActive && first.isVisible && first.isKeyWindow

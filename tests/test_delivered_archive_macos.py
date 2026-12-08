@@ -67,15 +67,34 @@ def signed_app(project, dist, selection):
     return app
 
 
-def verify_delivery(dist, archive, delivered_app=None):
+def verify_delivery(dist, archive, delivered_app=None, *, linked_sdk=None):
     """Run the workflow command; delivered_app stands in for a ZIP that differs from dist."""
     write = verify_module_build.write_archive
     stderr = io.StringIO()
     with patch.object(verify_module_build, "write_archive", side_effect=lambda app, path: write(delivered_app or app, path)), (
         contextlib.redirect_stderr(stderr)
     ), contextlib.redirect_stdout(io.StringIO()):
-        status = verify_module_build.main([MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive)])
+        args = [MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive)]
+        if linked_sdk is not None:
+            args += ["--linked-sdk", linked_sdk]
+        status = verify_module_build.main(args)
     return status, stderr.getvalue()
+
+
+def compile_executable(executable, selection, sdk_path, minimum):
+    slices = []
+    for architecture in selection.architectures:
+        target = executable.with_name(architecture)
+        subprocess.run(
+            ["xcrun", "clang", "-isysroot", sdk_path, "-target", f"{architecture}-apple-macosx{minimum}",
+             "-x", "c", "-", "-o", str(target)],
+            input="int main(void) { return 0; }\n", text=True, check=True, capture_output=True,
+        )
+        slices.append(target)
+    subprocess.run(["xcrun", "lipo", "-create", *map(str, slices), "-output", str(executable)],
+                   check=True, capture_output=True)
+    for target in slices:
+        target.unlink()
 
 
 def test_delivered_archive_rejects_bad_content_and_signatures():
@@ -119,6 +138,32 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                     sign(delivered)
                 status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered)
                 assert status == 2 and reason in diagnostic, (name, status, diagnostic)
+
+            sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            sdk_version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+            executable = app / "Contents/MacOS" / selection.app.executable
+            compile_executable(executable, selection, sdk_path, selection.minimum_macos)
+            sign(app)
+            assert verify_delivery(dist, root / "sdk-ok.zip", linked_sdk=sdk_version) == (0, "")
+
+            # Another validly signed App may still have incorrect Mach-O metadata.
+            # Patch the compiled fixture to the linked-SDK regression (SDK equals deployment target).
+            wrong = executable.with_name("wrong-sdk")
+            subprocess.run(
+                ["xcrun", "vtool", "-set-build-version", "macos", selection.minimum_macos, selection.minimum_macos,
+                 "-replace", "-output", str(wrong), str(executable)],
+                check=True, capture_output=True,
+            )
+            wrong.replace(executable)
+            sign(app)
+            status, diagnostic = verify_delivery(dist, root / "wrong-sdk.zip", linked_sdk=sdk_version)
+            assert status == 2 and f"linked SDK is {selection.minimum_macos}" in diagnostic, diagnostic
+
+            higher_minimum = f"{int(selection.minimum_macos.split('.')[0]) + 1}.0"
+            compile_executable(executable, selection, sdk_path, higher_minimum)
+            sign(app)
+            status, diagnostic = verify_delivery(dist, root / "wrong-minimum.zip", linked_sdk=sdk_version)
+            assert status == 2 and f"minimum macOS is {higher_minimum}" in diagnostic, diagnostic
         finally:
             module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
 

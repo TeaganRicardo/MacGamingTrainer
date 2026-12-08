@@ -178,6 +178,7 @@ struct TrainerSidebarCard<Actions: View>: View {
 
 struct TrainerSidebar<Card: View>: View {
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
     let card: Card
 
     init(@ViewBuilder card: () -> Card) { self.card = card() }
@@ -187,7 +188,9 @@ struct TrainerSidebar<Card: View>: View {
             card
             Spacer()
         }
-        .padding(theme.sidebarPadding)
+        .padding(.horizontal, theme.sidebarPadding)
+        .padding(.bottom, theme.sidebarPadding)
+        .padding(.top, unifiedTopBar ? 0 : theme.sidebarPadding)
         .frame(width: theme.sidebarWidth)
         .trainerSurface(.sidebar)
     }

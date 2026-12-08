@@ -8,9 +8,10 @@ struct Hades2RoomsSection: View {
 
     var body: some View {
         let choices = rewardChoices
+        let roomActionShortcuts = [ShortcutAction.applyWorldExit, .applyNextOccurrence].map(model.shortcutText)
         return TrainerSection(title: text("hades2.section.roomsAndRewards"), icon: Hades2WorkbenchSection.rooms.icon) {
-            worldExitPanel
-            nextOccurrencePanel
+            worldExitPanel.trainerShortcutBadgeLane(roomActionShortcuts)
+            nextOccurrencePanel.trainerShortcutBadgeLane(roomActionShortcuts)
             Hades2ChamberFacilityPanel(model: model)
             Hades2ChaosGatePanel(model: model)
             rewardSpawningPanel(choices)

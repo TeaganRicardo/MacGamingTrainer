@@ -12,6 +12,7 @@ on:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
 env:
+  MGT_PACKAGING_SDK: "27.2"
   MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
@@ -59,10 +60,10 @@ jobs:
   app:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -94,12 +95,12 @@ jobs:
           ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive"
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK"
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
             ./build.sh "$game" | tee -a "$build_log"
-            python3 Tools/verify_module_build.py "$game"
+            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -111,14 +112,14 @@ jobs:
   diagnostics:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -139,7 +140,7 @@ jobs:
           started=$SECONDS
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME"
+          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
 
   tests:
     needs: scope

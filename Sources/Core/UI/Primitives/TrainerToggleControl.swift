@@ -66,6 +66,7 @@ package struct TrainerToggleControl: View {
 /// checkbox here prevents game modules from owning another Toggle rendering
 /// path while preserving the native checkbox appearance.
 package struct TrainerCheckboxControl: View {
+    @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let isOn: Bool
@@ -82,6 +83,7 @@ package struct TrainerCheckboxControl: View {
     package var body: some View {
         Toggle(title, isOn: Binding(get: { isOn }, set: onChange))
             .toggleStyle(.checkbox)
+            .tint(theme.accent)
             .disabled(!enabled)
             .transaction { transaction in
                 TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)

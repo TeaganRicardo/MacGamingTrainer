@@ -96,11 +96,13 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.title = title
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = NSColor(theme.background)
         window.delegate = self
         let root = TrainerToolWindowRoot(store: self, content: content.view)
             .environmentObject(localization)
             .trainerTheme(theme)
-            .tint(theme.accent)
             .environment(\.trainerToolWindows, actions(localization: localization, theme: theme))
             .environment(\.trainerCloseToolWindow, { [weak window] in window?.performClose(nil) })
         let controller = NSHostingController(rootView: root)

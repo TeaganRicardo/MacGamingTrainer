@@ -49,8 +49,6 @@ private struct WindowCloseBridge: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             configureWindow()
-            // Once only: the scene turns this off again, which is the look today.
-            window?.titlebarAppearsTransparent = true
         }
 
         func configureWindow() {
@@ -122,12 +120,31 @@ private struct WindowTitleBridge: View {
         Window(appDisplayName, id: "main") {
             TrainerGamePages(application: application)
                 .trainerTheme(.standard)
-                .tint(TrainerTheme.standard.accent)
                 .environmentObject(localization)
+                .environment(\.trainerUnifiedTopBar, true)
+                .toolbar {
+                    if #available(macOS 26.0, *) {
+                        ToolbarItem(placement: .automatic) {
+                            Color.clear.frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .automatic) {
+                            Color.clear.frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .toolbarBackground(.hidden, for: .windowToolbar)
                 .background(WindowTitleBridge(delegate: delegate, application: application, appDisplayName: appDisplayName)
                     .frame(width: 0, height: 0))
                 .onAppear { delegate.application = application }
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .defaultSize(width: 1160, height: 860)
         .windowResizability(.contentMinSize)
         .commands {
