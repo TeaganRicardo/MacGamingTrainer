@@ -194,9 +194,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     var canTerminate: Bool { !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll }
 
     /// The App starts a game's worker the first time it is needed, not at
-    /// launch (#1205): when its page is selected, when its target process is
-    /// observed running, when the Save manager opens, or at launch for a
-    /// restore staged on disk. It starts once; later recovery is
+    /// launch (#1205): when its page is selected, which every Host action
+    /// requires, when its target process is observed running, or at launch
+    /// for a restore staged on disk. It starts once; later recovery is
     /// `restartBackend`. A worker that starts late is not a new game process,
     /// so starting one leaves the target lifetime and its trust gate alone.
     func startBackendIfNeeded() {
@@ -338,9 +338,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     func openSaveManagement(localization: TrainerLocalizationStore, theme: TrainerTheme) {
-        guard Module.descriptor.supportsSaveManagement else { return }
-        startBackendIfNeeded()
-        guard canOpenSaveManagementFromHost else { return }
+        guard Module.descriptor.supportsSaveManagement, canOpenSaveManagementFromHost else { return }
         toolWindows.open(
             id: "host-save-management",
             title: localization.localized("host.saveManagement"),

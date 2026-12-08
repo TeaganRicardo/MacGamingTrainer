@@ -1,6 +1,6 @@
 """Two live backend workers keep their identity, requests and shutdown state across selection,
 a game page is built on its first selection and then kept, and a game's worker starts the
-first time it is needed: on selection, its target running, the Save manager or a staged restore."""
+first time it is needed: on selection, its target running or a staged restore."""
 
 import json
 import os
@@ -201,8 +201,13 @@ func navigationPump(_ seconds: TimeInterval) {
         // on screen until it ends.
         navigationPump(1.0)
         let launchScrollViews = builtScrollViews()
+        // Host actions belong to the selected game. Its Save management opens
+        // once selection has started its worker.
+        let secondSaveManagement = secondContext.resolvedManagementCatalog(localization: localization)?.saveManagement
+        precondition(secondSaveManagement?.isEnabled == false, "an unselected game offered Save management without a worker")
         application.selectedGameID = "second_fixture"
-        precondition(secondSession.isStarted, "selecting a game did not start its worker")
+        precondition(secondSession.isStarted && secondSaveManagement?.isEnabled == true,
+                     "selecting a game did not start its worker")
         waitForPages("selecting a game did not build its page, or launch had already built it") {
             builtScrollViews().isStrictSuperset(of: launchScrollViews)
         }
@@ -326,21 +331,19 @@ func navigationPump(_ seconds: TimeInterval) {
                      "a late worker start changed the target lifetime or connected before it was ready")
         targetSession.stop()
 
-        // Opening the Save manager starts the worker. Its backup is restored below.
+        // A real backup to stage below.
         let slot = home.appendingPathComponent("ReferenceFixture/Saves/Slot1.json")
         try! FileManager.default.createDirectory(at: slot.deletingLastPathComponent(), withIntermediateDirectories: true)
         try! Data("{\"value\": \"kept\"}".utf8).write(to: slot)
         let (saveContext, saveSession) = makeContext("save") { stopped }
         let saves = saveContext.saveManager
         precondition(!saveSession.isStarted, "a game that is neither selected nor running started its worker")
-        saveContext.openSaveManagement(localization: TrainerLocalizationStore(defaults: InMemoryDefaults()), theme: .standard)
-        precondition(saveSession.isStarted, "opening the Save manager did not start the worker")
-        wait { !saves.busy && saves.retention != nil }
-        precondition(saves.error.isEmpty, "the Save manager could not list backups: \(saves.error)")
+        saveContext.startBackendIfNeeded()
         saves.backup(name: "staged")
+        saves.refresh()
         wait { !saves.busy && !saves.snapshots.isEmpty }
+        precondition(saves.error.isEmpty, "the backup to stage failed: \(saves.error)")
         let snapshotID = saves.snapshots[0].id
-        saveContext.toolWindows.closeAll()
         saveSession.stop()
         wait { !saveSession.isStarted }
 
