@@ -6,10 +6,14 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-usage() { echo "usage: run_macos_checks.sh [--shard K/N]" >&2; exit 2; }
+usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--shard K/N]" >&2; exit 2; }
+scope="${MGT_CI_SCOPE:-all}"
 shard=
 while (($#)); do
   case "$1" in
+    --scope)
+      [ $# -ge 2 ] || usage
+      scope="$2"; shift ;;
     --shard)
       [ $# -ge 2 ] || usage
       shard="$2"; shift ;;
@@ -24,11 +28,15 @@ export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
 # Scope the complete lane first, then shard what was selected, so the report
-# compares against every macOS test and the halves balance the scoped set.
-tests="$(python3 Tools/test_platform.py macos)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
+# compares against the active scope and parts balance the selected set.
+if [ "$scope" = "all" ]; then
+  tests="$(python3 Tools/test_platform.py macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
+else
+  tests="$(python3 Tools/test_platform.py macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
+fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
 scope_base="${MGT_CI_SCOPE_BASE:-}"
-if [ -n "$scope_base" ]; then
+if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
   if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
     tests="$scoped"
   else
@@ -37,7 +45,7 @@ if [ -n "$scope_base" ]; then
 fi
 if [ -n "$shard" ]; then
   printf '%s\n' "$tests" > "$LANE_TMP/selected-tests"
-  tests="$(python3 Tools/test_platform.py macos --only "$LANE_TMP/selected-tests" --shard "$shard")" ||
+  tests="$(python3 Tools/test_platform.py macos --scope "$scope" --only "$LANE_TMP/selected-tests" --shard "$shard")" ||
     { echo "ERROR: could not shard the selected macOS tests" >&2; exit 2; }
 fi
 

@@ -1,7 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.core_runtime import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Backend stderr read/flush must remain live with an open, quiet worker."""
 import os

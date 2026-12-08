@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from fixture_budgets.core_runtime import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture
 from swift_test_compiler import compile_swift_test
 
@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-ownership-") as directory:
     )
 
 
-# A synthetic executable exercises the Hades I path probe without starting the game.
+# A synthetic executable exercises the Core path probe without starting a game.
 clang = shutil.which("clang")
 assert clang, "clang is required for the synthetic process identity fixture"
 
@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-target-process-") as temporary:
     temporary = Path(temporary)
     fixture_source = temporary / "fixture.c"
     fixture_source.write_text("#include <unistd.h>\nint main(void) { for (;;) sleep(1); }\n")
-    target_executable = temporary / "Hades/Game.macOS.app/Contents/MacOS/Game.macOS"
+    target_executable = temporary / "SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS"
     unrelated_executable = temporary / "Other/Game.macOS"
     for executable in (target_executable, unrelated_executable):
         executable.parent.mkdir(parents=True, exist_ok=True)
@@ -201,7 +201,7 @@ import Foundation
         let monitor = TrainerTargetProcessMonitor(
             processName: "Game.macOS",
             bundleIdentifier: "",
-            executablePathSuffix: "Hades/Game.macOS.app/Contents/MacOS/Game.macOS"
+            executablePathSuffix: "SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS"
         )
         precondition(monitor.isRunning == expectedRunning, "unexpected target presence")
         if expectedRunning {

@@ -98,7 +98,7 @@ router.close()
 ''', str(runtime)], check=True, cwd=project, env=env)
 
     # Native code is an optional selected-module build input. Validate real
-    # declarations in this isolated module; Core/reference need no Hades code.
+    # declarations in this isolated module; Core/reference need no game-specific code.
     manifest = module / 'module.json'
     original_manifest = manifest.read_text()
     manifest.write_text(json.dumps({**json.loads(original_manifest), 'steamAppId': '42/invalid'}))
@@ -224,8 +224,10 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
     )
     assert 'ReferenceFixture' not in generic
     assert 'reference_fixture' not in generic
-    assert 'hades2' not in generic
     assert 'ui_terminology.json' not in generic
+    for manifest_path in (root / 'Modules').glob('*/module.json'):
+        game = json.loads(manifest_path.read_text(encoding='utf-8'))['id']
+        assert game not in generic, game
     # Game-specific identifiers are checked against their actual module
     # namespaces above; explanatory prose in shared code is harmless.
 

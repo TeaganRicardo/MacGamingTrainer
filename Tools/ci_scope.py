@@ -10,8 +10,11 @@ from pathlib import Path
 import subprocess
 
 from module_inventory import ModuleInventoryError, discover_module_ids
+import test_platform
 
 ROOT = Path(__file__).resolve().parents[1]
+SINGLE_SHARD_THRESHOLD_SECONDS = 360
+SINGLE_SHARD_MAX_TESTS = 4
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -46,17 +49,60 @@ def isolated_module(paths: list[str], modules: set[str]) -> tuple[str | None, st
     return owners.pop(), ""
 
 
-def non_build_documentation(path: str) -> bool:
-    return path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md"))
+def _packaged_resource_sources(module_dir: Path) -> list[str]:
+    manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        return []
+    supported = manifest.get("supportedBuild")
+    reference_dir = (
+        supported.get("referenceDirectory", "").strip("/")
+        if isinstance(supported, dict) and isinstance(supported.get("referenceDirectory"), str)
+        else ""
+    )
+    sources: list[str] = []
+    for entry in manifest.get("appResources") or ():
+        if not isinstance(entry, dict):
+            continue
+        source = entry.get("source")
+        if not isinstance(source, str):
+            continue
+        if source.startswith("@supportedBuild/"):
+            if not reference_dir:
+                continue
+            source = f"{reference_dir}/{source[len('@supportedBuild/'):]}"
+        sources.append(source.strip("/"))
+    return sources
 
 
-def build_input(path: str, modules: set[str]) -> bool:
+def non_build_documentation(path: str, modules: set[str] | None = None, root: Path | None = None) -> bool:
+    if path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md")):
+        return True
+    if not (path.startswith("Modules/") and path.endswith(".md")):
+        return False
+    parts = path.split("/")
+    if len(parts) < 4 or parts[2] != "evidence":
+        return False
+    if modules is not None and parts[1] not in modules:
+        return False
+    if root is None:
+        return True
+    module_dir = root / "Modules" / parts[1]
+    if not (module_dir / "module.json").is_file():
+        return False
+    module_rel = "/".join(parts[2:])
+    for declared in _packaged_resource_sources(module_dir):
+        if module_rel == declared or module_rel.startswith(declared + "/"):
+            return False
+    return True
+
+
+def build_input(path: str, modules: set[str], root: Path | None = None) -> bool:
     """Tests, their helpers and non-build documentation never enter an App."""
     parts = path.split("/")
     test_only = parts[0] == "tests" or (
         len(parts) > 3 and path_owner(path, modules) is not None and parts[2] == "tests"
     )
-    return not (test_only or non_build_documentation(path))
+    return not (test_only or non_build_documentation(path, modules, root))
 
 
 _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInventoryError)
@@ -65,32 +111,63 @@ _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInven
 def documentation_only(base: str, root: Path = ROOT) -> bool:
     """Skip only known documentation paths, never module or build inputs."""
     try:
+        modules = set(discover_module_ids(root))
         paths = changed_paths(base, root)
+        return bool(paths) and all(non_build_documentation(path, modules, root) for path in paths)
     except _SCOPE_ERRORS:
         return False
-    return bool(paths) and all(non_build_documentation(path) for path in paths)
+
+
+def classify_scopes(paths: list[str], modules: set[str], root: Path | None = None) -> tuple[list[str], str]:
+    """Classify changed paths into strict CI scopes: `core`, `<module_id>`, or all scopes."""
+    all_scopes = ["core", *sorted(modules)]
+    if not paths:
+        return all_scopes, "full suite for an empty diff"
+    touched: set[str] = set()
+    for path in paths:
+        if non_build_documentation(path, modules, root):
+            continue
+        owner = path_owner(path, modules)
+        if owner is not None:
+            touched.add(owner)
+            continue
+        parts = path.split("/")
+        if len(parts) == 2 and parts[0] == "tests" and parts[1].startswith("test_") and parts[1].endswith(".py"):
+            touched.add("core")
+            continue
+        return all_scopes, f"full suite for shared or unknown ownership in {path}"
+    if not touched:
+        return [], "documentation-only change"
+    selected = [scope for scope in all_scopes if scope in touched]
+    return selected, f"isolated scopes ({', '.join(selected)})"
+
+
+def _test_scope(path: str, modules: set[str]) -> str | None:
+    owner = path_owner(path, modules)
+    if owner is not None:
+        return owner
+    if path.startswith("tests/"):
+        return "core"
+    return None
 
 
 def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[str], str]:
-    """Return the full list for any shared, mixed-module or uncertain change."""
+    """Return strict per-scope tests or the full list for shared/uncertain changes."""
     try:
         modules = set(discover_module_ids(root))
-        owner, reason = isolated_module(changed_paths(base, root), modules)
-        if owner is None:
-            return full, f"full suite for {reason}"
-        proposed = [test for test in full if path_owner(test, modules) in (owner, None)]
+        all_scopes = ["core", *sorted(modules)]
+        scopes, reason = classify_scopes(changed_paths(base, root), modules, root)
+        if scopes == all_scopes:
+            return full, reason
+        selected_scopes = set(scopes)
+        proposed = [test for test in full if _test_scope(test, modules) in selected_scopes]
     except _SCOPE_ERRORS as error:
         return full, f"full suite because scope could not be determined ({error})"
-    return proposed, f"{owner} and shared tests"
+    return proposed, reason
 
 
 def artifact_plan(base: str, root: Path = ROOT) -> dict:
-    """Decide App builds from build inputs only; test ownership never selects an App.
-
-    Build inputs inside one module build the unified App and that module's
-    diagnostic App. Shared, mixed or uncertain build inputs, an empty diff and a
-    full run build the unified App and every product module.
-    """
+    """Decide App builds from build inputs only; single-module changes build only their diagnostic App."""
     modules = set(discover_module_ids(root))
     product = json.loads((root / "app.json").read_text(encoding="utf-8"))
     selected = product.get("modules") if isinstance(product, dict) else None
@@ -105,15 +182,56 @@ def artifact_plan(base: str, root: Path = ROOT) -> dict:
         return {**full, "reason": "full run"}
     try:
         paths = changed_paths(base, root)
+        inputs = [path for path in paths if build_input(path, modules, root)]
     except _SCOPE_ERRORS as error:
         return {**full, "reason": f"build inputs could not be determined ({error})"}
-    inputs = [path for path in paths if build_input(path, modules)]
     if paths and not inputs:
         return {"app": False, "diagnostics": [], "reason": "only tests or non-build documentation changed"}
     owner, reason = isolated_module(inputs, modules)
     if owner is None or owner not in selected:
         return {**full, "reason": reason or f"{owner} is not a product module"}
-    return {"app": True, "diagnostics": [owner], "reason": f"build inputs only in {owner}"}
+    return {"app": False, "diagnostics": [owner], "reason": f"build inputs only in {owner}"}
+
+
+def ci_plan(base: str, root: Path = ROOT) -> dict:
+    """Compute the full CI plan (scopes, App builds, and macOS sharding) for base..HEAD."""
+    modules = set(discover_module_ids(root))
+    all_scopes = ["core", *sorted(modules)]
+    full_run = os.environ.get("MGT_CI_FULL") == "1"
+    if not full_run and documentation_only(base, root):
+        return {
+            "run": False,
+            "scopes": [],
+            "macos_jobs": [],
+            "app": False,
+            "diagnostics": [],
+            "reason": "documentation-only change",
+        }
+    if full_run:
+        scopes, reason = all_scopes, "full run"
+    else:
+        try:
+            scopes, reason = classify_scopes(changed_paths(base, root), modules, root)
+        except _SCOPE_ERRORS as error:
+            scopes, reason = all_scopes, f"full suite because scope could not be determined ({error})"
+    artifacts = artifact_plan(base, root)
+    macos_jobs = []
+    for scope in scopes:
+        tests = test_platform.select_tests("macos", root, scope=scope)
+        if not tests:
+            continue
+        if len(tests) > SINGLE_SHARD_MAX_TESTS and test_platform.estimated_seconds(tests) > SINGLE_SHARD_THRESHOLD_SECONDS:
+            macos_jobs.extend(({"scope": scope, "shard": "1/2"}, {"scope": scope, "shard": "2/2"}))
+        else:
+            macos_jobs.append({"scope": scope, "shard": "1/1"})
+    return {
+        "run": True,
+        "scopes": scopes,
+        "macos_jobs": macos_jobs,
+        "app": artifacts["app"],
+        "diagnostics": artifacts["diagnostics"],
+        "reason": f"{reason}; {artifacts['reason']}",
+    }
 
 
 def scheduled_tests(base: str, full: list[str], root: Path = ROOT) -> list[str]:
@@ -171,6 +289,7 @@ def main() -> None:
     mode.add_argument("--select", action="store_true")
     mode.add_argument("--artifacts", action="store_true")
     mode.add_argument("--documentation-only", action="store_true")
+    mode.add_argument("--plan", action="store_true")
     parser.add_argument("--results", type=Path)
     parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
@@ -178,6 +297,9 @@ def main() -> None:
         raise SystemExit(0 if documentation_only(args.base) else 1)
     if args.artifacts:
         print(json.dumps(artifact_plan(args.base)))
+        return
+    if args.plan:
+        print(json.dumps(ci_plan(args.base)))
         return
     if args.full is None:
         parser.error("test selection and reporting require --full")

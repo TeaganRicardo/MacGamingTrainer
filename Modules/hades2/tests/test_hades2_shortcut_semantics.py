@@ -1,10 +1,12 @@
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tests'))
+from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 swiftc = shutil.which('swiftc')
 if not swiftc:
     raise SystemExit('swiftc required for shortcut chord semantics test')
@@ -517,31 +519,6 @@ precondition(retiredKeyProfileStore.applyProfile([
     "infiniteHealth": v8HealthChord.payload,
 ]) == .applied)
 precondition(retiredKeyProfileStore.chord(.infiniteHealth) == v8HealthChord)
-
-// Generic Core TrainerShortcutStore<Action> works for non-game action enums with namespaced keys.
-enum SampleShortcutAction: String, CaseIterable, Hashable {
-    case alpha, beta, disableAll
-}
-let sampleDefaultsLayout = TrainerHotkeyLayout.defaultLayout(
-    orderedActions: SampleShortcutAction.allCases,
-    dedicated: [.disableAll: TrainerHotkeyLayout.disableAllChord]
-)
-let samplePrefs = makeDefaults()
-var sampleStore = TrainerShortcutStore<SampleShortcutAction>(
-    orderedActions: SampleShortcutAction.allCases,
-    defaultLayout: sampleDefaultsLayout,
-    lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
-    storage: TrainerShortcutStorage(
-        moduleID: "sample",
-        defaults: samplePrefs
-    )
-)
-let sampleCustom = HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C")
-precondition(sampleStore.set(.alpha, chord: sampleCustom) == nil)
-precondition(samplePrefs.object(forKey: "sample.shortcut.alpha") != nil)
-precondition(sampleStore.set(.beta, chord: sampleCustom) == .alpha)
-precondition(sampleStore.set(.alpha, chord: sampleDefaultsLayout[.alpha]!) == nil)
-precondition(samplePrefs.object(forKey: "sample.shortcut.alpha") == nil, "setting default chord should elide override")
 
 print("shortcut_chord_semantics_ok")
 '''

@@ -17,6 +17,7 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Tools'))
 from generate_game_binding import generate_module_sources  # noqa: E402,I001
+from module_contract_helpers import check_module_test_isolation  # noqa: E402
 from module_inventory import discover_module_manifests  # noqa: E402
 from product_support import load_selection, swift_module_sources  # noqa: E402
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE  # noqa: E402
@@ -402,6 +403,43 @@ with tempfile.TemporaryDirectory(prefix='mgt-swift-sources-') as tmp_gen:
 # 2. Python imports and storage keys stay inside their own game.
 assert not check_python_import_boundaries(ROOT), check_python_import_boundaries(ROOT)
 assert not check_module_storage_keys(ROOT), check_module_storage_keys(ROOT)
+
+
+def check_test_isolation(root: Path) -> list[str]:
+    """Verify Core tests in `tests/` reference no real module and module tests reference no sibling module."""
+    tracked = _git_tracked_paths(root)
+    manifests = discover_module_manifests(root)
+    errors: list[str] = []
+    module_tokens: list[tuple[str, str]] = []
+    for game_id, manifest_path in sorted(manifests.items()):
+        raw = json.loads(manifest_path.read_text(encoding='utf-8'))
+        swift_module = str(raw.get('frontend', {}).get('swiftModule', '') or '')
+        module_tokens.append((game_id, swift_module))
+
+    for path in _iter_python_files(root / 'tests', root, tracked):
+        rel = path.relative_to(root).as_posix()
+        imports = _resolved_python_imports(path, None)
+        for target in sorted(imports):
+            pkg = _target_matches_any_games_pkg(target)
+            if pkg in manifests:
+                errors.append(f'{rel}: Core test must not import game package {target!r}')
+        non_comment = _non_comment_python_text(path)
+        for game_id, swift_module in module_tokens:
+            if re.search(rf'(?<![A-Za-z0-9_./-])Modules/{re.escape(game_id)}(?![A-Za-z0-9_-])', non_comment):
+                errors.append(f'{rel}: Core test references Modules/{game_id}')
+            if re.search(rf'(?<![A-Za-z0-9_.-])games\.{re.escape(game_id)}(?![A-Za-z0-9_])', non_comment):
+                errors.append(f'{rel}: Core test references games.{game_id}')
+            if swift_module and re.search(rf'\b{re.escape(swift_module)}\b', non_comment):
+                errors.append(f'{rel}: Core test references Swift module {swift_module}')
+            if re.search(rf'\b{re.escape(game_id)}\b', non_comment, flags=re.IGNORECASE):
+                errors.append(f'{rel}: Core test references game identifier {game_id}')
+
+    for game_id, _ in module_tokens:
+        errors.extend(check_module_test_isolation(root, game_id))
+    return errors
+
+
+assert not check_test_isolation(ROOT), check_test_isolation(ROOT)
 
 with tempfile.TemporaryDirectory(prefix='mgt-storage-syntax-') as temporary:
     fixture = Path(temporary).resolve()

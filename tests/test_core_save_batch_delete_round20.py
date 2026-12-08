@@ -1,7 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.core_save import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 import shutil
 import tempfile
 import textwrap

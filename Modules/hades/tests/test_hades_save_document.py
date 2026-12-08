@@ -1,18 +1,15 @@
-"""Exact native-format synthetic fixtures, typed keys, raw bits and shared LZ4."""
+"""Exact native-format synthetic fixtures, typed keys, raw bits and Hades I LZ4 use."""
 from pathlib import Path
 import struct
 import sys
-import zlib
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'tests/fixtures'))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 
 from hades_save import Entries, RawNumber, build_save, container, lua
 from games.hades.save_document import HadesSaveDocument, LuaTable, SaveFormatError, AmbiguousKeyError, encode_lua, decode_lua
 from games.hades import save_values as values
-from games.hades2.save_document import Hades2SaveDocument, _compress_lz4_block, _decompress_lz4_block, HadesSaveFormatError
-from core import lz4_block
 
 
 def rejects(action, kind=ValueError):
@@ -75,14 +72,5 @@ corrupt = bytearray(raw); corrupt[-1] ^= 1
 rejects(lambda: HadesSaveDocument.from_bytes(corrupt), SaveFormatError)
 rejects(lambda: HadesSaveDocument.from_bytes(container(b'\x01' + lua({}), version=17)))
 rejects(lambda: HadesSaveDocument.from_bytes(container(b'\x01' + lua({}), compressed=b'\x00\x00\x00')))
-rejects(lambda: Hades2SaveDocument.from_bytes(raw), HadesSaveFormatError)
 
-# Both game-owned wrappers share raw blocks without sharing container schemas/limits.
-payload = (b'Hades-compatible LZ4 primitive\x00' * 300) + bytes(range(256))
-shared = lz4_block.compress(payload, len(payload))
-assert lz4_block.decompress(shared, len(payload)) == payload
-assert _decompress_lz4_block(shared) == payload
-assert lz4_block.decompress(_compress_lz4_block(payload), len(payload)) == payload
-rejects(lambda: lz4_block.decompress(shared, len(payload) - 1), lz4_block.LZ4BlockError)
-rejects(lambda: lz4_block.compress(payload, len(payload) - 1), lz4_block.LZ4BlockError)
-print('hades_native_save_document_lossless_typed_keys_and_shared_lz4_ok')
+print('hades_native_save_document_lossless_typed_keys_ok')

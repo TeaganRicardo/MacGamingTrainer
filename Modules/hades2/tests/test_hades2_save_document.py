@@ -9,12 +9,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from core import lz4_block  # noqa: E402
 from games.hades2.save_document import (  # noqa: E402
     Hades2SaveDocument,
     Hades2SaveHeader,
     HadesSaveChecksumError,
     HadesSaveFormatError,
     LuaTable,
+    _compress_lz4_block,
+    _decompress_lz4_block,
     read_hades2_save_header,
     UnsupportedHadesSaveVersionError,
 )
@@ -251,5 +254,11 @@ v11 = Hades2SaveDocument.from_bytes(build_save(version=0x11))
 assert v11.header.cosmetics_points is None
 assert v11.to_bytes() == build_save(version=0x11)
 assert typing.get_type_hints(Hades2SaveHeader)["cosmetics_points"] == typing.Optional[int]
+
+# Shared Core LZ4 block interop with Hades II wrapper.
+lz4_sample = (b"Hades II LZ4 block primitive\x00" * 300) + bytes(range(256))
+shared_lz4 = lz4_block.compress(lz4_sample, len(lz4_sample))
+assert _decompress_lz4_block(shared_lz4) == lz4_sample
+assert lz4_block.decompress(_compress_lz4_block(lz4_sample), len(lz4_sample)) == lz4_sample
 
 print("hades2_save_document_ok")

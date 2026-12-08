@@ -1,46 +1,57 @@
-"""Profile selection follows acknowledged inventories without losing name drafts."""
+"""Profile selection follows acknowledged Unicode identities without losing drafts."""
+
 from base64 import b64decode
-from pathlib import Path
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
-from games.hades.profiles import HadesProfileStore
-from games.hades.schema import DEFAULT_PREFERENCES, PREFERENCE_SCHEMA_VERSION
-from games.hades2.preferences import Hades2PreferenceStore
-from games.hades2.profile_service import Hades2ProfileService, PROFILE_SCHEMA_VERSION
+from core.persistence import ProfileStore  # noqa: E402
 
 SOURCE = ROOT / "Sources/Core/UI/Components/TrainerProfileSelection.swift"
 swiftc = shutil.which("swiftc")
 if not swiftc:
     raise SystemExit("swiftc required")
 
+
+class _SchemaError(RuntimeError):
+    pass
+
+
+def make_store(folder: Path, game_id: str) -> ProfileStore:
+    return ProfileStore(
+        folder,
+        schema_version=2,
+        compatibility_floor=2,
+        payload_key="settings",
+        normalize_payload=lambda payload, _v: {"invincibility": bool(payload.get("invincibility", False))},
+        prepare_save_payload=lambda payload: {"invincibility": bool(payload.get("invincibility", False))},
+        game_id=game_id,
+        newer_schema_error=lambda f, s: _SchemaError(f"{f}>{s}"),
+    )
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-profile-selection-") as directory:
     folder = Path(directory)
-    # Use both real stores to supply the Swift inventory. Existing files keep
-    # their original name bytes, schema and payload throughout list/selection.
-    stores = {
-        "hades": HadesProfileStore(folder / "hades"),
-        "hades2": Hades2ProfileService(folder / "hades2"),
-    }
+    stores = {game: make_store(folder / game, game) for game in ("alpha", "beta")}
     names = ["Caf\u00e9", "Cafe\u0301"]
     fixtures = []
     originals = {}
     for game, store in stores.items():
-        defaults = DEFAULT_PREFERENCES if game == "hades" else Hades2PreferenceStore.defaults()
         for index, name in enumerate(names):
-            store.save(name, {**defaults, "invincibility": bool(index)})
+            store.save(name, {"invincibility": bool(index)})
         originals[game] = {name: store.path(name).read_bytes() for name in names}
         rows = store.list()
         assert {row["name"] for row in rows} == set(names)
         assert len({row["id"] for row in rows}) == 2
         assert all(row["id"] == store.path(row["name"]).stem for row in rows)
-        assert type(store)(store.root).list() == rows, "identity changed after reopening the store"
+        assert make_store(store.root, game).list() == rows, "identity changed after reopening the store"
         assert {name: store.path(name).read_bytes() for name in names} == originals[game]
         assert all("id" not in json.loads(data) for data in originals[game].values())
         fixtures.append({"game": game, "profiles": rows})
@@ -48,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-profile-selection-") as directory:
     fixture_path.write_text(json.dumps(fixtures), encoding="utf-8")
     selections_path = folder / "selections.json"
     main = folder / "main.swift"
-    main.write_text(r'''
+    main.write_text(
+        r'''
 import Foundation
 
 func inventory(_ names: [String]) -> [TrainerProfileEntry] {
@@ -84,7 +96,6 @@ state.reconcile(inventory(["First", "New profile", "Second"]))
 precondition(state.selectedID == "id-New profile", "successful creation did not select its stored row")
 precondition(state.draftName == " New profile ", "refresh replaced the user's draft")
 
-// Completion and inventory publications may arrive in either order.
 state.draftName = "Later inventory"
 let later = state.beginSave()!
 state.completeSave(later, succeeded: true)
@@ -122,7 +133,7 @@ state.reconcile(inventory(["Restored"]))
 precondition(state.selectedID == "id-Restored")
 precondition(TrainerProfileEntry(id: "id-Restored", name: "Restored", updatedAt: "").title == "Restored")
 precondition(TrainerProfileEntry(id: "id-Restored", name: "Restored", updatedAt: "Today").title == "Restored · Today")
-// Swift's canonical equality must never be a row identity or delete target.
+
 let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let fixtures = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
 var selections: [[String: Any]] = []
@@ -145,8 +156,6 @@ for fixture in fixtures {
         precondition(selected.name.utf8.elementsEqual(entry.name.utf8), "selection changed the command name bytes")
         selectedNames.append(["id": selected.id, "name": selected.name])
 
-        // A successful save selects only its own spelling, even when the
-        // equivalent display name already exists in an earlier inventory.
         let other = entries.filter { $0.id != entry.id }
         unicode.selectedID = other[0].id
         unicode.draftName = entry.name
@@ -166,13 +175,17 @@ for fixture in fixtures {
 }
 try JSONSerialization.data(withJSONObject: selections).write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
 print("profile_selection_workflow_ok")
-''', encoding="utf-8")
+''',
+        encoding="utf-8",
+    )
     binary = folder / "selection"
-    # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
-    # Foundation-level files.
     compile_swift_test(
         modules=[SwiftModule(SWIFT_CORE_MODULE, [SOURCE, ROOT / "Sources/Core/UI/Components/TrainerSheetLifetime.swift"])],
-        harness_sources=[main], output=binary, flags=(), swiftc=swiftc, cwd=ROOT,
+        harness_sources=[main],
+        output=binary,
+        flags=(),
+        swiftc=swiftc,
+        cwd=ROOT,
     )
     subprocess.run([str(binary), str(fixture_path), str(selections_path)], check=True)
     for fixture in json.loads(selections_path.read_text()):
@@ -183,11 +196,8 @@ print("profile_selection_workflow_ok")
         for selection in selections:
             name = selection["name"]
             loaded = store.load(name)
-            payload = loaded if game == "hades" else loaded["desired"]
-            assert payload["invincibility"] is bool(names.index(name))
+            assert loaded["settings"]["invincibility"] is bool(names.index(name))
             assert selection["id"] == store.path(name).stem
-        # Execute the exact command name emitted by Swift. Only its identity
-        # disappears; the equivalent remaining name and file are preserved.
         removed, survivor = selections
         store.delete(removed["name"])
         remaining = store.list()
@@ -198,12 +208,15 @@ print("profile_selection_workflow_ok")
         store.delete(survivor["name"])
         assert store.list() == []
     for game, store in stores.items():
-        version = (PREFERENCE_SCHEMA_VERSION if game == "hades" else PROFILE_SCHEMA_VERSION) + 1
-        original = ('{\r\n  "schemaVersion": ' + str(version)
-                    + ', "name": "Original", "future": {"precise": 4.1234567890123456789, "name":"Nested"}\r\n}\r\n').encode()
+        version = store.schema_version + 1
+        original = (
+            '{\r\n  "schemaVersion": '
+            + str(version)
+            + ', "name": "Original", "future": {"precise": 4.1234567890123456789, "name":"Nested"}\r\n}\r\n'
+        ).encode()
         source = store.path("Original")
         source.write_bytes(original)
-        row, = store.list()
+        (row,) = store.list()
         assert row["newerSchemaVersion"] == str(version) and row["name"] == "Original"
         assert row["id"] == source.stem and source.read_bytes() == original
         assert b64decode(store.manage_newer("export", row["id"])["profileBytes"]) == original
@@ -228,22 +241,3 @@ print("profile_selection_workflow_ok")
         remaining = store.manage_newer("delete", row["id"])["profiles"]
         assert not source.exists() and len(remaining) == 1 and remaining[0]["id"] == copy.stem
     print("profile_store_unicode_identity_ok")
-
-# Both modules bind the same workflow. Contents, transport and shortcut
-# compatibility remain at the game boundary; Core never decodes a profile.
-for path, start, end in (
-    ("Modules/hades/frontend/HadesManagement.swift", "struct HadesProfileManagerView", "struct HadesDiagnosticsView"),
-    ("Modules/hades2/frontend/Views/Hades2ManagementViews.swift", "struct Hades2ProfileManagerView", "struct Hades2DiagnosticsView"),
-):
-    source = (ROOT / path).read_text()
-    adapter = source[source.index(start):source.index(end)]
-    assert "TrainerProfileManagerView(" in adapter
-    assert "Picker(" not in adapter and "TrainerSheetScaffold(" not in adapter
-    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile"):
-        assert command in adapter
-    assert "ManagementError(model, localization: localization)" in adapter
-
-hades2 = (ROOT / "Modules/hades2/frontend/Views/Hades2ManagementViews.swift").read_text()
-assert "model.profileShortcutWarning.map" in hades2
-assert ".onDisappear { model.clearProfileShortcutWarning() }" in hades2
-print("profile_manager_module_adapters_ok")

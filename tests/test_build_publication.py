@@ -23,9 +23,9 @@ def app(path: Path, module: str, payload: str) -> Path:
 def test_failed_candidate_copy_preserves_previous_app():
     with tempfile.TemporaryDirectory(prefix="mgt-publish-copy-") as temporary:
         root = Path(temporary)
-        source = app(root / "source.app", "hades2", "new")
+        source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
-        old = app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+        old = app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
         with patch("Tools.publish_module_build._copy_app", side_effect=OSError("copy failed")), \
              patch("Tools.publish_module_build._verify_signature"):
             try:
@@ -40,9 +40,9 @@ def test_failed_candidate_copy_preserves_previous_app():
 def test_failed_candidate_rename_restores_previous_app():
     with tempfile.TemporaryDirectory(prefix="mgt-publish-rename-") as temporary:
         root = Path(temporary)
-        source = app(root / "source.app", "hades2", "new")
+        source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
-        app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+        app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
         import Tools.publish_module_build as publisher
         original_rename = publisher.os.rename
         failed = False
@@ -69,9 +69,9 @@ def test_failed_candidate_rename_restores_previous_app():
 def test_failed_post_publish_verification_restores_previous_app():
     with tempfile.TemporaryDirectory(prefix="mgt-publish-verify-") as temporary:
         root = Path(temporary)
-        source = app(root / "source.app", "hades2", "new")
+        source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
-        app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+        app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
         import Tools.publish_module_build as publisher
         calls = 0
 
@@ -96,9 +96,9 @@ def test_failed_post_publish_verification_restores_previous_app():
 def test_successful_publication_replaces_previous_app():
     with tempfile.TemporaryDirectory(prefix="mgt-publish-success-") as temporary:
         root = Path(temporary)
-        source = app(root / "source.app", "hades2", "new")
+        source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
-        app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+        app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
         with patch("Tools.publish_module_build._verify_signature"), patch("Tools.publish_module_build.clean_signing_metadata"):
             published = publish_app(source, dist, "Mac Gaming Trainer")
         assert (published / "Contents/Resources/payload.txt").read_text() == "new"
@@ -111,9 +111,9 @@ def test_failed_recovery_preserves_previous_app_outside_temporary_cleanup():
     for failure in ("move_failed_candidate", "restore_and_preserve"):
         with tempfile.TemporaryDirectory(prefix="mgt-publish-recovery-") as temporary:
             root = Path(temporary)
-            source = app(root / "source.app", "hades2", "new")
+            source = app(root / "source.app", "sample_game", "new")
             dist = root / "dist"
-            app(dist / "Mac Gaming Trainer.app", "hades2", "old")
+            app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
             original_rename = publisher.os.rename
             verifications = 0
 

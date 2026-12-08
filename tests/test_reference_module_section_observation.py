@@ -7,7 +7,7 @@ page is mounted, then changes one piece of state at a time.
 """
 
 from macos_fixture_policy import launch_fixture
-from fixture_budgets.multi_game import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 import os
 from reference_module_project import create_project

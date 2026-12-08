@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 types_source = (ROOT / 'Modules/hades/frontend/HadesTypes.swift').read_text()
 start = types_source.index('enum HadesFeatureValue: Decodable, Equatable {')
 end = types_source.index('\nstruct HadesHeroTarget', start)
@@ -55,19 +55,14 @@ with tempfile.TemporaryDirectory(prefix='hades-speed-swift-') as temp:
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout.strip())
 
-# Both real module views drive the shared slider and commit through their
-# own model in exerciseModuleSlider (Hades I frontend and Hades II view-state
-# journeys). This test keeps the decode, search placement and title parity.
+# Hades I drives the shared slider through its own model and keeps the decode, search placement, and localized titles.
 nav = (ROOT / 'Modules/hades/frontend/HadesWorkbenchNavigation.swift').read_text()
 assert '(.common, ["hades.gameSpeed"])' in nav
-# Both modules title the same control identically; each owns its own pair.
 hades_titles = {
     language: json.loads((ROOT / f'Modules/hades/frontend/Presentation/Localization/hades.{language}.json').read_text())['entries']['hades.gameSpeed']
     for language in ('zh-CN', 'en')
 }
-hades2_title = {language: json.loads((ROOT / f'Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json')
-                                     .read_text())['entries']['hades2.gameSpeed.title'] for language in ('zh-CN', 'en')}
-assert hades_titles == hades2_title, (hades_titles, hades2_title)
+assert hades_titles == {'zh-CN': '游戏速度', 'en': 'Game Speed'}, hades_titles
 assert 'gameSpeed' not in (ROOT / 'Modules/hades/backend/runtime.lua').read_text().split('local resourceNames', 1)[0].split('local defaults = {', 1)[1], \
     'process-owned game speed leaked into resident Lua defaults'
 print('hades_game_speed_control_discovery_and_ownership_ok')

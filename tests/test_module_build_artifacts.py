@@ -40,15 +40,11 @@ def test_native_library_requires_every_declared_architecture():
 
 
 def test_shipped_module_lua_paths_are_verified_against_source():
-    hades_manifest = module_support.load_manifest("hades")
-    hades2_manifest = module_support.load_manifest("hades2")
-    assert hades_manifest.requirements.lua_scripts == ("runtime.lua",)
-    assert hades2_manifest.requirements.lua_scripts == ("runtime/hades.lua",)
     synthetic = SimpleNamespace(
         id="fixture",
         module_directory="Modules/fixture",
         backend_source_directory="Modules/fixture/backend",
-        requirements=SimpleNamespace(lua_scripts=("custom/resident.lua",)),
+        requirements=SimpleNamespace(lua_scripts=("runtime.lua", "custom/resident.lua")),
     )
 
     with tempfile.TemporaryDirectory(prefix="mgt-runtime-lua-") as temporary:
@@ -57,35 +53,33 @@ def test_shipped_module_lua_paths_are_verified_against_source():
         original_root = verify_module_build.ROOT
         verify_module_build.ROOT = project
         try:
-            for module in (hades_manifest, hades2_manifest, synthetic):
-                # The App keeps the backend package where the source module keeps it.
-                module_dir = project / "package/Modules" / module.id
-                for relative in module.requirements.lua_scripts:
-                    source_root = project / module.backend_source_directory
-                    source = source_root / relative
-                    packaged = module_dir / "backend" / relative
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    packaged.parent.mkdir(parents=True, exist_ok=True)
-                    source.write_text("return { valid = true }\n", encoding="utf-8")
-                    packaged.write_bytes(source.read_bytes())
-                with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
-                    verify_module_build._verify_shipped_runtime(module, module_dir)
-                expected_packaged = module_dir / "backend" / module.requirements.lua_scripts[-1]
-                assert observed[-1] == expected_packaged
-                expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
-                try:
-                    verify_module_build._verify_shipped_runtime(module, module_dir)
-                except ValueError as error:
-                    assert "differs from source" in str(error)
-                else:
-                    raise AssertionError(f"modified {module.id} resident Lua passed package verification")
+            module_dir = project / "package/Modules" / synthetic.id
+            for relative in synthetic.requirements.lua_scripts:
+                source_root = project / synthetic.backend_source_directory
+                source = source_root / relative
+                packaged = module_dir / "backend" / relative
+                source.parent.mkdir(parents=True, exist_ok=True)
+                packaged.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("return { valid = true }\n", encoding="utf-8")
+                packaged.write_bytes(source.read_bytes())
+            with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
+                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
+            expected_packaged = module_dir / "backend" / synthetic.requirements.lua_scripts[-1]
+            assert observed[-1] == expected_packaged
+            expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
+            try:
+                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
+            except ValueError as error:
+                assert "differs from source" in str(error)
+            else:
+                raise AssertionError(f"modified {synthetic.id} resident Lua passed package verification")
         finally:
             verify_module_build.ROOT = original_root
 
 
 def test_lua_syntax_verifier_checks_the_packaged_file():
     with tempfile.TemporaryDirectory(prefix="mgt-lua-syntax-") as temporary:
-        runtime = Path(temporary) / "hades.lua"
+        runtime = Path(temporary) / "sample.lua"
         runtime.write_text("return true\n", encoding="utf-8")
         calls = []
 

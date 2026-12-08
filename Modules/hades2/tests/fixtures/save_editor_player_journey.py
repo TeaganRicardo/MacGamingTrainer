@@ -17,7 +17,7 @@ from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.protocol import JsonlRequestRouter
 from games.hades2.config import MODULE_MANIFEST
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests/fixtures"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hades2_save import SaveOnlyAdapter, document
 
 
