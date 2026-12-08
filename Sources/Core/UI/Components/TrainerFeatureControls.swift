@@ -165,6 +165,7 @@ package struct TrainerFeatureToggleRow: View {
 }
 
 package struct TrainerFeatureMultiplierRow: View {
+    @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: String
     let state: TrainerFeatureControlState
@@ -188,7 +189,7 @@ package struct TrainerFeatureMultiplierRow: View {
     package var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
-            TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: 70, enabled: state.canEditValue, alignment: .leading, onEditingChanged: onEditingChanged, onCommit: onCommit)
+            TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: theme.inlineFieldWidth, enabled: state.canEditValue, onEditingChanged: onEditingChanged, onCommit: onCommit)
             Text("×").foregroundStyle(.secondary)
             TrainerShortcutBadgeSlot(text: shortcutText)
             TrainerToggleControl(

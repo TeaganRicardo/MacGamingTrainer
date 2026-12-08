@@ -576,7 +576,7 @@ private struct HadesSaveEditorControlRow: View {
             )
             .id(identity ?? (row.id + ":" + row.baselineGeneration))
             .disabled(!model.canEdit(row))
-            .frame(width: compactFieldWidth ?? (row.valueType == "number" ? 155 : 280))
+            .frame(width: compactFieldWidth ?? (row.valueType == "string" ? 280 : 155))
         } else {
             Text(displayValue).font(.caption).lineLimit(3).textSelection(.enabled).frame(maxWidth: 220, alignment: .trailing)
             TrainerSecondaryActionButton(

@@ -46,7 +46,7 @@ struct HadesGatheringPanel: View {
                     enabled: !model.resourceCatalog.isEmpty || moneyDescription != nil || model.canMutate
                 )
                 TrainerNumberField(
-                    text: $amount, accessibilityLabel: text("hades.gainAmount"), width: 72,
+                    text: $amount, accessibilityLabel: text("hades.gainAmount"), width: theme.resourceFieldWidth,
                     enabled: model.canMutate,
                     onEditingChanged: { editing in if editing { capturedTarget = model.target } },
                     onCommit: { $0.text }
