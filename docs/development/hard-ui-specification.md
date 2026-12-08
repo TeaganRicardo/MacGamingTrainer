@@ -352,4 +352,4 @@ Before merging any new module or Core/module UI change, verify all applicable it
 | Check | Automated / Manual | What Must Pass |
 | --- | --- | --- |
 | Headless model, save & context contracts | Module macOS & Linux suites (`[Regression-tested]`) | Numeric completion/validation, lock & feature state machines, Save Editor transactions, search & capability gates, multi-game isolation |
-| Rendered app acceptance | User-run (`[Hard review rule]`) | Visual check of live App per `AGENTS.md` ("Before a release"): geometry, pickers, fields, responsiveness, IME/focus, and localized copy |
+| Rendered app acceptance | User-run (`[Hard review rule]`) | Visual check of live App per `AGENTS.md` ("Before a release"): narrow bilingual window (~760pt) without clipped trailing controls or badges; composing IME text across section disclosures without committing partial input; cancelling a draft without writing (`Esc` vs field blur); switching focus, profile, or game page away from an active draft without mutating hidden/inactive pages |

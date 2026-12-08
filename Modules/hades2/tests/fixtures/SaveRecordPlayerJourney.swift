@@ -28,8 +28,8 @@ private func fields(_ view: NSView) -> [NSTextField] {
     }
 }
 
-@main struct SaveRecordPlayerJourney {
-    @MainActor static func main() throws {
+enum SaveRecordPlayerJourney {
+    @MainActor static func run() throws {
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited); app.finishLaunching(); enableNativeAccessibility()

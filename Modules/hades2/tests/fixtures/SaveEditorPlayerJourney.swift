@@ -34,8 +34,8 @@ private func fields(_ view: NSView) -> [NSTextField] {
     }
 }
 
-@main struct SaveEditorPlayerJourney {
-    @MainActor static func main() throws {
+enum SaveEditorPlayerJourney {
+    @MainActor static func run() throws {
         let python = URL(fileURLWithPath: CommandLine.arguments[1])
         let worker = URL(fileURLWithPath: CommandLine.arguments[2])
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)

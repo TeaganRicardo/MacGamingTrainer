@@ -32,6 +32,33 @@ def _sibling_app_identities(selected, executable):
         yield game_id, app
 
 
+def _sibling_product_frontend_identities(selected, product_ids):
+    """Compare declared unified frontend identities across sibling product modules."""
+    for game_id in sorted(product_ids - selected):
+        try:
+            source = find_module_manifest(game_id, root=ROOT)
+            raw = json.loads(source.read_text(encoding='utf-8'))
+            if not isinstance(raw, dict) or raw.get('id') != game_id:
+                continue
+            frontend = raw.get('frontend')
+            if not isinstance(frontend, dict):
+                continue
+            module_type = frontend.get('moduleType')
+            swift_module = frontend.get('swiftModule')
+            raw_source_dir = frontend.get('sourceDirectory')
+            if not (
+                isinstance(module_type, str)
+                and isinstance(swift_module, str)
+                and isinstance(raw_source_dir, str)
+                and raw_source_dir.strip()
+            ):
+                continue
+            source_dir = (source.parent / raw_source_dir).resolve()
+        except (ModuleInventoryError, OSError, ValueError):
+            continue
+        yield game_id, module_type, swift_module, source_dir
+
+
 def _validate(game_ids, *, strict=True):
     manifests = [load_manifest(game_id) for game_id in game_ids]
     selected_ids = {manifest.id for manifest in manifests}
@@ -61,6 +88,42 @@ def _validate(game_ids, *, strict=True):
                 )
             if selected:
                 owners[identity] = game_id
+    raw_product_modules = product.get('modules') if isinstance(product, dict) else None
+    if isinstance(raw_product_modules, list):
+        product_ids = {item for item in raw_product_modules if isinstance(item, str)}
+        if selected_ids & product_ids:
+            frontend_identities = [
+                (
+                    manifest.id,
+                    manifest.frontend.module_type,
+                    manifest.frontend.swift_module,
+                    (ROOT / manifest.frontend.source_directory).resolve(),
+                )
+                for manifest in manifests
+                if manifest.id in product_ids
+            ]
+            frontend_identities.extend(_sibling_product_frontend_identities(selected_ids, product_ids))
+            type_owners = {}
+            swift_owners = {}
+            dir_owners = []
+            for game_id, module_type, swift_module, source_dir in frontend_identities:
+                selected = game_id in selected_ids
+                previous_type = type_owners.get(module_type)
+                if previous_type is not None and (selected or previous_type in selected_ids):
+                    raise ManifestError('Product modules must have distinct frontend types and directories.')
+                type_owners.setdefault(module_type, game_id)
+                swift_key = swift_module.casefold()
+                previous_swift = swift_owners.get(swift_key)
+                if previous_swift is not None and (selected or previous_swift in selected_ids):
+                    raise ManifestError(f'Duplicate Swift module name: {swift_module}.')
+                swift_owners.setdefault(swift_key, game_id)
+                for other_id, other_dir in dir_owners:
+                    if (
+                        (selected or other_id in selected_ids)
+                        and (source_dir == other_dir or source_dir in other_dir.parents or other_dir in source_dir.parents)
+                    ):
+                        raise ManifestError('Product modules must have distinct frontend types and directories.')
+                dir_owners.append((game_id, source_dir))
     return manifests
 
 

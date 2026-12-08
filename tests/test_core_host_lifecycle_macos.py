@@ -297,6 +297,79 @@ final class TestHostApplication: NSApplication {
     override var isActive: Bool { fakeActive }
 }
 
+@MainActor
+private func drainMainQueue() {
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    while !drained {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    }
+}
+
+@MainActor
+private func verifyTextFieldLifecycle() {
+    drainMainQueue()
+    var text = "observed"
+    var focused: String?
+    var editingChanges: [Bool] = []
+    var commits = 0
+    var dismantling = false
+    let trackEditing = TrainerTextField.editingTracker(Binding(get: { focused }, set: { focused = $0 }),
+                                                      equals: "shared-key")
+    let field = TrainerTextField(
+        title: "Lifecycle fixture",
+        text: Binding(get: { text }, set: { text = $0 }),
+        onEditingChanged: { editing in
+            precondition(!dismantling, "teardown synchronously notified its editing owner")
+            trackEditing(editing)
+            editingChanges.append(editing)
+        },
+        onCommit: { completion in
+            commits += 1
+            return completion.text
+        }
+    )
+
+    let old = field.makeCoordinator()
+    let oldView = NSTextField(string: "abandoned")
+    oldView.delegate = old
+    old.begin()
+    dismantling = true
+    TrainerTextField.dismantleNSView(oldView, coordinator: old)
+    TrainerTextField.dismantleNSView(oldView, coordinator: old)
+    dismantling = false
+    precondition(old.edit == nil && oldView.delegate == nil && editingChanges == [true] && commits == 0,
+                 "teardown committed or synchronously notified its abandoned edit")
+
+    // A replacement can take focus before the old end notification is drained.
+    let replacement = field.makeCoordinator()
+    let replacementView = NSTextField(string: "completed")
+    replacementView.delegate = replacement
+    replacement.begin()
+    precondition(editingChanges == [true, false, true] && focused == "shared-key",
+                 "the previous edit did not end before the replacement began")
+    drainMainQueue()
+    precondition(editingChanges == [true, false, true] && focused == "shared-key" && commits == 0,
+                 "a delayed old end cleared the replacement's focus or duplicated an end")
+    replacement.controlTextDidEndEditing(
+        Notification(name: NSControl.textDidEndEditingNotification, object: replacementView))
+    precondition(editingChanges == [true, false, true, false] && focused == nil && commits == 1 && text == "completed",
+                 "normal completion must notify the editing owner synchronously")
+
+    let removed = field.makeCoordinator()
+    let removedView = NSTextField()
+    removedView.delegate = removed
+    removed.begin()
+    dismantling = true
+    TrainerTextField.dismantleNSView(removedView, coordinator: removed)
+    dismantling = false
+    precondition(focused == "shared-key", "teardown ended editing before leaving SwiftUI's update")
+    drainMainQueue()
+    precondition(focused == nil && editingChanges == [true, false, true, false, true, false] && commits == 1,
+                 "a removed editor retained focus or delivered an extra notification")
+    print("trainer_text_field_lifecycle_ok")
+}
+
 @main
 struct Runner {
     @MainActor
@@ -1358,6 +1431,7 @@ struct Runner {
                   "exhausted startup crash did not settle")
         }
 
+        verifyTextFieldLifecycle()
         print("core_host_lifecycle_macos_ok")
     }
 }
@@ -1395,9 +1469,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
         cwd=ROOT,
     )
 
+    home = temp / "home"
+    home.mkdir()
     result = launch_fixture(
         [str(executable), str(target_bin), FixtureWorker(PYTHON), str(worker_py)],
         cwd=ROOT,
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         capture_output=True,
         text=True,
         journey="native.core_host_lifecycle",
@@ -1407,5 +1484,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
         print(result.stdout)
         print(result.stderr)
         raise SystemExit(result.returncode)
+    assert "trainer_text_field_lifecycle_ok" in result.stdout, result.stdout
     assert "core_host_lifecycle_macos_ok" in result.stdout, result.stdout
     print(result.stdout.strip())

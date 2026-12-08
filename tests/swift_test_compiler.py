@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import fcntl
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -271,15 +271,24 @@ def _file_sha256(path: Path) -> str:
 def _support_file_records(
     support_sources: Sequence[Path],
     generated_root: Path | None = None,
+    *,
+    checkout: Path = ROOT,
+    module_name: str | None = None,
 ) -> tuple[list[dict[str, str]], bool]:
     """Classify one module's files into stable key records and cache eligibility.
 
     Files the helper generated under ``generated_root`` are keyed by their
     place there and their content, so equal bindings share one cache entry.
+    Byte-identical Core copies in a temporary checkout share the canonical
+    repository ``TrainerCore`` cache entry because ``Sources/Core`` contains no
+    checkout-relative ``#file`` asset lookups.
     """
     records: list[dict[str, str]] = []
     cacheable = True
     generated = generated_root.resolve() if generated_root is not None else None
+    checkout_core = (Path(checkout) / "Sources/Core").resolve()
+    root_core = (ROOT / "Sources/Core").resolve()
+    can_canonicalize_core = module_name == SWIFT_CORE_MODULE and Path(checkout).resolve() != ROOT.resolve()
     for raw_path in support_sources:
         path = Path(raw_path)
         if not path.is_file():
@@ -290,6 +299,11 @@ def _support_file_records(
             records.append({"kind": "generated", "name": resolved.relative_to(generated).as_posix(),
                             "sha256": digest})
         elif _is_temp_path(resolved):
+            if can_canonicalize_core and resolved.is_relative_to(checkout_core):
+                canonical = root_core / resolved.relative_to(checkout_core)
+                if canonical.is_file() and _file_sha256(canonical) == digest and b"#file" not in canonical.read_bytes():
+                    records.append({"kind": "source", "path": str(canonical), "sha256": digest})
+                    continue
             # Single-use modified/copied trees in temp dirs must not be
             # served across different temp directories (e.g. #filePath).
             records.append({"kind": "ephemeral", "path": str(resolved), "sha256": digest})
@@ -684,7 +698,22 @@ def compile_swift_test(
             if missing:
                 raise SwiftCompilerError(f"{module.name} imports modules not built before it: {missing}")
             dependency_dirs = [module_dirs[name] for name in module.dependencies]
-            records, cacheable = _support_file_records(module.sources, generated_root)
+            records, cacheable = _support_file_records(
+                module.sources,
+                generated_root,
+                checkout=checkout,
+                module_name=module.name,
+            )
+            build_module = module
+            if (
+                cache_enabled
+                and cacheable
+                and not module.private
+                and module.name == SWIFT_CORE_MODULE
+                and Path(checkout).resolve() != ROOT.resolve()
+                and all(record["kind"] == "source" for record in records)
+            ):
+                build_module = replace(module, sources=tuple(Path(record["path"]) for record in records))
             if cache_enabled and cacheable and not module.private and all(module_keys[name] for name in module.dependencies):
                 key = compute_support_key(
                     toolchain=toolchain,
@@ -694,7 +723,7 @@ def compile_swift_test(
                     dependencies={name: module_keys[name] for name in module.dependencies},
                 )
 
-                def build_entry(module=module, key=key, dependency_dirs=dependency_dirs) -> Path:
+                def build_entry(module=build_module, key=key, dependency_dirs=dependency_dirs) -> Path:
                     return _ensure_module(
                         swiftc=compiler,
                         toolchain=toolchain,

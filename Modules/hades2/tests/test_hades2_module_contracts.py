@@ -26,6 +26,7 @@ from module_contract_helpers import (  # noqa: E402
     check_module_test_isolation,
     check_native_tool_paths,
     check_packaged_worker_imports,
+    check_single_module_production_isolation,
     check_supported_build_contract,
     verify_command_swift_flags,
 )
@@ -58,7 +59,20 @@ assert hades2_supported["originalExecutableSHA256"] not in prep_source
 assert hades2_supported["uuid"] not in prep_source
 
 # 3. Localization completeness, {term:...} placeholders, backend error keys, and SJSON cleanup.
-_, tables = check_module_localization("hades2", expected_namespace="hades2", check_swift_cjk=True)
+_, tables = check_module_localization(
+    "hades2",
+    expected_namespace="hades2",
+    check_swift_cjk=True,
+    allow_term_placeholders=True,
+)
+assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-CN", "en")} == {
+    "zh-CN": "游戏速度",
+    "en": "Game Speed",
+}
+assert {lang: tables["hades2"][lang]["hades2.gameSpeed.a11y"] for lang in ("zh-CN", "en")} == {
+    "zh-CN": "游戏速度",
+    "en": "Game Speed",
+}
 registry = json.loads(terminology._reference_path().read_text(encoding="utf-8"))
 user_facing_terms = ("officialTerms", "nativeChoiceTitles", "officialSourceNames", "productTerms")
 for language, entries in tables["hades2"].items():
@@ -299,5 +313,8 @@ check_module_fixture_preference_isolation(
 )
 check_packaged_worker_imports("hades2", ("games.hades2.lldb_worker",))
 assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")
+assert not check_single_module_production_isolation(ROOT, "hades2"), (
+    check_single_module_production_isolation(ROOT, "hades2")
+)
 
 print("hades2_module_contracts_ok")

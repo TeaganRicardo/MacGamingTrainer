@@ -8,11 +8,17 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from module_inventory import ModuleInventoryError, discover_module_ids
 import test_platform
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "Backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from core.module_manifest import ManifestError, _parse_app_resources  # noqa: E402,I001
 SINGLE_SHARD_THRESHOLD_SECONDS = 360
 SINGLE_SHARD_MAX_TESTS = 4
 
@@ -49,29 +55,14 @@ def isolated_module(paths: list[str], modules: set[str]) -> tuple[str | None, st
     return owners.pop(), ""
 
 
-def _packaged_resource_sources(module_dir: Path) -> list[str]:
-    manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict):
-        return []
-    supported = manifest.get("supportedBuild")
-    reference_dir = (
-        supported.get("referenceDirectory", "").strip("/")
-        if isinstance(supported, dict) and isinstance(supported.get("referenceDirectory"), str)
-        else ""
-    )
-    sources: list[str] = []
-    for entry in manifest.get("appResources") or ():
-        if not isinstance(entry, dict):
-            continue
-        source = entry.get("source")
-        if not isinstance(source, str):
-            continue
-        if source.startswith("@supportedBuild/"):
-            if not reference_dir:
-                continue
-            source = f"{reference_dir}/{source[len('@supportedBuild/'):]}"
-        sources.append(source.strip("/"))
-    return sources
+def _packaged_resource_sources(module_dir: Path) -> list[str] | None:
+    try:
+        manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            return None
+        return [resource.source for resource in _parse_app_resources(manifest)]
+    except (OSError, ValueError, ManifestError):
+        return None
 
 
 def non_build_documentation(path: str, modules: set[str] | None = None, root: Path | None = None) -> bool:
@@ -87,10 +78,11 @@ def non_build_documentation(path: str, modules: set[str] | None = None, root: Pa
     if root is None:
         return True
     module_dir = root / "Modules" / parts[1]
-    if not (module_dir / "module.json").is_file():
+    declared_sources = _packaged_resource_sources(module_dir)
+    if declared_sources is None:
         return False
-    module_rel = "/".join(parts[2:])
-    for declared in _packaged_resource_sources(module_dir):
+    module_rel = Path("/".join(parts[2:])).as_posix()
+    for declared in declared_sources:
         if module_rel == declared or module_rel.startswith(declared + "/"):
             return False
     return True

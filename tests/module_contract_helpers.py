@@ -128,7 +128,12 @@ def check_swift_no_cjk(swift_dir: Path, *, root: Path = ROOT, excluded_subdirs: 
 
 
 def check_module_localization(
-    game_id: str, *, expected_namespace: str | None = None, check_swift_cjk: bool = False, root: Path = ROOT
+    game_id: str,
+    *,
+    expected_namespace: str | None = None,
+    check_swift_cjk: bool = False,
+    allow_term_placeholders: bool = False,
+    root: Path = ROOT,
 ) -> tuple[str, dict[str, dict[str, dict[str, str]]]]:
     manifest = load_manifest(game_id)
     english_files = sorted((root / manifest.frontend.source_directory / "Presentation/Localization").glob("*.en.json"))
@@ -142,6 +147,12 @@ def check_module_localization(
     }
     tables = {"host": host_tables, namespace: module_tables}
     verify_language_pair_parity(tables)
+    if not allow_term_placeholders:
+        for language, entries in module_tables.items():
+            for key, value in entries.items():
+                assert not re.findall(r"\{term:([^}]+)\}", value), (
+                    f"{language} {key}: unresolved {{term:...}} placeholder in {game_id!r}"
+                )
     source_paths = [
         path
         for subtree in (root / manifest.backend_source_directory, root / manifest.frontend.source_directory)
@@ -429,14 +440,339 @@ def check_module_fixture_preference_isolation(
     assert "InMemoryDefaults()" in source, f"{model_file}: fixture must construct InMemoryDefaults()"
     models = _parenthesized_calls(source, model_ctor)
     assert models, f"{model_file}: fixture no longer exercises {model_ctor}"
+    strict_defaults = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*InMemoryDefaults\(\)", defaults_arg)
     for call in models:
-        assert defaults_arg in call, call
+        if strict_defaults:
+            label = strict_defaults.group(1)
+            if defaults_arg in call:
+                continue
+            arg_match = re.search(rf"\b{re.escape(label)}\s*:\s*([^,)\n]+)", call)
+            assert arg_match is not None, call
+            expr = arg_match.group(1).strip()
+            assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr), call
+            assert re.search(rf"\blet\s+{re.escape(expr)}\b[^=\n]*=\s*InMemoryDefaults\(\)", source), call
+            assert not re.search(rf"\bvar\s+{re.escape(expr)}\b", source), call
+        else:
+            assert defaults_arg in call, call
     if require_localization:
         localizations = _parenthesized_calls(source, "TrainerLocalizationStore(")
         assert localizations, f"{model_file}: fixture no longer constructs a localization store"
         for call in localizations:
             assert "defaults: InMemoryDefaults()" in call, call
     assert '"CFFIXED_USER_HOME"' in source, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
+
+
+_FINDER_DUPLICATE_RE = re.compile(r"^(.+) [2-9]\d*$")
+_SWIFT_STORAGE_TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
+_SHORTCUT_STORAGE_CALL_RE = re.compile(r"TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(")
+_SHORTCUT_STORAGE_RE = re.compile(
+    r'TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(\s*moduleID\s*:\s*("([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)\.descriptor\.id)'
+)
+
+
+def git_tracked_paths(root: Path) -> frozenset[str] | None:
+    if not (root / ".git").exists():
+        return None
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return frozenset(item.decode("utf-8", errors="replace") for item in result.stdout.split(b"\x00") if item)
+
+
+def ignore_local_finder_duplicate(path: Path, root: Path, tracked: frozenset[str] | None) -> bool:
+    """Ignore untracked Finder/iCloud `name 2.ext` copies whose base file exists alongside them."""
+    if tracked is not None and path.relative_to(root).as_posix() in tracked:
+        return False
+    match = _FINDER_DUPLICATE_RE.fullmatch(path.stem)
+    if not match:
+        return False
+    base = path.with_name(f"{match.group(1)}{path.suffix}")
+    return base.is_file()
+
+
+def iter_isolated_python_files(directory: Path, root: Path, tracked: frozenset[str] | None) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    return [p for p in sorted(directory.rglob("*.py")) if not ignore_local_finder_duplicate(p, root, tracked)]
+
+
+def iter_isolated_swift_files(directory: Path, root: Path, tracked: frozenset[str] | None) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    return [p for p in sorted(directory.rglob("*.swift")) if not ignore_local_finder_duplicate(p, root, tracked)]
+
+
+def resolved_python_imports(
+    py_path: Path, package_root: Path | None, *, package_prefix: str | None = None
+) -> set[str]:
+    """Return dotted module names imported by `py_path`, including dynamic constant imports."""
+    tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+    pkg_parts = package_prefix.split(".") if package_prefix else []
+    if package_root is not None and py_path.is_relative_to(package_root):
+        pkg_parts.extend(py_path.relative_to(package_root).parts[:-1])
+
+    targets: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                targets.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0:
+                if node.module:
+                    targets.add(node.module)
+                    for alias in node.names:
+                        if alias.name != "*":
+                            targets.add(f"{node.module}.{alias.name}")
+            else:
+                up = node.level - 1
+                if up <= len(pkg_parts):
+                    base = pkg_parts[: len(pkg_parts) - up]
+                    mod_parts = node.module.split(".") if node.module else []
+                    prefix = ".".join(base + mod_parts)
+                    if prefix:
+                        targets.add(prefix)
+                    for alias in node.names:
+                        if alias.name != "*":
+                            full = ".".join(base + mod_parts + [alias.name])
+                            if full:
+                                targets.add(full)
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            fn_name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+            if fn_name in ("import_module", "__import__"):
+                mod_arg = node.args[0] if node.args else None
+                pkg_kw = next((kw.value for kw in node.keywords if kw.arg == "package"), None)
+                fromlist_kw = next((kw.value for kw in node.keywords if kw.arg == "fromlist"), None)
+                if isinstance(mod_arg, ast.Constant) and isinstance(mod_arg.value, str):
+                    mod_name = mod_arg.value
+                    if mod_name.startswith(".") and isinstance(pkg_kw, ast.Constant) and isinstance(pkg_kw.value, str):
+                        dots = len(mod_name) - len(mod_name.lstrip("."))
+                        base_parts = pkg_kw.value.split(".")
+                        up = dots - 1
+                        if up <= len(base_parts):
+                            suffix = mod_name.lstrip(".")
+                            resolved = ".".join(base_parts[: len(base_parts) - up] + ([suffix] if suffix else []))
+                            targets.add(resolved)
+                    else:
+                        targets.add(mod_name)
+                        if isinstance(fromlist_kw, (ast.List, ast.Tuple)):
+                            for elt in fromlist_kw.elts:
+                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                    targets.add(f"{mod_name}.{elt.value}")
+    return targets
+
+
+def _non_constant_dynamic_imports(py_path: Path) -> list[str]:
+    tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            fn_name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+            if fn_name in ("import_module", "__import__"):
+                mod_arg = node.args[0] if node.args else None
+                if not (isinstance(mod_arg, ast.Constant) and isinstance(mod_arg.value, str)):
+                    found.append(ast.unparse(node) if hasattr(ast, "unparse") else fn_name)
+    return found
+
+
+def non_docstring_string_literals(py_path: Path) -> list[str]:
+    tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstrings.add(id(first.value))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+    ]
+
+
+def _normalized_backend_target(target: str) -> str:
+    return target[len("Backend.") :] if target.startswith("Backend.") else target
+
+
+def target_matches_game(target: str, game_id: str) -> bool:
+    norm = _normalized_backend_target(target)
+    return (
+        norm == f"games.{game_id}"
+        or norm.startswith(f"games.{game_id}.")
+        or target == game_id
+        or target.startswith(f"{game_id}.")
+    )
+
+
+def target_matches_any_games_pkg(target: str) -> str | None:
+    norm = _normalized_backend_target(target)
+    if norm == "games":
+        return "games"
+    if norm.startswith("games."):
+        return norm.split(".", 2)[1]
+    return None
+
+
+def literal_game_target(literal: str) -> str | None:
+    norm = _normalized_backend_target(literal)
+    if norm.startswith("games."):
+        parts = norm.split(".")
+        if len(parts) >= 2 and parts[1]:
+            return parts[1]
+    return None
+
+
+def _strip_swift_comments(source: str) -> str:
+    return _SWIFT_STORAGE_TOKENS.sub(lambda m: " " if m.group(0).startswith("/") else m.group(0), source)
+
+
+def discover_isolation_specs(
+    root: Path, *, verify_app_modules: bool = False
+) -> list[tuple[str, Path, str, Path, bool]]:
+    """Return ``(id, frontend_dir, module_type, backend_dir, is_fixture)`` for every discovered manifest."""
+    manifests = discover_module_manifests(root)
+    if verify_app_modules:
+        app_data = json.loads((root / "app.json").read_text(encoding="utf-8"))
+        declared_ids = list(app_data.get("modules", ()))
+        if missing := set(declared_ids) - manifests.keys():
+            raise FileNotFoundError(f"No module manifests for app.json modules {sorted(missing)}")
+    seen_ids: set[str] = set()
+    specs: list[tuple[str, Path, str, Path, bool]] = []
+
+    def add_manifest(mpath: Path, *, is_fixture: bool = False) -> None:
+        raw = json.loads(mpath.read_text(encoding="utf-8"))
+        game_id = raw["id"]
+        if game_id in seen_ids:
+            raise AssertionError(f"duplicate module manifest for {game_id}: {mpath}")
+        frontend = raw.get("frontend", {})
+        module_root = mpath.parent
+        backend_dir = module_root / ("backend" if is_fixture else raw.get("backend", {}).get("sourceDirectory", "backend"))
+        frontend_dir = module_root / ("frontend" if is_fixture else frontend.get("sourceDirectory", "frontend"))
+        specs.append((game_id, frontend_dir, frontend.get("moduleType", ""), backend_dir, is_fixture))
+        seen_ids.add(game_id)
+
+    for manifest_path in manifests.values():
+        add_manifest(manifest_path)
+    fixture_manifest = root / "ContractFixtures" / "reference_module" / "module.json"
+    if fixture_manifest.is_file():
+        raw_fixture = json.loads(fixture_manifest.read_text(encoding="utf-8"))
+        if raw_fixture.get("id") not in seen_ids:
+            add_manifest(fixture_manifest, is_fixture=True)
+    return specs
+
+
+def check_single_module_python_imports(
+    root: Path,
+    module_id: str,
+    *,
+    specs: list[tuple[str, Path, str, Path, bool]] | None = None,
+    tracked: frozenset[str] | None = None,
+) -> list[str]:
+    """Check one module's backend and tools for foreign imports, dynamic imports, or foreign literals."""
+    resolved_tracked = git_tracked_paths(root) if tracked is None else tracked
+    resolved_specs = discover_isolation_specs(root) if specs is None else specs
+    all_ids = {game_id for game_id, *_ in resolved_specs}
+    if module_id not in all_ids:
+        raise ValueError(f"Unknown module {module_id!r}")
+    _, _, _, backend_dir, _ = next(spec for spec in resolved_specs if spec[0] == module_id)
+    other_ids = all_ids - {module_id}
+    errors: list[str] = []
+
+    for directory, pkg_prefix in ((backend_dir, f"games.{module_id}"), (root / "Modules" / module_id / "tools", None)):
+        for path in iter_isolated_python_files(directory, root, resolved_tracked):
+            rel = path.relative_to(root).as_posix()
+            for target in sorted(resolved_python_imports(path, directory, package_prefix=pkg_prefix)):
+                imported_game = target_matches_any_games_pkg(target)
+                if imported_game is not None and imported_game not in ("games", module_id):
+                    errors.append(f"{rel}: module {module_id!r} imports foreign game package {target!r}")
+                    continue
+                for other in sorted(other_ids):
+                    if target_matches_game(target, other):
+                        errors.append(f"{rel}: module {module_id!r} imports foreign game {other!r} ({target})")
+            for call_text in _non_constant_dynamic_imports(path):
+                errors.append(f"{rel}: module {module_id!r} uses non-constant dynamic import {call_text!r}")
+            for literal in non_docstring_string_literals(path):
+                lit_gid = literal_game_target(literal)
+                if lit_gid is not None and lit_gid != module_id:
+                    errors.append(f"{rel}: module {module_id!r} references foreign game string {literal!r}")
+    return errors
+
+
+def check_single_module_storage_keys(
+    root: Path,
+    module_id: str,
+    *,
+    specs: list[tuple[str, Path, str, Path, bool]] | None = None,
+    tracked: frozenset[str] | None = None,
+) -> list[str]:
+    """Check one module's Swift storage keys and Python data-directory ownership."""
+    resolved_tracked = git_tracked_paths(root) if tracked is None else tracked
+    resolved_specs = discover_isolation_specs(root) if specs is None else specs
+    all_ids = {game_id for game_id, *_ in resolved_specs}
+    if module_id not in all_ids:
+        raise ValueError(f"Unknown module {module_id!r}")
+    _, frontend_dir, module_type, backend_dir, _ = next(spec for spec in resolved_specs if spec[0] == module_id)
+    errors: list[str] = []
+
+    for path in iter_isolated_swift_files(frontend_dir, root, resolved_tracked):
+        rel = path.relative_to(root).as_posix()
+        code = _strip_swift_comments(path.read_text(encoding="utf-8"))
+        if "@AppStorage" in _SWIFT_STORAGE_TOKENS.sub(" ", code):
+            errors.append(f"{rel}: module {module_id!r} must not use @AppStorage directly")
+        for match in _SHORTCUT_STORAGE_CALL_RE.finditer(code):
+            scoped = _SHORTCUT_STORAGE_RE.match(code, match.start())
+            if scoped is None:
+                errors.append(f"{rel}: TrainerShortcutStorage in module {module_id!r} must declare a static moduleID")
+                continue
+            literal_id, descriptor_type = scoped.group(2), scoped.group(3)
+            if literal_id is not None and literal_id != module_id:
+                errors.append(
+                    f"{rel}: TrainerShortcutStorage moduleID {literal_id!r} does not match module {module_id!r}"
+                )
+            elif descriptor_type is not None and descriptor_type != module_type:
+                errors.append(
+                    f"{rel}: TrainerShortcutStorage descriptor type {descriptor_type!r} does not match {module_type!r}"
+                )
+
+    for path in iter_isolated_python_files(backend_dir, root, resolved_tracked):
+        rel = path.relative_to(root).as_posix()
+        src = _non_comment_test_source(path)
+        if "trainer_data_root" in src or "legacy_data_dir" in src:
+            errors.append(f"{rel}: module {module_id!r} uses root data dir outside context.data_dir")
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            fn_name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+            if fn_name not in ("trainer_data_directory", "trainer_log_directory"):
+                continue
+            arg = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "game_id"), None)
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if arg.value != module_id:
+                    errors.append(f"{rel}: module {module_id!r} accesses foreign data directory {arg.value!r}")
+            else:
+                errors.append(f"{rel}: module {module_id!r} uses dynamic {fn_name} argument")
+    return errors
+
+
+def check_single_module_production_isolation(root: Path, module_id: str) -> list[str]:
+    """Run Python import/literal/dynamic-import + Swift/Python data-directory checks for one module."""
+    tracked = git_tracked_paths(root)
+    specs = discover_isolation_specs(root)
+    return (
+        check_single_module_python_imports(root, module_id, specs=specs, tracked=tracked)
+        + check_single_module_storage_keys(root, module_id, specs=specs, tracked=tracked)
+    )
 
 
 def _non_comment_test_source(path: Path) -> str:
@@ -464,28 +800,17 @@ def check_module_test_isolation(root: Path, module_id: str) -> list[str]:
         return []
 
     errors: list[str] = []
-    for path in sorted(tests_dir.rglob("*.py")):
+    tracked = git_tracked_paths(root)
+    for path in iter_isolated_python_files(tests_dir, root, tracked):
         rel = path.relative_to(root).as_posix()
-        source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(path))
+        imports = resolved_python_imports(path, None)
         non_comment = _non_comment_test_source(path)
         for other_id, swift_module in siblings:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name == f"games.{other_id}" or alias.name.startswith(f"games.{other_id}."):
-                            errors.append(f"{rel}: imports sibling game package {alias.name!r}")
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    if node.module == f"games.{other_id}" or node.module.startswith(f"games.{other_id}."):
-                        errors.append(f"{rel}: imports from sibling game package {node.module!r}")
-                elif isinstance(node, ast.Call):
-                    fn = node.func
-                    fn_name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
-                    if fn_name in ("import_module", "__import__") and node.args:
-                        arg = node.args[0]
-                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                            if arg.value == f"games.{other_id}" or arg.value.startswith(f"games.{other_id}."):
-                                errors.append(f"{rel}: dynamically imports sibling game package {arg.value!r}")
+            for target in sorted(imports):
+                pkg = target_matches_any_games_pkg(target)
+                if pkg == other_id:
+                    errors.append(f"{rel}: imports sibling game package {target!r}")
+                    break
             if re.search(rf"(?<![A-Za-z0-9_./-])Modules/{re.escape(other_id)}(?![A-Za-z0-9_-])", non_comment):
                 errors.append(f"{rel}: references sibling module path Modules/{other_id}")
             if re.search(rf"(?<![A-Za-z0-9_.-])games\.{re.escape(other_id)}(?![A-Za-z0-9_])", non_comment):

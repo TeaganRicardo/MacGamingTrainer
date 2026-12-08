@@ -555,6 +555,33 @@ func commands(at url: URL) -> [[String: Any]] {
               "Hades recovery state did not keep rows editable while locking Apply")
         check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.recovery")) != nil,
               "Hades recovery banner missing")
+        editor.search = ""
+        guard let recoveryTypedRow = editor.rows.first(where: { $0.id == "row:container" }) else {
+            fail("Container Row missing during unresolved recovery")
+        }
+        var recoveryStagedAccepted: Bool?
+        let recoveryCommitted = editor.commitJSON(
+            recoveryTypedRow,
+            text: "{\"luaType\":\"boolean\",\"value\":true}",
+            workspace: editor.workspaceID
+        ) { recoveryStagedAccepted = $0 }
+        check(recoveryCommitted, "commitJSON refused valid typed draft during unresolved recovery")
+        wait("typed draft staged in active recovery workspace") {
+            !editor.busy && recoveryStagedAccepted == true &&
+                editor.review.actions.contains(where: { $0.id == "row:container" })
+        }
+        check(editor.recoveryUnresolved && !editor.canApply,
+              "staging typed draft cleared unresolved recovery Apply lock")
+        var recoveryUnstagedAccepted: Bool?
+        editor.unstage("row:container", baseline: recoveryTypedRow.baselineGeneration) {
+            recoveryUnstagedAccepted = $0
+        }
+        wait("typed draft removed from Review during unresolved recovery") {
+            !editor.busy && recoveryUnstagedAccepted == true &&
+                !editor.review.actions.contains(where: { $0.id == "row:container" })
+        }
+        check(editor.recoveryUnresolved && !editor.canApply,
+              "unstaging typed draft cleared unresolved recovery Apply lock")
         editor.openSelection()
         wait("reopened clean save document after recovery check") { !editor.busy && !editor.queryLoading && editor.canEditRows }
         // Done is now an actual staged typed edit; restore the empty review state

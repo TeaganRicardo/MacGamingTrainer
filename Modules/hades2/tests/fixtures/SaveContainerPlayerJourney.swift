@@ -11,8 +11,8 @@ private func until(_ message: String, _ condition: () -> Bool) {
 }
 private func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
 
-@main struct SaveContainerPlayerJourney {
-    @MainActor static func main() throws {
+enum SaveContainerPlayerJourney {
+    @MainActor static func run() throws {
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited); app.finishLaunching(); enableNativeAccessibility()

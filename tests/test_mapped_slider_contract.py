@@ -11,6 +11,7 @@ if not SWIFTC:
     raise SystemExit("swiftc required")
 
 mapping = ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"
+picker_sizing = ROOT / "Sources/Core/UI/TrainerPickerActionSizing.swift"
 
 # This portable test owns the mapping and gesture math. Visual slider
 # appearance and live desktop interaction belong to owner acceptance.
@@ -152,6 +153,35 @@ let final = mapping.value(at: mapping.settledPosition(drag.finish(
 if !approx(final, 1.0) || !approx(mapping.position(for: final), one) { fail("detent release") }
 
 print("mapped_slider_math_ok")
+
+func checkSizing(_ condition: Bool, _ message: String) {
+    if !condition { fail(message) }
+}
+func pickerWidth(_ row: CGFloat, _ trailing: [CGFloat], _ label: CGFloat = 200) -> CGFloat {
+    TrainerPickerActionSizing.width(
+        rowWidth: row,
+        labelWidth: label,
+        trailingWidths: trailing,
+        minimumWidth: 216,
+        maximumWidth: 420
+    )
+}
+checkSizing(pickerWidth(716, [83.5, 88]) == 288.5, "minimum window width allocation")
+checkSizing(pickerWidth(1006, [83.5, 88]) == 420, "wide window fills capped picker lane")
+checkSizing(pickerWidth(716, [95.5, 88]) == 276.5, "localized shortcut changes allocation")
+checkSizing(pickerWidth(716, [88]) == 388, "missing shortcut does not create a phantom gap")
+checkSizing(pickerWidth(716, []) == 420, "picker-only rows use their available lane")
+checkSizing(pickerWidth(716, [72, 88]) == 300, "numeric entry rows retain trailing controls")
+checkSizing(pickerWidth(716, [83.5, 88], 200) == pickerWidth(716, [83.5, 88], 200), "stable after repeated layout")
+checkSizing(pickerWidth(716, [83.5, 88], 230) == 258.5, "label width is accounted for")
+checkSizing(pickerWidth(1, [83.5, 88]) == 216, "never allocate a negative width")
+checkSizing(pickerWidth(.nan, [83.5, 88]) == 216, "non-finite proposed width fallback")
+checkSizing(pickerWidth(716, [83.5, .nan]) == 216, "non-finite control fallback")
+let occupied = 200 + 8 + 3 * 16 + pickerWidth(716, [83.5, 88]) + 83.5 + 88
+checkSizing(occupied == 716, "narrow row should allocate exact remaining trailing space")
+let spare = 1006 - (200 + 8 + 3 * 16 + pickerWidth(1006, [83.5, 88]) + 83.5 + 88)
+checkSizing(spare >= 0, "wide layout overflowed instead of leaving leading gap")
+print("picker_action_sizing_math_ok")
 """
 
 with tempfile.TemporaryDirectory() as td:
@@ -159,10 +189,10 @@ with tempfile.TemporaryDirectory() as td:
     main = td / "main.swift"
     binary = td / "mapping-test"
     main.write_text(textwrap.dedent(harness))
-    # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only this
-    # Foundation-level file.
+    # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
+    # Foundation-level files.
     compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [mapping])],
+        modules=[SwiftModule(SWIFT_CORE_MODULE, [mapping, picker_sizing])],
         harness_sources=[main], output=binary, flags=(), swiftc=SWIFTC, cwd=ROOT,
     )
     subprocess.run([str(binary)], check=True, cwd=ROOT)

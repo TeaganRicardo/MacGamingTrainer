@@ -91,7 +91,7 @@ conditional versions, codec limits, membership, root repair, overlap rejection,
 finite JSON, Apply, snapshots and reopened bytes. The nearest Advanced tests
 continue to cover existing successful raw/semantic operations.
 
-`test_hades2_save_container_frontend.py` uses native Swift controls through the
+`test_hades2_save_journeys_macos.py` (`container`) uses native Swift controls through the
 production JSONL workspace/codec/transaction. It edits header numbers and a
 full-width timestamp, extra scalar/table/nil values (including explicit
 nonfinite encoding), adds a main-root member, reviews and applies to a selected

@@ -23,6 +23,7 @@ from module_contract_helpers import (  # noqa: E402
     check_module_test_isolation,
     check_native_tool_paths,
     check_packaged_worker_imports,
+    check_single_module_production_isolation,
     check_supported_build_contract,
     verify_command_swift_flags,
 )
@@ -91,9 +92,12 @@ check_module_fixture_preference_isolation(
     "hades",
     model_file="test_hades_frontend.py",
     model_ctor="HadesTrainerModel(",
-    defaults_arg="defaults:",
+    defaults_arg="defaults: InMemoryDefaults()",
 )
 check_packaged_worker_imports("hades", ("games.hades.time_warp_worker",))
 assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolation(ROOT, "hades")
+assert not check_single_module_production_isolation(ROOT, "hades"), (
+    check_single_module_production_isolation(ROOT, "hades")
+)
 
 print("hades_module_contracts_ok")
