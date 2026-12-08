@@ -217,9 +217,10 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         futureDefaults.set(migratedChord.payload, forKey: oldFullHealthKey)
         futureDefaults.set(customFishing.payload, forKey: "hades.shortcut.generateFishing")
         var futureStore = HadesShortcutStore(defaults: futureDefaults)
-        check(futureStore.set(.infiniteHealth, chord: HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")) == nil || true,
-              "future store should not crash")
-        futureStore.reset()
+        check(!futureStore.canEdit, "a newer shortcut layout was editable")
+        check(futureStore.set(.infiniteHealth, chord: HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X"))
+                == .storageUnavailable, "an edit to a newer shortcut layout claimed to apply")
+        check(!futureStore.reset(), "a reset of a newer shortcut layout claimed to apply")
         check(futureDefaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == 99,
               "future shortcut layout version was overwritten")
         check(futureDefaults.object(forKey: oldFullHealthKey) != nil,
@@ -228,6 +229,40 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               "future shortcut layout store modified existing key under canWrite guard")
         check(futureDefaults.object(forKey: "hades.shortcut.infiniteHealth") == nil,
               "future shortcut layout store wrote new key under canWrite guard")
+
+        // 6. A malformed version marker is unreadable, not an older layout:
+        // nothing migrates, nothing is cleaned up, and no edit applies.
+        for malformed in [NSNumber(value: true), NSNumber(value: 2.5), NSNumber(value: -1), "2" as NSString] as [Any] {
+            let malformedDefaults = InMemoryDefaults()
+            malformedDefaults.set(malformed, forKey: HadesShortcutStore.layoutVersionKey)
+            malformedDefaults.set(migratedChord.payload, forKey: oldFullHealthKey)
+            var malformedStore = HadesShortcutStore(defaults: malformedDefaults)
+            check(!malformedStore.canEdit && malformedStore.chord(.infiniteHealth) == HadesShortcutStore.defaultLayout()[.infiniteHealth],
+                  "malformed layout marker \(malformed) was read as a layout")
+            check(malformedStore.set(.infiniteHealth, chord: customFishing) == .storageUnavailable,
+                  "an edit under malformed marker \(malformed) claimed to apply")
+            check(malformedDefaults.object(forKey: oldFullHealthKey) != nil
+                  && malformedDefaults.object(forKey: canonicalInfiniteHealthKey) == nil
+                  && (malformedDefaults.object(forKey: HadesShortcutStore.layoutVersionKey) as? NSObject)?.isEqual(malformed) == true,
+                  "malformed layout marker \(malformed) admitted migration or cleanup")
+        }
+
+        // 7. The model refuses edits it cannot save and keeps the registered binding.
+        let registeredText = model.shortcutText(.invincibility)
+        let storedBefore = defaults.object(forKey: "hades.shortcut.invincibility").flatMap { HotkeyChord(payload: $0) }
+        defaults.set(NSNumber(value: 99), forKey: HadesShortcutStore.layoutVersionKey)
+        check(model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable", "editing stayed available on a newer layout")
+        check(model.setShortcut(.invincibility, chord: customFishing) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
+              "the model reported an unsaved shortcut edit as applied")
+        model.resetShortcuts()
+        check(model.shortcutText(.invincibility) == registeredText, "a refused edit changed the registered binding")
+        check(defaults.object(forKey: "hades.shortcut.invincibility").flatMap { HotkeyChord(payload: $0) } == storedBefore,
+              "a refused edit rewrote the stored binding")
+        model.loadProfile("CustomKeys")
+        wait("a Profile load onto a newer layout did not warn") {
+            !model.busy && model.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable"
+        }
+        check(model.shortcutText(.invincibility) == registeredText, "a Profile load changed bindings it could not save")
 
         print("hades_profile_shortcuts_ok")
     }

@@ -218,7 +218,8 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Modules/hades2/frontend/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Modules/hades/frontend/HadesTypes.swift#L457-L467).
 
 3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
-   - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings.
+   - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings. Read a layout version marker with `TrainerHotkeyLayout.storedLayoutVersion`, so a Boolean, fraction or string is unreadable rather than an older layout to migrate. Use the same predicate for `canRead`.
+   - When `canWrite` is false, Core's `set`, `reset` and `applyProfile` change nothing and report `storageUnavailable`. Return `.rejected(messageKey: "host.hotkeys.layoutUnavailable")` from the assignment, show the same key as the Profile warning, and pass it as the settings view's `editingUnavailableReason`.
 
 ---
 

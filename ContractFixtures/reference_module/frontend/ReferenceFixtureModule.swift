@@ -106,11 +106,17 @@ struct ReferenceFixtureShortcutStore {
         core.chord(action)
     }
 
-    mutating func set(_ action: ReferenceFixtureShortcutAction, chord proposed: HotkeyChord) -> ReferenceFixtureShortcutAction? {
+    mutating func set(
+        _ action: ReferenceFixtureShortcutAction,
+        chord proposed: HotkeyChord
+    ) -> TrainerShortcutSetResult<ReferenceFixtureShortcutAction> {
         core.set(action, chord: proposed)
     }
 
-    mutating func reset() {
+    var canEdit: Bool { core.canEdit }
+
+    @discardableResult
+    mutating func reset() -> Bool {
         core.reset()
     }
 
@@ -393,16 +399,24 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     @discardableResult
     func setShortcut(_ action: ReferenceFixtureShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
-        if let conflict = shortcuts.set(action, chord: chord) {
+        switch shortcuts.set(action, chord: chord) {
+        case .applied:
+            installShortcuts()
+            return .applied
+        case .conflict(let conflict):
             return .conflict(actionID: conflict.rawValue)
+        case .storageUnavailable:
+            return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
         }
-        installShortcuts()
-        return .applied
     }
 
     func resetShortcuts() {
-        shortcuts.reset()
+        guard shortcuts.reset() else { return }
         installShortcuts()
+    }
+
+    var shortcutEditingUnavailableKey: String? {
+        shortcuts.canEdit ? nil : "host.hotkeys.layoutUnavailable"
     }
 
     private func installShortcuts() {
@@ -478,6 +492,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
                     key: "referenceFixture.error.profileShortcutLayoutUnsupported",
                     arguments: [String(version)]
                 )
+            case .storageUnavailable:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }
         }
     }
@@ -643,6 +659,7 @@ private struct ReferenceFixtureShortcutSettingsView: View {
                 )
             },
             registrationFailure: model.shortcutRegistrationFailure,
+            editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,
             onAssign: { actionID, chord in
