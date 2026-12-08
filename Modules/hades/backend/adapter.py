@@ -168,7 +168,6 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(features)
             self._preferences_error = None
             self.features = features
-            state = {**self._offline(), 'features': self.features}
             if self.connected:
                 runtime_features = to_runtime_features(features, DEFAULT_FEATURES)
                 try:
@@ -183,7 +182,9 @@ class HadesAdapter(GameAdapter):
                 speed_error = self._reconcile_game_speed()
                 if speed_error:
                     raise speed_error
-            observed = self._observe(state)
+                observed = self._observe(state)
+            else:
+                observed = self._observe_detached_intent()
             observed['shortcuts'] = profile['shortcuts']
             return observed
         if command == 'observe_status':
@@ -274,7 +275,7 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(candidate)
             self.features = candidate
             if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
             return self._observe(self.runtime.command('set_boon_rarity', _rarity_params(self.features)))
         if command in ('set_fishing_chance', 'set_chaos_gate_chance'):
             self._require_known_desired_state()
@@ -286,7 +287,7 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(candidate)
             self.features = candidate
             if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
             return self._observe(self.runtime.command(command, {'chance': value}))
         if command == 'set_feature':
             self._require_known_desired_state()
@@ -303,11 +304,12 @@ class HadesAdapter(GameAdapter):
                 candidate['rerollsLock'] = None
             self.preferences.save(candidate)
             self.features = candidate
-            if name == 'gameSpeed':
-                if not self.connected:
+            if not self.connected:
+                if name == 'gameSpeed':
                     self._game_speed_actual = None
                     self._game_speed_error = None
-                    return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
+            if name == 'gameSpeed':
                 try:
                     self._game_speed_actual = self.runtime.set_game_speed(value)
                     self._game_speed_error = None
@@ -315,8 +317,6 @@ class HadesAdapter(GameAdapter):
                     self._record_game_speed_error(error)
                     raise
                 return self._observe(self.runtime.status())
-            if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
             return self._observe(self.runtime.command(command, {'feature': to_runtime_feature(name), 'value': value}))
         if command in ('lock_vital', 'lock_resource', 'lock_rerolls'):
             if not self.connected:
@@ -389,7 +389,8 @@ class HadesAdapter(GameAdapter):
             runtime_error = None
             speed_error = None
             state = {**self._offline(), 'features': self.features}
-            if self.connected:
+            started_connected = self.connected
+            if started_connected:
                 try:
                     state = self.runtime.command('disable_all', {})
                 except AdapterError as error:
@@ -413,7 +414,7 @@ class HadesAdapter(GameAdapter):
                 raise runtime_error
             if speed_error:
                 raise speed_error
-            return self._observe(state)
+            return self._observe(state) if started_connected else self._observe_detached_intent()
         if command in ONE_SHOT_COMMANDS:
             if not self.connected:
                 raise AdapterError('not_connected', 'hades.error.notConnected')
@@ -810,6 +811,18 @@ class HadesAdapter(GameAdapter):
             # This remains a detached observation. Old capabilities and action
             # receipts must not come back with the last known telemetry.
             state['lastRuntimeObservation'] = cached[1]
+        return state
+
+    def _observe_detached_intent(self):
+        # A local edit changes desired settings, not the last verified runtime values.
+        if self._last_runtime_observation is None:
+            return self._observe({**self._offline(), 'features': self.features})
+        state = self._observe_without_runtime()
+        if state['status'] != 'restart_required':
+            state.pop('lastRuntimeObservation', None)
+            state['features']['gameSpeed'] = self._game_speed_projection()
+        self.connected = False
+        self._last_observation = state.copy()
         return state
 
     @staticmethod

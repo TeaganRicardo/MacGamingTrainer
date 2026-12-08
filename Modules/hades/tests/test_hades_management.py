@@ -337,13 +337,13 @@ class ObservationSidecar:
                 'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},
                 'state': {'tainted': True},
             }
-        if method not in ('connect', 'time_warp.current_speed'):
+        if method not in ('connect', 'time_warp.current_speed', 'time_warp.set_speed'):
             raise AssertionError('Observation unexpectedly contacted the sidecar: ' + method)
         return {'result': {
             'connected': True, 'pid': params.get('pid', 42), 'heroReady': True, 'health': 77,
             'resourcesReady': True, 'resources': {'Gems': 5}, 'target': {'heroId': 'fixture:1'},
             'scene': 'run', 'roomName': 'A_Combat01', 'runtimeRevision': 'live-revision',
-            'gameSpeed': 1.0, 'features': {},
+            'gameSpeed': params.get('value', 1.0), 'features': {},
         }}
 
 
@@ -368,15 +368,34 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
         assert not adapter.connected and pending.describe()['outcome'] == 'unknown'
         calls = list(sidecar.calls)
         before = pending.path.read_bytes()
-        # Detached desired edits must not overwrite the last observed telemetry.
-        adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'desired')
         frozen = adapter.dispatch('observe_status', {}, 'observe')
         assert not frozen['connected'] and not frozen['heroReady'] and frozen['status'] == 'restart_required'
-        assert frozen['features']['invincibility'] is True and frozen['features']['gameSpeed']['actual'] is None
-        assert frozen['lastRuntimeObservation']['health'] == 77
-        assert frozen['lastRuntimeObservation']['resources'] == {'Gems': 5}
-        assert frozen['lastRuntimeObservation']['target'] == {'heroId': 'fixture:1'}
+        assert frozen['features']['gameSpeed']['actual'] is None
+        snapshot = frozen['lastRuntimeObservation']
+        assert snapshot['health'] == 77 and snapshot['resources'] == {'Gems': 5}
+        assert snapshot['target'] == {'heroId': 'fixture:1'}
         assert frozen['recovery']['outcome'] == 'unknown' and 'diagnostics' not in frozen
+
+        # Observe first, then use every command that accepts detached durable intent.
+        # Each edit must carry the same frozen values, not blank the display until Refresh.
+        adapter.profiles.save('Pending', {**DEFAULT_PREFERENCES, 'gameSpeed': 2.0})
+        changes = (
+            ('set_feature', {'feature': 'invincibility', 'value': True}, 'invincibility', True),
+            ('set_feature', {'feature': 'gameSpeed', 'value': 2.5}, 'gameSpeed', 2.5),
+            ('set_boon_rarity', {'target': 'Rare', 'forceLegendary': True, 'forceDuo': False}, 'boonRarityTarget', 'Rare'),
+            ('set_fishing_chance', {'chance': 35}, 'fishingChance', 35),
+            ('set_chaos_gate_chance', {'chance': 25}, 'chaosGateChance', 25),
+            ('disable_all', {}, 'invincibility', False),
+            ('load_profile', {'name': 'Pending'}, 'gameSpeed', 2.0),
+        )
+        for command, params, key, expected in changes:
+            edited = adapter.dispatch(command, params, 'desired')
+            assert edited.get('lastRuntimeObservation') == snapshot, f'{command} erased the last-known telemetry'
+            assert not edited['connected'] and not edited['heroReady'] and not edited['resourcesReady']
+            assert edited['status'] == 'restart_required' and edited['recovery'] == frozen['recovery']
+            assert preferences.load()[key] == expected
+            assert edited['features']['gameSpeed']['actual'] is None
+            assert sidecar.calls == calls and pending.path.read_bytes() == before
         report = adapter.dispatch('observe_status', {'diagnostics': True}, 'diagnostics')['diagnostics']
         assert report['state']['lastRuntimeObservation'] == frozen['lastRuntimeObservation']
         checks = {check['id']: check for check in report['checks']}
@@ -391,14 +410,19 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
         active = (42, None)
         unclear = adapter.dispatch('observe_status', {}, 'uncertain-birth')
         assert 'lastRuntimeObservation' not in unclear and unclear['status'] == 'restart_required'
-        # PID equality is insufficient, and a read never retires the recovery file.
+        unclear_edit = adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'uncertain-edit')
+        assert 'lastRuntimeObservation' not in unclear_edit and unclear_edit['status'] == 'restart_required'
+        # PID equality is insufficient, and neither operation retires the recovery file.
         for active in ((42, 'birth-B'), (43, 'birth-C')):
             replacement = adapter.dispatch('observe_status', {}, 'replacement')
             assert replacement['recovery'] is None and 'lastRuntimeObservation' not in replacement
+            replacement_edit = adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'replacement-edit')
+            assert replacement_edit['recovery'] is None and 'lastRuntimeObservation' not in replacement_edit
             assert not replacement['connected'] and sidecar.calls == calls and pending.path.read_bytes() == before
 
         # A proved new lifetime may apply durable intent on explicit attach.
         resumed = adapter.dispatch('connect', {}, 'replacement-connect')
         assert resumed['connected'] and resumed['pid'] == 43
-        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed']
+        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed', 'time_warp.set_speed']
+        assert resumed['features']['gameSpeed']['actual'] == 2.0
         assert not pending.path.is_file()
