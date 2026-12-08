@@ -16,7 +16,7 @@ from games.hades.save_provider import HadesSaveProvider
 
 
 manifest = GameModuleManifest.load(ROOT / 'Modules/hades/module.json')
-assert manifest.module_protocol_version == 9
+assert manifest.module_protocol_version == 10
 assert manifest.save_management.provider == 'games.hades.save_provider:HadesSaveProvider'
 assert manifest.save_management.restore_policy == 'hotPreferred'
 assert manifest.save_management.staged_restore

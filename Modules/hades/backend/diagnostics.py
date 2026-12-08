@@ -8,8 +8,7 @@ from core.diagnostics import DiagnosticReportBuilder
 from . import config
 
 
-def _format_speed_detail(adapter):
-    proj = adapter._game_speed_projection()
+def _format_speed_detail(proj):
     error_key = proj.get('errorPresentation')
     if error_key:
         return error_key, proj.get('errorArguments') or None
@@ -176,20 +175,38 @@ def build_diagnostics(adapter, state):
         detail_arguments=[state.get('pid') or '-', mailbox_mode] if connected else None,
     )
     # 13. luaRevision
-    revision = state.get('runtimeRevision')
+    last = state.get('lastRuntimeObservation') or {}
+    revision = state.get('runtimeRevision') or last.get('runtimeRevision')
     report.add(
         'luaRevision',
         'hades.diagnostics.check.luaRevision',
         bool(revision),
-        str(revision)[:12] if revision else 'hades.diagnostics.detail.disconnected',
+        'hades.diagnostics.detail.lastObserved'
+        if revision and last
+        else str(revision)[:12]
+        if revision
+        else 'hades.diagnostics.detail.disconnected',
+        status='unknown' if revision and last else None,
+        detail_arguments=[str(revision)[:12]] if revision and last else None,
     )
     # 14. currentScene
-    scene = state.get('scene') or 'unknown'
+    scene = (last or state).get('scene') or 'unknown'
     if scene not in ('house', 'courtyard', 'run', 'loading', 'main_menu', 'unknown'):
         scene = 'unknown'
-    room_name = state.get('roomName')
+    room_name = (last or state).get('roomName')
     scene_ok = connected and scene in ('house', 'courtyard', 'run')
-    if room_name:
+    if last and scene != 'unknown':
+        report.add(
+            'currentScene',
+            'hades.diagnostics.check.currentScene',
+            False,
+            'hades.diagnostics.detail.lastObservedSceneWithRoom'
+            if room_name
+            else 'hades.diagnostics.detail.lastObserved',
+            status='unknown',
+            detail_arguments=[f'hades.scene.{scene}', room_name] if room_name else [f'hades.scene.{scene}'],
+        )
+    elif room_name:
         report.add(
             'currentScene',
             'hades.diagnostics.check.currentScene',
@@ -205,20 +222,28 @@ def build_diagnostics(adapter, state):
             f'hades.scene.{scene}',
         )
     # 15. hero (preserve legacy name)
-    hero_ready = bool(state.get('heroReady'))
-    hero_id = str((state.get('target') or {}).get('heroId', '') or '')
+    hero_ready = bool((last or state).get('heroReady'))
+    hero_id = str(((last or state).get('target') or {}).get('heroId', '') or '')
+    last_hero = bool(last and hero_ready and hero_id)
     report.add(
         'hero',
         'hades.diagnostics.hero',
         hero_ready,
-        hero_id if (hero_ready and hero_id) else 'hades.diagnostics.detail.notAvailable',
+        'hades.diagnostics.detail.lastObserved'
+        if last_hero
+        else hero_id
+        if (hero_ready and hero_id)
+        else 'hades.diagnostics.detail.notAvailable',
+        status='unknown' if last_hero else None,
+        detail_arguments=[hero_id] if last_hero else None,
     )
     # 16. speed (preserve legacy name, structured localized summary — zero json.dumps)
-    speed_detail, speed_args = _format_speed_detail(adapter)
+    speed = state['features']['gameSpeed']
+    speed_detail, speed_args = _format_speed_detail(speed)
     report.add(
         'speed',
         'hades.diagnostics.speed',
-        adapter._game_speed_actual is not None and adapter._game_speed_error is None,
+        speed.get('actual') is not None and speed.get('errorPresentation') is None,
         speed_detail,
         detail_arguments=speed_args,
     )

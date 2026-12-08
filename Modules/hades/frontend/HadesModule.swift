@@ -15,9 +15,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var recoveryText: TrainerTextToken?
     private var recoveryTargetPID: Int?
     @Published private(set) var heroReady = false
+    private var showsLastRuntimeObservation = false
     @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
-    /// Hero values are observed while the Hero is ready. Nil means no observation.
+    /// Last observed Hero values; live readiness is tracked separately. Nil means no observation.
     @Published private(set) var health: Double?
     @Published private(set) var maxHealth: Double?
     @Published private(set) var money: Double?
@@ -41,7 +42,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var boonForceDuo = false
     @Published private(set) var fishingChance: Double?
     @Published private(set) var chaosGateChance: Double?
-    /// Permanent resource balances are observed while a save is loaded.
+    /// Last observed resource balances, independently of live save readiness.
     @Published private(set) var resources: [String: Double] = [:]
     @Published private(set) var resourceLocks: [String: Int] = [:]
     @Published private(set) var traits: [HadesCurrentTrait] = []
@@ -200,7 +201,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             return TrainerTextToken(key: "hades.status.backendStopped")
         }
         if backendStatus.requiresTargetRestart || recoveryText != nil || status == "restart_required" {
-            return TrainerTextToken(key: "hades.status.restartRequired")
+            return TrainerTextToken(key: showsLastRuntimeObservation
+                ? "hades.status.restartRequiredLastObserved" : "hades.status.restartRequired")
         }
         switch status {
         case "ready":
@@ -324,7 +326,18 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         cancelPendingRunLogSettle()
         send(.disconnect, operation: "host.disconnectGame")
     }
-    func refreshFromHost() { send(.status, operation: "host.refreshStatus", announceSuccess: false) }
+    func refreshFromHost() {
+        send(readsWithoutRuntime ? .observeStatus() : .status, operation: "host.refreshStatus", announceSuccess: false)
+    }
+    /// Without ownership, or after an unknown outcome on this game process,
+    /// the Host trusts no live request. Status and diagnostics then take the
+    /// read-only route, which never calls the runtime.
+    private var readsWithoutRuntime: Bool {
+        !session.hasTargetOwnership || backendStatus.requiresTargetRestart
+    }
+    private var diagnosticsRequest: HadesRequest {
+        readsWithoutRuntime ? .observeStatus(diagnostics: true) : .diagnostics
+    }
     func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // The definitive launch notification can follow discovery of this PID.
@@ -997,11 +1010,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         session.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
                                    timeout: command.timeout, completion: completion)
     }
-    func runDiagnostics() { send(.diagnostics, operation: "hades.manage.diagnostics", announceSuccess: false) }
+    func runDiagnostics() { send(diagnosticsRequest, operation: "hades.manage.diagnostics", announceSuccess: false) }
     func exportDiagnostics() {
         session.flushDiagnostics()
         logSink.flush()
-        send(.diagnostics, operation: "hades.diagnostics.export", announceSuccess: false) { [weak self] ok in
+        // Export only the new report accepted for this request, not a previous one.
+        diagnosticsReport = nil
+        send(diagnosticsRequest, operation: "hades.diagnostics.export", announceSuccess: false) { [weak self] ok in
             guard ok, let self, let report = self.diagnosticsReport else { return }
             self.services.diagnostics.exportReport(report)
         }
@@ -1233,17 +1248,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         var payload = request.params
         for (key, value) in extraParams { payload[key] = value }
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
-        // A worker that never held the lease has no runtime to diagnose. Its
-        // diagnostics route still reports local installation and file checks.
-        let offlineRead = (request.command == .diagnostics || request.command == .status)
-            && !session.hasTargetOwnership
         let restartGeneration = backendRestartGeneration
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command.rawValue, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
-                     requiresTrustedTarget: !offlineRead && request.command.requiresTrustedTarget(connected: connected),
+                     requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
                      requiresTargetOwnership: request.command == .launch
                          || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
                      completion: { [weak self] ok in
@@ -1262,6 +1273,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     private func receiveStatus(_ status: TrainerBackendStatus, previous: TrainerBackendStatus) {
         objectWillChange.send()
+        // Core preserves the uncertainty error through later independent reads.
+        // Only a new failure should clear the observations those reads restore.
+        guard status.errorCode != previous.errorCode || status.error != previous.error else { return }
         switch status.errorCode {
         case "outcome_unknown", "restart_required":
             resetObservation()
@@ -1274,7 +1288,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
         guard let connected = payload["connected"] as? Bool else { return .independent }
-        return connected ? .process(identifier: payload["pid"] as? Int) : .lifetime
+        return connected || payload["lastRuntimeObservation"] != nil
+            ? .process(identifier: payload["pid"] as? Int) : .lifetime
     }
 
     func applyStaleBackendPayload(_ payload: [String: Any]) {
@@ -1323,7 +1338,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                 )
             }
         }
-        if let report = payload["diagnostics"] as? [String: Any],
+        if (acceptsTargetObservation || payload["lastRuntimeObservation"] == nil),
+           let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]] {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
             diagnosticsReport = report
@@ -1393,15 +1409,19 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         // Without a ready Hero, Hero-owned runtime fields report placeholder
         // zeros; they are not observations.
         let heroObserved = state.connected && state.heroReady
-        health = heroObserved ? state.health : nil
-        maxHealth = heroObserved ? state.maxHealth : nil
-        money = heroObserved ? state.money : nil
-        rerolls = heroObserved ? state.rerolls : nil
+        let last = state.lastRuntimeObservation
+        let lastHero = last?.heroReady == true ? last : nil
+        let lastResources = last?.resourcesReady == true ? last?.resources : nil
+        showsLastRuntimeObservation = lastHero != nil || lastResources?.isEmpty == false
+        health = heroObserved ? state.health : lastHero?.health
+        maxHealth = heroObserved ? state.maxHealth : lastHero?.maxHealth
+        money = heroObserved ? state.money : lastHero?.money
+        rerolls = heroObserved ? state.rerolls : lastHero?.rerolls
         healthLocked = state.healthLocked ?? false
         moneyLocked = state.moneyLocked ?? false
         rerollsLocked = state.rerollsLocked ?? false
-        godGauge = heroObserved ? state.godGauge : nil
-        maxGodGauge = heroObserved ? state.maxGodGauge : nil
+        godGauge = heroObserved ? state.godGauge : lastHero?.godGauge
+        maxGodGauge = heroObserved ? state.maxGodGauge : lastHero?.maxGodGauge
         target = state.target
         features = state.features ?? [:]
         activeFeatures = state.activeFeatures ?? [:]
@@ -1411,7 +1431,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         boonForceDuo = state.boonForceDuo ?? boonForceDuo
         if payload.keys.contains("fishingChance") { fishingChance = state.fishingChance }
         if payload.keys.contains("chaosGateChance") { chaosGateChance = state.chaosGateChance }
-        resources = resourcesReady ? (state.resources ?? [:]) : [:]
+        resources = (resourcesReady ? state.resources : lastResources) ?? [:]
         resourceLocks = state.resourceLocks ?? [:]
         traits = state.traits ?? []
         canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)
@@ -1464,6 +1484,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     private func resetObservation() {
         releaseMetadataAdvisory = nil
         connected = false; heroReady = false; resourcesReady = false; invincible = false
+        showsLastRuntimeObservation = false
         status = recoveryText != nil || backendStatus.requiresTargetRestart ? "restart_required" : "disconnected"
         scene = "unknown"; roomName = nil
         health = nil; maxHealth = nil; money = nil; rerolls = nil

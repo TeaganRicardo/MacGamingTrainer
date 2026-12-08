@@ -334,9 +334,11 @@ for line in sys.stdin:
         if command == "delete_profile":
             profiles = [row for row in profiles if row["name"] != params["name"]]
         result = {"profiles": profiles}
-    elif command == "diagnostics":
-        checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
-        result = {**state, "diagnostics": {"gameID": "hades", "checks": checks}}
+    elif command in ("diagnostics", "observe_status"):
+        result = state.copy()
+        if command == "diagnostics" or params.get("diagnostics"):
+            checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
+            result["diagnostics"] = {"gameID": "hades", "checks": checks}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)
@@ -445,6 +447,14 @@ for line in sys.stdin:
                     trait["remainingUses"] = params["uses"]
             (folder / "state.json").write_text(json.dumps(state))
         result = state
+    if command in ("observe_status", "set_feature") and not state["connected"] and state.get("fixtureFrozen"):
+        result = {
+            **result, "target": None,
+            "lastRuntimeObservation": {
+                "heroReady": True, "health": state["health"],
+                "resourcesReady": True, "resources": {"Gems": 5},
+            },
+        }
     time.sleep(0.01)
     reply = {"type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION, "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": True, "result": result}
     if command == "status" and state.get("fixtureError"):
@@ -645,16 +655,60 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 if code == "outcome_unknown" {
                     try setFixtureError(nil)
                     try setConnection(false, heroReady: false)
-                    model.setFeature(.invincibility, value: true)
-                    wait("detached desired intent after unknown outcome") {
-                        !model.busy && commands().count == afterFailure + 1 && model.isEnabled(.invincibility)
+                    try modifyState { $0["fixtureFrozen"] = true }
+                    // Refresh first; a local edit must keep the displayed telemetry without a second read.
+                    let beforeReads = afterFailure
+                    model.refreshFromHost()
+                    wait("read-only refresh after unknown outcome") { !model.busy && commands().count == beforeReads + 1 }
+                    check(commands().last?["command"] as? String == "observe_status",
+                          "refresh after an unknown outcome was refused or sent a live status")
+                    check(model.health == 50 && model.resources["Gems"] == 5
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "initial refresh did not show frozen telemetry")
+                    let newIntent = !model.isEnabled(.invincibility)
+                    model.setFeature(.invincibility, value: newIntent)
+                    wait("detached desired intent after the read") {
+                        !model.busy && commands().count == beforeReads + 2 && model.isEnabled(.invincibility) == newIntent
                     }
-                    check(session.currentStatus.requiresTargetRestart,
-                          "detached desired edit released unresolved runtime trust")
+                    check(commands().last?["command"] as? String == "set_feature"
+                          && session.currentStatus.requiresTargetRestart,
+                          "detached desired edit released unresolved runtime trust or requested another refresh")
+                    check(model.health == 50 && model.resources["Gems"] == 5
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "the durable edit reply erased the displayed last-known observations")
+                    model.runDiagnostics()
+                    wait("read-only diagnostics after unknown outcome") { !model.busy && commands().count == beforeReads + 3 }
+                    check(commands().last?["command"] as? String == "observe_status"
+                          && (commands().last?["params"] as? [String: Any])?["diagnostics"] as? Bool == true
+                          && !model.diagnostics.isEmpty,
+                          "diagnostics after an unknown outcome was refused or sent a live request")
+                    check(session.currentStatus.requiresTargetRestart, "a read-only observation released runtime trust")
+                    check(!model.connected && !model.heroReady && !model.resourcesReady && model.target == nil
+                          && !model.canMutate && !model.canMutateResources && model.hostActionsEnabled,
+                          "read-only telemetry restored live capabilities or blocked safe management")
+                    check(model.health == 50 && model.resources["Gems"] == 5 && model.isEnabled(.invincibility) == newIntent
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "detached read did not preserve and identify frozen observations and desired settings")
+                    let staleFrozen: [String: Any] = [
+                        "connected": false, "heroReady": false, "pid": 41,
+                        "lastRuntimeObservation": ["heroReady": true, "health": 1],
+                        "diagnostics": ["checks": [[String: Any]]()],
+                    ]
+                    if case .process(let observedPID) = model.backendPayloadTarget(staleFrozen) {
+                        check(observedPID == 41, "frozen telemetry is not scoped to the observed process")
+                    } else { fatalError("frozen telemetry must not bypass the target identity check") }
+                    model.applyStaleBackendPayload(staleFrozen)
+                    check(model.health == 50 && !model.diagnostics.isEmpty,
+                          "an old process replaced the current frozen telemetry or diagnostics")
                     let afterOfflineEdit = commands().count
                     model.setValue("health", value: 100, target: HadesHeroTarget(heroId: "run:hero:2")); pump()
                     check(commands().count == afterOfflineEdit, "offline intent enabled a live mutation")
+                    model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 0))
+                    check(model.health == nil && model.resources.isEmpty
+                          && model.statusTitle.key != "hades.status.restartRequiredLastObserved",
+                          "target exit retained last-known measurements")
                     session.targetLifetimeChanged()
+                    try modifyState { $0["fixtureFrozen"] = nil }
                     try setConnection(true, heroReady: true)
                 } else {
                     model.setFeature(.invincibility, value: true)

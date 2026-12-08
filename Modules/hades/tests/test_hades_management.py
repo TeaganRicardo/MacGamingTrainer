@@ -12,11 +12,14 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError, GameAdapterContext
+from core.protocol import JsonlRequestRouter
 from games.hades import config as hades_config
 from games.hades.adapter import HadesAdapter
+from games.hades.client import HadesRuntimeClient
 from games.hades.cheats import to_runtime_features
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.profiles import HadesProfileStore
+from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES
 
 
@@ -179,7 +182,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert len(report['checks']) == 19 and report['passed'] == 19 and report['total'] == 19
     assert all(check['ok'] for check in report['checks']), [c for c in report['checks'] if not c['ok']]
     assert report['desired'] == reset and report['state']['target']['heroId'] == 'run:hero:1'
-
     # Failing install/environment probes & unreadable preferences stay safe and structured.
     preferences.path.write_text('{corrupt-json')
     try:
@@ -316,5 +318,199 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert profile_scan.call_count == 1, 'deleting a Profile enumerated the directory more than once'
     assert [row['name'] for row in deleted['profiles']] == ['战斗']
     assert [row['name'] for row in adapter.dispatch('list_profiles', {}, 'list-final')['profiles']] == ['战斗']
+
+# Use the real client and journal: an unknown receipt drops live connection
+# before the Host asks for read-only observation, even though the process lives.
+class ObservationSidecar:
+    terminal = False
+    started = True
+
+    def __init__(self):
+        self.calls = []
+
+    def close(self):
+        self.started = False
+
+    def request(self, method, params, **_options):
+        self.calls.append(method)
+        if method == 'disconnect':
+            return {'result': {'connected': False}}
+        if method in ('configure', 'set_value'):
+            return {
+                'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},
+                'state': {'tainted': True},
+            }
+        if method not in ('connect', 'time_warp.current_speed', 'time_warp.set_speed'):
+            raise AssertionError('Observation unexpectedly contacted the sidecar: ' + method)
+        return {'result': {
+            'connected': True, 'pid': params.get('pid', 42), 'heroReady': True, 'health': 77,
+            'resourcesReady': True, 'resources': {'Gems': 5}, 'target': {'heroId': 'fixture:1'},
+            'scene': 'run', 'roomName': 'A_Combat01', 'runtimeRevision': 'live-revision',
+            'gameSpeed': params.get('value', 1.0), 'features': {},
+        }}
+
+
+with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
+    root = Path(directory)
+    pending = HadesRecoveryJournal(root / 'runtime-request.json')
+    preferences = HadesPreferenceStore(root / 'preferences.json')
+    sidecar = ObservationSidecar()
+    active = (42, 'birth-A')
+    image = root / 'synthetic-game'
+    image.touch()
+    runtime = HadesRuntimeClient(sidecar, recovery=pending, identity=lambda _: active[1])
+    adapter = HadesAdapter(context, runtime=runtime, preferences=preferences,
+                           locate_process=lambda: (active[0], str(image)))
+    with patched_environment(root):
+        offline = adapter.dispatch('observe_status', {}, 'initial')
+        assert not offline['connected'] and 'lastRuntimeObservation' not in offline and sidecar.calls == []
+        assert adapter.dispatch('connect', {}, 'connected')['health'] == 77
+        # RG-25 and RG-24 together: replay dies after the selected Profile is
+        # saved. The error delivers its shortcuts once, without regaining authority.
+        router = JsonlRequestRouter(adapter, save_data_root=root / 'save-data', target_running_probe=lambda: False)
+        shortcuts = {
+            '_layoutVersion': 1,
+            'invincibility': {'keyCode': 99, 'keyLabel': 'F3', 'modifiers': 4352},
+        }
+        desired = {**DEFAULT_PREFERENCES, 'infiniteMoney': True}
+        adapter.profiles.save('Interrupted', desired, shortcuts)
+        calls_before_replay = list(sidecar.calls)
+        request = {'id': 'failed-profile-replay', 'command': 'load_profile', 'params': {'name': 'Interrupted'}}
+        with patch('core.protocol.logging.exception'):
+            failed = router.handle(request)
+        assert not failed['ok'] and failed['error']['code'] == 'outcome_unknown'
+        assert not failed['state']['connected'] and not failed['state']['heroReady']
+        assert failed['state']['recovery']['outcome'] == 'unknown'
+        assert failed['state']['status'] == 'restart_required' and failed['state']['shortcuts'] == shortcuts
+        assert failed['state']['features']['gameSpeed']['actual'] is None and preferences.load() == desired
+        assert not adapter.connected and pending.describe()['method'] == 'configure'
+        assert sidecar.calls == [*calls_before_replay, 'configure']
+        assert router.handle(request) == failed, 'same request must return its receipt without replay'
+        assert sidecar.calls == [*calls_before_replay, 'configure']
+        calls = list(sidecar.calls)
+        before = pending.path.read_bytes()
+        frozen = adapter.dispatch('observe_status', {}, 'observe')
+        assert not frozen['connected'] and not frozen['heroReady'] and frozen['status'] == 'restart_required'
+        assert frozen['features']['gameSpeed']['actual'] is None
+        snapshot = frozen['lastRuntimeObservation']
+        assert snapshot['health'] == 77 and snapshot['resources'] == {'Gems': 5}
+        assert snapshot['target'] == {'heroId': 'fixture:1'}
+        assert frozen['recovery']['outcome'] == 'unknown' and 'diagnostics' not in frozen
+        assert 'shortcuts' not in frozen, 'an unrelated Refresh re-applied the profile shortcuts'
+
+        # The outer guard must cover the detached observation too: preferences
+        # are already saved if the local install inspection fails.
+        offline_shortcuts = {'_layoutVersion': 1, 'invincibility': {'keyCode': 118, 'keyLabel': 'F4', 'modifiers': 4352}}
+        adapter.profiles.save('Local', DEFAULT_PREFERENCES, offline_shortcuts)
+        with (
+            patch.object(hades_config, 'inspect_install', side_effect=OSError('fixture inspection failed')),
+            patch('core.protocol.logging.exception'),
+        ):
+            local_failure = router.handle({'id': 'failed-local-profile', 'command': 'load_profile', 'params': {'name': 'Local'}})
+        assert not local_failure['ok'] and local_failure['state']['shortcuts'] == offline_shortcuts
+        assert not local_failure['state']['connected'] and preferences.load() == DEFAULT_PREFERENCES
+        assert sidecar.calls == calls and pending.path.read_bytes() == before
+
+        # Observe first, then use every command that accepts detached durable intent.
+        # Each edit must carry the same frozen values, not blank the display until Refresh.
+        adapter.profiles.save('Pending', {**DEFAULT_PREFERENCES, 'gameSpeed': 2.0})
+        changes = (
+            ('set_feature', {'feature': 'invincibility', 'value': True}, 'invincibility', True),
+            ('set_feature', {'feature': 'gameSpeed', 'value': 2.5}, 'gameSpeed', 2.5),
+            ('set_boon_rarity', {'target': 'Rare', 'forceLegendary': True, 'forceDuo': False}, 'boonRarityTarget', 'Rare'),
+            ('set_fishing_chance', {'chance': 35}, 'fishingChance', 35),
+            ('set_chaos_gate_chance', {'chance': 25}, 'chaosGateChance', 25),
+            ('disable_all', {}, 'invincibility', False),
+            ('load_profile', {'name': 'Pending'}, 'gameSpeed', 2.0),
+        )
+        for command, params, key, expected in changes:
+            edited = adapter.dispatch(command, params, 'desired')
+            assert edited.get('lastRuntimeObservation') == snapshot, f'{command} erased the last-known telemetry'
+            assert not edited['connected'] and not edited['heroReady'] and not edited['resourcesReady']
+            assert edited['status'] == 'restart_required' and edited['recovery'] == frozen['recovery']
+            assert preferences.load()[key] == expected
+            assert edited['features']['gameSpeed']['actual'] is None
+            assert sidecar.calls == calls and pending.path.read_bytes() == before
+        report = adapter.dispatch('observe_status', {'diagnostics': True}, 'diagnostics')['diagnostics']
+        assert report['state']['lastRuntimeObservation'] == frozen['lastRuntimeObservation']
+        checks = {check['id']: check for check in report['checks']}
+        assert len(checks) == 19 and not checks['connection']['ok'] and not checks['recovery']['ok']
+        assert checks['currentScene']['status'] == 'unknown' and 'A_Combat01' in checks['currentScene']['detailArguments']
+        assert checks['hero']['status'] == 'unknown' and checks['hero']['detailArguments'] == ['fixture:1']
+        rejected('not_connected', lambda: adapter.dispatch('set_value', {
+            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
+        }, 'must-not-retry'))
+        assert sidecar.calls == calls and pending.path.read_bytes() == before
+
+        active = (42, None)
+        unclear = adapter.dispatch('observe_status', {}, 'uncertain-birth')
+        assert 'lastRuntimeObservation' not in unclear and unclear['status'] == 'restart_required'
+        unclear_edit = adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'uncertain-edit')
+        assert 'lastRuntimeObservation' not in unclear_edit and unclear_edit['status'] == 'restart_required'
+        # PID equality is insufficient, and neither operation retires the recovery file.
+        for active in ((42, 'birth-B'), (43, 'birth-C')):
+            replacement = adapter.dispatch('observe_status', {}, 'replacement')
+            assert replacement['recovery'] is None and 'lastRuntimeObservation' not in replacement
+            replacement_edit = adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'replacement-edit')
+            assert replacement_edit['recovery'] is None and 'lastRuntimeObservation' not in replacement_edit
+            assert not replacement['connected'] and sidecar.calls == calls and pending.path.read_bytes() == before
+
+        # A proved new lifetime may apply durable intent on explicit attach.
+        resumed = adapter.dispatch('connect', {}, 'replacement-connect')
+        assert resumed['connected'] and resumed['pid'] == 43
+        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed', 'time_warp.set_speed']
+        assert resumed['features']['gameSpeed']['actual'] == 2.0
+        assert not pending.path.is_file()
+
+
+# Unlike a confirmed reset, an old non-default speed is never evidence about
+# a new birth, even when the OS has reused its PID.
+with tempfile.TemporaryDirectory(prefix='mgt-hades-speed-observation-') as directory:
+    root = Path(directory)
+    pending = HadesRecoveryJournal(root / 'runtime-request.json')
+    preferences = HadesPreferenceStore(root / 'preferences.json')
+    preferences.save({**DEFAULT_PREFERENCES, 'gameSpeed': 2.25})
+    sidecar = ObservationSidecar()
+    birth = 'speed-A'
+    image = root / 'synthetic-game'
+    image.touch()
+    runtime = HadesRuntimeClient(sidecar, recovery=pending, identity=lambda _: birth)
+    adapter = HadesAdapter(context, runtime=runtime, preferences=preferences,
+                           locate_process=lambda: (42, str(image)))
+    with patched_environment(root):
+        before = adapter.dispatch('connect', {}, 'speed-A')
+        assert before['features']['gameSpeed']['actual'] == 2.25 and before['features']['gameSpeed']['active'] is True
+        rejected('outcome_unknown', lambda: adapter.dispatch('set_value', {
+            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
+        }, 'speed-A-unknown'))
+        calls = list(sidecar.calls)
+        journal = pending.path.read_bytes()
+
+        birth = 'speed-B'
+        read = adapter.dispatch('observe_status', {}, 'speed-B-read')
+        edited = adapter.dispatch('set_feature', {'feature': 'infiniteMoney', 'value': True}, 'speed-B-edit')
+        for reply in (read, edited):
+            assert not reply['connected'] and reply['recovery'] is None and 'lastRuntimeObservation' not in reply
+            speed = reply['features']['gameSpeed']
+            assert speed['desired'] == 2.25
+            assert speed['actual'] is None and speed['active'] is None, 'new birth inherited old native speed'
+        assert preferences.load()['infiniteMoney']
+        # The ordinary status route is also a local read while the worker is detached.
+        for projection in (adapter.dispatch('status', {}, 'detached-status'), adapter.state_for_error()):
+            speed = projection['features']['gameSpeed']
+            assert speed['desired'] == 2.25 and speed['actual'] is None and speed['active'] is None
+        assert sidecar.calls == calls and pending.path.read_bytes() == journal
+
+        fresh = adapter.dispatch('connect', {}, 'speed-B-connect')
+        assert fresh['connected'] and fresh['pid'] == 42
+        assert fresh['features']['gameSpeed']['actual'] == 2.25 and fresh['features']['gameSpeed']['active'] is True
+        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed', 'time_warp.set_speed']
+        assert not pending.path.is_file()
+
+        reset = adapter.dispatch('disconnect', {}, 'confirmed-reset')['features']['gameSpeed']
+        assert reset['actual'] == 1.0 and reset['active'] is False
+        later_edit = adapter.dispatch('set_feature', {'feature': 'infiniteMoney', 'value': False}, 'detached-edit')
+        assert later_edit['features']['gameSpeed']['actual'] is None
+        assert later_edit['features']['gameSpeed']['active'] is None
 
 print('hades_management_profiles_and_diagnostics_ok')
