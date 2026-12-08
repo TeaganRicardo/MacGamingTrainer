@@ -1005,7 +1005,7 @@ enum BatchDeleteJourney {
         }
         session.stop()
         _ = waitUntil(1.0) { !session.isStarted }
-        print("core_save_batch_delete_round20_ok")
+        print("core_save_batch_delete_ok")
     }
 }
 '''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
@@ -1112,7 +1112,7 @@ enum RenameCompletionJourney {
             fail("stopped-backend rename did not surface the expected model error")
         }
 
-        print("core_save_rename_completion_round24_ok")
+        print("core_save_rename_completion_ok")
     }
 }
 '''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
@@ -1830,7 +1830,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
         worker_path.write_text(textwrap.dedent(BATCH_DELETE_WORKER), encoding="utf-8")
         _run_journey(
             [str(binary), "batch-delete", FixtureWorker(PYTHON), str(worker_path)],
-            journey="native.core_save_batch_delete_round20",
+            journey="native.core_save_batch_delete",
             home=home,
         )
 
@@ -1842,7 +1842,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
         worker_path.write_text(textwrap.dedent(RENAME_WORKER), encoding="utf-8")
         _run_journey(
             [str(binary), "rename", FixtureWorker(PYTHON), str(worker_path)],
-            journey="native.core_save_rename_completion_round24",
+            journey="native.core_save_rename_completion",
             home=home,
         )
 

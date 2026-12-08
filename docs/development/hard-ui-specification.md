@@ -5,7 +5,7 @@ This specification defines the mandatory visual, layout, input, focus, motion, n
 Rules are tagged by how they are enforced:
 
 - **`[CI-enforced]`** — fails automatically in CI build, static, or contract scripts.
-- **`[Regression-tested]`** — guarded by unit, runtime, or AppKit rasterized geometry tests.
+- **`[Regression-tested]`** — guarded by unit, runtime, or headless model, layout, or runtime contract tests.
 - **`[Hard review rule]`** — mandatory review gate across all new modules and UI PRs.
 
 > **Why these rules are strict:** macOS 26+ SwiftUI/AppKit native rendering, AppKit field-editor focus preservation, IME composition, and `AttributeGraph` re-entrancy constraints caused subtle regressions in earlier iterations (e.g., snapped accordions, swallowed focus rings, clipped pickers, dropped text drafts). Core owns the shared primitives so every game inherits the fixes without re-inventing them.
@@ -153,7 +153,7 @@ Rules are tagged by how they are enforced:
    - **Row card height parity (`≤ 1.5pt`) & field baseline parity (`≤ 1.0pt`)**: Every card in a `TrainerMetricGrid` row (e.g., `TrainerVitalMetricCard`, `TrainerAmountMetricCard`, `TrainerCounterMetricCard`, `TrainerStatMetricCard`, `TrainerMultiplierMetricCard` in [`TrainerStatControls.swift`](../../Sources/Core/UI/Components/TrainerStatControls.swift)) MUST match its siblings' painted heights within `1.5pt`, and single-value `NSTextField` mid-Y coordinates within `1.0pt`.
    - **Reserve header lock footprint**: Lockless metric cards MUST place [`TrainerLockSlot()`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L124-L132) (`26 × 24`) in their card header accessory so header height matches locked siblings. Similarly, `TrainerPercentageSettingRow` places `TrainerLockSlot()` when reset is hidden.
    - **Header-to-card spacing**: Measured painted gap between a `TrainerSection` title and the top edge of the first card must stay in `8–18pt` and match sibling modules within `1.5pt`.
-   - **Full-size icon badges**: `TrainerIconLabel` MUST keep its `40 × 40` badge footprint (measured rasterized icon badge span `≥ 36 × 36`).
+   - **Full-size icon badges**: `TrainerIconLabel` MUST keep its `40 × 40` badge footprint (keeping the full icon badge footprint without clipping).
 
 3. **Sidebar Card, Lock & Section Selection Polish (`#639`, `#641`, `#642`, `#645`, `#648`)** `[Hard review rule]`
    - [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) owns sidebar card chrome: header disclosure uses `.focusable(true, interactions: .activate)` + `.focusEffectDisabled()` so no spurious focus ring wraps collapsed/expanded headers, collapsed cards install a full padded click overlay button across the whole card surface, status uses a **single** `8×8` dot, and the purple selection marker bar belongs on the active section row rather than the outer game card.

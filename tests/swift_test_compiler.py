@@ -451,6 +451,7 @@ def _build_module(
     directory: Path,
     cwd: Path | None,
     child_env: Mapping[str, str],
+    extra_flags: Sequence[str] = (),
 ) -> None:
     """Compile one library module into ``directory`` against its dependencies only."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -459,6 +460,7 @@ def _build_module(
         swiftc,
         *_sdk_args(toolchain, support_flags),
         *support_flags,
+        *extra_flags,
         *search_paths,
         "-emit-module",
         "-emit-module-path",
@@ -485,6 +487,7 @@ def _ensure_module(
     key: str,
     cwd: Path | None,
     child_env: Mapping[str, str],
+    extra_flags: Sequence[str] = (),
 ) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     locks_dir = cache_dir / ".locks"
@@ -512,6 +515,7 @@ def _ensure_module(
                     directory=staging_dir,
                     cwd=cwd,
                     child_env=child_env,
+                    extra_flags=extra_flags,
                 )
                 manifest = {
                     "version": CACHE_FORMAT_VERSION,
@@ -676,7 +680,13 @@ def compile_swift_test(
     child_env = _subprocess_env(env, toolchain)
     cache_enabled = env.get(CACHE_ENV_VAR, "1").strip().lower() not in {"0", "false", "no", "off"}
     resolved_cache_dir = cache_dir if cache_dir is not None else default_cache_dir(env)
+    clang_cache_flags: tuple[str, ...] = ()
+    if cache_enabled and os.uname().sysname != "Darwin":
+        clang_cache_dir = resolved_cache_dir / ".clang-module-cache"
+        clang_cache_dir.mkdir(parents=True, exist_ok=True)
+        clang_cache_flags = ("-module-cache-path", str(clang_cache_dir))
     normalized_support_flags = normalize_support_flags(flags if support_flags is None else support_flags)
+    support_extra_flags = clang_cache_flags if "-module-cache-path" not in normalized_support_flags else ()
 
     with tempfile.TemporaryDirectory(prefix="mgt-swift-test-") as scratch_root, ExitStack() as leases:
         scratch = Path(scratch_root)
@@ -723,7 +733,12 @@ def compile_swift_test(
                     dependencies={name: module_keys[name] for name in module.dependencies},
                 )
 
-                def build_entry(module=build_module, key=key, dependency_dirs=dependency_dirs) -> Path:
+                def build_entry(
+                    module=build_module,
+                    key=key,
+                    dependency_dirs=dependency_dirs,
+                    support_extra_flags=support_extra_flags,
+                ) -> Path:
                     return _ensure_module(
                         swiftc=compiler,
                         toolchain=toolchain,
@@ -734,6 +749,7 @@ def compile_swift_test(
                         key=key,
                         cwd=cwd,
                         child_env=child_env,
+                        extra_flags=support_extra_flags,
                     )
 
                 module_dirs[module.name] = leases.enter_context(
@@ -751,6 +767,7 @@ def compile_swift_test(
                     directory=directory,
                     cwd=cwd,
                     child_env=child_env,
+                    extra_flags=support_extra_flags,
                 )
                 module_dirs[module.name] = directory
                 module_keys[module.name] = None
@@ -761,10 +778,12 @@ def compile_swift_test(
             link_flags += PACKAGE_FLAGS
         if "-module-name" not in link_flags:
             link_flags += ["-module-name", HARNESS_MODULE_NAME]
+        link_extra_flags = clang_cache_flags if "-module-cache-path" not in link_flags else ()
         cmd = [
             compiler,
             *_sdk_args(toolchain, link_flags),
             *link_flags,
+            *link_extra_flags,
             *(argument for directory in module_dirs.values() for argument in ("-I", str(directory))),
             *(argument for module in library
               for argument in _force_load(module_dirs[module.name] / f"lib{module.name}.a")),

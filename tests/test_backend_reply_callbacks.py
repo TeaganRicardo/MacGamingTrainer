@@ -47,21 +47,7 @@ for raw in sys.stdin:
     print(json.dumps({**envelope, 'ok':True, 'result':result}), flush=True)
 '''
 
-# Stands in for Core's GameModuleDescriptor (Host/TrainerGameModule.swift),
-# which TrainerBackendSession reads; it compiles into TrainerCore.
-descriptor_stub = r'''
-package struct GameModuleDescriptor {
-    package let id: String
-    package let expectedHostProtocolVersion: Int
-    package let expectedModuleProtocolVersion: Int
-
-    package init(id: String, expectedHostProtocolVersion: Int, expectedModuleProtocolVersion: Int) {
-        self.id = id
-        self.expectedHostProtocolVersion = expectedHostProtocolVersion
-        self.expectedModuleProtocolVersion = expectedModuleProtocolVersion
-    }
-}
-'''
+stub_path = ROOT / 'tests/fixtures/swift/GameModuleDescriptorStub.swift'
 
 harness = r'''
 import Foundation
@@ -248,20 +234,18 @@ struct Main {
             try checkUnconfirmedReceipt(name, receipt, recover: name == "missing status")
         }
         try checkUnconfirmedReceipt("unconfirmed disk write", ["ok": true], requiresTrustedTarget: false, recover: true)
-        print("backend_reply_callback_round20_ok")
+        print("backend_reply_callbacks_ok")
     }
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-reply-round20-") as td:
+with tempfile.TemporaryDirectory(prefix="mgt-reply-callbacks-") as td:
     td = Path(td)
     worker_path = td / "worker.py"
     main_path = td / "main.swift"
-    stub_path = td / "GameModuleDescriptorStub.swift"
     binary = td / "reply_test"
     worker_path.write_text(textwrap.dedent(worker), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
-    stub_path.write_text(descriptor_stub, encoding="utf-8")
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files and a stub for GameModuleDescriptor.
     compile_swift_test(

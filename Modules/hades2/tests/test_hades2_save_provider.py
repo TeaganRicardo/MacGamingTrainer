@@ -189,4 +189,4 @@ assert description["localizedPresentation"]["en"]["details"] == ["Night 12", "F_
 description = provider.describe_snapshot(tuple(rows), "2026-09-20T15:20:00")
 assert description == {"defaultName": None, "nameDetails": []}
 
-print("hades2_save_provider_round21_ok")
+print("hades2_save_provider_ok")

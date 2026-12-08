@@ -39,7 +39,7 @@ Rules are tagged by how they are enforced:
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
    - Every shipping game module declares its manifest at `Modules/<id>/module.json` and MUST include `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
-   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and it and [`tests/test_module_contract_round13.py`](../../tests/test_module_contract_round13.py) validate the contracts.
+   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and [`tests/test_core_module_packaging_contract.py`](../../tests/test_core_module_packaging_contract.py) validates the reference module contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 3. **`@Observable` Model Read by Section Views (`#1112`)** `[Regression-tested]` `[Hard review rule]`
@@ -261,13 +261,13 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - Always run standalone Python scripts with temporary `HOME` and `TMPDIR`; [`Tools/run_linux_checks.sh`](../../Tools/run_linux_checks.sh) and [`Tools/run_macos_checks.sh`](../../Tools/run_macos_checks.sh) set isolated temporary roots automatically.
    - A temporary `HOME` does not isolate the built App: run App smoke checks as [`AGENTS.md`](../../AGENTS.md) hard rule 1 describes, with a temporary `TMPDIR`.
 
-2. **`git ls-files` Discovery & Platform Split** `[CI-enforced]`
-   - Both check runners collect tests via **`git ls-files`** — newly written untracked `tests/test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
+2. **`git ls-files` Discovery, Per-Game Ownership & Platform Split** `[CI-enforced]`
+   - Put module-owned tests, fixtures, helpers, and budgets under `Modules/<id>/tests/`; keep Core/shared contracts cleanly isolated under `tests/`. Both check runners collect tests via **`git ls-files`** — newly written untracked `test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
    - Tag macOS-only tests with `MGT_PLATFORM = "macos"` at module top level; keep all pure backend/codec/manifest/contract tests portable so Linux CI (`backend-contracts`) executes them. Native macOS fixture journeys inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
 
-3. **Required Checks & PR Workflow** `[CI-enforced]` `[Hard review rule]`
+3. **Required Checks & Per-Game CI Workflow** `[CI-enforced]` `[Hard review rule]`
    - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, which covers the module's backend package and declared Save provider from its manifest. CI verifies generated Swift bindings through the parity test in §2.2.
-   - Build & runtime lanes: `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh`.
+   - Build & runtime lanes: `bash Tools/run_linux_checks.sh [--scope core|<id>]`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh [--scope core|<id>]`. On single-module PRs, `Tools/ci_scope.py` scopes `backend-contracts` and `build` exclusively to the changed module (`--scope <id>` + diagnostic App verification); both Linux portable Swift checks and macOS Swift test modules cache compiled test artifacts per scope.
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 
 ---
