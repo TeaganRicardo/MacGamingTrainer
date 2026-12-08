@@ -297,8 +297,8 @@ for resolution_call in (1, 2):
             row.source_path.write_bytes(b"edited")
             inventory_calls = []
 
-            def glob_and_unlink(directory, pattern):
-                members = list(original_glob(directory, pattern))
+            def glob_and_unlink(directory, pattern, *args, **kwargs):
+                members = list(original_glob(directory, pattern, *args, **kwargs))
                 if directory == selected.parent and pattern == "*.sav":
                     inventory_calls.append(directory)
                     if len(inventory_calls) == resolution_call:

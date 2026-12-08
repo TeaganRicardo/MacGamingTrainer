@@ -161,8 +161,8 @@ def _validate_file(root_id, root, relative, *, vanished_allowed=()):
     key = (root_id, relative_path.as_posix())
     try:
         mode = candidate.lstat().st_mode
-    except FileNotFoundError as error:
-        if key in vanished_allowed:
+    except OSError as error:
+        if isinstance(error, FileNotFoundError) and key in vanished_allowed:
             return None
         raise SaveResolutionError('存档 Provider 返回的文件不存在或不是常规文件。') from error
     if not stat.S_ISREG(mode):

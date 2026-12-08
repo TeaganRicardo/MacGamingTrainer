@@ -1,6 +1,8 @@
+import errno
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Backend'))
@@ -116,6 +118,36 @@ except SaveResolutionError:
     pass
 else:
     raise AssertionError('Apply accepted a missing file that no glob had observed')
+
+
+# Failure to inspect an observed sibling is not a disappearance. Exercise
+# the regular-file metadata read separately from the earlier symlink check.
+unreadable = saves / 'Profile2.sav'
+unreadable.write_bytes(b'p2')
+denial = PermissionError(errno.EACCES, 'save fixture permission denied')
+original_is_symlink = Path.is_symlink
+original_lstat = Path.lstat
+
+
+def check_symlink(path):
+    return path != unreadable and original_is_symlink(path)
+
+
+def read_metadata(path):
+    if path == unreadable:
+        raise denial
+    return original_lstat(path)
+
+
+for scope in (None, owned):
+    with patch.object(Path, 'is_symlink', check_symlink), patch.object(Path, 'lstat', read_metadata):
+        try:
+            resolve_save_files(spec, owned_keys=scope)
+        except SaveResolutionError as error:
+            assert error.code == 'save_unsafe' and error.presentation == 'host.save.error.unsafe'
+            assert error.__cause__ is denial
+        else:
+            raise AssertionError('permission failure omitted an observed save member')
 
 
 class EscapeProvider(DefaultSaveProvider):
