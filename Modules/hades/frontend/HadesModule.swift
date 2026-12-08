@@ -344,6 +344,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        // Core invalidates the previous observation even when a launch
+        // notification follows discovery of the same PID. Only detached
+        // intents survive that boundary.
+        pendingGameSpeedIntents.removeAll(where: \.requiresTrustedTarget)
         // The definitive launch notification can follow discovery of this PID.
         if observation.isRunning, let pid = observation.processIdentifier, pid == runLogTargetPID { return }
         runLogTargetPID = observation.processIdentifier
@@ -580,10 +584,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         let requestID = UUID()
         if feature.isToggle, let enabled = value as? Bool {
             pendingFeatureIntents[feature] = PendingFeatureIntent(requestID: requestID, enabled: enabled)
-        } else if feature == .gameSpeed, let speed = value as? Double {
-            pendingGameSpeedIntents.append(PendingGameSpeed(requestID: requestID, value: speed))
         }
-        send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key) { [weak self] ok in
+        let speedIntent = feature == .gameSpeed ? (value as? Double).map { (requestID, $0) } : nil
+        send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key,
+             speedIntent: speedIntent) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
             if let self {
                 if self.pendingFeatureIntents[feature]?.requestID == requestID { self.pendingFeatureIntents[feature] = nil }
@@ -1269,7 +1273,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     private func send(_ request: HadesRequest, extraParams: [String: Any] = [:], operation: String,
                       announceSuccess: Bool = true, repeatableSpawn: Bool = false,
+                      speedIntent: (requestID: UUID, value: Double)? = nil,
                       completion: ((Bool) -> Void)? = nil) {
+        let needsTrustedTarget = request.command.requiresTrustedTarget(connected: connected)
+        if let speedIntent {
+            pendingGameSpeedIntents.append(PendingGameSpeed(requestID: speedIntent.requestID, value: speedIntent.value,
+                                                           requiresTrustedTarget: needsTrustedTarget))
+        }
         var payload = request.params
         for (key, value) in extraParams { payload[key] = value }
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
@@ -1279,7 +1289,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         session.send(request.command.rawValue, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
-                     requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
+                     requiresTrustedTarget: needsTrustedTarget,
                      requiresTargetOwnership: request.command == .launch
                          || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
                      completion: { [weak self] ok in
@@ -1538,6 +1548,7 @@ private struct PendingFeatureIntent {
 private struct PendingGameSpeed {
     let requestID: UUID
     let value: Double
+    let requiresTrustedTarget: Bool
 }
 
 private struct PendingBoonRarityIntent {

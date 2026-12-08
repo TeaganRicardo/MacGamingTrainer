@@ -31,7 +31,11 @@ for raw in sys.stdin:
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(req, sort_keys=True) + "\n")
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    if cmd == "apply_world_exit":
+    if cmd == "list_profiles":
+        hold = log_path.parent / "hold-profiles-read"
+        while hold.exists():
+            time.sleep(0.01)
+    elif cmd == "apply_world_exit":
         params = req.get("params", {})
         lease = {
             "room": params["room"],
@@ -63,7 +67,8 @@ for raw in sys.stdin:
             hold = pathlib.Path(__file__).parent / ("hold-speed-" + str(params["value"]))
             while hold.exists():
                 time.sleep(0.01)
-            features["gameSpeed"] = {"desired": params["value"], "actual": params["value"], "active": True}
+            actual = params["value"] if state["connected"] else None
+            features["gameSpeed"] = {"desired": params["value"], "actual": actual, "active": actual is not None}
         else:
             features[feature] = params.get("value")
         state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -79,7 +84,7 @@ for raw in sys.stdin:
         "moduleProtocolVersion": MODULE_VERSION,
         "gameID": "hades",
         "ok": True,
-        "result": {} if cmd == "catalog" else state,
+        "result": {"profiles": []} if cmd == "list_profiles" else {} if cmd == "catalog" else state,
     }
     print(json.dumps(reply), flush=True)
 '''
@@ -212,7 +217,9 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         let model = makeFixtureModel(HadesGameModule.self, session: session,
             logSink: TrainerLogSink(url: worker.deletingLastPathComponent().appendingPathComponent("fixture.log")),
             backendScriptURL: worker) {
-            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { playedSounds.append($0) })
+            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                              runLogDirectoryURL: worker.deletingLastPathComponent(),
+                              hotkeyFeedback: { playedSounds.append($0) })
         }
         wait("model backend ready") { model.backendAvailable && model.connected && !model.busy }
         check(model.selectedChamberObject == "trove" && model.canSelectChamberObject,
@@ -433,6 +440,46 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         model.performShortcut(HadesShortcutAction.invincibility.rawValue)
         wait("offline toggle settled") { !model.busy && playedSounds.count == 1 }
         check(playedSounds == [.deferred], "expected .deferred for offline toggle ON, got \(playedSounds)")
+
+        // Hold an independent read so the previous target's speed commands
+        // are still queued when the target exits and the next press is detached.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1, processIdentifier: 42))
+        session.targetLifetimeChanged()
+        try writeStateAndRefresh { state in
+            state["connected"] = true
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0]]
+        }
+        let holdProfiles = worker.deletingLastPathComponent().appendingPathComponent("hold-profiles-read")
+        try Data().write(to: holdProfiles)
+        model.listProfiles()
+        wait("independent read held") { sentCommands().last?["command"] as? String == "list_profiles" && model.busy }
+        playedSounds.removeAll()
+        let beforeSpeedTargetExit = speedRequests().count
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2 && speedRequests().count == beforeSpeedTargetExit,
+              "the attached speed fixture did not queue behind the read")
+        var detachedState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+        detachedState["connected"] = false
+        detachedState["heroReady"] = false
+        detachedState["features"] = ["gameSpeed": ["desired": 1.0]]
+        try JSONSerialization.data(withJSONObject: detachedState).write(to: stateURL, options: .atomic)
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 1))
+        session.invalidateTargetObservation()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(!model.connected && model.number(.gameSpeed) == 1.1 && playedSounds.isEmpty,
+              "the detached press counted speed requests for the retired target")
+        // A later observation must not discard an admitted detached intent.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 2, processIdentifier: 77))
+        session.targetLifetimeChanged()
+        check(model.number(.gameSpeed) == 1.1, "target launch discarded queued detached speed")
+        try FileManager.default.removeItem(at: holdProfiles)
+        wait("new detached speed settled after stale requests were refused") {
+            !model.busy && playedSounds.count == 3
+        }
+        check(Array(speedRequests().dropFirst(beforeSpeedTargetExit)) == [1.1] && model.number(.gameSpeed) == 1.1
+              && model.features["gameSpeed"]?.actualNumber == nil && playedSounds == [.rejected, .rejected, .completed],
+              "an attached request was replayed or the detached command did not settle independently")
 
         session.stop(suppressTerminationError: true)
         print("hades_shortcut_semantics_ok")
