@@ -22,7 +22,7 @@ if not SWIFTC or not PYTHON:
     raise SystemExit("swiftc/python3 required")
 
 WORKER = r'''
-import json, pathlib, sys
+import json, pathlib, sys, time
 log_path = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 state_path = pathlib.Path(__file__).with_suffix(".state.json")
 for raw in sys.stdin:
@@ -59,6 +59,10 @@ for raw in sys.stdin:
         feature = params.get("feature")
         features = state.setdefault("features", {})
         if feature == "gameSpeed":
+            # A test holds the reply for one requested speed until it removes the file.
+            hold = pathlib.Path(__file__).parent / ("hold-speed-" + str(params["value"]))
+            while hold.exists():
+                time.sleep(0.01)
             features["gameSpeed"] = {"desired": params["value"], "actual": params["value"], "active": True}
         else:
             features[feature] = params.get("value")
@@ -346,6 +350,43 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         model.performShortcut(HadesShortcutAction.decreaseGameSpeed.rawValue)
         pump(0.03)
         check(playedSounds == [.rejected], "expected .rejected when speed clamped at 0.0, got \(playedSounds)")
+
+        // 4e2. A second speed press steps from the first press's speed, and the
+        // first reply never moves it back (#1206 RG-16).
+        try writeStateAndRefresh { state in
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0, "active": false]]
+        }
+        check(model.number(.gameSpeed) == 1.0, "speed fixture did not start at 1.0")
+        func speedRequests() -> [Double] {
+            sentCommands().compactMap { command in
+                guard command["command"] as? String == "set_feature",
+                      let params = command["params"] as? [String: Any],
+                      params["feature"] as? String == "gameSpeed" else { return nil }
+                return params["value"] as? Double
+            }
+        }
+        let speedRequestsBefore = speedRequests().count
+        let holdFirst = worker.deletingLastPathComponent().appendingPathComponent("hold-speed-1.1")
+        let holdSecond = worker.deletingLastPathComponent().appendingPathComponent("hold-speed-1.2")
+        try Data().write(to: holdFirst)
+        try Data().write(to: holdSecond)
+        playedSounds.removeAll()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2, "a second speed press did not step from the first press: \(model.number(.gameSpeed))")
+        wait("first speed request held by the worker") { speedRequests().count == speedRequestsBefore + 1 }
+        try FileManager.default.removeItem(at: holdFirst)
+        wait("first speed reply projected while the second is held") {
+            speedRequests().count == speedRequestsBefore + 2 && model.features["gameSpeed"]?.number == 1.1
+        }
+        check(model.number(.gameSpeed) == 1.2, "the first speed reply moved the requested speed back")
+        try FileManager.default.removeItem(at: holdSecond)
+        wait("second speed reply settled") {
+            !model.busy && playedSounds.count == 2 && model.features["gameSpeed"]?.number == 1.2
+        }
+        check(Array(speedRequests().suffix(2)) == [1.1, 1.2] && model.number(.gameSpeed) == 1.2
+              && playedSounds == [.completed, .completed],
+              "rapid speed presses sent \(speedRequests().suffix(2)), ended at \(model.number(.gameSpeed)), sounds \(playedSounds)")
 
         // 4f. Disable All shortcut -> .disabled on success, and .deferred when disconnected toggle.
         playedSounds.removeAll()

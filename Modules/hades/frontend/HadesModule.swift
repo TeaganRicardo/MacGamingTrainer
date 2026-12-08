@@ -34,6 +34,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// Optimistic toggle intent while its request is in flight. The reply's
     /// observation replaces it; a newer intent is never rolled back by an older reply.
     @Published private var pendingFeatureIntents: [HadesFeature: PendingFeatureIntent] = [:]
+    /// The speed this instance last asked for, while that request is in flight.
+    /// Speed shortcuts step from it; an older reply never moves it back.
+    @Published private var pendingGameSpeed: PendingGameSpeed?
     @Published private var pendingBoonRarityIntent: PendingBoonRarityIntent?
     @Published private var pendingBlockingRequests = 0
     @Published private var pendingRepeatableSpawns = 0
@@ -270,6 +273,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func backendWillRestart() {
         backendRestartGeneration &+= 1
         pendingFeatureIntents.removeAll()
+        pendingGameSpeed = nil
         pendingBoonRarityIntent = nil
         pendingBlockingRequests = 0
         pendingRepeatableSpawns = 0
@@ -466,7 +470,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         pendingFeatureIntents[feature]?.enabled ?? features[feature.rawValue]?.bool ?? false
     }
     func isActive(_ feature: HadesFeature) -> Bool { activeFeatures[feature.rawValue] ?? false }
-    func number(_ feature: HadesFeature) -> Double { features[feature.rawValue]?.number ?? feature.neutralValue }
+    func number(_ feature: HadesFeature) -> Double {
+        if feature == .gameSpeed, let pendingGameSpeed { return pendingGameSpeed.value }
+        return features[feature.rawValue]?.number ?? feature.neutralValue
+    }
     func observed(_ value: HadesHeroValue) -> Double? {
         switch value {
         case .health: health
@@ -570,16 +577,17 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             completion?(false)
             return
         }
-        var requestID: UUID?
+        let requestID = UUID()
         if feature.isToggle, let enabled = value as? Bool {
-            let intent = PendingFeatureIntent(requestID: UUID(), enabled: enabled)
-            pendingFeatureIntents[feature] = intent
-            requestID = intent.requestID
+            pendingFeatureIntents[feature] = PendingFeatureIntent(requestID: requestID, enabled: enabled)
+        } else if feature == .gameSpeed, let speed = value as? Double {
+            pendingGameSpeed = PendingGameSpeed(requestID: requestID, value: speed)
         }
         send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
-            if let self, let requestID, self.pendingFeatureIntents[feature]?.requestID == requestID {
-                self.pendingFeatureIntents[feature] = nil
+            if let self {
+                if self.pendingFeatureIntents[feature]?.requestID == requestID { self.pendingFeatureIntents[feature] = nil }
+                if self.pendingGameSpeed?.requestID == requestID { self.pendingGameSpeed = nil }
             }
             completion?(ok)
         }
@@ -1522,6 +1530,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 private struct PendingFeatureIntent {
     let requestID: UUID
     let enabled: Bool
+}
+
+private struct PendingGameSpeed {
+    let requestID: UUID
+    let value: Double
 }
 
 private struct PendingBoonRarityIntent {
