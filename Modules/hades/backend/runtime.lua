@@ -3213,37 +3213,41 @@ world = (function()
     return runtime.status()
   end
 
+  local function hasNativeSellMenu()
+    return type(OpenSellTraitMenu) == "function" and type(thread) == "function" and type(IsScreenOpen) == "function"
+  end
+
   function api.canOpenSellTraits()
     local unit = hero()
     if unit == nil or unit.IsDead == true or isHubScene() or currentRoom() == nil then
       return false
     end
-    if type(OpenSellTraitMenu) ~= "function" or type(thread) ~= "function" then
+    if not hasNativeSellMenu() then
       return false
     end
     if type(ActiveScreens) == "table" and next(ActiveScreens) ~= nil then
       return false
     end
-    if type(IsScreenOpen) == "function" and IsScreenOpen("SellTraitMenu") then
-      return false
-    end
-    return true
+    return not IsScreenOpen("SellTraitMenu")
   end
   function runtime.open_sell_traits()
     requireHero()
     assert(not isHubScene() and currentRoom() ~= nil, "hades.error.worldUnavailable")
-    assert(type(OpenSellTraitMenu) == "function" and type(thread) == "function",
-      "hades.error.sellDataUnavailable")
-    if (type(ActiveScreens) == "table" and next(ActiveScreens) ~= nil)
-        or (type(IsScreenOpen) == "function" and IsScreenOpen("SellTraitMenu")) then
+    assert(hasNativeSellMenu(), "hades.error.sellDataUnavailable")
+    local openMenu, isScreenOpen = OpenSellTraitMenu, IsScreenOpen
+    if (type(ActiveScreens) == "table" and next(ActiveScreens) ~= nil) or isScreenOpen("SellTraitMenu") then
       error("hades.error.sellScreenBusy", 0)
     end
-    thread(OpenSellTraitMenu)
-    -- The game's thread() runs the menu until its first wait, and the menu
-    -- marks itself open before that. Success reports the menu the game shows,
-    -- not the dispatch.
-    assert(type(IsScreenOpen) == "function" and IsScreenOpen("SellTraitMenu"),
-      "hades.error.sellScreenNotOpened")
+    local finished = false
+    thread(function()
+      openMenu()
+      finished = true
+    end)
+    -- The native menu marks itself open before its first wait. If the flag is
+    -- absent and the callback is still pending, the outcome is unknown.
+    if not isScreenOpen("SellTraitMenu") then
+      error(finished and "hades.error.sellScreenNotOpened" or "hades.error.outcomeUnknown", 0)
+    end
     return runtime.status()
   end
 

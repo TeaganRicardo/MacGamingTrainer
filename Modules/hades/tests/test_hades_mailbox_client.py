@@ -141,17 +141,30 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
         t.join(timeout=2)
         assert not mb.tainted and mb._pending_sequence is None
 
-    # 5. Unexpected mutating error poisons and refuses replay
-    t = run_consumer_once(ERROR, 2, b"boom")
-    try:
-        mb.execute('return "{}"', mutating=True)
-    except AdapterError as error:
-        assert error.code == "outcome_unknown" and error.presentation == "hades.error.outcomeUnknown"
-    else:
-        raise AssertionError("unexpected mutating error was not unknown")
-    t.join(timeout=2)
-    assert mb.tainted
     mb.close()
+
+    # 5. Unexpected mutating errors and explicit unknowns (e.g. a Sell Boons
+    # callback still pending before its screen opens) poison and prevent replay.
+    for payload in (b"boom", b"hades.error.outcomeUnknown"):
+        pending = HadesCommandMailbox(shared_lib, os.getpid(), alive=lambda: True)
+        pending.installed_in_target()
+        t = run_consumer_once(ERROR, 2, payload, target_mailbox=pending)
+        try:
+            pending.execute('return "{}"', mutating=True)
+        except AdapterError as error:
+            assert error.code == "outcome_unknown" and error.presentation == "hades.error.outcomeUnknown"
+        else:
+            raise AssertionError("mutating error was not unknown")
+        t.join(timeout=2)
+        assert pending.tainted
+        with patch.object(pending, "_call", side_effect=AssertionError("unknown outcome was replayed")):
+            try:
+                pending.execute('return "{}"', mutating=True)
+            except AdapterError as error:
+                assert error.code == "restart_required" and error.presentation == "hades.error.restartRequired"
+            else:
+                raise AssertionError("mutation after an unknown outcome was allowed")
+        pending.close()
 
     # 6. Transport _execute_mailbox & detach real-PID SIGCONT guard
     fake_lldb = types.SimpleNamespace(

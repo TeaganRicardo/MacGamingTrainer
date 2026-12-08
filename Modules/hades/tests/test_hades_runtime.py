@@ -2468,20 +2468,32 @@ assert(openedSellMenu == 1 and IsScreenOpen("SellTraitMenu") and afterOpen.canOp
 expectError("hades.error.sellScreenBusy", function() runtime.open_sell_traits() end)
 assert(openedSellMenu == 1, "an open Pool of Purging was opened again")
 
--- A native return that shows no menu is not success, whether the menu never
--- opens or would open after a later wait. A retry never opens a second one.
+-- Without the screen observer the backend must not dispatch at all.
 ActiveScreens = {}
+local nativeIsScreenOpen = IsScreenOpen
+IsScreenOpen = nil
+assert(runtime.status().canOpenSellTraits == false)
+expectError("hades.error.sellDataUnavailable", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 1 and next(ActiveScreens) == nil, "unobservable menu callback was dispatched")
+IsScreenOpen = nativeIsScreenOpen
+
+-- A finished callback that never opened a menu is a known refusal.
 function OpenSellTraitMenu() openedSellMenu = openedSellMenu + 1 end
 expectError("hades.error.sellScreenNotOpened", function() runtime.open_sell_traits() end)
 assert(openedSellMenu == 2 and not IsScreenOpen("SellTraitMenu"))
+
+-- Before the deferred marker exists, the outcome is unknown, not retryable.
+-- The mailbox test checks that this receipt blocks a repeat before any new dispatch.
+local queuedBefore = #_threads
 function OpenSellTraitMenu()
   openedSellMenu = openedSellMenu + 1
   wait(0.5)
   ActiveScreens.SellTraitMenu = {}
 end
-expectError("hades.error.sellScreenNotOpened", function() runtime.open_sell_traits() end)
-assert(openedSellMenu == 3)
-ActiveScreens.SellTraitMenu = {}
+expectError("hades.error.outcomeUnknown", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 3 and #_threads == queuedBefore + 1 and not IsScreenOpen("SellTraitMenu"))
+local delayedMenu = table.remove(_threads)
+assert(resume(delayedMenu.thread, _workingThreads) == "done" and IsScreenOpen("SellTraitMenu"))
 expectError("hades.error.sellScreenBusy", function() runtime.open_sell_traits() end)
 assert(openedSellMenu == 3, "a delayed Pool of Purging was opened again")
 function OpenSellTraitMenu()
