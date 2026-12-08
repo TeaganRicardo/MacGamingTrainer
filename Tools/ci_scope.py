@@ -38,8 +38,16 @@ def path_owner(path: str, modules: set[str]) -> str | None:
 def changed_paths(base: str, root: Path) -> list[str]:
     base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
     # Without rename detection a move lists both paths, so each end is classified.
-    changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
-    return list(filter(None, changes.split("\0")))
+    changes = git(root, "diff", "--no-ext-diff", "--no-renames", "--raw", "-z", base_sha, "HEAD", "--")
+    fields = changes.split("\0")
+    paths = []
+    for metadata, path in zip(fields[::2], fields[1::2]):
+        old_mode, new_mode = metadata[1:].split()[:2]
+        # A changed link may redirect a packaged resource from outside its declared path.
+        if "120000" in (old_mode, new_mode):
+            raise ValueError(f"symbolic link changed at {path}")
+        paths.append(path)
+    return paths
 
 
 def isolated_module(paths: list[str], modules: set[str]) -> tuple[str | None, str]:
