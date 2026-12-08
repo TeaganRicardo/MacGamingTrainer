@@ -48,8 +48,8 @@ Rules are tagged by how they are enforced:
    - **Never** set `.preferredColorScheme(...)` per module view, sheet, or row to fix dark-mode rendering, and **never** use translucent light/glass materials that bypass the opaque graphite palette.
 
 2. **Single Product Accent Color Owner** `[Regression-tested]`
-   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L70) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
-   - `.pickerStyle(.menu)` applies `.tint(theme.accent)` via [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L31-L37) so SwiftUI-rendered popups keep product purple even when macOS System Settings uses a non-Multicolor system accent.
+   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L77) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
+   - `.tint(theme.accent)` is scoped to accent-bearing controls ([`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L158), latched [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L211-L215), [`TrainerToggleControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L55), and [`TrainerCheckboxControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L86)) rather than window roots or [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L26-L32), so SwiftUI `Picker`s keep neutral native dark chrome matching `TrainerNestedPopupButton` and unlatched `.bordered` buttons stay neutral under macOS 26+ SDK rendering.
 
 3. **All Colors, Surfaces & Borders Come from `@Environment(\.trainerTheme)`** `[Hard review rule]`
    - Never hardcode background hex/RGB colors or custom corner radii in a game module. Use [`.trainerSurface(_:cornerRadius:)`](../../Sources/Core/UI/TrainerTheme.swift#L243-L302) or `.trainerPanel()` on [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L66-L139):
@@ -124,7 +124,7 @@ Rules are tagged by how they are enforced:
 
    | Category | Token / View | Exact Specification |
    | --- | --- | --- |
-   | Main Window | `Window` scene | Default `1160 × 860`, `.windowResizability(.contentMinSize)`, `titlebarAppearsTransparent = true`, `backgroundColor = .clear` |
+   | Main Window | `Window` scene | Default `1160 × 860`, `.windowResizability(.contentMinSize)`, `.windowStyle(.hiddenTitleBar)`, `.windowToolbarStyle(.unified)`, `.toolbarBackground(.hidden, for: .windowToolbar)`, `backgroundColor = .clear` |
    | Viewport Minimum | `TrainerHostView` | `contentMinWidth: 760`, `contentMinHeight: 740` |
    | Sidebar | `TrainerSidebar` | `sidebarWidth: 260`, `sidebarPadding: 18`, `sidebarCardPadding: 14` |
    | Page & Sections | `TrainerWorkbenchViewport`, `TrainerSection` | `pagePadding: 28`, `pageSpacing: 22`, `sectionSpacing: 12`, `panelPadding: 20` |
@@ -166,13 +166,13 @@ Rules are tagged by how they are enforced:
 1. **Single Presentation Owner & Accessibility Titles** `[Regression-tested]` `[Hard review rule]`
    - Every in-window SwiftUI `Picker` MUST supply a real localized accessibility title (`Picker(text("..."), selection: ...)`, **never `Picker("", ...)`**), apply `.labelsHidden()` when a sibling label owns the row title, and use [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48).
    - Attach [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48) on `TrainerNestedPopupButton` too (matching [`Hades2View.swift`](../../Modules/hades2/frontend/Hades2View.swift#L1525-L1526)) so width allocation, availability state, and animation suppression align cleanly with sibling `Picker`s.
-   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L141-L196)):
+   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L183-L237)), all applying macOS 26+ `.buttonSizing(.flexible)` so native popups fill their allocated width:
      - `.compactValue`: fixed `152pt` (comparison/slot selectors)
      - `.rowValue`: fixed `216pt` (standard row selectors, Save Editor domain picker)
-     - `.rowAction`: `minWidth: 216pt`, `maxWidth: .infinity`, macOS 26+ `.buttonSizing(.flexible)` (single-picker action rows)
-     - `.layoutAllocated`: width proposed by custom parent `Layout`, macOS 26+ `.buttonSizing(.flexible)` (dual selectors inside `TrainerPickerActionLayout`, `TrainerDualPickerActionRow`, or `TrainerDualInlinePickerLayout`, ensuring paired comparison pickers share balanced columns)
+     - `.rowAction`: `minWidth: 216pt`, `maxWidth: .infinity` (single-picker action rows)
+     - `.layoutAllocated`: width proposed by custom parent `Layout` (dual selectors inside `TrainerPickerActionLayout`, `TrainerDualPickerActionRow`, or `TrainerDualInlinePickerLayout`, ensuring paired comparison pickers share balanced columns)
      - `.form`: `minWidth: 216pt`, `idealWidth: 288pt`, `maxWidth: 288pt` (Save Editor source/target bar, sheet forms)
-     - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity`, macOS 26+ `.buttonSizing(.flexible)` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
+     - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
 
 2. **Hard Prohibitions on `Picker`** `[Regression-tested]` `[Hard review rule]`
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
