@@ -548,55 +548,59 @@ private struct HadesCatalogView: View {
     }
 
     private var acquisitionSettingsRow: some View {
-        HStack(spacing: 6) {
-            Text(text("hades.level"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            TrainerNumberField(
-                text: $model.acquisitionLevel,
-                accessibilityLabel: text("hades.level"),
-                accessibilityIdentifier: "hades.acquisition.level",
-                width: theme.inlineFieldWidth,
-                enabled: model.acquisitionSupportsLevel,
-                onCommit: { completion in
-                    guard let level = Int(completion.text), (1...100).contains(level) else {
-                        return completion.rejected(message: text("hades.error.invalidValue"))
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Text(text("hades.level"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                TrainerNumberField(
+                    text: $model.acquisitionLevel,
+                    accessibilityLabel: text("hades.level"),
+                    accessibilityIdentifier: "hades.acquisition.level",
+                    width: theme.inlineFieldWidth,
+                    enabled: model.acquisitionSupportsLevel,
+                    onCommit: { completion in
+                        guard let level = Int(completion.text), (1...100).contains(level) else {
+                            return completion.rejected(message: text("hades.error.invalidValue"))
+                        }
+                        return String(level)
                     }
-                    return String(level)
-                }
-            )
-            .id(model.acquisitionTarget.rawValue + "|" +
-                (model.acquisitionTarget == .exact ? model.selectedExactTrait : model.selectedChaosBlessing))
-
-            Text(text("hades.rarity"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            Picker(text("hades.rarity"), selection: Binding(
-                get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
-                set: { model.selectAcquisitionRarity($0) }
-            )) {
-                if !model.acquisitionAllowsCallerRarity {
-                    Text(text("hades.acquisition.gameControlled")).tag("")
-                }
-                ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
-                    Text(text("hades.rarity.\(rarity)")).tag(rarity)
-                }
+                )
+                .id(model.acquisitionTarget.rawValue + "|" +
+                    (model.acquisitionTarget == .exact ? model.selectedExactTrait : model.selectedChaosBlessing))
             }
-            .labelsHidden()
-            .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
 
-            if model.acquisitionRarityAdjustment != .none {
-                Text(model.acquisitionAllowsCallerRarity
-                     ? text("hades.acquisition.rarityAdjustedCompact") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                     : text("hades.acquisition.gameControlledCompact"))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 88, alignment: .leading)
-                    .help(model.acquisitionAllowsCallerRarity
-                        ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                        : text("hades.acquisition.gameControlledHint"))
-                    .accessibilityIdentifier("hades.acquisition.adjustment")
+            HStack(spacing: 6) {
+                Text(text("hades.rarity"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                Picker(text("hades.rarity"), selection: Binding(
+                    get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
+                    set: { model.selectAcquisitionRarity($0) }
+                )) {
+                    if !model.acquisitionAllowsCallerRarity {
+                        Text(text("hades.acquisition.gameControlled")).tag("")
+                    }
+                    ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
+                        Text(text("hades.rarity.\(rarity)")).tag(rarity)
+                    }
+                }
+                .labelsHidden()
+                .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
+
+                if model.acquisitionRarityAdjustment != .none {
+                    Text(model.acquisitionAllowsCallerRarity
+                         ? text("hades.acquisition.rarityAdjustedCompact") + " " + text("hades.rarity.\(model.acquisitionRarity)")
+                         : text("hades.acquisition.gameControlledCompact"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 88, alignment: .leading)
+                        .help(model.acquisitionAllowsCallerRarity
+                            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
+                            : text("hades.acquisition.gameControlledHint"))
+                        .accessibilityIdentifier("hades.acquisition.adjustment")
+                }
             }
         }
     }
@@ -640,7 +644,7 @@ private struct HadesCatalogView: View {
     }
 
     private var chaosRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             TrainerDualInlinePickerLayout(
             minimumPickerWidth: 144,
             maximumPickerWidth: theme.pickerActionMaxWidth,
@@ -740,7 +744,7 @@ private struct HadesCatalogView: View {
         ) {
             acquisitionSettingsRow
         } rows: {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 chaosRow
                 exactRow
             }

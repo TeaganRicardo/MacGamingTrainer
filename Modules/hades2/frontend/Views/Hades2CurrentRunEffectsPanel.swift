@@ -286,38 +286,40 @@ struct Hades2CurrentRunEffectsPanel: View {
     @ViewBuilder
     private func currentRunTraitContextualControls(_ trait: CurrentRunTrait) -> some View {
         if trait.hasTemporaryContextualControls {
-            HStack(spacing: 6) {
-                Text(text("hades2.traits.remainingUses"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                TrainerNumberField(
-                    text: draft(.traitRemainingUses),
-                    placeholder: "—",
-                    accessibilityLabel: text("hades2.traits.remainingUses"),
-                    width: theme.inlineFieldWidth,
-                    enabled: model.canMutateTraits && trait.canSetRemainingUses,
-                    onEditingChanged: tracking(.traitRemainingUses),
-                    onCommit: { completion in
-                        guard completion.changed else { return completion.text }
-                        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let uses = Int(raw), (1...999_999).contains(uses) else {
-                            return completion.rejected(message: text("hades2.input.invalid"))
+            HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
+                HStack(spacing: 6) {
+                    Text(text("hades2.traits.remainingUses"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    TrainerNumberField(
+                        text: draft(.traitRemainingUses),
+                        placeholder: "—",
+                        accessibilityLabel: text("hades2.traits.remainingUses"),
+                        width: theme.inlineFieldWidth,
+                        enabled: model.canMutateTraits && trait.canSetRemainingUses,
+                        onEditingChanged: tracking(.traitRemainingUses),
+                        onCommit: { completion in
+                            guard completion.changed else { return completion.text }
+                            let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard let uses = Int(raw), (1...999_999).contains(uses) else {
+                                return completion.rejected(message: text("hades2.input.invalid"))
+                            }
+                            return String(uses)
                         }
-                        return String(uses)
-                    }
-                )
-                .id(trait.id)
-
-                TrainerSecondaryActionButton(
-                    title: text("hades2.traits.apply"),
-                    enabled: canApplyTraitRemainingUses(trait),
-                    widthRole: .compactRow
-                ) {
-                    model.setTraitRemainingUses(
-                        trait,
-                        targetRemainingUses: drafts[.traitRemainingUses]
                     )
+                    .id(trait.id)
+
+                    TrainerSecondaryActionButton(
+                        title: text("hades2.traits.apply"),
+                        enabled: canApplyTraitRemainingUses(trait),
+                        widthRole: .compactRow
+                    ) {
+                        model.setTraitRemainingUses(
+                            trait,
+                            targetRemainingUses: drafts[.traitRemainingUses]
+                        )
+                    }
                 }
 
                 TrainerSecondaryActionButton(

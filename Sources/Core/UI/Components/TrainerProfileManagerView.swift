@@ -121,7 +121,7 @@ package struct TrainerProfileManagerView: View {
                 Text(warning).font(.caption).foregroundStyle(theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: theme.compactControlSpacing) {
                 TrainerTextField(title: labels.name, text: $selection.draftName)
                     .frame(maxWidth: .infinity)
                 TrainerPrimaryActionButton(title: labels.save,

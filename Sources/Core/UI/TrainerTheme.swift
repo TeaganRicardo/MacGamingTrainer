@@ -339,9 +339,19 @@ private struct TrainerPanelModifier: ViewModifier {
     let padding: CGFloat?
     let cornerRadius: CGFloat?
 
+    @ViewBuilder
+    private func padded(_ content: Content) -> some View {
+        if let padding {
+            content.padding(padding)
+        } else {
+            content
+                .padding(.horizontal, theme.rowHorizontalPadding)
+                .padding(.vertical, theme.panelPadding)
+        }
+    }
+
     func body(content: Content) -> some View {
-        content
-            .padding(padding ?? theme.panelPadding)
+        padded(content)
             .trainerSurface(.panel, cornerRadius: cornerRadius ?? theme.panelCornerRadius)
     }
 }

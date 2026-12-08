@@ -33,7 +33,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
 
     package var body: some View {
         VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 TrainerIconLabel(
                     title: title,
                     icon: icon,

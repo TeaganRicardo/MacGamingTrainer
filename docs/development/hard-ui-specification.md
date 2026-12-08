@@ -127,7 +127,7 @@ Rules are tagged by how they are enforced:
    | Main Window | `Window` scene | Default `1160 × 860`, `.windowResizability(.contentMinSize)`, `titlebarAppearsTransparent = true`, `backgroundColor = .clear` |
    | Viewport Minimum | `TrainerHostView` | `contentMinWidth: 760`, `contentMinHeight: 740` |
    | Sidebar | `TrainerSidebar` | `sidebarWidth: 260`, `sidebarPadding: 18`, `sidebarCardPadding: 14` |
-   | Page & Sections | `TrainerWorkbenchViewport`, `TrainerSection` | `pagePadding: 28`, `pageSpacing: 22`, `sectionSpacing: 12`, `panelPadding: 20` |
+   | Page & Sections | `TrainerWorkbenchViewport`, `TrainerSection`, `.trainerPanel()` | `pagePadding: 28`, `pageSpacing: 22`, `sectionSpacing: 12`, `panelPadding: 20` (default panel horizontal padding uses `rowHorizontalPadding: 22`) |
    | Rows & Icons | `TrainerRow`, `TrainerIconLabel` | `rowHorizontalPadding: 22`, `rowMinimumHeight: 64`, `inlineRowVerticalPadding: 10`, `rowContentSpacing: 16`, `rowIconSpacing: 14`, badge box `40 × 40` (`rowIconSize`), glyph `20 × 20` (`rowGlyphSize`), bg opacity `0.12` active / `0.045` idle |
    | Radii | `.continuous` rounded rects | `panelCornerRadius: 12`, `cardCornerRadius: 10`, `controlCornerRadius: 8`, `compactCornerRadius: 6` |
    | Action Widths | `TrainerActionWidthRole` | `connectionActionWidth: 160`, `compactActionWidth: 88`, `shortcutBadgeMinimumWidth: 52`, `shortcutCaptureWidth: 180` |

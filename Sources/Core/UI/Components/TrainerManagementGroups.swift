@@ -245,8 +245,8 @@ package struct TrainerManagementGroups: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: theme.controlPadding) { buttons(row.actions) }
-                            VStack(alignment: .leading, spacing: theme.controlPadding) { buttons(row.actions) }
+                            HStack(spacing: theme.compactControlSpacing) { buttons(row.actions) }
+                            VStack(alignment: .leading, spacing: theme.compactControlSpacing) { buttons(row.actions) }
                         }
                     }
                 }

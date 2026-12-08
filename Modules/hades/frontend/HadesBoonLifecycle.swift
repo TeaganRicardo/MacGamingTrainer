@@ -18,44 +18,46 @@ struct HadesEffectLifecycleControls: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
             if let remaining = trait.remainingUses {
-                Text(text("hades.remainingUses"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(text("hades.remainingUses"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
-                TrainerNumberField(
-                    text: Binding(get: { uses.text }, set: { uses.update($0) }),
-                    accessibilityLabel: text("hades.remainingUses"),
-                    width: theme.inlineFieldWidth,
-                    enabled: model.canMutate && trait.canSetUses == true,
-                    onEditingChanged: { active in
-                        if active { uses.begin(target: model.target) } else { uses.end() }
-                    },
-                    onCommit: { completed in
-                        guard completed.changed else { return completed.text }
-                        guard let value = Int(completed.text), (0...1000).contains(value) else {
-                            model.rejectInvalidValue()
-                            return completed.rejected(message: text("hades.error.invalidValue"))
+                    TrainerNumberField(
+                        text: Binding(get: { uses.text }, set: { uses.update($0) }),
+                        accessibilityLabel: text("hades.remainingUses"),
+                        width: theme.inlineFieldWidth,
+                        enabled: model.canMutate && trait.canSetUses == true,
+                        onEditingChanged: { active in
+                            if active { uses.begin(target: model.target) } else { uses.end() }
+                        },
+                        onCommit: { completed in
+                            guard completed.changed else { return completed.text }
+                            guard let value = Int(completed.text), (0...1000).contains(value) else {
+                                model.rejectInvalidValue()
+                                return completed.rejected(message: text("hades.error.invalidValue"))
+                            }
+                            return String(value)
                         }
-                        return String(value)
-                    }
-                )
+                    )
 
-                TrainerSecondaryActionButton(
-                    title: text("hades.apply"),
-                    enabled: canApplyUses,
-                    widthRole: .compactRow
-                ) {
-                    guard let value = Int(uses.text), (0...1000).contains(value) else {
-                        model.rejectInvalidValue()
-                        return
+                    TrainerSecondaryActionButton(
+                        title: text("hades.apply"),
+                        enabled: canApplyUses,
+                        widthRole: .compactRow
+                    ) {
+                        guard let value = Int(uses.text), (0...1000).contains(value) else {
+                            model.rejectInvalidValue()
+                            return
+                        }
+                        model.setTraitUses(trait, uses: value, target: uses.target ?? model.target)
                     }
-                    model.setTraitUses(trait, uses: value, target: uses.target ?? model.target)
-                }
-                .onChange(of: remaining, initial: true) { _, value in
-                    uses.observe(Double(value))
+                    .onChange(of: remaining, initial: true) { _, value in
+                        uses.observe(Double(value))
+                    }
                 }
             }
 

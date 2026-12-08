@@ -72,24 +72,26 @@ package struct TrainerPercentageSettingRow: View {
             emphasized: hasOverride,
             helpText: probabilityHelp
         ) {
-            TrainerNumberField(
-                text: $input,
-                placeholder: nativeLabel,
-                accessibilityLabel: title + " " + probabilityLabel,
-                width: theme.occurrenceFieldWidth,
-                enabled: enabled,
-                onEditingChanged: onEditingChanged,
-                onCommit: onCommit
-            )
-            .help(probabilityHelp)
-            Text(input.isEmpty ? "" : "%")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
-            if hasOverride {
-                TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
-            } else {
-                TrainerLockSlot()
+            HStack(spacing: 6) {
+                TrainerNumberField(
+                    text: $input,
+                    placeholder: nativeLabel,
+                    accessibilityLabel: title + " " + probabilityLabel,
+                    width: theme.occurrenceFieldWidth,
+                    enabled: enabled,
+                    onEditingChanged: onEditingChanged,
+                    onCommit: onCommit
+                )
+                .help(probabilityHelp)
+                Text(input.isEmpty ? "" : "%")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                if hasOverride {
+                    TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
+                } else {
+                    TrainerLockSlot()
+                }
             }
             if let onAction, let actionLabel {
                 TrainerShortcutBadgeSlot(text: actionShortcutText)
