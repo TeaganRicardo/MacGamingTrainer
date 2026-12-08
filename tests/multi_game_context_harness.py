@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 
-from fixture_budgets.multi_game import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from reference_module_project import stage_project
 from swift_test_compiler import compile_swift_test
@@ -127,8 +127,8 @@ func navigationPump(_ seconds: TimeInterval) {
             precondition(owner.accepts(owner.capture(.query)) && focusedDraft == "new document draft",
                          "\(game): new document cannot issue a fresh request")
         }
-        verifySaveEditorReplies("Hades I")
-        verifySaveEditorReplies("Hades II")
+        verifySaveEditorReplies("Alpha Game")
+        verifySaveEditorReplies("Beta Game")
 
         let server = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])

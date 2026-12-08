@@ -247,7 +247,7 @@ def test_structured_edit_session_owns_the_complete_recoverable_lifecycle():
 
         # KeyboardInterrupt during rollback has no exception.recovery_path.
         # Core must discover the new retained recovery directory and lock the
-        # same session rather than relying on the Hades I-only error attribute.
+        # same session rather than relying on a module-specific error attribute.
         saves, service, original = environment(base / "rollback-interrupted")
         session = open_session(service)
         calls = []

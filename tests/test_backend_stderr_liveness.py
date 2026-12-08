@@ -1,7 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.core_runtime import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 """Backend stderr read/flush must remain live with an open, quiet worker."""
 import os
@@ -30,6 +30,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--game", required=True)
 p.parse_args()
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
+os.write(1, b'{"ready":true}\n')
 for _ in range(64):
     os.write(2, b"L" * 4096)
 time.sleep(30)
@@ -66,12 +67,15 @@ let backend = BackendProcess(
     maxStderrBufferBytes: 8_192,
     forceKillDelay: 0.1
 )
+var started = false
 var terminated = false
 var delivered = [String]()
 try backend.start(
     scriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
     gameID: "quiet-worker",
-    onMessage: { _ in },
+    onMessage: { message in
+        if message["ready"] as? Bool == true { started = true }
+    },
     onProtocolError: { fail("unexpected stdout protocol error: \($0)") },
     onStderr: { message in
         if message.utf8.count > 10_000 { fail("one stderr delivery exceeded its buffer budget") }
@@ -79,6 +83,11 @@ try backend.start(
     },
     onTermination: { _ in terminated = true }
 )
+let startDeadline = Date().addingTimeInterval(5)
+while !started && Date() < startDeadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+}
+if !started { fail("quiet worker did not start") }
 
 // Keep main blocked while the worker produces a burst: readiness callbacks
 // can accumulate on the serial queue, and the worker then remains alive.

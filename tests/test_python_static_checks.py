@@ -17,6 +17,7 @@ from reference_module_project import MODULE_ID, ROOT, create_project, tool
 sys.path.insert(0, str(ROOT / "Tools"))
 from module_inventory import discover_module_manifests
 
+SECOND_MODULE_ID = "beta_fixture"
 PROVIDER = f"games.{MODULE_ID}.saves.provider:SlotSaveProvider"
 PROVIDER_SOURCE = """\
 from core.save_resolution import DefaultSaveProvider, ResolvedSaveFile
@@ -40,8 +41,8 @@ def stages(completed):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def listing(checkout):
-    completed = static_checks(checkout, "--list")
+def listing(checkout, *arguments):
+    completed = static_checks(checkout, "--list", *arguments)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     return json.loads(completed.stdout)
 
@@ -72,12 +73,49 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
     module = create_project(checkout)
     shutil.copytree(ROOT / "Backend/debugger", checkout / "Backend/debugger", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "pyproject.toml", checkout / "pyproject.toml")
-    # Every real module comes along, so the Reference-derived module is an additional one.
-    for game_id, real_manifest in real_modules.items():
-        source = json.loads(real_manifest.read_text(encoding="utf-8"))["backend"]["sourceDirectory"]
-        target = checkout / "Modules" / game_id
-        shutil.copytree(real_manifest.parent / source, target / source, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(real_manifest, target / "module.json")
+    # Add a second synthetic module instead of copying real game modules so Core tests stay game-agnostic.
+    beta_root = checkout / "Modules" / SECOND_MODULE_ID
+    (beta_root / "backend/saves").mkdir(parents=True)
+    (beta_root / "frontend").mkdir(parents=True)
+    (beta_root / "backend/__init__.py").write_text("", encoding="utf-8")
+    (beta_root / "backend/adapter.py").write_text("class BetaAdapter:\n    pass\n", encoding="utf-8")
+    (beta_root / "backend/saves/__init__.py").write_text("", encoding="utf-8")
+    (beta_root / "backend/saves/provider.py").write_text(
+        "from core.save_resolution import DefaultSaveProvider\n\n\n"
+        "class BetaSaveProvider(DefaultSaveProvider):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    (beta_root / "module.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "id": SECOND_MODULE_ID,
+                "displayName": "Beta Fixture",
+                "protocolVersion": 1,
+                "backend": {"sourceDirectory": "backend", "adapter": f"games.{SECOND_MODULE_ID}.adapter:BetaAdapter"},
+                "frontend": {
+                    "sourceDirectory": "frontend",
+                    "swiftModule": "BetaFixture",
+                    "moduleType": "BetaFixtureGameModule",
+                    "architectures": [],
+                    "minimumMacOS": "14.0",
+                },
+                "targetApplication": {
+                    "processName": "Beta Fixture",
+                    "bundleIdentifier": "com.example.macgamingtrainer.beta-target",
+                },
+                "saveManagement": {
+                    "roots": [{"id": "main", "path": "~/BetaFixture/Saves", "include": ["*.json"]}],
+                    "provider": f"games.{SECOND_MODULE_ID}.saves.provider:BetaSaveProvider",
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    expected_modules = {MODULE_ID, SECOND_MODULE_ID}
 
     # A nested backend package and a provider in a nested module with a new name.
     manifest_path = module / "module.json"
@@ -105,11 +143,11 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
     declare()
     synthetic = f"Modules/{MODULE_ID}/python/runtime"
     listed = listing(checkout)
-    assert set(listed["saveProviders"]) == {*declared_providers, MODULE_ID}, listed["saveProviders"]
+    assert set(listed["saveProviders"]) == expected_modules, listed["saveProviders"]
     assert listed["saveProviders"][MODULE_ID] == {"target": PROVIDER, "source": f"{synthetic}/saves/provider.py"}
     assert f"{synthetic}/saves/provider.py" in listed["typed"]
     assert {f"{synthetic}/save_rules.py", f"{synthetic}/adapter.py"} <= set(listed["sources"])
-    for game_id in real_modules:
+    for game_id in expected_modules:
         assert any(path.startswith(f"Modules/{game_id}/") for path in listed["sources"]), game_id
 
     clean = static_checks(checkout)
@@ -159,14 +197,14 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
     for absent in ({"provider": ...}, {"provider": None}, {"save_management": False}):
         declare(**absent)
         listed = listing(checkout)
-        assert MODULE_ID not in listed["saveProviders"], absent
+        assert set(listed["saveProviders"]) == {SECOND_MODULE_ID}, absent
         assert not any(path.startswith(f"Modules/{MODULE_ID}/") for path in listed["typed"]), absent
 
     # An invalid or unresolvable declaration stops the check instead of dropping the provider.
     for provider, message in (
         (f"games.{MODULE_ID}.saves.missing:SlotSaveProvider", "does not resolve to a module in"),
         (f"games.{MODULE_ID}.saves..provider:SlotSaveProvider", "does not resolve to a module in"),
-        ("games.hades.save_provider:HadesSaveProvider", "must stay inside the game package"),
+        (f"games.{SECOND_MODULE_ID}.saves.provider:BetaSaveProvider", "must stay inside the game package"),
         (f"games.{MODULE_ID}.saves.provider", "must be module.path:ClassName"),
         (42, "must be module.path:ClassName"),
     ):
@@ -179,5 +217,37 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
                 rejected.stderr,
             )
             assert "==>" not in rejected.stdout, rejected.stdout
+
+    # Scoped static checks isolate Backend, each game module, and unknown scopes cleanly.
+    core_list = listing(checkout, "--scope", "core")
+    assert core_list["scope"] == "core"
+    assert all(p.startswith("Backend/") for p in core_list["sources"]), core_list["sources"]
+    assert all(p.startswith("Backend/") for p in core_list["typed"]), core_list["typed"]
+    assert core_list["saveProviders"] == {}
+
+    declare(PROVIDER)
+    alpha_list = listing(checkout, "--scope", MODULE_ID)
+    assert alpha_list["scope"] == MODULE_ID
+    assert all(p.startswith(f"Modules/{MODULE_ID}/") for p in alpha_list["sources"]), alpha_list["sources"]
+    assert set(alpha_list["saveProviders"]) == {MODULE_ID}
+
+    beta_list = listing(checkout, "--scope", SECOND_MODULE_ID)
+    assert beta_list["scope"] == SECOND_MODULE_ID
+    assert all(p.startswith(f"Modules/{SECOND_MODULE_ID}/") for p in beta_list["sources"]), beta_list["sources"]
+    assert set(beta_list["saveProviders"]) == {SECOND_MODULE_ID}
+
+    bad_scope = static_checks(checkout, "--scope", "nonexistent_game")
+    assert bad_scope.returncode == 1 and "Unknown static check scope" in bad_scope.stderr
+
+    # Breaking a sibling module fails only that module and 'all'; core and the healthy module stay green.
+    broken_beta = beta_root / "backend/broken.py"
+    broken_beta.write_text("def broken():\n    return missing_symbol\n", encoding="utf-8")
+    try:
+        assert static_checks(checkout, "--scope", "core").returncode == 0
+        assert static_checks(checkout, "--scope", MODULE_ID).returncode == 0
+        assert static_checks(checkout, "--scope", SECOND_MODULE_ID).returncode == 1
+        assert static_checks(checkout, "--scope", "all").returncode == 1
+    finally:
+        broken_beta.unlink()
 
 print("python_static_checks_ok")

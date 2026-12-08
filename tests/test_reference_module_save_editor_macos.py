@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from fixture_budgets.core_save import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from reference_module_project import MODULE_ID, create_project, stage_project
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint

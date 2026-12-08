@@ -141,8 +141,8 @@ assert names == [
     "delete_profile", "diagnostics", "prepare", "restore",
 ]
 # Each command's Host watchdog must outlast its declared worst-case inner
-# budget; tests/test_host_watchdog_aggregate_budgets.py checks that for every
-# row of command_budget_audit() instead of restating each headroom here.
+# budget; Modules/hades2/tests/test_hades2_module_contracts.py checks that via
+# check_command_budget_audit("hades2") instead of restating each headroom here.
 
 
 # Direct routing is contract-owned.

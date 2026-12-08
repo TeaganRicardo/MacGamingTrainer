@@ -9,15 +9,17 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import artifact_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
-from test_platform import platform_for_test, select_tests, tracked_tests
+from ci_scope import artifact_plan, ci_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
+from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
 BETA = "Modules/beta/tests/test_beta.py"
 SHARED = "tests/test_shared.py"
 # A folder without a module manifest is not a module, so its tests are shared.
 UNKNOWN = "Modules/future_game/tests/test_unknown.py"
-ALPHA_ONLY = [ALPHA, SHARED, UNKNOWN]
+ALPHA_ONLY = [ALPHA]
+BETA_ONLY = [BETA]
+CORE_ONLY = [SHARED]
 FULL = [ALPHA, BETA, SHARED, UNKNOWN]
 
 
@@ -44,43 +46,81 @@ def check_scenarios(root: Path) -> None:
     FULL_BUILD = (True, ["alpha", "beta"])
 
     git("init", "-q")
-    for module in ("alpha", "beta"):
-        write(f"Modules/{module}/module.json", json.dumps({"id": module}))
-        write(f"Modules/{module}/backend/code.py", "value = 1\n")
+    write(
+        "Modules/alpha/module.json",
+        json.dumps(
+            {
+                "id": "alpha",
+                "supportedBuild": {"referenceDirectory": "evidence/build1"},
+                "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
+            }
+        ),
+    )
+    write("Modules/alpha/backend/code.py", "value = 1\n")
+    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
+    write("Modules/beta/backend/code.py", "value = 1\n")
     write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
     for test in FULL:
         write(test, "pass\n")
     write("tests/fixtures/shared.py", "value = 1\n")
     base = commit()
 
-    # A change inside one module runs that module's tests and the shared ones.
+    # A change inside one module runs ONLY that module's tests and diagnostic build (no Core/sibling tests, no unified App).
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
     assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
-    assert builds(base) == (True, ["alpha"])
+    assert builds(base) == (False, ["alpha"])
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        plan = ci_plan(base, root)
+        assert plan == {
+            "run": True,
+            "scopes": ["alpha"],
+            "macos_jobs": [],
+            "app": False,
+            "diagnostics": ["alpha"],
+            "reason": plan["reason"],
+        }
     assert builds(alpha_change) == FULL_BUILD, "an empty diff builds every product module"
     with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+        full_plan = ci_plan(base, root)
+        assert full_plan["scopes"] == ["core", "alpha", "beta"]
         assert artifact_plan(base, root)["diagnostics"] == ["alpha", "beta"]
         assert artifact_plan(base, root)["app"] is True
         assert scheduled_tests(base, FULL, root) == FULL
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
         assert scheduled_tests(base, FULL, root) == ALPHA_ONLY
 
-    write(BETA, "assert True\n")
+    write(BETA, 'MGT_PLATFORM = "macos"\n')
     beta_test_change = commit()
-    assert proposed_tests(alpha_change, FULL, root)[0] == [BETA, SHARED, UNKNOWN]
+    assert proposed_tests(alpha_change, FULL, root)[0] == BETA_ONLY
     assert builds(alpha_change) == NO_BUILD, "a module test change builds no App"
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        beta_plan = ci_plan(alpha_change, root)
+        assert beta_plan["scopes"] == ["beta"]
+        assert beta_plan["macos_jobs"] == [{"scope": "beta", "shard": "1/1"}]
+        assert beta_plan["app"] is False and beta_plan["diagnostics"] == []
 
-    # Shared files, both modules at once, or a folder that is not a module run every test.
+    # Direct Core test changes run ONLY core scope and build no App.
+    write(SHARED, "assert True\n")
+    core_test_change = commit()
+    assert proposed_tests(beta_test_change, FULL, root)[0] == CORE_ONLY
+    assert builds(beta_test_change) == NO_BUILD
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        core_plan = ci_plan(beta_test_change, root)
+        assert core_plan["scopes"] == ["core"]
+        assert core_plan["macos_jobs"] == []
+
+    # Shared helpers, shared sources, or unknown-module files run every scope and test.
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
-    assert proposed_tests(beta_test_change, FULL, root)[0] == FULL
-    assert builds(beta_test_change) == NO_BUILD, "a shared test helper builds no App"
+    assert proposed_tests(core_test_change, FULL, root)[0] == FULL
+    assert builds(core_test_change) == NO_BUILD, "a shared test helper builds no App"
 
+    # Mixed module build inputs run both module scopes (no core) and full App build.
     write("Modules/alpha/backend/code.py", "value = 3\n")
     write("Modules/beta/backend/code.py", "value = 3\n")
     mixed_change = commit()
-    assert proposed_tests(shared_change, FULL, root)[0] == FULL
+    assert proposed_tests(shared_change, FULL, root)[0] == [ALPHA, BETA]
     assert builds(shared_change) == FULL_BUILD
 
     write(UNKNOWN, "assert True\n")
@@ -88,9 +128,9 @@ def check_scenarios(root: Path) -> None:
     assert proposed_tests(mixed_change, FULL, root)[0] == FULL
     assert builds(mixed_change) == FULL_BUILD, "a folder without a manifest is an uncertain build input"
 
-    # Each kind of module-owned test resource can change without changing discovery.
+    # Each kind of module-owned test resource stays isolated to that single module.
     previous = unknown_change
-    for owner, expected in (("alpha", ALPHA_ONLY), ("beta", [BETA, SHARED, UNKNOWN])):
+    for owner, expected in (("alpha", ALPHA_ONLY), ("beta", BETA_ONLY)):
         for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py"):
             write(f"Modules/{owner}/tests/{resource}", "{}\n")
             current = commit()
@@ -103,13 +143,12 @@ def check_scenarios(root: Path) -> None:
                 assert artifact_plan(previous, root)["diagnostics"] == ["alpha", "beta"]
             previous = current
 
-    # Tests and build inputs are classified independently: a test in one module and
-    # code in another run every test but build only the module whose code changed.
+    # Test change in alpha + build input in beta run [alpha, beta] tests (no core) and build only beta's diagnostic App.
     write("Modules/alpha/tests/sample_helper.py", "changed = True\n")
     write("Modules/beta/backend/code.py", "value = 4\n")
     split_change = commit()
-    assert proposed_tests(previous, FULL, root)[0] == FULL
-    assert builds(previous) == (True, ["beta"])
+    assert proposed_tests(previous, FULL, root)[0] == [ALPHA, BETA]
+    assert builds(previous) == (False, ["beta"])
 
     # Shared build inputs and documentation mixed with tests keep their own meaning.
     write("Sources/Core/Shared.swift", "// shared\n")
@@ -125,42 +164,62 @@ def check_scenarios(root: Path) -> None:
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
     assert proposed_tests(previous, FULL, root)[0] == ALPHA_ONLY
-    assert builds(previous) == (True, ["alpha"])
+    assert builds(previous) == (False, ["alpha"])
 
     renamed = "Modules/alpha/tests/test_alpha_renamed.py"
     (root / ALPHA).rename(root / renamed)
     alpha_rename = commit()
     renamed_full = [renamed, BETA, SHARED, UNKNOWN]
-    assert proposed_tests(module_deletion, renamed_full, root)[0] == [renamed, SHARED, UNKNOWN]
+    assert proposed_tests(module_deletion, renamed_full, root)[0] == [renamed]
 
-    # Moving a test between a module and tests/ touches a shared path.
+    # Moving a test between a module and tests/ touches a shared helper path (dir rename) -> alpha + core via move?
+    # Note: moving Modules/alpha/tests/... -> tests/test_alpha_moved.py has one path in alpha and one direct Core test!
     (root / renamed).rename(root / "tests/test_alpha_moved.py")
     commit()
     moved_full = ["tests/test_alpha_moved.py", BETA, SHARED, UNKNOWN]
-    assert proposed_tests(alpha_rename, moved_full, root)[0] == moved_full
+    assert proposed_tests(alpha_rename, moved_full, root)[0] == ["tests/test_alpha_moved.py", SHARED]
     assert builds(alpha_rename) == NO_BUILD
 
-    # Moving code into a module's tests changes only that module's App inputs.
+    # Moving code into a module's tests changes only that module's diagnostic App input.
     write("Modules/beta/backend/fixture_data.py", "value = 1\n")
     before_move = commit()
     (root / "Modules/beta/backend/fixture_data.py").rename(root / "Modules/beta/tests/fixture_data.py")
     commit()
-    assert builds(before_move) == (True, ["beta"])
+    assert builds(before_move) == (False, ["beta"])
 
-    # Only known non-build documentation can skip the required lanes.
+    # Known non-build docs and non-packaged evidence markdown skip CI; packaged evidence markdown and backend docs do not.
     before_docs = git("rev-parse", "HEAD")
     write("README.md", "Documentation")
     write("docs/development/guide.md", "Documentation")
+    write("Modules/alpha/evidence/notes.md", "Research notes")
     docs = commit()
     assert documentation_only(before_docs, root)
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert ci_plan(before_docs, root)["run"] is False
+    assert not documentation_only(docs, root)
+    write("Modules/alpha/evidence/build1/packaged.md", "Packaged resource doc")
+    packaged_evidence = commit()
     assert not documentation_only(docs, root)
     write("Modules/alpha/backend/NOTICE.md", "Packaged license")
     packaged_doc = commit()
-    assert not documentation_only(docs, root)
+    assert not documentation_only(packaged_evidence, root)
     (root / "Modules/alpha/backend/NOTICE.md").rename(root / "docs/development/notice.md")
     commit()
     assert not documentation_only(packaged_doc, root)
     assert not documentation_only("missing-base", root)
+
+    # Sharding threshold splits only when >4 tests and estimated_seconds > 360.
+    for index in range(6):
+        write(f"Modules/alpha/tests/test_alpha_mac_{index}.py", 'MGT_PLATFORM = "macos"\n')
+    before_shards = packaged_doc
+    commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        with patch("ci_scope.test_platform.estimated_seconds", return_value=400):
+            split_plan = ci_plan(before_shards, root)
+            assert [job["shard"] for job in split_plan["macos_jobs"] if job["scope"] == "alpha"] == ["1/2", "2/2"]
+        with patch("ci_scope.test_platform.estimated_seconds", return_value=200):
+            single_plan = ci_plan(before_shards, root)
+            assert [job["shard"] for job in single_plan["macos_jobs"] if job["scope"] == "alpha"] == ["1/1"]
 
     run = compare_test_run(FULL, ALPHA_ONLY, {path: "pass" for path in ALPHA_ONLY}, ALPHA_ONLY)
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
@@ -181,9 +240,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     subprocess.run(["git", "-C", root, "init", "-q"], check=True)
     subprocess.run(["git", "-C", root, "add", "--", local, shared], check=True)
     assert tracked_tests(root) == [local, shared]
+    assert tracked_tests(root, scope="core") == [shared]
+    assert tracked_tests(root, scope="alpha") == [local]
     assert platform_for_test(root / local) == "macos"
     assert platform_for_test(root / shared) == "linux"
     assert select_tests("macos", root) == [local]
+    assert select_tests("macos", root, scope="core") == []
+    assert select_tests("macos", root, scope="alpha") == [local]
+    assert estimated_seconds([local]) == 5
 
 evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",
@@ -191,6 +255,6 @@ evidence = compare_test_run(FULL, ALPHA_ONLY, {
 assert evidence["full"] == FULL and evidence["proposed"] == ALPHA_ONLY
 assert evidence["missing_from_plan"] == [UNKNOWN]
 assert evidence["unexpected_in_run"] == ["tests/other.py"]
-assert evidence["failed_outside_proposal"] == [BETA]
+assert evidence["failed_outside_proposal"] == [BETA, SHARED]
 
 print("ci_scope_shadow_ok")

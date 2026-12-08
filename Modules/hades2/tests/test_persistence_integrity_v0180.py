@@ -4,7 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root/'Backend'))
 
 from core.adapter import GameAdapter, GameAdapterContext

@@ -182,7 +182,7 @@ assert set_transport.stop_calls == 0, "tainted session touched the target before
 # helper mutation.
 install_transport = FakeTransport(failed=True)
 install_driver = LLDBProcessTimeWarpDriver(install_transport, lldb_module=FakeLLDB)
-expect_error(lambda: install_driver.install(b"Hades II", 2.0), "outcome_unknown")
+expect_error(lambda: install_driver.install(b"SampleGame", 2.0), "outcome_unknown")
 assert install_transport.tainted is True
 assert install_transport.process.deallocated == [0x1000]
 
@@ -225,7 +225,7 @@ class CleanupFailingProcess(FakeProcess):
 cleanup_transport = FakeTransport(failed=True)
 cleanup_transport.process = CleanupFailingProcess(cleanup_transport.frame)
 cleanup_driver = LLDBProcessTimeWarpDriver(cleanup_transport, lldb_module=FakeLLDB)
-expect_error(lambda: cleanup_driver.install(b'Hades II', 2.0), 'outcome_unknown')
+expect_error(lambda: cleanup_driver.install(b'SampleGame', 2.0), 'outcome_unknown')
 assert cleanup_transport.tainted is True
 assert cleanup_transport.process.deallocated == [0x1000]
 
@@ -235,7 +235,7 @@ resuming_transport.frame.failed = False
 resuming_driver = LLDBProcessTimeWarpDriver(resuming_transport, lldb_module=FakeLLDB)
 expect_error(mutate_in_session, 'resume_failed')
 
-# LLDB-specific driver lifecycle stays Hades-owned: missing targets read as
+# LLDB-specific driver lifecycle stays Core-owned: missing targets read as
 # absent helpers, while tainted transports fail before touching the debugger.
 class TargetlessTransport:
     pid = 201

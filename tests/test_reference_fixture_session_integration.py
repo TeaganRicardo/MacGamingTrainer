@@ -1,7 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from fixture_budgets.multi_game import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 from reference_module_project import create_project, stage_project
 import json

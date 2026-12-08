@@ -75,6 +75,7 @@ class RuntimeModule:
 @dataclass(frozen=True)
 class Targets:
     root: Path
+    scope: str
     modules: tuple[RuntimeModule, ...]
     sources: tuple[Path, ...]
     typed: tuple[Path, ...]
@@ -111,10 +112,17 @@ def _provider_source(root: Path, manifest: Path, backend: Path, provider: str) -
     )
 
 
-def discover(root: Path = ROOT) -> Targets:
+def discover(root: Path = ROOT, scope: str = "all") -> Targets:
     root = Path(root).resolve()
+    discovered = discover_module_manifests(root)
+    if scope not in ("all", "core") and scope not in discovered:
+        raise StaticCheckError(f"Unknown static check scope: {scope!r}")
+
+    selected_items = (
+        () if scope == "core" else (discovered.items() if scope == "all" else ((scope, discovered[scope]),))
+    )
     modules = []
-    for game_id, manifest in discover_module_manifests(root).items():
+    for game_id, manifest in selected_items:
         try:
             runtime = GameModuleManifest.load(manifest)
             backend = module_backend_directory(manifest, read_module_manifest(manifest))
@@ -124,15 +132,17 @@ def discover(root: Path = ROOT) -> Targets:
         source = _provider_source(root, manifest, backend, provider) if provider is not None else None
         modules.append(RuntimeModule(game_id, manifest, backend, provider, source))
 
-    sources = _python_sources(root, root / "Backend")
+    sources: list[Path] = []
+    if scope in ("all", "core"):
+        sources.extend(_python_sources(root, root / "Backend"))
     for module in modules:
         backend_sources = _python_sources(root, module.backend)
         if not backend_sources:
             raise StaticCheckError(f"{module.backend.relative_to(root)} has no Python sources in the Git index.")
-        sources += backend_sources
-    typed = [root / path for path in TYPED_CORE_SOURCES]
-    typed += [module.provider_source for module in modules if module.provider_source is not None]
-    return Targets(root, tuple(modules), tuple(sources), tuple(typed))
+        sources.extend(backend_sources)
+    typed: list[Path] = [root / path for path in TYPED_CORE_SOURCES] if scope in ("all", "core") else []
+    typed.extend(module.provider_source for module in modules if module.provider_source is not None)
+    return Targets(root, scope, tuple(modules), tuple(sources), tuple(typed))
 
 
 def _run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -193,6 +203,9 @@ def _mypy(targets: Targets) -> bool:
 
         views = {source: view_path for view_path, source in sources.items()}
         files = [_swap_prefix(targets.relative(path), views) for path in targets.typed]
+        if not files and not contracts:
+            print("No typed targets in scope; skipping mypy.")
+            return True
         completed = _run(
             [sys.executable, "-m", "mypy", "--config-file", str(targets.root / "pyproject.toml"), *files, *contracts],
             view,
@@ -241,18 +254,25 @@ def _runtime_compile(targets: Targets) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--scope",
+        default=None,
+        help="check only 'all', 'core', or a single game module id (default: MGT_CI_SCOPE or 'all')",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="print the discovered targets as JSON")
     mode.add_argument("--format", action="store_true", help="apply Ruff formatting to the runtime sources")
     args = parser.parse_args(argv)
+    scope = args.scope or os.environ.get("MGT_CI_SCOPE") or "all"
     try:
-        targets = discover()
+        targets = discover(scope=scope)
     except (ManifestError, ModuleInventoryError, StaticCheckError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
     if args.list:
         listing = {
+            "scope": targets.scope,
             "sources": [targets.relative(path) for path in targets.sources],
             "typed": [targets.relative(path) for path in targets.typed],
             "saveProviders": {

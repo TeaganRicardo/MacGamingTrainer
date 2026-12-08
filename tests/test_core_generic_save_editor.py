@@ -1,4 +1,4 @@
-"""Behavior contract for Core Generic Save Editor, per-game codec/catalog seam, and Hades I/II adoption."""
+"""Behavior contract for Core Generic Save Editor and per-game codec/catalog seam."""
 
 from __future__ import annotations
 
@@ -36,14 +36,6 @@ from core.save_resolution import ResolvedSaveFile  # noqa: E402
 from save_transaction_fixture import intercept_save_mutations
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEligibility  # noqa: E402
-from games.hades.adapter import HadesAdapter  # noqa: E402
-from games.hades.preferences import HadesPreferenceStore  # noqa: E402
-from games.hades.save_document import HadesSaveDocument  # noqa: E402
-from games.hades.save_workspace import HadesSaveWorkspace  # noqa: E402
-from games.hades2.adapter import Hades2Adapter  # noqa: E402
-from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable as Hades2LuaTable  # noqa: E402
-from games.hades2.save_workspace import Hades2SaveWorkspace  # noqa: E402
-from hades_save import environment as hades_environment  # noqa: E402
 
 
 class _SampleJsonCodec:
@@ -235,8 +227,6 @@ def _write_sample_saves(saves_dir: Path) -> None:
 
 def main() -> None:
     assert issubclass(CatalogSaveWorkspace, CoreSaveWorkspace)
-    assert issubclass(HadesSaveWorkspace, CoreSaveWorkspace)
-    assert issubclass(Hades2SaveWorkspace, CoreSaveWorkspace)
 
     discovered_collision_check = discover_mapping_fields(
         {"a": {"b": 1}, "a.b": 2, "a/b": 3, "$root": 4, "root": {"x": 5}},
@@ -1140,151 +1130,7 @@ def main() -> None:
         finally:
             router.close()
 
-        # 2. Hades I adoption through CoreSaveWorkspace + SaveEditorWorkspaceRegistry.
-        h1_saves, h1_seed_service = hades_environment(root / "hades1/env")
-        h1_ctx = GameAdapterContext(
-            game_id="hades",
-            display_name="Hades",
-            module_protocol_version=3,
-            module_dir=ROOT / "Modules/hades",
-            public_metadata={"protocolVersion": 3},
-            save_management=h1_seed_service.spec,
-            home=root / "hades1/home",
-        )
-        h1_adapter = HadesAdapter(
-            h1_ctx,
-            runtime=SimpleNamespace(close=lambda: None),
-            preferences=HadesPreferenceStore(root / "hades1/prefs.json"),
-        )
-        h1_router = JsonlRequestRouter(h1_adapter, save_data_root=root / "hades1/data", target_running_probe=lambda: False)
-        try:
-            h1_open = h1_router.handle(
-                {
-                    "id": "h1-open",
-                    "command": "save_editor_open",
-                    "params": {
-                        "source": {"rootId": "main", "relativePath": "Profile1.sav"},
-                        "target": {"rootId": "main", "relativePath": "Profile2.sav"},
-                    },
-                }
-            )["result"]
-            h1_ws, h1_gen = h1_open["workspaceId"], h1_open["baselineGeneration"]
-            h1_stage = h1_router.handle(
-                {
-                    "id": "h1-stage",
-                    "command": "save_editor_stage",
-                    "params": {
-                        "workspaceId": h1_ws,
-                        "baselineGeneration": h1_gen,
-                        "entryId": "resource:MetaPoints",
-                        "operation": "set",
-                        "value": {"luaType": "number", "value": 432},
-                    },
-                }
-            )
-            assert h1_stage["ok"] is True
-            h1_apply = h1_router.handle(
-                {"id": "h1-apply", "command": "save_editor_apply", "params": {"workspaceId": h1_ws, "baselineGeneration": h1_gen}}
-            )
-            assert h1_apply["ok"] is True and h1_apply["result"]["verified"] is True
-            assert HadesSaveDocument.load(h1_saves / "Profile2.sav").lua_state["GameState"]["Resources"]["MetaPoints"] == 432
-        finally:
-            h1_router.close()
-
-        # 3. Hades II adoption through CoreSaveWorkspace + SaveEditorWorkspaceRegistry.
-        h2_home = root / "hades2/home"
-        h2_saves = root / "hades2/saves"
-        h2_saves.mkdir(parents=True)
-        profile = b"Profile1"
-        (h2_saves / "activeProfile").write_bytes(b"SGB1" + struct.pack("<I", len(profile)) + profile)
-
-        def tbl(items):
-            return Hades2LuaTable(0, len(items), items)
-
-        h2_root = tbl([
-            ("GameState", tbl([("Resources", tbl([("MetaCurrency", 15.0)])), ("GameplayTime", 50.0), ("TotalTime", 80.0)])),
-            ("CurrentRun", tbl([])),
-        ])
-        h2_header = Hades2SaveHeader(
-            game_version=0x12,
-            save_flags=0,
-            timestamp=100,
-            location="Crossroads",
-            completed_runs=1,
-            accumulated_meta_points=0,
-            active_shrine_points=0,
-            meta_upgrade_level=0,
-            cosmetics_points=0,
-            easy_mode=0,
-            hard_mode=0,
-            notable_lua_data=("GameState", "CurrentRun"),
-            map_name="Hub_Main",
-            next_map_name="F_Opening01",
-        )
-        (h2_saves / "Profile1.sav").write_bytes(Hades2SaveDocument(h2_header, [h2_root]).to_bytes())
-        h2_manifest = GameModuleManifest.load(ROOT / "Modules/hades2/module.json")
-        h2_spec = SaveManagementSpec(
-            roots=(SaveRootSpec("main", str(h2_saves), ("Profile*.sav", "activeProfile")),),
-            provider="games.hades2.save_provider:Hades2SaveProvider",
-            hot_backup=True,
-            restore_policy="hotPreferred",
-            staged_restore=True,
-        )
-        h2_base_ctx = GameAdapterContext.from_manifest(h2_manifest, home=h2_home)
-        h2_ctx = GameAdapterContext(
-            game_id=h2_base_ctx.game_id,
-            display_name=h2_base_ctx.display_name,
-            module_protocol_version=h2_base_ctx.module_protocol_version,
-            module_dir=h2_base_ctx.module_dir,
-            public_metadata=h2_base_ctx.public_metadata,
-            process_name=h2_base_ctx.process_name,
-            save_management=h2_spec,
-            executable_path_suffix=h2_base_ctx.executable_path_suffix,
-            steam_launch_url=h2_base_ctx.steam_launch_url,
-            home=h2_home,
-        )
-        h2_stub_session = SimpleNamespace(
-            pid=None,
-            pending_resume_pid=None,
-            cleanup_pending=False,
-            alive=lambda: False,
-            close=lambda: None,
-            invalidate_generation=lambda: None,
-        )
-        h2_adapter = Hades2Adapter(
-            context=h2_ctx,
-            resident_session=h2_stub_session,
-            time_warp_controller=object(),
-            game_path=root / "AbsentHades2.app",
-        )
-        h2_router = JsonlRequestRouter(h2_adapter, save_data_root=root / "hades2/data", target_running_probe=lambda: False)
-        try:
-            h2_open = h2_router.handle({"id": "h2-open", "command": "save_editor_open", "params": {}})["result"]
-            h2_ws, h2_gen = h2_open["workspaceId"], h2_open["baselineGeneration"]
-            h2_stage = h2_router.handle(
-                {
-                    "id": "h2-stage",
-                    "command": "save_editor_stage",
-                    "params": {
-                        "workspaceId": h2_ws,
-                        "baselineGeneration": h2_gen,
-                        "entryId": "resource:MetaCurrency",
-                        "operation": "set",
-                        "value": 345,
-                        "language": "en",
-                    },
-                }
-            )
-            assert h2_stage["ok"] is True
-            h2_apply = h2_router.handle(
-                {"id": "h2-apply", "command": "save_editor_apply", "params": {"workspaceId": h2_ws, "baselineGeneration": h2_gen}}
-            )
-            assert h2_apply["ok"] is True and h2_apply["result"]["verified"] is True
-            assert Hades2SaveDocument.load(h2_saves / "Profile1.sav").lua_state["GameState"]["Resources"]["MetaCurrency"] == 345.0
-        finally:
-            h2_router.close()
-
-        # 4. Request error wrapping, empty-pending fast-path, candidate hooks,
+        # 2. Request error wrapping, empty-pending fast-path, candidate hooks,
         # target_files / is_source_file, and draftEntryIds / changeCount.
         req_saves = root / "req/saves"
         _write_sample_saves(req_saves)

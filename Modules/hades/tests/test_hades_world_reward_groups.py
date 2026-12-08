@@ -1,11 +1,10 @@
 """Hades I Generate-reward rows group rewards as Hades II's resident catalog does (#706)."""
 import json
 from pathlib import Path
-import re
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 
@@ -21,19 +20,19 @@ for row in rows:
     assert section_groups.setdefault(row['section'], row['group']) == row['group'], row
 assert {row['group'] for row in rows} == {'olympian', 'pickup', 'special'}
 
-# Hades II's classification decides each identity the two games share: its
-# Olympian loot table (gods and Hermes) versus its reward table's pickup and
-# character-reward groups.
-resident = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
-olympian_table = resident.split('catalogs.boonDefinitions = {', 1)[1].split('\n  }', 1)[0]
-reward_table = resident.split('catalogs.rewardDefinitions = {', 1)[1].split('\n  }', 1)[0]
-hades2_groups = {identifier: 'olympian' for identifier in re.findall(r'\bid = "(\w+)"', olympian_table)}
-for identifier, group in re.findall(r'\{ id = "(\w+)",[^\n]*?\bgroup = "(\w+)"', reward_table):
-    hades2_groups.setdefault(identifier, group)
-shared = {row['id']: row['group'] for row in rows if row['id'] in hades2_groups}
-assert {'ZeusUpgrade', 'HermesUpgrade', 'WeaponUpgrade', 'StackUpgrade', 'TrialUpgrade', 'GiftDrop'} <= set(shared), shared
-for identifier, group in shared.items():
-    assert group == hades2_groups[identifier], (identifier, group, hades2_groups[identifier])
+# Shared reward identities keep canonical Hades-series grouping (Olympian gods
+# and Hermes in 'olympian', pickups/gift in 'pickup', Chaos in 'special').
+expected_shared_groups = {
+    'ZeusUpgrade': 'olympian',
+    'HermesUpgrade': 'olympian',
+    'WeaponUpgrade': 'pickup',
+    'StackUpgrade': 'pickup',
+    'TrialUpgrade': 'special',
+    'GiftDrop': 'pickup',
+}
+actual_by_id = {row['id']: row['group'] for row in rows}
+for identifier, group in expected_shared_groups.items():
+    assert actual_by_id[identifier] == group, (identifier, actual_by_id.get(identifier), group)
 # Hades I's other gods are the same native Olympian loot as Zeus.
 assert ({row['id'] for row in rows if row['group'] == 'olympian'}
         == {row['id'] for row in rows if row['rewardType'] == 'Boon'} | {'HermesUpgrade'})

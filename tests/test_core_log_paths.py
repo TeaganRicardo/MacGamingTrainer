@@ -14,9 +14,9 @@ def test_valid_game_id_is_scoped_under_configured_home():
         expected = (
             home
             / "Library/Application Support/MacGamingTrainer"
-            / "hades2"
+            / "sample_game"
         )
-        assert trainer_log_directory("hades2", home=home) == expected.resolve()
+        assert trainer_log_directory("sample_game", home=home) == expected.resolve()
 
 
 def test_game_id_rejects_empty_and_absolute_paths():
@@ -29,7 +29,7 @@ def test_game_id_rejects_empty_and_absolute_paths():
 
 
 def test_game_id_rejects_dot_and_traversal_components():
-    for game_id in (".", "..", "../outside", "..\\outside", "hades2/../../outside", "hades2\\..\\outside"):
+    for game_id in (".", "..", "../outside", "..\\outside", "sample_game/../../outside", "sample_game\\..\\outside"):
         try:
             trainer_log_directory(game_id, home="/tmp/mgt-log-path-home")
         except ValueError:
@@ -44,9 +44,9 @@ def test_game_directory_symlink_cannot_escape_log_root():
         outside = home / "outside"
         log_root.mkdir(parents=True)
         outside.mkdir()
-        (log_root / "hades2").symlink_to(outside, target_is_directory=True)
+        (log_root / "sample_game").symlink_to(outside, target_is_directory=True)
         try:
-            trainer_log_directory("hades2", home=home)
+            trainer_log_directory("sample_game", home=home)
         except ValueError:
             pass
         else:
@@ -63,7 +63,7 @@ def test_log_root_symlink_cannot_redirect_logs_outside_home():
         try:
             (library / "MacGamingTrainer").symlink_to(outside, target_is_directory=True)
             try:
-                trainer_log_directory("hades2", home=home)
+                trainer_log_directory("sample_game", home=home)
             except ValueError:
                 pass
             else:
@@ -75,19 +75,19 @@ def test_log_root_symlink_cannot_redirect_logs_outside_home():
 def test_session_log_directory_ignores_only_the_obsolete_flat_log_leaf():
     with tempfile.TemporaryDirectory(prefix="mgt-session-directory-") as directory:
         home = Path(directory)
-        game_dir = home / "Library/Application Support/MacGamingTrainer/hades2"
+        game_dir = home / "Library/Application Support/MacGamingTrainer/sample_game"
         game_dir.mkdir(parents=True)
         outside = home / "unrelated.log"
         outside.write_text("unrelated", encoding="utf-8")
         (game_dir / "trainer.log").symlink_to(outside)
 
-        assert trainer_log_directory("hades2", home=home) == game_dir.resolve()
+        assert trainer_log_directory("sample_game", home=home) == game_dir.resolve()
 
         # The directory resolver must retain the shared containment check.
         game_dir.rename(game_dir.with_name("original"))
         game_dir.symlink_to(outside.parent, target_is_directory=True)
         try:
-            trainer_log_directory("hades2", home=home)
+            trainer_log_directory("sample_game", home=home)
         except ValueError:
             pass
         else:

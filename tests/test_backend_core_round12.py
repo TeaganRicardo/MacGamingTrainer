@@ -55,8 +55,8 @@ product_version = plistlib.loads((root/'Info.plist').read_bytes())['CFBundleShor
 assert HOST_PROTOCOL_VERSION == 6
 assert not hasattr(core_protocol, 'PROTOCOL_VERSION'), 'obsolete protocol alias was restored'
 assert APP_BACKEND_VERSION == product_version
-hades_manifest = json.loads((root/'Modules/hades2/module.json').read_text())
-assert any(row['id'] == 'hades2' and row['protocolVersion'] == hades_manifest['protocolVersion'] for row in available_games())
+games = available_games()
+assert games and all("id" in row and "protocolVersion" in row for row in games), games
 
 context = GameAdapterContext(
     game_id='fake', display_name='Fake Game', module_protocol_version=7,
@@ -279,7 +279,14 @@ def core_code(path):
 
 
 core_text = '\n'.join(core_code(path) for path in (root/'Backend/core').glob('*.py'))
-for token in ('Hades II','WeaponCast','CurrentRun','TraitData','1145350','import lldb','SteamSpec'):
+forbidden_tokens = {'import lldb', 'SteamSpec'}
+for manifest_path in (root / 'Modules').glob('*/module.json'):
+    manifest_data = json.loads(manifest_path.read_text(encoding='utf-8'))
+    for key in ('id', 'displayName', 'steamAppId'):
+        value = manifest_data.get(key)
+        if isinstance(value, str) and value:
+            forbidden_tokens.add(value)
+for token in sorted(forbidden_tokens):
     assert token not in core_text, token
 
 # The runtime manifest carries only fields consumed by the backend. Tools owns

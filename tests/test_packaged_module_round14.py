@@ -154,23 +154,39 @@ with tempfile.TemporaryDirectory(prefix='mgt-packaged-module-') as temporary:
             proc.kill()
             proc.wait(timeout=5)
 
+from reference_module_project import MODULE_ID, create_project
 with tempfile.TemporaryDirectory(prefix='mgt-packaged-debugger-') as temporary:
+    project = Path(temporary) / 'project'
+    create_project(project)
+    shutil.copytree(root / 'Backend/debugger', project / 'Backend/debugger', ignore=shutil.ignore_patterns('__pycache__'))
+    app_data = json.loads((root / 'app.json').read_text(encoding='utf-8'))
+    app_data['modules'] = [MODULE_ID]
+    (project / 'app.json').write_text(json.dumps(app_data), encoding='utf-8')
+    manifest_path = project / 'Modules' / MODULE_ID / 'module.json'
+    manifest_data = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest_data['buildRequirements']['lldbPython'] = True
+    manifest_data['buildRequirements']['processTimeWarp'] = True
+    manifest_path.write_text(json.dumps(manifest_data), encoding='utf-8')
     contents = Path(temporary) / 'Contents'
     backend = contents / 'Resources/Backend'
     source = (root / 'build.sh').read_text()
     stage_line = '"$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"'
     assert stage_line in source, 'build.sh must stage backend through Tools/package_app.py stage-runtime'
     selection_manifest = Path(temporary) / 'selection.json'
-    selection_json = subprocess.check_output([sys.executable, str(root / 'Tools/product_support.py'), 'all'], text=True)
+    selection_json = subprocess.check_output(
+        [sys.executable, str(project / 'Tools/product_support.py'), MODULE_ID],
+        cwd=project,
+        text=True,
+    )
     selection_manifest.write_text(selection_json, encoding='utf-8')
     subprocess.run(
         ['bash', '-eu', '-c', stage_line],
         env={
             **os.environ,
             'PYTHON': sys.executable,
-            'PACKAGE_APP': str(root / 'Tools/package_app.py'),
+            'PACKAGE_APP': str(project / 'Tools/package_app.py'),
             'NORMALIZED_MANIFEST': str(selection_manifest),
-            'ROOT': str(root),
+            'ROOT': str(project),
             'CONTENTS': str(contents),
         },
         check=True,
@@ -180,10 +196,8 @@ import pathlib,sys
 backend=pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(backend))
 import debugger.lldb_time_warp as driver
-import games.hades.time_warp_worker
-import games.hades2.lldb_worker
 assert pathlib.Path(driver.__file__).resolve()==backend/'debugger/lldb_time_warp.py'
-assert 'lldb' not in sys.modules, 'Importing a packaged worker should not attach or load LLDB'
+assert 'lldb' not in sys.modules, 'Importing a packaged driver should not attach or load LLDB'
 ''', str(backend)], cwd=temporary, text=True, capture_output=True)
     assert imported.returncode == 0, imported.stdout + '\n' + imported.stderr
 

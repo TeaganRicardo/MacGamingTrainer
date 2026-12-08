@@ -2,6 +2,7 @@
 """Select tracked test entrypoints by their top-level platform declaration."""
 import argparse
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -77,18 +78,34 @@ def shard_argument(value):
     return int(match[1]), int(match[2])
 
 
-def tracked_tests(root=ROOT):
+def estimated_seconds(paths):
+    """Return estimated hosted macOS seconds for the given test paths."""
+    return sum(HOSTED_SECONDS.get(path, DEFAULT_SECONDS) for path in paths)
+
+
+def _scope_globs(scope):
+    if scope == 'all':
+        return [':(glob)tests/test_*.py', ':(glob)Modules/*/tests/test_*.py']
+    if scope == 'core':
+        return [':(glob)tests/test_*.py']
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', scope):
+        raise ValueError(f'Invalid test scope: {scope!r}')
+    return [f':(glob)Modules/{scope}/tests/test_*.py']
+
+
+def tracked_tests(root=ROOT, scope='all'):
+    globs = _scope_globs(scope)
     paths = subprocess.check_output(
-        ['git', 'ls-files', '-z', '--', ':(glob)tests/test_*.py', ':(glob)Modules/*/tests/test_*.py'],
+        ['git', 'ls-files', '-z', '--', *globs],
         cwd=root, text=True,
     )
     return [path for path in paths.split('\0') if path]
 
 
-def select_tests(platform, root=ROOT):
+def select_tests(platform, root=ROOT, scope='all'):
     """Discover one lane before sharding; a rename preserves its declarations."""
     selected = []
-    for path in tracked_tests(root):
+    for path in tracked_tests(root, scope=scope):
         if platform_for_test(Path(root) / path) == platform:
             selected.append(path)
     return selected
@@ -97,6 +114,8 @@ def select_tests(platform, root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=('linux', 'macos'))
+    parser.add_argument('--scope', default=None,
+                        help='select only all, core, or a single game module id')
     parser.add_argument('--exclude', action='append', default=[], metavar='PATH',
                         help='leave out this test; may repeat')
     parser.add_argument('--shard', type=shard_argument, metavar='K/N',
@@ -104,8 +123,12 @@ def main():
     parser.add_argument('--only', type=Path, metavar='FILE',
                         help='keep only the discovered tests listed in FILE, before sharding')
     args = parser.parse_args()
+    scope = args.scope or os.environ.get('MGT_CI_SCOPE') or 'all'
+    if scope not in ('all', 'core') and not (ROOT / 'Modules' / scope / 'module.json').is_file():
+        print(f'Unknown test scope: {scope!r}', file=sys.stderr)
+        return 2
     try:
-        selected = select_tests(args.platform)
+        selected = select_tests(args.platform, scope=scope)
         if args.only is not None:
             listed = set(args.only.read_text(encoding='utf-8').splitlines())
             selected = [path for path in selected if path in listed]

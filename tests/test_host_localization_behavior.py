@@ -69,11 +69,11 @@ struct LocalizationBehaviorTest {
                      "rejected sub-prefix must not override the owning module")
         precondition(missingValue.string(TrainerTextToken(key: "host.ext.item")) == "host.ext.item",
                      "rejected host sub-prefix must not claim host namespace")
-        precondition(missingValue.string(TrainerTextToken(key: "hades2.vital.health")) != "HIJACK[fixture:hades2.vital.health]"
-                     && missingValue.registerModulePresentation(prefix: "hades.") { _, _, _ in "HADES" },
+        precondition(missingValue.string(TrainerTextToken(key: "alpha2.vital.health")) != "HIJACK[fixture:alpha2.vital.health]"
+                     && missingValue.registerModulePresentation(prefix: "alpha.") { _, _, _ in "ALPHA" },
                      "disjoint sibling dot-terminated prefixes must still be allowed")
-        precondition(missingValue.registerModulePresentation(prefix: "hades2.") { _, _, _ in "HADES2" },
-                     "prefix validation must distinguish hades. from hades2.")
+        precondition(missingValue.registerModulePresentation(prefix: "alpha2.") { _, _, _ in "ALPHA2" },
+                     "prefix validation must distinguish alpha. from alpha2.")
         precondition(
             missingValue.string(TrainerTextToken(key: "fixture.ready")) == "夹具就绪",
             "a registered module namespace must resolve"
