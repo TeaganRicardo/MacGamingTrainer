@@ -19,7 +19,7 @@ enum HadesManagementCatalog {
                            enabled: canStartBackendAction, action: model.refreshFromHost),
             // Detached Hades can still reset its durable desired settings.
             disableAll: .init(.disableAll, localization: localization,
-                              enabled: canStartBackendAction, action: { model.disableAll() }),
+                              enabled: { model.canDisableAll }, action: { model.disableAll() }),
             profiles: .init(id: "profiles", title: text("hades.manage.profiles"),
                             icon: TrainerSemanticIcon.Tool.profiles, enabled: canStartBackendAction) {
                 model.profilesPresented = true
