@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, main_actor_entrypoint
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFTC = shutil.which('swiftc')
@@ -49,8 +49,6 @@ for raw in sys.stdin:
     if command == 'receipt-then-exit':
         sys.exit(7)
 '''
-
-stub_path = ROOT / 'tests/fixtures/swift/GameModuleDescriptorStub.swift'
 
 harness = r'''
 import Foundation
@@ -471,15 +469,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-session-recovery-') as td:
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files and a stub for GameModuleDescriptor.
     compile_swift_test(
-        modules=[
-            SwiftModule(SWIFT_CORE_MODULE, [
-                ROOT / 'Sources/Core/Runtime/TrainerJSON.swift', ROOT / 'Sources/Core/Runtime/BackendProcess.swift',
-                ROOT / 'Sources/Core/Runtime/BackendClient.swift',
-                ROOT / 'Sources/Core/Runtime/TrainerBackendSession.swift',
-                ROOT / 'Sources/Core/Host/TrainerTargetOwnership.swift',
-                stub_path,
-            ]),
-        ],
+        modules=[portable_runtime_core_module(ROOT)],
         harness_sources=[
             ROOT / 'ContractFixtures/reference_module/frontend/Generated/ReferenceFixtureCommand.generated.swift',
             main_path,

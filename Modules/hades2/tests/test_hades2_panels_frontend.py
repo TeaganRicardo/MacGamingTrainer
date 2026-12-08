@@ -541,6 +541,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
         swiftc=SWIFTC,
     )
 
+    failures: list[str] = []
     for subcommand, worker_body, journey in (
         ("chaos-gate", CHAOS_GATE_WORKER, "native.hades2_chaos_gate_frontend"),
         ("force-enable-rerolls", FORCE_REROLLS_WORKER, "native.hades2_force_enable_rerolls_frontend"),
@@ -552,10 +553,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
             home = temp / "home"
             home.mkdir()
             worker.write_text(worker_body, encoding="utf-8")
-            launch_fixture(
-                [str(binary), subcommand, FixtureWorker(PYTHON), str(worker)],
-                env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
-                check=True,
-                journey=journey,
-                budgets=JOURNEY_BUDGETS,
-            )
+            try:
+                proc = launch_fixture(
+                    [str(binary), subcommand, FixtureWorker(PYTHON), str(worker)],
+                    env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+                    capture_output=True,
+                    text=True,
+                    journey=journey,
+                    budgets=JOURNEY_BUDGETS,
+                )
+                if proc.stdout:
+                    print(proc.stdout.strip())
+                if proc.returncode != 0:
+                    if proc.stderr:
+                        print(proc.stderr, file=sys.stderr)
+                    raise RuntimeError(f"{journey} exited with status {proc.returncode}")
+            except (Exception, SystemExit) as exc:
+                print(f"FAILED {journey}: {exc}", file=sys.stderr, flush=True)
+                failures.append(f"{journey}: {exc}")
+    if failures:
+        raise SystemExit(
+            f"{len(failures)} hades2 panel journey(s) failed: " + "; ".join(failures)
+        )

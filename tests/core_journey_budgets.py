@@ -5,6 +5,7 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "native.backend_stderr_liveness": 20.0,
     "native.host_target_ownership": 20.0,
     "native.core_host_lifecycle": 30.0,
+    "native.trainer_text_field_lifecycle": 20.0,
     "native.core_save_batch_delete": 20.0,
     "native.core_save_rename_completion": 20.0,
     "native.core_save_manager_lifecycle_u01_u02.1": 20.0,

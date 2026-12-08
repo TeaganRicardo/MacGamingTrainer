@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 import tempfile
 import textwrap
@@ -1734,24 +1735,28 @@ struct SaveManagerBehaviorRunner {
 """
 
 
-def _run_journey(argv: list[str], *, journey: str, home: Path) -> None:
+def _run_journey(argv: list[str], *, journey: str, home: Path, failures: list[str]) -> None:
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    proc = launch_fixture(
-        argv,
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-        journey=journey,
-        budgets=JOURNEY_BUDGETS,
-    )
-    if proc.returncode != 0:
-        if proc.stdout:
-            print(proc.stdout)
-        if proc.stderr:
-            print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    print(proc.stdout.strip())
+    try:
+        proc = launch_fixture(
+            argv,
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            journey=journey,
+            budgets=JOURNEY_BUDGETS,
+        )
+        if proc.returncode != 0:
+            if proc.stdout:
+                print(proc.stdout)
+            if proc.stderr:
+                print(proc.stderr, file=sys.stderr)
+            raise RuntimeError(f"{journey} exited with status {proc.returncode}")
+        print(proc.stdout.strip())
+    except (Exception, SystemExit) as exc:
+        print(f"FAILED {journey}: {exc}", file=sys.stderr, flush=True)
+        failures.append(f"{journey}: {exc}")
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
@@ -1786,6 +1791,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
         cwd=ROOT,
     )
 
+    failures: list[str] = []
+
     with tempfile.TemporaryDirectory(prefix="mgt-save-manager-behavior-") as td:
         base = Path(td)
         worker_path = base / "worker.py"
@@ -1806,6 +1813,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
             [str(binary), "lifecycle", FixtureWorker(PYTHON), str(worker_path), str(recovery), FixtureWorker(str(target_binary)), target_suffix],
             journey="native.core_save_manager_lifecycle_u01_u02.1",
             home=home,
+            failures=failures,
         )
 
     with tempfile.TemporaryDirectory(prefix="mgt-save-path-validation-") as td:
@@ -1820,6 +1828,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
             [str(binary), "path-validation", str(root), str(outside)],
             journey="native.core_save_manager_lifecycle_u01_u02.2",
             home=home,
+            failures=failures,
         )
 
     with tempfile.TemporaryDirectory(prefix="mgt-save-batch-delete-") as td:
@@ -1832,6 +1841,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
             [str(binary), "batch-delete", FixtureWorker(PYTHON), str(worker_path)],
             journey="native.core_save_batch_delete",
             home=home,
+            failures=failures,
         )
 
     with tempfile.TemporaryDirectory(prefix="mgt-save-rename-completion-") as td:
@@ -1844,6 +1854,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
             [str(binary), "rename", FixtureWorker(PYTHON), str(worker_path)],
             journey="native.core_save_rename_completion",
             home=home,
+            failures=failures,
         )
 
     with tempfile.TemporaryDirectory(prefix="mgt-retention-controls-") as td:
@@ -1856,4 +1867,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
             [str(binary), "retention", FixtureWorker(PYTHON), str(worker_path)],
             journey="native.core_save_retention_controls",
             home=home,
+            failures=failures,
+        )
+
+    if failures:
+        raise SystemExit(
+            f"{len(failures)} core save manager journey(s) failed: " + "; ".join(failures)
         )

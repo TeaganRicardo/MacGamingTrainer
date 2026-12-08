@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swift_test_compiler import compile_swift_test, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFTC = shutil.which("swiftc")
@@ -105,8 +105,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-backend-stderr-") as td:
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files.
     compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-                                                 ROOT / "Sources/Core/Runtime/BackendProcess.swift"])],
+        modules=[portable_runtime_core_module(ROOT)],
         harness_sources=[main_path], output=binary, flags=(), swiftc=SWIFTC, cwd=ROOT,
     )
     proc = subprocess.run(
