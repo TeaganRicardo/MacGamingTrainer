@@ -77,5 +77,13 @@ if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
     --scheduled "$LANE_TMP/scheduled-tests" ||
     echo "Could not report test scope." >&2
 fi
+scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"
+executed_count="$(wc -l < "$LANE_TMP/test-results" | tr -d ' ')"
+passed_count="$(awk -F'\t' '$1 == "pass" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
+failed_count="$(awk -F'\t' '$1 == "fail" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
+echo "Portable checks ($scope): executed $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed)."
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  echo "- Portable lane (\`$scope\`): ran $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed)." >> "$GITHUB_STEP_SUMMARY"
+fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "linux_checks_ok"

@@ -208,10 +208,60 @@ def check_scenarios(root: Path) -> None:
     assert not documentation_only(packaged_doc, root)
     assert not documentation_only("missing-base", root)
 
+    # Deleting a packager-normalized resource (`./evidence/...`) or leaving an unresolvable
+    # `appResources` declaration must not be classified as documentation-only.
+    before_dot_resource = git("rev-parse", "HEAD")
+    write(
+        "Modules/alpha/module.json",
+        json.dumps(
+            {
+                "id": "alpha",
+                "supportedBuild": {"referenceDirectory": "evidence/build1"},
+                "appResources": [
+                    {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
+                    {"source": "./evidence/packaged_dot.md", "destination": "packaged_dot.md"},
+                ],
+            }
+        ),
+    )
+    write("Modules/alpha/evidence/packaged_dot.md", "Packaged dot resource")
+    added_dot_resource = commit()
+    (root / "Modules/alpha/evidence/packaged_dot.md").unlink()
+    commit()
+    assert not documentation_only(added_dot_resource, root)
+    assert builds(added_dot_resource) == (False, ["alpha"])
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        dot_plan = ci_plan(added_dot_resource, root)
+        assert dot_plan["run"] is True and dot_plan["scopes"] == ["alpha"]
+
+    before_bad_manifest = git("rev-parse", "HEAD")
+    write(
+        "Modules/beta/module.json",
+        json.dumps({"id": "beta", "appResources": [{"source": "@supportedBuild/bad.md", "destination": "bad.md"}]}),
+    )
+    bad_manifest = commit()
+    write("Modules/beta/evidence/notes.md", "Unrelated note")
+    commit()
+    assert not documentation_only(bad_manifest, root)
+    # Restore valid beta manifest before subsequent checks.
+    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
+    write(
+        "Modules/alpha/module.json",
+        json.dumps(
+            {
+                "id": "alpha",
+                "supportedBuild": {"referenceDirectory": "evidence/build1"},
+                "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
+            }
+        ),
+    )
+    before_docs = commit()
+    assert before_dot_resource != before_bad_manifest and before_docs
+
     # Sharding threshold splits only when >4 tests and estimated_seconds > 360.
     for index in range(6):
         write(f"Modules/alpha/tests/test_alpha_mac_{index}.py", 'MGT_PLATFORM = "macos"\n')
-    before_shards = packaged_doc
+    before_shards = before_docs
     commit()
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
         with patch("ci_scope.test_platform.estimated_seconds", return_value=400):
