@@ -1201,6 +1201,7 @@ private struct HadesShortcutSettingsView: View {
                 )
             },
             registrationFailure: model.shortcutRegistrationFailure,
+            editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,
             onAssign: { actionID, chord in

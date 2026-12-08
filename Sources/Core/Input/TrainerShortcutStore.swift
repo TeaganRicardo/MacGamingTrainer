@@ -1,9 +1,35 @@
+import CoreFoundation
 import Foundation
 
 /// Outcome of importing a serialized shortcut snapshot from a saved Profile.
 package enum TrainerShortcutProfileApplyResult: Equatable {
     case applied
     case unsupportedLayoutVersion(Int)
+    /// The stored layout is unreadable or newer, so it stays untouched.
+    case storageUnavailable
+}
+
+/// Outcome of assigning one shortcut.
+package enum TrainerShortcutSetResult<Action: Equatable>: Equatable {
+    case applied
+    case conflict(Action)
+    /// The stored layout is unreadable or newer, so nothing changed.
+    case storageUnavailable
+}
+
+extension TrainerHotkeyLayout {
+    /// A stored shortcut layout version: 0 when absent, nil unless it is a
+    /// non-negative integer. A Boolean, fraction, decimal or string is
+    /// unreadable, so it never passes as an older layout to migrate.
+    package static func storedLayoutVersion(in defaults: UserDefaults, forKey key: String) -> Int? {
+        guard let value = defaults.object(forKey: key) else { return 0 }
+        if value is NSDecimalNumber { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let type = String(cString: number.objCType)
+        guard type != "f", type != "d",
+              let version = Int(exactly: number), version >= 0 else { return nil }
+        return version
+    }
 }
 
 /// Module-scoped UserDefaults storage so each game's `<moduleID>.` key
@@ -12,6 +38,7 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
     let read: (Action) -> Any?
     let write: (Action, [String: Any]) -> Void
     let remove: (Action) -> Void
+    let canWrite: () -> Bool
     let finalizePersistence: () -> Void
 
     package init(
@@ -25,6 +52,7 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
         precondition(!moduleID.isEmpty && !moduleID.contains("."), "moduleID must be a single module identifier")
         precondition(!actionPrefix.isEmpty, "actionPrefix must be non-empty")
         let prefix = "\(moduleID).\(actionPrefix)"
+        self.canWrite = canWrite
         self.read = { action in
             guard canRead() else { return nil }
             return defaults.object(forKey: prefix + action.rawValue)
@@ -87,28 +115,36 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         chords[action] ?? defaultLayout[action]!
     }
 
-    package mutating func reset() {
+    /// Whether an edit can be saved. An unreadable or newer stored layout is
+    /// kept as it is, so no edit may claim to apply.
+    package var canEdit: Bool { storage.canWrite() }
+
+    @discardableResult
+    package mutating func reset() -> Bool {
+        guard canEdit else { return false }
         overrides.removeAll()
         rebuild()
         persist()
+        return true
     }
 
     package mutating func set(
         _ action: Action,
         chord proposed: HotkeyChord,
         conflictCandidates: [Action]? = nil
-    ) -> Action? {
+    ) -> TrainerShortcutSetResult<Action> {
+        guard canEdit else { return .storageUnavailable }
         if let fixed = lockedActions[action] {
-            return TrainerHotkeyLayout.sameKeys(proposed, fixed) ? nil : action
+            return TrainerHotkeyLayout.sameKeys(proposed, fixed) ? .applied : .conflict(action)
         }
         if let locked = lockedAction(matching: proposed) {
-            return locked
+            return .conflict(locked)
         }
         let candidates = conflictCandidates ?? orderedActions
         if let other = candidates.first(where: {
             $0 != action && TrainerHotkeyLayout.sameKeys(chord($0), proposed)
         }) {
-            return other
+            return .conflict(other)
         }
 
         if proposed == defaultLayout[action] {
@@ -118,7 +154,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
         rebuild()
         persist()
-        return nil
+        return .applied
     }
 
     /// Snapshot of explicit user overrides and layout schema version for Profile storage.
@@ -141,6 +177,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         completeLegacyLayouts: [[String]] = [],
         legacyActionAliases: [String: Action] = [:]
     ) -> TrainerShortcutProfileApplyResult {
+        guard canEdit else { return .storageUnavailable }
         let importedLayoutVersion = values[Self.profileLayoutVersionKey] as? Int
         if let importedLayoutVersion, importedLayoutVersion != Self.currentProfileLayoutVersion {
             return .unsupportedLayoutVersion(importedLayoutVersion)

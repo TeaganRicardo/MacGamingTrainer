@@ -501,9 +501,16 @@ struct HadesShortcutStore {
         "hades.shortcut.\(actionID)"
     }
 
+    /// The stored layout version when this build can read and write it.
+    /// A newer or malformed marker keeps the stored layout untouched.
+    private static func compatibleVersion(in defaults: UserDefaults) -> Int? {
+        guard let version = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: layoutVersionKey),
+              version <= currentLayoutVersion else { return nil }
+        return version
+    }
+
     private static func migrateHistoricalOverrides(_ defaults: UserDefaults) -> [HadesShortcutAction: HotkeyChord]? {
-        let storedVersion = defaults.integer(forKey: layoutVersionKey)
-        if storedVersion >= currentLayoutVersion {
+        guard let storedVersion = compatibleVersion(in: defaults), storedVersion < currentLayoutVersion else {
             return nil
         }
         let sortedAliases = legacyActionAliases.keys.sorted()
@@ -544,8 +551,7 @@ struct HadesShortcutStore {
     }
 
     private static func finalizePersistence(_ defaults: UserDefaults) {
-        let storedVersion = defaults.integer(forKey: layoutVersionKey)
-        guard storedVersion <= currentLayoutVersion else { return }
+        guard let storedVersion = compatibleVersion(in: defaults) else { return }
         if storedVersion < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
@@ -563,7 +569,8 @@ struct HadesShortcutStore {
             storage: TrainerShortcutStorage(
                 moduleID: "hades",
                 defaults: defaults,
-                canWrite: { defaults.integer(forKey: Self.layoutVersionKey) <= Self.currentLayoutVersion },
+                canRead: { Self.compatibleVersion(in: defaults) != nil },
+                canWrite: { Self.compatibleVersion(in: defaults) != nil },
                 finalizePersistence: {
                     Self.finalizePersistence(defaults)
                 }
@@ -581,11 +588,14 @@ struct HadesShortcutStore {
         core.chord(action)
     }
 
-    mutating func set(_ action: HadesShortcutAction, chord proposed: HotkeyChord) -> HadesShortcutAction? {
+    var canEdit: Bool { core.canEdit }
+
+    mutating func set(_ action: HadesShortcutAction, chord proposed: HotkeyChord) -> TrainerShortcutSetResult<HadesShortcutAction> {
         core.set(action, chord: proposed)
     }
 
-    mutating func reset() {
+    @discardableResult
+    mutating func reset() -> Bool {
         core.reset()
     }
 

@@ -1,21 +1,8 @@
-import CoreFoundation
 import Foundation
 import TrainerCore
 
 /// Hades II-specific shortcut defaults and historical schema migrations over Core `TrainerShortcutStore`.
 struct Hades2ShortcutStore {
-    enum AssignmentResult: Equatable {
-        case applied
-        case conflict(ShortcutAction)
-        case storageUnavailable
-    }
-
-    enum ProfileApplyResult: Equatable {
-        case applied
-        case unsupportedLayoutVersion(Int)
-        case storageUnavailable
-    }
-
     static let currentLayoutVersion = 9
     private static let moduleNamespace = "hades2"
     static var layoutVersionKey: String { "\(moduleNamespace).shortcut.layoutVersion" }
@@ -39,9 +26,8 @@ struct Hades2ShortcutStore {
     ).sorted()
 
     private var core: TrainerShortcutStore<ShortcutAction>
-    private let defaults: UserDefaults
 
-    var canEdit: Bool { Self.compatibleVersions(in: defaults) != nil }
+    var canEdit: Bool { core.canEdit }
 
     /// Frozen key sequence used only to recognize the released v4 defaults.
     private static let legacyV4Keys: [(keyCode: UInt32, label: String)] = [
@@ -81,7 +67,6 @@ struct Hades2ShortcutStore {
     ]
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
         let canAccessLayout = { Self.compatibleVersions(in: defaults) != nil }
         self.core = TrainerShortcutStore(
             orderedActions: Hades2WorkbenchCatalog.orderedShortcutActions,
@@ -124,9 +109,7 @@ struct Hades2ShortcutStore {
     /// order again. Keep the fixed Disable All chord and schema migrations.
     @discardableResult
     mutating func resetToDefaults() -> Bool {
-        guard canEdit else { return false }
         core.reset()
-        return true
     }
 
     /// Profile payloads persist user overrides, not derived defaults.
@@ -134,18 +117,13 @@ struct Hades2ShortcutStore {
         core.payload()
     }
 
-    mutating func set(_ action: ShortcutAction, chord newChord: HotkeyChord) -> AssignmentResult {
-        guard canEdit else { return .storageUnavailable }
-        if let conflict = core.set(action, chord: newChord, conflictCandidates: ShortcutAction.allCases) {
-            return .conflict(conflict)
-        }
-        return .applied
+    mutating func set(_ action: ShortcutAction, chord newChord: HotkeyChord) -> TrainerShortcutSetResult<ShortcutAction> {
+        core.set(action, chord: newChord, conflictCandidates: ShortcutAction.allCases)
     }
 
     @discardableResult
-    mutating func applyProfile(_ values: [String: Any]) -> ProfileApplyResult {
-        guard canEdit else { return .storageUnavailable }
-        let result = core.applyProfile(
+    mutating func applyProfile(_ values: [String: Any]) -> TrainerShortcutProfileApplyResult {
+        core.applyProfile(
             values,
             legacyDefaultTables: [
                 Self.canonicalizeLegacyTable(Self.legacyV4DefaultLayout()),
@@ -159,10 +137,6 @@ struct Hades2ShortcutStore {
             ],
             legacyActionAliases: Self.legacyActionAliases
         )
-        switch result {
-        case .applied: return .applied
-        case .unsupportedLayoutVersion(let version): return .unsupportedLayoutVersion(version)
-        }
     }
 
     private static func canonicalizeLegacyTable(_ table: [String: HotkeyChord]) -> [String: HotkeyChord] {
@@ -176,21 +150,11 @@ struct Hades2ShortcutStore {
     }
 
     private static func compatibleVersions(in defaults: UserDefaults) -> (stored: Int, legacy: Int)? {
-        guard let stored = layoutVersion(in: defaults, key: layoutVersionKey),
+        guard let stored = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: layoutVersionKey),
               stored <= currentLayoutVersion,
-              let legacy = layoutVersion(in: defaults, key: legacyLayoutVersionKey),
+              let legacy = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: legacyLayoutVersionKey),
               legacy <= lastLegacyLayoutVersion else { return nil }
         return (stored, legacy)
-    }
-
-    private static func layoutVersion(in defaults: UserDefaults, key: String) -> Int? {
-        guard let value = defaults.object(forKey: key) else { return 0 }
-        if value is NSDecimalNumber { return nil }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let type = String(cString: number.objCType)
-        guard type != "f", type != "d",
-              let version = Int(exactly: number), version >= 0 else { return nil }
-        return version
     }
 
     private static func finalizePersistence(_ defaults: UserDefaults) {

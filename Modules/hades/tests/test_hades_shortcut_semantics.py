@@ -168,11 +168,11 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               "valid override for generateChaosGate lost during reflow")
         check(store.chord(.applyWorldOccurrence) != store.chord(.generateChaosGate),
               "reflow failed to move applyWorldOccurrence away from custom collision")
-        check(store.set(.disableAll, chord: customX) == .disableAll,
+        check(store.set(.disableAll, chord: customX) == .conflict(.disableAll),
               "disableAll accepted rebinding")
-        check(store.set(.generateChamberObject, chord: TrainerHotkeyLayout.disableAllChord) == .disableAll,
+        check(store.set(.generateChamberObject, chord: TrainerHotkeyLayout.disableAllChord) == .conflict(.disableAll),
               "reserved disableAll chord was reassigned")
-        check(store.set(.generateChamberObject, chord: defaultLayout[.applyWorldExit]!) == .applyWorldExit,
+        check(store.set(.generateChamberObject, chord: defaultLayout[.applyWorldExit]!) == .conflict(.applyWorldExit),
               "conflicting assignment did not identify owning action")
         store.reset()
         check(store.chord(.generateChaosGate) == defaultLayout[.generateChaosGate],

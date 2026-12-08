@@ -932,16 +932,16 @@ func pump(_ seconds: TimeInterval = 0.05) {
             var store = HadesShortcutStore(defaults: defaults)
             check(defaults.object(forKey: "hades.shortcut.heal") == nil, "retired Heal shortcut preference was not removed")
             let clash = store.chord(.infiniteHealth)
-            check(store.set(.invincibility, chord: HotkeyChord(keyCode: clash.keyCode, modifiers: clash.modifiers, keyLabel: "different")) == .infiniteHealth,
+            check(store.set(.invincibility, chord: HotkeyChord(keyCode: clash.keyCode, modifiers: clash.modifiers, keyLabel: "different")) == .conflict(.infiniteHealth),
                   "physical shortcut conflict depended on display label")
             let custom = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.controlModifier | HotkeyChord.commandModifier, keyLabel: "F3")
-            check(store.set(.invincibility, chord: custom) == nil && HadesShortcutStore(defaults: defaults).chord(.invincibility) == custom,
+            check(store.set(.invincibility, chord: custom) == .applied && HadesShortcutStore(defaults: defaults).chord(.invincibility) == custom,
                   "shortcut override failed")
             let panic = TrainerHotkeyLayout.disableAllChord
-            check(store.chord(.disableAll) == panic && store.set(.disableAll, chord: custom) == .disableAll && store.set(.disableAll, chord: panic) == nil,
+            check(store.chord(.disableAll) == panic && store.set(.disableAll, chord: custom) == .conflict(.disableAll) && store.set(.disableAll, chord: panic) == .applied,
                   "Disable All panic chord reservation failed")
             let altPanic = HotkeyChord(keyCode: 51, modifiers: panic.modifiers, keyLabel: "Backspace")
-            check(store.set(.infiniteHealth, chord: altPanic) == .disableAll, "display-label change bypassed panic chord")
+            check(store.set(.infiniteHealth, chord: altPanic) == .conflict(.disableAll), "display-label change bypassed panic chord")
             let saved = InMemoryDefaults()
             saved.set(HotkeyChord(keyCode: 98, modifiers: HotkeyChord.commandModifier, keyLabel: "F4").payload, forKey: "hades.shortcut.disableAll")
             saved.set(altPanic.payload, forKey: "hades.shortcut.infiniteHealth")
