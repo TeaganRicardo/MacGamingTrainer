@@ -1352,8 +1352,11 @@ enum RetentionJourney {
         check(count.stringValue == "20" && bytes.stringValue == "256", "initial policy did not render")
         edit(count, in: sheet, text: "0", submit: true)
         let saveTitle = localization.localized("host.save.retention.save")
-        check(namedNativeControl(sheetContent, role: "AXButton", name: saveTitle)?.enabled == false,
+        let saveButton = namedNativeControl(sheetContent, role: "AXButton", name: saveTitle)
+        check(saveButton?.enabled == false,
               "invalid count left the actual Save Policy button enabled")
+        check(saveButton?.help == localization.localized("host.save.retention.invalid"),
+              "disabled Save Policy button missing invalid policy AXHelp: \(String(describing: saveButton?.help))")
         check(requests("core.save.set_retention", log: log).isEmpty, "Return unexpectedly saved invalid policy")
         edit(count, in: sheet, text: "3", submit: true)
         check(count.currentEditor() == nil && count.stringValue == "3", "Return did not commit the native count field")

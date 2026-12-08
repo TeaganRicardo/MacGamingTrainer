@@ -28,12 +28,6 @@ struct Hades2BoonAcquisitionPanel: View {
             acquisitionSettingsRow
         } rows: {
             VStack(alignment: .leading, spacing: 16) {
-                if review != nil {
-                    TrainerInlineNotice(color: theme.warning) {
-                        Text(text("hades2.acquisition.reviewChanged")).font(.caption)
-                    }
-                    .accessibilityIdentifier("hades2.acquisition.review")
-                }
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
@@ -55,7 +49,8 @@ struct Hades2BoonAcquisitionPanel: View {
                         enabled: model.canAcquireChaosPair
                             && chaosBlessingOptions.contains(where: { $0.id == blessing })
                             && chaosCurseOptions.contains(where: { $0.id == curse }),
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: review == .chaos ? text("hades2.acquisition.reviewChanged") : nil
                     ) {
                         _ = model.acquireChaosPair(
                             blessingReward: blessing,
@@ -100,7 +95,8 @@ struct Hades2BoonAcquisitionPanel: View {
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
                         enabled: model.canAcquireExactReward && exactOption != nil,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: review == .exact ? text("hades2.acquisition.reviewChanged") : nil
                     ) {
                         guard let exactOption else { return }
                         _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
@@ -113,7 +109,8 @@ struct Hades2BoonAcquisitionPanel: View {
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
                             enabled: model.canAcquireExactReward,
-                            widthRole: .automatic
+                            widthRole: .automatic,
+                            helpText: review == .forceExact ? text("hades2.acquisition.reviewChanged") : nil
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)
@@ -299,6 +296,15 @@ struct Hades2BoonAcquisitionPanel: View {
             model.selectedExactBoon = ids.first ?? ""
         }
     }
+    private var acquisitionRarityAdjustmentHelp: String {
+        guard model.acquisitionRarityAdjustment != .none else { return "" }
+        let key = model.acquisitionAllowsCallerRarity
+            ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
+        return model.acquisitionAllowsCallerRarity
+            ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
+            : text(key)
+    }
+
     /// Session-only settings for the currently active acquisition target.
     /// Neither the source nor the displayed rarity is the natural-offer policy.
     private var acquisitionSettingsRow: some View {
@@ -345,21 +351,7 @@ struct Hades2BoonAcquisitionPanel: View {
             .labelsHidden()
             .accessibilityIdentifier("hades2.acquisition.rarity")
             .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-
-            if model.acquisitionRarityAdjustment != .none {
-                let key = model.acquisitionAllowsCallerRarity
-                    ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
-                Text(model.acquisitionAllowsCallerRarity
-                     ? text("hades2.acquisition.adjustedRarityCompact") + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                     : text("hades2.acquisition.gameControlledCompact"))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help(model.acquisitionAllowsCallerRarity
-                        ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                        : text(key))
-                    .accessibilityIdentifier("hades2.acquisition.adjustment")
-            }
+            .help(acquisitionRarityAdjustmentHelp)
         }
     }
 

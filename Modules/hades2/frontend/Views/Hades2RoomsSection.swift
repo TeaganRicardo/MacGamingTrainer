@@ -393,56 +393,51 @@ struct Hades2RoomsSection: View {
         case "selected": statusKey = "hades2.occurrence.status.selected"
         default: statusKey = "hades2.occurrence.status.waiting"
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            TrainerLabeledControlRow(
-                title: text("hades2.occurrence.title"),
-                icon: Hades2WorkbenchIcon.occurrence,
-                tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
-                emphasized: pending,
-                layout: .pickerAction
-            ) {
-                Picker(text("hades2.occurrence.title"), selection: $model.selectedNextOccurrenceTarget) {
-                    if model.occurrenceTargets.isEmpty {
-                        Text(text("hades2.occurrence.noRequest")).tag("")
-                    }
-                    if !characters.isEmpty {
-                        Section(text("hades2.occurrence.characters")) {
-                            ForEach(characters) { target in
-                                Text(text(target.titleKey)).tag(target.id)
-                            }
-                        }
-                    }
-                    if !shops.isEmpty {
-                        Section(text("hades2.occurrence.shop")) {
-                            ForEach(shops) { target in
-                                Text(text(target.titleKey)).tag(target.id)
-                            }
+        let statusHelp = pending ? text(statusKey) : ""
+        let buttonTitle = text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+        let buttonHelp = pending ? buttonTitle + "\n" + statusHelp : buttonTitle
+        return TrainerLabeledControlRow(
+            title: text("hades2.occurrence.title"),
+            icon: Hades2WorkbenchIcon.occurrence,
+            tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
+            emphasized: pending,
+            helpText: statusHelp,
+            layout: .pickerAction
+        ) {
+            Picker(text("hades2.occurrence.title"), selection: $model.selectedNextOccurrenceTarget) {
+                if model.occurrenceTargets.isEmpty {
+                    Text(text("hades2.occurrence.noRequest")).tag("")
+                }
+                if !characters.isEmpty {
+                    Section(text("hades2.occurrence.characters")) {
+                        ForEach(characters) { target in
+                            Text(text(target.titleKey)).tag(target.id)
                         }
                     }
                 }
-                .labelsHidden()
-                .trainerPicker(
-                    .rowAction,
-                    state: model.canSelectWorldOccurrenceTarget
-                        ? .interactive : .unavailable
-                )
-                TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
-                TrainerSecondaryActionButton(
-                    title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
-                    enabled: model.occurrenceActionAvailable,
-                    latched: pending,
-                    subduedLatched: true,
-                    helpText: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
-                ) {
-                    _ = model.toggleNextOccurrence()
+                if !shops.isEmpty {
+                    Section(text("hades2.occurrence.shop")) {
+                        ForEach(shops) { target in
+                            Text(text(target.titleKey)).tag(target.id)
+                        }
+                    }
                 }
             }
-            if pending {
-                Text(text(statusKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.rowHorizontalPadding)
-                    .padding(.bottom, theme.inlineRowVerticalPadding)
+            .labelsHidden()
+            .trainerPicker(
+                .rowAction,
+                state: model.canSelectWorldOccurrenceTarget
+                    ? .interactive : .unavailable
+            )
+            TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
+            TrainerSecondaryActionButton(
+                title: buttonTitle,
+                enabled: model.occurrenceActionAvailable,
+                latched: pending,
+                subduedLatched: true,
+                helpText: buttonHelp
+            ) {
+                _ = model.toggleNextOccurrence()
             }
         }
         .trainerGroupedRows()

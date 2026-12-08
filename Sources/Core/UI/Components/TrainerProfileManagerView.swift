@@ -116,11 +116,6 @@ package struct TrainerProfileManagerView: View {
                 Label(localization.localized("host.refresh"), systemImage: TrainerSemanticIcon.Concept.refresh)
             }.disabled(!canAct)
         } content: {
-            Text(labels.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !warning.isEmpty {
-                Text(warning).font(.caption).foregroundStyle(theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             HStack(spacing: 10) {
                 TrainerTextField(title: labels.name, text: $selection.draftName)
                     .frame(maxWidth: .infinity)
@@ -133,31 +128,43 @@ package struct TrainerProfileManagerView: View {
                     }
                 }
             }
+            .help(labels.explanation)
             Divider()
+            let newerExplanation = localization.localized("host.profile.newerExplanation")
+            let loadHelp = [
+                selectedEntry?.isNewer == true ? newerExplanation : nil,
+                warning.isEmpty ? nil : warning,
+            ].compactMap { $0 }.joined(separator: "\n")
             VStack(alignment: .leading, spacing: theme.sheetSpacing) {
                 if entries.isEmpty {
                     TrainerEmptyState(text: labels.empty).transition(.opacity)
                 } else {
-                    Picker(labels.picker, selection: $selection.selectedID) {
-                        ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
-                    }
-                    .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
-                    HStack {
-                        TrainerPrimaryActionButton(title: labels.load,
-                            enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
-                            widthRole: .sheet) {
-                            guard lifetime.accepts(presentationID), canUseSelection, loadEnabled,
-                                  let selectedEntry, !selectedEntry.isNewer else { return }
-                            actions.load(selectedEntry.name)
+                    VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+                        Picker(labels.picker, selection: $selection.selectedID) {
+                            ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
                         }
-                        Button(role: .destructive) {
-                            guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
-                            if selectedEntry.isNewer { newerToDelete = selectedEntry }
-                            else { actions.delete(selectedEntry.name) }
-                        } label: {
-                            Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
-                        }.disabled(!canUseSelection)
-                        Spacer()
+                        .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
+                        .help(warning)
+                        HStack {
+                            TrainerPrimaryActionButton(title: labels.load,
+                                enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
+                                widthRole: .sheet) {
+                                guard lifetime.accepts(presentationID), canUseSelection, loadEnabled,
+                                      let selectedEntry, !selectedEntry.isNewer else { return }
+                                actions.load(selectedEntry.name)
+                            }
+                            .help(loadHelp)
+                            Button(role: .destructive) {
+                                guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
+                                if selectedEntry.isNewer { newerToDelete = selectedEntry }
+                                else { actions.delete(selectedEntry.name) }
+                            } label: {
+                                Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
+                            }
+                            .disabled(!canUseSelection)
+                            .help(warning)
+                            Spacer()
+                        }
                     }
                     if let entry = selectedEntry, entry.isNewer, let manage = actions.manageNewer {
                         HStack {
@@ -170,6 +177,7 @@ package struct TrainerProfileManagerView: View {
                                 }
                             }
                             .disabled(!canAct)
+                            .help(newerExplanation)
                             Button(localization.localized("host.profile.saveCopy")) {
                                 guard lifetime.accepts(presentationID), canAct,
                                       let request = selection.beginSave() else { return }
@@ -177,12 +185,10 @@ package struct TrainerProfileManagerView: View {
                                     selection.completeSave(request, succeeded: success)
                                 }
                             }
-                            .help(localization.localized("host.profile.copyHelp"))
                             .disabled(!canAct || selection.trimmedName.isEmpty
                                       || entry.name.utf8.elementsEqual(selection.trimmedName.utf8))
+                            .help(newerExplanation + "\n" + localization.localized("host.profile.copyHelp"))
                         }
-                        Text(localization.localized("host.profile.newerExplanation"))
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

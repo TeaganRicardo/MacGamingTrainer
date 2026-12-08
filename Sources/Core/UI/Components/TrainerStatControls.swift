@@ -154,19 +154,15 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            ZStack(alignment: .trailing) {
-                // Reserve TrainerLockButton's footprint so lockless counter cards match sibling header height and value alignment.
-                TrainerLockSlot()
-                if let detail {
-                    Text(detail).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
+            // Reserve TrainerLockButton's footprint so lockless counter cards match sibling header height and value alignment.
+            TrainerLockSlot()
         } content: {
             TrainerTextField(title: "—", text: observed == false ? .constant("") : $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
                 .id(observed)
         }
+        .help(detail ?? "")
     }
 }
 

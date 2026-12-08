@@ -34,19 +34,27 @@ struct Hades2SaveAdvancedValueView: View {
     private var mutations: [String] { detail?.mutationKinds ?? entry.mutationKinds }
     private var editable: Bool { lifetime.isActive && loaded && (detail?.editable ?? entry.editable) && !model.busy && entry.baselineGeneration == model.baselineGeneration }
 
+    private var impactNotice: String {
+        detail?.warning ?? entry.warning ?? text("hades2.saveEditor.advanced.unknownImpact")
+    }
+
+    private var typedFieldHelp: String {
+        [
+            detail?.readOnlyReason,
+            impactNotice,
+            loaded ? text("hades2.saveEditor.advanced.typedHint") : nil,
+        ]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+        .joined(separator: "\n")
+    }
+
     var body: some View {
         let presentationID = lifetime.id
         return TrainerSheetScaffold(title: entry.displayName, icon: TrainerSemanticIcon.Action.edit, width: 780) {
             if loading { TrainerLoadingIndicator() }
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-                TrainerInlineNotice(color: theme.warning) {
-                    Text(detail?.warning ?? entry.warning ?? text("hades2.saveEditor.advanced.unknownImpact"))
-                        .font(.caption)
-                        .foregroundStyle(theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
                 if let failure {
                     TrainerInlineNotice(color: theme.warning) {
                         HStack(spacing: theme.compactControlSpacing) {
@@ -66,13 +74,10 @@ struct Hades2SaveAdvancedValueView: View {
                     }
                 }
                 if loaded {
-                    Text(text("hades2.saveEditor.advanced.typedHint"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                     TrainerTextField(
                         title: text("hades2.saveEditor.advanced.typedValue"), text: $valueDraft,
                         accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
+                        helpText: typedFieldHelp,
                         onCommit: { edit in
                             guard lifetime.accepts(presentationID) else { return edit.text }
                             return model.completeTypedEdit(entry, text: edit.text, changed: edit.changed) { token in
@@ -81,9 +86,6 @@ struct Hades2SaveAdvancedValueView: View {
                         }
                     )
                     .disabled(!editable || !mutations.contains("set"))
-                    if let reason = detail?.readOnlyReason {
-                        Text(reason).font(.caption).foregroundStyle(theme.warning)
-                    }
                     if let correction = model.editFailures[entry.id] {
                         TrainerInlineNotice(color: theme.warning) {
                             Text(localization.string(correction))
@@ -103,16 +105,26 @@ struct Hades2SaveAdvancedValueView: View {
                             }
                             .labelsHidden()
                             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
-                            TrainerTextField(title: text("hades2.saveEditor.advanced.key"), text: membershipBinding(\.key))
-                                .disabled(!editable)
-                        }
-                        TrainerTextField(title: text("hades2.saveEditor.advanced.memberValue"), text: membershipBinding(\.value))
+                            .help(detail?.readOnlyReason ?? "")
+                            TrainerTextField(
+                                title: text("hades2.saveEditor.advanced.key"),
+                                text: membershipBinding(\.key),
+                                helpText: detail?.readOnlyReason
+                            )
                             .disabled(!editable)
+                        }
+                        TrainerTextField(
+                            title: text("hades2.saveEditor.advanced.memberValue"),
+                            text: membershipBinding(\.value),
+                            helpText: detail?.readOnlyReason
+                        )
+                        .disabled(!editable)
                         HStack(spacing: theme.compactControlSpacing) {
                             TrainerSecondaryActionButton(
                                 title: text("hades2.saveEditor.advanced.addMember"),
                                 enabled: editable && mutations.contains("addMembership"),
-                                widthRole: .sheet
+                                widthRole: .sheet,
+                                helpText: detail?.readOnlyReason
                             ) {
                                 guard lifetime.accepts(presentationID) else { return }
                                 membership("addMembership")
@@ -120,7 +132,8 @@ struct Hades2SaveAdvancedValueView: View {
                             TrainerSecondaryActionButton(
                                 title: text("hades2.saveEditor.advanced.removeMember"),
                                 enabled: editable && mutations.contains("removeMembership"),
-                                widthRole: .sheet
+                                widthRole: .sheet,
+                                helpText: detail?.readOnlyReason
                             ) {
                                 guard lifetime.accepts(presentationID) else { return }
                                 membership("removeMembership")
@@ -139,7 +152,8 @@ struct Hades2SaveAdvancedValueView: View {
                         TrainerSecondaryActionButton(
                             title: text("hades2.saveEditor.advanced.removeField"),
                             enabled: editable,
-                            widthRole: .sheet
+                            widthRole: .sheet,
+                            helpText: detail?.readOnlyReason ?? impactNotice
                         ) {
                             guard lifetime.accepts(presentationID) else { return }
                             model.stage(entryID: entry.id, operation: "unset", value: nil, baseline: entry.baselineGeneration)
@@ -158,6 +172,7 @@ struct Hades2SaveAdvancedValueView: View {
                     closeSheet()
                 }
                 .keyboardShortcut(.defaultAction)
+                .help(typedFieldHelp)
             }
         }
         .trainerDismissTextEditingOnClickAway()

@@ -220,6 +220,9 @@ struct TrainerSaveManagerView: View {
 
     @ViewBuilder
     private func snapshotRow(_ snapshot: TrainerSaveSnapshot) -> some View {
+        let invalidHelp = snapshot.valid ? "" : localization.localized("host.save.invalidBackup")
+        let renameHelp = localization.localized("host.save.doubleClickRename")
+        let nameHelp = invalidHelp.isEmpty ? renameHelp : (renameHelp + "\n" + invalidHelp)
         TrainerRow(minimumHeight: 82, opacity: snapshot.valid ? 1 : 0.72) {
             HStack(alignment: .center, spacing: 14) {
                 TrainerSelectionControl(
@@ -244,45 +247,41 @@ struct TrainerSaveManagerView: View {
                                 .font(.headline.weight(.semibold))
                                 .lineLimit(1)
                                 .onTapGesture(count: 2) { beginRename(snapshot) }
-                                .help(localization.localized("host.save.doubleClickRename"))
+                                .help(nameHelp)
                         }
                         if snapshot.hot {
                             TrainerPillBadge(text: localization.localized("host.save.hotBackup"), color: theme.info)
                         }
                     }
 
-                    HStack(spacing: 6) {
-                        if !snapshot.createdAt.isEmpty {
-                            Text(snapshot.createdAt.replacingOccurrences(of: "T", with: " "))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            if !snapshot.createdAt.isEmpty {
+                                Text(snapshot.createdAt.replacingOccurrences(of: "T", with: " "))
+                                Text("·")
+                            }
+                            Text(localization.localized("host.save.fileCount", arguments: [String(snapshot.fileCount)]))
                             Text("·")
+                            Text(snapshot.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
                         }
-                        Text(localization.localized("host.save.fileCount", arguments: [String(snapshot.fileCount)]))
-                        Text("·")
-                        Text(snapshot.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                    Text(localization.localized("host.save.origin." + snapshot.origin) +
-                         (snapshot.origin == "automaticPreEdit" && (snapshot.protected || !snapshot.retentionEligible)
-                          ? " · " + localization.localized(snapshot.protected ? "host.save.protected" : "host.save.recoveryProtected") : ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    let localizedDetails = snapshot.displayDetails(for: localization.language.rawValue)
-                    if !localizedDetails.isEmpty {
-                        Text(localizedDetails.joined(separator: " · "))
+                        Text(localization.localized("host.save.origin." + snapshot.origin) +
+                             (snapshot.origin == "automaticPreEdit" && (snapshot.protected || !snapshot.retentionEligible)
+                              ? " · " + localization.localized(snapshot.protected ? "host.save.protected" : "host.save.recoveryProtected") : ""))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
 
-                    if !snapshot.valid {
-                        Text(localization.localized("host.save.invalidBackup"))
-                            .font(.caption)
-                            .foregroundStyle(theme.warning)
-                            .lineLimit(2)
+                        let localizedDetails = snapshot.displayDetails(for: localization.language.rawValue)
+                        if !localizedDetails.isEmpty {
+                            Text(localizedDetails.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
                     }
+                    .help(invalidHelp)
                 }
 
                 Spacer(minLength: 12)
@@ -293,6 +292,7 @@ struct TrainerSaveManagerView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !snapshot.valid)
+                .help(invalidHelp)
 
                 TrainerOverflowMenu(enabled: !model.busy) {
                     if let managedBackupEditor {
@@ -407,21 +407,17 @@ private struct TrainerSaveRestoreConfirmationView: View {
     let onRestore: () -> Void
 
     var body: some View {
+        let restoreHelp = localization.localized("host.save.restoreExplanation")
         TrainerSheetScaffold(title: localization.localized("host.save.restoreTitle"), icon: TrainerSemanticIcon.Action.restore, width: 460) {
             EmptyView()
         } content: {
             TrainerSection(title: localization.localized("host.save.restoreOptions"), icon: TrainerSemanticIcon.Action.restore) {
                 VStack(spacing: 1) {
                     TrainerRow {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(snapshot.displayName(for: localization.language.rawValue))
-                                .font(.headline.weight(.semibold))
-                            Text(localization.localized("host.save.restoreExplanation"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        Text(snapshot.displayName(for: localization.language.rawValue))
+                            .font(.headline.weight(.semibold))
                     }
+                    .help(restoreHelp)
                     TrainerRow {
                         TrainerCheckboxControl(
                             title: localization.localized("host.save.preserveCurrent"),
@@ -438,6 +434,7 @@ private struct TrainerSaveRestoreConfirmationView: View {
                 Button(localization.localized("host.cancel"), action: onCancel)
                     .keyboardShortcut(.defaultAction)
                 TrainerPrimaryActionButton(title: localization.localized("host.restore"), widthRole: .sheet, action: onRestore)
+                    .help(restoreHelp)
             }
         }
         .trainerSheetDoneGestures(perform: onCancel)

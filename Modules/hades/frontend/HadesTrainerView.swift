@@ -547,6 +547,13 @@ private struct HadesCatalogView: View {
         }
     }
 
+    private var acquisitionRarityAdjustmentHelp: String {
+        guard model.acquisitionRarityAdjustment != .none else { return "" }
+        return model.acquisitionAllowsCallerRarity
+            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
+            : text("hades.acquisition.gameControlledHint")
+    }
+
     private var acquisitionSettingsRow: some View {
         HStack(spacing: 6) {
             Text(text("hades.level"))
@@ -584,20 +591,7 @@ private struct HadesCatalogView: View {
             }
             .labelsHidden()
             .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-
-            if model.acquisitionRarityAdjustment != .none {
-                Text(model.acquisitionAllowsCallerRarity
-                     ? text("hades.acquisition.rarityAdjustedCompact") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                     : text("hades.acquisition.gameControlledCompact"))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 88, alignment: .leading)
-                    .help(model.acquisitionAllowsCallerRarity
-                        ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                        : text("hades.acquisition.gameControlledHint"))
-                    .accessibilityIdentifier("hades.acquisition.adjustment")
-            }
+            .help(acquisitionRarityAdjustmentHelp)
         }
     }
 
@@ -1032,10 +1026,15 @@ private struct HadesCurrentTraitRow: View {
         return text("hades.remove")
     }
 
+    private var limitationText: String? {
+        (!trait.canEdit && !trait.limitation.isEmpty) ? text("hades.limitation.\(trait.limitation)") : nil
+    }
+
     var body: some View {
+        let limitation = limitationText
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-                HStack(spacing: 6) {
+                let levelControls = HStack(spacing: 6) {
                     Text(text("hades.level"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1058,7 +1057,8 @@ private struct HadesCurrentTraitRow: View {
                     TrainerSecondaryActionButton(
                         title: text("hades.setLevel"),
                         enabled: canApplyLevel,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: limitation
                     ) {
                         guard let amount = Int(level), (1...100).contains(amount) else {
                             model.rejectInvalidValue()
@@ -1073,8 +1073,13 @@ private struct HadesCurrentTraitRow: View {
                     ),
                     alignment: .trailing
                 )
+                if let limitation {
+                    levelControls.help(limitation)
+                } else {
+                    levelControls
+                }
 
-                HStack(spacing: 6) {
+                let rarityControls = HStack(spacing: 6) {
                     Text(text("hades.rarity"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1092,7 +1097,8 @@ private struct HadesCurrentTraitRow: View {
                     TrainerSecondaryActionButton(
                         title: text("hades.setRarity"),
                         enabled: canApplyRarity,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: limitation
                     ) {
                         model.updateTrait(trait, rarity: rarity, level: trait.level, target: owner)
                     }
@@ -1104,6 +1110,11 @@ private struct HadesCurrentTraitRow: View {
                     ),
                     alignment: .trailing
                 )
+                if let limitation {
+                    rarityControls.help(limitation)
+                } else {
+                    rarityControls
+                }
 
                 Button(role: .destructive) {
                     model.removeTrait(trait)
@@ -1129,12 +1140,6 @@ private struct HadesCurrentTraitRow: View {
                 alignment: .trailing
             )
             .frame(maxWidth: .infinity, alignment: .trailing)
-
-            if !trait.canEdit && !trait.limitation.isEmpty {
-                Text(text("hades.limitation.\(trait.limitation)"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
 
             if trait.hasContextualControls {
                 HadesEffectLifecycleControls(model: model, trait: trait)

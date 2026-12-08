@@ -514,11 +514,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let luckyRow = model.rows.first { $0.id == "discovered:customStats/luckyCharm" }!
         check(luckyRow.editable && (luckyRow.warning?.lowercased().contains("unknown") == true),
               "unknown discovered field missing editable flag or warning")
-        check(nativeAccessibilityControls(root).contains {
+        check(!nativeAccessibilityControls(root).contains {
             $0.role == "AXStaticText" && ($0.text?.lowercased().contains("unknown") == true)
-        }, "unknown-impact warning not visible in SwiftUI hierarchy")
+        }, "unknown-impact warning unexpectedly remained inline static text")
         guard let charmToggle = namedNativeControl(root, role: "AXCheckBox", name: "luckyCharm"),
-              charmToggle.press() else { fail("unknown boolean field switch missing") }
+              charmToggle.help?.lowercased().contains("unknown") == true,
+              charmToggle.press() else { fail("unknown boolean field switch missing or missing AXHelp") }
         wait("unknown field staged") { !model.busy && model.review.count == 3 }
 
         // Verify overflow unset button on discovered:ephemeral.
