@@ -52,11 +52,16 @@ def check_scenarios(root: Path) -> None:
             {
                 "id": "alpha",
                 "supportedBuild": {"referenceDirectory": "evidence/build1"},
-                "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
+                "appResources": [
+                    {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
+                    {"source": "./tests/fixtures/packaged.json", "destination": "packaged.json"},
+                ],
             }
         ),
     )
     write("Modules/alpha/evidence/build1/packaged.md", "Initial packaged resource\n")
+    packaged_fixture = "Modules/alpha/tests/fixtures/packaged.json"
+    write(packaged_fixture, '{"version": 1}\n')
     write("Modules/alpha/backend/code.py", "value = 1\n")
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
     write("Modules/beta/backend/code.py", "value = 1\n")
@@ -208,6 +213,19 @@ def check_scenarios(root: Path) -> None:
     commit()
     assert not documentation_only(packaged_doc, root)
     assert not documentation_only("missing-base", root)
+
+    # An explicitly packaged file remains a build input under the module's tests directory.
+    before_packaged_fixture = git("rev-parse", "HEAD")
+    write(packaged_fixture, '{"version": 2}\n')
+    edited_packaged_fixture = commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        fixture_plan = ci_plan(before_packaged_fixture, root)
+    assert fixture_plan["run"] and fixture_plan["scopes"] == ["alpha"]
+    assert (fixture_plan["app"], fixture_plan["diagnostics"]) == (False, ["alpha"])
+
+    (root / packaged_fixture).unlink()
+    commit()
+    assert builds(edited_packaged_fixture) == (False, ["alpha"])
 
     # Deleting a packager-normalized resource (`./evidence/...`) or leaving an unresolvable
     # `appResources` declaration must not be classified as documentation-only.
