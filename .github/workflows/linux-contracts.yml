@@ -84,7 +84,6 @@ jobs:
           python3 Tools/python_static_checks.py --scope "${{ matrix.scope }}"
 
       - name: Install Lua 5.2
-        if: matrix.scope != 'core'
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Run portable tests (${{ matrix.scope }})

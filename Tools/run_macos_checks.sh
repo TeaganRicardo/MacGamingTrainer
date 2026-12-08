@@ -72,7 +72,7 @@ if [ -n "$tests" ]; then
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
 fi
-if [ -n "$scope_base" ]; then
+if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
   python3 Tools/ci_scope.py --base "$scope_base" --lane macOS \
     --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
     --scheduled "$LANE_TMP/scheduled-tests" ||
