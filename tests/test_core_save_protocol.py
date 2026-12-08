@@ -1,5 +1,6 @@
 import logging
 from dataclasses import replace
+import plistlib
 import sys
 import tempfile
 from pathlib import Path
@@ -414,5 +415,59 @@ for executable_path_suffix in ('', sample_suffix):
                 pass
             else:
                 raise AssertionError(f'A failed process listing was treated as a stopped target: {failure}')
+
+
+# A manifest that names a bundle identifier rules out a same-named executable
+# whose app reports another identifier. An unreadable identity still counts as
+# running, so a stopped-only write never proceeds under the game.
+def app_executable(folder, name, identifier):
+    executable = base / folder / f'{name}.app/Contents/MacOS/{name}'
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b'')
+    if identifier is not None:
+        (executable.parents[1] / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': identifier}))
+    return str(executable)
+
+
+bundle_id = 'com.example.samplegame2'
+bundle_suffix = 'SampleGame II.app/Contents/MacOS/SampleGame II'
+other_app = app_executable('bundle-other', 'SampleGame II', 'com.example.other')
+own_app = app_executable('bundle-own', 'SampleGame II', bundle_id)
+unread_app = app_executable('bundle-unread', 'SampleGame II', None)
+for executables, expected in (
+        ((other_app,), False),
+        ((other_app, own_app), True),
+        ((unread_app,), True)):
+    for suffix in ('', bundle_suffix):
+        with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', *executables)):
+            assert protocol_module._target_process_running('SampleGame II', suffix, bundle_id) is expected, \
+                f'Bundle identity decided presence wrongly for {executables} (suffix {suffix!r})'
+with patch.object(target_probe_module.subprocess, 'run', macos_process_table(other_app)):
+    assert protocol_module._target_process_running('SampleGame II') is True, \
+        'A target without a declared bundle identifier stopped matching by executable name'
+
+bundle_saves = base / 'bundle-saves'; bundle_saves.mkdir()
+(bundle_saves / 'Profile1.sav').write_bytes(b'bundle')
+bundle_context = GameAdapterContext(
+    game_id='sample_bundle', display_name='Sample Bundle', module_protocol_version=1,
+    module_dir=base, public_metadata={'id': 'sample_bundle'},
+    process_name='SampleGame II', bundle_identifier=bundle_id,
+    save_management=SaveManagementSpec(
+        roots=(SaveRootSpec('main', str(bundle_saves), ('Profile*.sav',)),), provider=None,
+        hot_backup=True, restore_policy='hotPreferred', staged_restore=True,
+    ),
+    home=base / 'bundle-home',
+)
+bundle_router = JsonlRequestRouter(FakeAdapter(bundle_context), save_data_root=base / 'bundle-data')
+bundle_router.save_service.provider = SimpleNamespace(
+    restore_busy=lambda files: False,
+    describe_snapshot=lambda files, created_at: None,
+)
+with patch.object(target_probe_module.subprocess, 'run', macos_process_table(other_app)):
+    assert bundle_router.save_service.backup()['hot'] is False, \
+        'Save treated a same-named process from another app as the running game'
+with patch.object(target_probe_module.subprocess, 'run', macos_process_table(other_app, own_app)):
+    assert bundle_router.save_service.backup()['hot'] is True, 'Save missed the running game'
+bundle_router.close()
 
 print('core_save_protocol_ok')

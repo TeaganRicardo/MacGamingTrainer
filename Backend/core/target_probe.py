@@ -241,10 +241,24 @@ def _matches_relative_command(command: str, *, process_name: str, expected_name:
     return command_name == expected_name or command_name == process_name or truncated_match
 
 
-def target_process_running(process_name: str, executable_path_suffix: str = '') -> bool:
+def _other_app(executable: str, bundle_identifier: str) -> bool:
+    """Whether a readable bundle identifier shows the executable belongs to another app.
+
+    Presence errs toward running: a game reported stopped while it runs would let
+    a stopped-only Save write proceed under it, so only a positive mismatch
+    rules a process out.
+    """
+    if not bundle_identifier or not executable.startswith('/'):
+        return False
+    actual = _bundle_identifier(enclosing_app_bundle(Path(executable)))
+    return actual is not None and actual != bundle_identifier
+
+
+def target_process_running(process_name: str, executable_path_suffix: str = '', bundle_identifier: str = '') -> bool:
     """Return whether a target game executable is running on Darwin."""
     if not process_name:
         return False
+    bundle_identifier = bundle_identifier.strip()
     expected_suffix = executable_path_suffix.strip().lstrip('/')
     # macOS `ps -o comm` prints each executable path; the kernel name that
     # `pgrep` compares is truncated to MAXCOMLEN and cannot identify long names.
@@ -262,9 +276,17 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
 
     executables = [row.strip() for row in result.stdout.splitlines()]
     if not expected_suffix:
-        return any(executable.rsplit('/', 1)[-1] == process_name for executable in executables)
+        return any(
+            executable.rsplit('/', 1)[-1] == process_name and not _other_app(executable, bundle_identifier)
+            for executable in executables
+        )
 
-    if any(executable.startswith('/') and executable.endswith('/' + expected_suffix) for executable in executables):
+    if any(
+        executable.startswith('/')
+        and executable.endswith('/' + expected_suffix)
+        and not _other_app(executable, bundle_identifier)
+        for executable in executables
+    ):
         return True
 
     expected_name = Path(expected_suffix).name or process_name
@@ -299,11 +321,11 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
             continue
         command = parts[1].strip()
         if command.startswith('/'):
-            if command.endswith('/' + expected_suffix):
+            if command.endswith('/' + expected_suffix) and not _other_app(command, bundle_identifier):
                 return True
             continue
         if _matches_relative_command(command, process_name=process_name, expected_name=expected_name):
             resolved = process_executable_path(pid)
-            if resolved and resolved.endswith('/' + expected_suffix):
+            if resolved and resolved.endswith('/' + expected_suffix) and not _other_app(resolved, bundle_identifier):
                 return True
     return False
