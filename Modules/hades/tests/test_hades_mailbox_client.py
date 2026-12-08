@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
     assert not mb.tainted and mb._pending_sequence is None
 
     # 4. Known Lua refusal keys leave mailbox untainted and retryable
-    for key in ("staleDoor", "sellDataUnavailable", "sellScreenBusy"):
+    for key in ("staleDoor", "sellDataUnavailable", "sellScreenBusy", "sellScreenNotOpened"):
         t = run_consumer_once(ERROR, 2, f"runtime.lua:10: hades.error.{key}".encode())
         try:
             mb.execute('return "{}"', mutating=True)

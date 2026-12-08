@@ -51,6 +51,7 @@ KNOWN_LUA_REFUSAL_KEYS = (
     'chamberObjectData',
     'sellDataUnavailable',
     'sellScreenBusy',
+    'sellScreenNotOpened',
     'unsupportedRuntime',
 )
 

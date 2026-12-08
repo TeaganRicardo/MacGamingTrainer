@@ -3239,6 +3239,11 @@ world = (function()
       error("hades.error.sellScreenBusy", 0)
     end
     thread(OpenSellTraitMenu)
+    -- The game's thread() runs the menu until its first wait, and the menu
+    -- marks itself open before that. Success reports the menu the game shows,
+    -- not the dispatch.
+    assert(type(IsScreenOpen) == "function" and IsScreenOpen("SellTraitMenu"),
+      "hades.error.sellScreenNotOpened")
     return runtime.status()
   end
 

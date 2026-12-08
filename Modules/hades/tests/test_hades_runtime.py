@@ -2445,19 +2445,50 @@ print('hades_runtime_native_scheduler_adoption_ok')
 
 sell_traits_case = r'''
 local runtime = assert(load(SOURCE))()
+-- SellTraitScripts.lua: OpenSellTraitMenu marks its screen open (OnScreenOpened)
+-- before its first wait; UIScripts.lua: IsScreenOpen reads ActiveScreens.
 local openedSellMenu = 0
-function OpenSellTraitMenu() openedSellMenu = openedSellMenu + 1 end
+function OpenSellTraitMenu()
+  openedSellMenu = openedSellMenu + 1
+  ActiveScreens.SellTraitMenu = {}
+  wait(0.5)
+end
+function IsScreenOpen(flag) return ActiveScreens[flag] ~= nil end
 CurrentDeathAreaRoom = nil
 CurrentRun.Hero.IsDead = false
 CurrentRun.CurrentRoom = { Name = "A_Combat01" }
 RoomSetData = RoomSetData or {}
 ActiveScreens = {}
-function IsScreenOpen() return false end
 
 local live = runtime.status()
 assert(live.canOpenSellTraits == true, "expected canOpenSellTraits in clean combat room")
 local afterOpen = runtime.open_sell_traits()
-assert(afterOpen.canOpenSellTraits == true and openedSellMenu == 1, "OpenSellTraitMenu did not run")
+assert(openedSellMenu == 1 and IsScreenOpen("SellTraitMenu") and afterOpen.canOpenSellTraits == false,
+  "Sell Boons success did not report the menu the game shows")
+expectError("hades.error.sellScreenBusy", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 1, "an open Pool of Purging was opened again")
+
+-- A native return that shows no menu is not success, whether the menu never
+-- opens or would open after a later wait. A retry never opens a second one.
+ActiveScreens = {}
+function OpenSellTraitMenu() openedSellMenu = openedSellMenu + 1 end
+expectError("hades.error.sellScreenNotOpened", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 2 and not IsScreenOpen("SellTraitMenu"))
+function OpenSellTraitMenu()
+  openedSellMenu = openedSellMenu + 1
+  wait(0.5)
+  ActiveScreens.SellTraitMenu = {}
+end
+expectError("hades.error.sellScreenNotOpened", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 3)
+ActiveScreens.SellTraitMenu = {}
+expectError("hades.error.sellScreenBusy", function() runtime.open_sell_traits() end)
+assert(openedSellMenu == 3, "a delayed Pool of Purging was opened again")
+function OpenSellTraitMenu()
+  openedSellMenu = openedSellMenu + 1
+  ActiveScreens.SellTraitMenu = {}
+  wait(0.5)
+end
 
 ActiveScreens = { TraitTrayScreen = {} }
 assert(runtime.status().canOpenSellTraits == false)
