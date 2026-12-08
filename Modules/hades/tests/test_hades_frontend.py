@@ -519,7 +519,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let model = makeFixtureModel(HadesGameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("trainer.log")),
             backendScriptURL: folder.appendingPathComponent("worker.py")) {
-            HadesTrainerModel(services: $0, defaults: defaults, hotkeyFeedback: { resetFeedback.append($0) })
+            HadesTrainerModel(services: $0, defaults: defaults as InMemoryDefaults, hotkeyFeedback: { resetFeedback.append($0) })
         }
         func recordPhase(_ stage: String) {
             try? (String(Date().timeIntervalSince1970) + " " + stage).write(

@@ -20,14 +20,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
         'let defaults = InMemoryDefaults()\nfunc f() { let defaults = UserDefaults.standard; _ = AlphaModel(defaults: defaults) }\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
         'let defaults = InMemoryDefaults()\nvar defaults = UserDefaults.standard\nlet model = AlphaModel(defaults: defaults)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
         'let defaults = InMemoryDefaults()\nfunc helper(defaults: UserDefaults) { _ = AlphaModel(defaults: defaults) }\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+        (
+            'let defaults = InMemoryDefaults()\n'
+            '_ = { (defaults: UserDefaults) in AlphaModel(defaults: defaults) }\n'
+            'let loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n'
+            '_ = "CFFIXED_USER_HOME"\n'
+        ),
+        (
+            'let model = AlphaModel(defaults: .standard, onDone: { reset(defaults: InMemoryDefaults()) })\n'
+            'let loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n'
+            '_ = "CFFIXED_USER_HOME"\n'
+        ),
     ):
         (tests_dir / "test_alpha_frontend.py").write_text(bad_source, encoding="utf-8")
         try:
             check_module_fixture_preference_isolation(
                 "alpha",
                 model_file="test_alpha_frontend.py",
-                model_ctor="AlphaModel(",
-                defaults_arg="defaults: InMemoryDefaults()",
+                model_ctor="AlphaModel",
+                defaults_label="defaults",
                 root=fixture,
             )
         except AssertionError:
@@ -37,7 +48,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
 
     good_source = (
         'let custom = InMemoryDefaults()\n'
-        'let model = AlphaModel(defaults: custom)\n'
+        'let model = AlphaModel(defaults: custom as InMemoryDefaults)\n'
+        'let direct = AlphaModel(defaults: InMemoryDefaults())\n'
         'let loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n'
         '_ = "CFFIXED_USER_HOME"\n'
     )
@@ -45,8 +57,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
     check_module_fixture_preference_isolation(
         "alpha",
         model_file="test_alpha_frontend.py",
-        model_ctor="AlphaModel(",
-        defaults_arg="defaults: InMemoryDefaults()",
+        model_ctor="AlphaModel",
+        defaults_label="defaults",
         root=fixture,
     )
 

@@ -292,25 +292,30 @@ def check_native_tool_paths(expected_by_file: dict[str, dict[str, list[str]]], *
         assert calls == expected_by_method, f"{relative}: unexpected subprocess tool paths: {calls!r}"
 
 
-def _parenthesized_calls(source: str, opener: str) -> list[str]:
-    found: list[str] = []
-    start = 0
-    while True:
-        index = source.find(opener, start)
-        if index < 0:
-            return found
+def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
+    """Read one top-level argument from each call to a fixture constructor."""
+    values: list[str] = []
+    for opener in re.finditer(rf"\b{re.escape(constructor)}\s*\(", source):
+        start = opener.end()
         depth = 0
-        for position in range(index + len(opener) - 1, len(source)):
-            if source[position] == "(":
-                depth += 1
-            elif source[position] == ")":
-                depth -= 1
-                if depth == 0:
-                    found.append(source[index : position + 1])
-                    start = position + 1
+        value = ""
+        for token in _SWIFT_CALL_TOKENS.finditer(source, start):
+            delimiter = token.group()
+            if depth == 0 and delimiter in {",", ")"}:
+                name, _, argument = source[start:token.start()].partition(":")
+                if name.strip() == label:
+                    value = argument.strip()
+                if delimiter == ")":
                     break
+                start = token.end()
+            elif delimiter in {"(", "[", "{"}:
+                depth += 1
+            elif delimiter in {")", "]", "}"}:
+                depth -= 1
         else:
-            return found
+            value = ""
+        values.append(value)
+    return values
 
 
 def verify_command_swift_flags(
@@ -392,7 +397,7 @@ def check_module_fixture_preference_isolation(
     *,
     model_file: str,
     model_ctor: str,
-    defaults_arg: str,
+    defaults_label: str,
     require_localization: bool = True,
     root: Path = ROOT,
 ) -> None:
@@ -400,48 +405,24 @@ def check_module_fixture_preference_isolation(
     assert_no_global_defaults_mutation(module_tests)
     source = (module_tests / model_file).read_text(encoding="utf-8")
     assert "InMemoryDefaults()" in source, f"{model_file}: fixture must construct InMemoryDefaults()"
-    models = _parenthesized_calls(source, model_ctor)
+    models = _fixture_arguments(source, model_ctor, defaults_label)
     assert models, f"{model_file}: fixture no longer exercises {model_ctor}"
-    strict_defaults = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*InMemoryDefaults\(\)", defaults_arg)
-    stripped_source = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", source)
-    for call in models:
-        if strict_defaults:
-            label = strict_defaults.group(1)
-            if defaults_arg in call:
-                continue
-            arg_match = re.search(rf"\b{re.escape(label)}\s*:\s*([^,)\n]+)", call)
-            assert arg_match is not None, call
-            expr = arg_match.group(1).strip()
-            assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr), call
-            declarations = re.findall(rf"\b(?:let|var)\s+{re.escape(expr)}\b", stripped_source)
-            assert declarations, call
-            bindings = list(
-                re.finditer(
-                    rf"\b(let|var)\s+{re.escape(expr)}\b(?:\s*:\s*[^=\n]+)?\s*=\s*([^\n;]+)",
-                    stripped_source,
-                )
-            )
-            assert len(bindings) == len(declarations), call
-            assert all(match.group(1) == "let" and match.group(2).strip() == "InMemoryDefaults()" for match in bindings), (
-                call
-            )
-            assert not re.search(
-                rf"\b(?:func\s+[A-Za-z_][A-Za-z0-9_]*|init)\s*\([^)]*\b{re.escape(expr)}\s*:",
-                stripped_source,
-            ), call
-            assert not re.search(rf"\b{re.escape(expr)}\s+in\b", stripped_source), call
-        else:
-            assert defaults_arg in call, call
+    # An ordinary Swift coercion requires an in-memory value at compile time,
+    # including when a shared variable is referenced from a nested scope.
+    in_memory = re.compile(r"InMemoryDefaults\s*\(\s*\)|[A-Za-z_][A-Za-z0-9_]*\s+as\s+InMemoryDefaults")
+    for value in models:
+        assert in_memory.fullmatch(value), f"{model_file}: {defaults_label} must use in-memory defaults, got {value!r}"
     if require_localization:
-        localizations = _parenthesized_calls(source, "TrainerLocalizationStore(")
+        localizations = _fixture_arguments(source, "TrainerLocalizationStore", "defaults")
         assert localizations, f"{model_file}: fixture no longer constructs a localization store"
-        for call in localizations:
-            assert "defaults: InMemoryDefaults()" in call, call
+        for value in localizations:
+            assert value == "InMemoryDefaults()", f"{model_file}: localization must use in-memory defaults, got {value!r}"
     assert '"CFFIXED_USER_HOME"' in source, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
 
 
 _FINDER_DUPLICATE_RE = re.compile(r"^(.+) [2-9]\d*$")
 _SWIFT_STORAGE_TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
+_SWIFT_CALL_TOKENS = re.compile(_SWIFT_STORAGE_TOKENS.pattern + r"|[(),{}\[\]]")
 _SHORTCUT_STORAGE_CALL_RE = re.compile(r"TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(")
 _SHORTCUT_STORAGE_RE = re.compile(
     r'TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(\s*moduleID\s*:\s*("([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)\.descriptor\.id)'
