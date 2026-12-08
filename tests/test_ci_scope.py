@@ -279,7 +279,27 @@ def check_scenarios(root: Path) -> None:
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
         symlink_delete_plan = ci_plan(before_delete_target, root)
         assert symlink_delete_plan["run"] is True and symlink_delete_plan["scopes"] == ["alpha"]
+
+    # Changing an intermediate link changes the packaged resource without editing its endpoints.
+    write("Modules/alpha/evidence/save_editor.md", "Save editor notes\n")
+    write("Modules/alpha/evidence/alternate.md", "Alternate save editor notes\n")
+    intermediate = symlink_path.with_name("active-notes.md")
+    intermediate.symlink_to("save_editor.md")
     symlink_path.unlink()
+    symlink_path.symlink_to(intermediate.name)
+    before_retarget = commit()
+    intermediate.unlink()
+    intermediate.symlink_to("alternate.md")
+    commit()
+
+    assert not documentation_only(before_retarget, root)
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        retarget_plan = ci_plan(before_retarget, root)
+    assert retarget_plan["run"] and retarget_plan["scopes"] == ["core", "alpha", "beta"]
+    assert (retarget_plan["app"], retarget_plan["diagnostics"]) == FULL_BUILD
+
+    symlink_path.unlink()
+    intermediate.unlink()
 
     # Restore valid beta manifest before subsequent checks.
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
