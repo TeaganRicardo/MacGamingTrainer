@@ -1142,7 +1142,20 @@ struct Main {
         check(sent("set_desired").count == speedCount, "invalid speed submitted")
         complete(.gameSpeed, "2.36", command: "set_desired")
         check(model.gameSpeed == 2.4, "speed precision did not normalize once")
-        complete(.gathering(.mining), "35.5", command: "set_gathering_desired")
+
+        // The same click can finish editing the probability and activate Generate.
+        let beforeGathering = commands(at: commandLog).count
+        _ = model.completeTextEdit(.gathering(.mining), text: "35.5", generation: model.editGeneration)
+        check(model.busy, "gathering edit did not start before Generate")
+        var generated: Bool?
+        check(model.generateGathering(.mining) { generated = $0 }, "Generate refused a just-completed edit")
+        check(!model.generateGathering(.mining), "a second Generate was admitted while one was queued")
+        waitEdit("gathering edit and Generate completed") { generated != nil && !model.busy }
+        let gatheringCommands = commands(at: commandLog).dropFirst(beforeGathering).compactMap { $0["command"] as? String }
+        check(generated == true && model.gatheringProbabilities[.mining] == 35.5
+                && gatheringCommands == ["set_gathering_desired", "generate_gathering"],
+              "Generate must follow the completed edit exactly once: \(gatheringCommands)")
+
         complete(.chaosGate, "65.5", command: "set_chaos_gate_desired")
 
         // Queued lock/unlock order + disconnected live-vs-desired gating.
