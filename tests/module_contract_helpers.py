@@ -435,7 +435,7 @@ def check_module_fixture_preference_isolation(
         localizations = _parenthesized_calls(source, "TrainerLocalizationStore(")
         assert localizations, f"{model_file}: fixture no longer constructs a localization store"
         for call in localizations:
-            assert "defaults:" in call, call
+            assert "defaults: InMemoryDefaults()" in call, call
     assert '"CFFIXED_USER_HOME"' in source, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
 
 
