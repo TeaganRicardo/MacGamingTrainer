@@ -57,7 +57,13 @@ class JsonlRequestRouter:
             context.save_management,
             Path(save_data_root) if save_data_root is not None else context.data_dir.parent,
             target_running_probe
-            or (lambda: _target_process_running(context.process_name, context.executable_path_suffix)),
+            or (
+                lambda: _target_process_running(
+                    context.process_name,
+                    context.executable_path_suffix,
+                    context.bundle_identifier,
+                )
+            ),
             provider_loader=lambda target: load_save_provider(target, context=adapter.save_provider_context()),
         )
 

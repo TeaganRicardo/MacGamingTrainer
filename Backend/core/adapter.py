@@ -49,6 +49,7 @@ class GameAdapterContext:
     steam_launch_url: Optional[str] = None
     home: Path = field(default_factory=Path.home)
     module_layout: str = 'source'
+    bundle_identifier: str = ''
 
     @classmethod
     def from_manifest(cls, manifest: GameModuleManifest, *, home: Optional[Path] = None) -> 'GameAdapterContext':
@@ -64,6 +65,7 @@ class GameAdapterContext:
             steam_launch_url=manifest.steam_launch_url,
             home=Path.home() if home is None else home,
             module_layout=manifest.layout,
+            bundle_identifier=manifest.bundle_identifier,
         )
 
     @property
