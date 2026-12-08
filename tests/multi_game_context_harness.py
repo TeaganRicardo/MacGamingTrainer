@@ -364,29 +364,44 @@ func navigationPump(_ seconds: TimeInterval) {
         stagedSession.stop()
         wait { !runningSession.isStarted && !targetSession.isStarted && !stagedSession.isStarted }
 
-        // Quit stops the selected game's worker and finishes with a game whose
-        // worker never started.
-        let (quitFirst, quitFirstSession) = makeContext("quit-first") { stopped }
-        let quitSecondSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
-        let quitSecond = TrainerGameContext<SecondFixtureGameModule>(
-            session: quitSecondSession,
-            backendScriptURL: server,
-            logSink: TrainerLogSink(url: logFolder.appendingPathComponent("quit-second.log")),
-            targetMonitor: TrainerTargetProcessMonitor(snapshot: { stopped }),
-            startsBackendOnDemand: true,
-            makeModel: { SecondFixtureModel(services: $0, defaults: InMemoryDefaults()) }
-        )
-        let quitApplication = TrainerApplicationCoordinator(contexts: [
-            AnyTrainerGameContext(quitFirst), AnyTrainerGameContext(quitSecond),
-        ], localization: TrainerLocalizationStore(defaults: InMemoryDefaults()))
-        precondition(quitFirstSession.isStarted && !quitSecondSession.isStarted,
-                     "launch started no worker for the selected game, or one for another game")
-        wait { !quitFirst.model.busy }
-        var quit = false
-        quitApplication.prepareForTermination { quit = true }
-        wait { quit && !quitFirstSession.isStarted }
-        precondition(!quitSecondSession.isStarted && quitSecond.backendStatus.errorCode == nil,
-                     "quit started or failed a worker that never started")
+        // Quit leaves unused workers dormant unless they have settings to reset.
+        let settings = home.appendingPathComponent(
+            "Library/Application Support/MacGamingTrainer/second_fixture/preferences.json")
+        for hasSavedSettings in [false, true] {
+            if hasSavedSettings {
+                try! FileManager.default.createDirectory(
+                    at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try! Data("enabled".utf8).write(to: settings)
+            }
+            let (quitFirst, quitFirstSession) = makeContext("quit-first") { stopped }
+            let quitSecondSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+            let quitSecond = TrainerGameContext<SecondFixtureGameModule>(
+                session: quitSecondSession,
+                backendScriptURL: server,
+                logSink: TrainerLogSink(url: logFolder.appendingPathComponent("quit-second.log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: { stopped }),
+                startsBackendOnDemand: true,
+                makeModel: { SecondFixtureModel(services: $0, defaults: InMemoryDefaults()) }
+            )
+            quitSecond.model.resetSettingsOnQuit = hasSavedSettings
+            let quitApplication = TrainerApplicationCoordinator(contexts: [
+                AnyTrainerGameContext(quitFirst), AnyTrainerGameContext(quitSecond),
+            ], localization: TrainerLocalizationStore(defaults: InMemoryDefaults()))
+            precondition(quitFirstSession.isStarted && !quitSecondSession.isStarted,
+                         "launch did not keep the unselected worker dormant")
+            let dormantLifecycle = quitSecondSession.lifecycleID
+            wait { !quitFirst.model.busy }
+            var quit = false
+            quitApplication.prepareForTermination { quit = true }
+            wait { quit && !quitFirstSession.isStarted && !quitSecondSession.isStarted }
+            if hasSavedSettings {
+                precondition(try! String(contentsOf: settings, encoding: .utf8) == "disabled",
+                             "quit skipped persisted settings for the dormant worker")
+            } else {
+                precondition(quitSecondSession.lifecycleID == dormantLifecycle && quitSecond.backendStatus.errorCode == nil,
+                             "quit started or failed a worker with no settings to reset")
+            }
+        }
         print("multi_game_context_state_ok")
     }
 }
@@ -419,6 +434,13 @@ def run_context_journey(*, state_only=True):
                 + adapter.read_text()
                 .replace("referenceFixture.", word.lower() + "Fixture.")
                 .replace("'enabled': self.enabled}", "'enabled': self.enabled, 'pid': os.getpid()}")
+                .replace(
+                    "        if command == 'disable_all':\n            self.enabled = False\n",
+                    "        if command == 'disable_all':\n            self.enabled = False\n"
+                    "            settings = self.context.data_dir / 'preferences.json'\n"
+                    "            if settings.is_file():\n"
+                    "                settings.write_text('disabled', encoding='utf-8')\n",
+                )
             )
             manifest = json.loads((FIXTURE / "module.json").read_text())
             manifest["id"] = name
@@ -462,6 +484,11 @@ def run_context_journey(*, state_only=True):
                 .replace("reference_fixture.", f"{name}.")
                 .replace("ReferenceFixture", word + "Fixture")
                 .replace(
+                    f"struct {word}FixtureGameModule: TrainerGameModule {{",
+                    f"struct {word}FixtureGameModule: TrainerGameModule {{\n"
+                    f'    static let quitResetSettingsPaths = ["{name}/preferences.json"]\n',
+                )
+                .replace(
                     "        guard !connected, hostActionsEnabled else { return }\n"
                     "        send(.connect, operation: \"host.connectGame\")",
                     "        guard !connected, hostActionsEnabled else { return }\n"
@@ -481,11 +508,13 @@ def run_context_journey(*, state_only=True):
                     "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
                     "        targetLifetimes.append(observation)\n    }\n"
                     "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
+                    "    var resetSettingsOnQuit = false\n"
                     "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
                     "        pendingTermination = nil\n        done?()\n    }\n"
                     "    func prepareForTermination(completion: @escaping () -> Void) {\n"
                     "        if postponeTermination { pendingTermination = completion; return }\n"
-                    "        completion()\n    }\n"
+                    "        guard resetSettingsOnQuit, backendSession.isRunning else { completion(); return }\n"
+                    "        send(.disableAll, operation: \"host.disableAll\", completion: { _ in completion() })\n    }\n"
                     "    func setEnabled(_ value: Bool)",
                 )
             )

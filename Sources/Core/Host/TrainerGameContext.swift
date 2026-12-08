@@ -200,7 +200,12 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// `restartBackend`. A worker that starts late is not a new game process,
     /// so starting one leaves the target lifetime and its trust gate alone.
     func startBackendIfNeeded() {
-        guard !backendStartAttempted, !terminationRequested else { return }
+        guard !terminationRequested, startBackend() else { return }
+        model.backendDidStart()
+    }
+
+    private func startBackend() -> Bool {
+        guard !backendStartAttempted else { return false }
         backendStartAttempted = true
         let logSink = services.logSink
         do {
@@ -215,9 +220,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                 log: { logSink.append($0) },
                 backendLog: { logSink.append($0, source: "BACKEND") }
             )
-            model.backendDidStart()
+            return true
         } catch {
             // The session publishes the startup failure and records diagnostics.
+            return false
         }
     }
 
@@ -532,9 +538,23 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 
     func beginTermination() {
         terminationRequested = true
+        // A clean quit must reset settings left by an earlier session even
+        // if this one never selected the game. Start only the transport so
+        // quit can use the module reset without running its startup reads.
+        if !backendStartAttempted, session.targetOwnershipIssue == nil, hasSettingsToResetOnQuit {
+            _ = startBackend()
+        }
         model.beginTerminationFromHost()
         session.beginTermination()
         toolWindows.setInteractionEnabled(false)
+    }
+
+    private var hasSettingsToResetOnQuit: Bool {
+        let dataDirectory = TrainerLogSink.moduleLogDirectory(gameID: services.descriptor.id)
+            .deletingLastPathComponent()
+        return Module.quitResetSettingsPaths.contains {
+            FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
+        }
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
