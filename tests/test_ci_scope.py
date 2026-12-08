@@ -56,6 +56,7 @@ def check_scenarios(root: Path) -> None:
             }
         ),
     )
+    write("Modules/alpha/evidence/build1/packaged.md", "Initial packaged resource\n")
     write("Modules/alpha/backend/code.py", "value = 1\n")
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
     write("Modules/beta/backend/code.py", "value = 1\n")
@@ -243,6 +244,43 @@ def check_scenarios(root: Path) -> None:
     write("Modules/beta/evidence/notes.md", "Unrelated note")
     commit()
     assert not documentation_only(bad_manifest, root)
+
+    # Editing or deleting the resolved target of an in-module symlinked packaged resource
+    # (`evidence/packaged-notes.md -> save_editor.md`) must stay a module build input.
+    write(
+        "Modules/alpha/module.json",
+        json.dumps(
+            {
+                "id": "alpha",
+                "supportedBuild": {"referenceDirectory": "evidence/build1"},
+                "appResources": [
+                    {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
+                    {"source": "evidence/packaged-notes.md", "destination": "packaged-notes.md"},
+                ],
+            }
+        ),
+    )
+    write("Modules/alpha/evidence/save_editor.md", "Save editor notes v1\n")
+    symlink_path = root / "Modules/alpha/evidence/packaged-notes.md"
+    symlink_path.symlink_to("save_editor.md")
+    added_symlink = commit()
+    write("Modules/alpha/evidence/save_editor.md", "Save editor notes v2\n")
+    commit()
+    assert not documentation_only(added_symlink, root)
+    assert builds(added_symlink) == (False, ["alpha"])
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        symlink_edit_plan = ci_plan(added_symlink, root)
+        assert symlink_edit_plan["run"] is True and symlink_edit_plan["scopes"] == ["alpha"]
+    before_delete_target = git("rev-parse", "HEAD")
+    (root / "Modules/alpha/evidence/save_editor.md").unlink()
+    commit()
+    assert not documentation_only(before_delete_target, root)
+    assert builds(before_delete_target) == (False, ["alpha"])
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        symlink_delete_plan = ci_plan(before_delete_target, root)
+        assert symlink_delete_plan["run"] is True and symlink_delete_plan["scopes"] == ["alpha"]
+    symlink_path.unlink()
+
     # Restore valid beta manifest before subsequent checks.
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
     write(
@@ -255,6 +293,7 @@ def check_scenarios(root: Path) -> None:
             }
         ),
     )
+    write("Modules/alpha/evidence/build1/packaged.md", "Initial packaged resource\n")
     before_docs = commit()
     assert before_dot_resource != before_bad_manifest and before_docs
 

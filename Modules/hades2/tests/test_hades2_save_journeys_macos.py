@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import tempfile
 
 if sys.platform != "darwin":
@@ -23,7 +24,7 @@ if sys.platform != "darwin":
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-BACKEND_ROOT = Path(os.environ.get("MGT_SAVE_JOURNEY_BACKEND_ROOT", ROOT))
+BACKEND_ROOT = Path(os.environ.get("MGT_SAVE_JOURNEY_BACKEND_ROOT", ROOT)).resolve()
 SWIFTC = shutil.which("swiftc")
 if not SWIFTC:
     raise SystemExit("swiftc required")
@@ -68,12 +69,14 @@ def _launch_save_journey(
         budgets=JOURNEY_BUDGETS,
     )
     if result.returncode:
-        print(result.stdout)
-        print(result.stderr)
+        if result.stdout:
+            print(result.stdout)
+        if result.stderr:
+            print(result.stderr)
         if dump_commands_on_failure and (base / "commands.jsonl").exists():
             print((base / "commands.jsonl").read_text())
         temp.cleanup()
-        raise SystemExit(result.returncode)
+        raise RuntimeError(f"{journey} exited with status {result.returncode}")
     return temp, base, result
 
 
@@ -210,11 +213,52 @@ def _run_advanced_journey(binary: Path) -> None:
         temp.cleanup()
 
 
+_RECORD_DECODE_VERIFY_SCRIPT = """
+import inspect
+import pathlib
+import sys
+
+backend_root = pathlib.Path(sys.argv[1]).resolve()
+save_path = pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(backend_root / "Backend"))
+
+from games.hades2.save_document import Hades2SaveDocument
+
+codec_path = pathlib.Path(inspect.getfile(Hades2SaveDocument)).resolve()
+assert codec_path.is_relative_to(backend_root), (codec_path, backend_root)
+
+installed = Hades2SaveDocument.load(save_path).lua_state
+state = installed["GameState"]
+run = state["RunHistory"][1]
+assert run["RunResult"] == 3 and type(run["RunResult"]) in (int, float)
+assert run["EndingRoomName"] == "" and run["ActiveBounty"] == "  revised  "
+assert state["FishingFails"] == 7 and state["FishingSuccesses"] == 9
+assert state["QuestStatus"]["QuestHelpDora"] == "Complete"
+assert state["QuestsCompleted"]["QuestHelpDora"] is True
+assert state["QuestsViewed"]["QuestHelpDora"] is True
+assert state["TextLinesRecord"]["UnverifiedScene"] is True
+assert state["TextLinesChoiceRecord"]["UnverifiedScene"] == " Choice B "
+assert state["SpeechRecord"]["/VO/Unknown_0001"] == 12
+assert state["SpeechRecord"]["/VO/Legacy_0001"] is False
+assert state["Resources"]["GiftPoints"] == 5
+assert state["LifetimeResourcesGained"]["GiftPoints"] == 103
+assert installed["CurrentRun"]["ResourcesGained"]["GiftPoints"] == 7
+assert state["UnviewedLastResourceGained"] == "GiftPoints"
+assert state["QuestStatus"]["QuestUnlockMoros"] == "CashedOut"
+assert state["QuestsCompleted"]["QuestUnlockMoros"] is True
+assert state["GiftRecord"]["Hecate"]["GiftPoints"] == 10
+assert state["GiftResourceRecord"]["GiftPoints"] == 14
+assert state["GiftRecord"]["Hecate"][1] == "GiftPoints"
+assert state["GiftTextLinesOrderRecord"]["Hecate"][1] == "OriginalGiftLine"
+assert installed["CurrentRun"]["GiftRecord"]["Hecate"]["GiftPoints"] == 1
+assert installed["CurrentRun"]["GiftResourceRecord"]["GiftPoints"] == 1
+assert installed["CurrentRun"]["RunResult"] == 2 and installed["CurrentRun"]["GameplayTime"] == 999
+""".strip()
+
+
 def _run_record_journey(binary: Path) -> None:
     # A fixed archived backend can be used while UI and backend owners develop in
     # parallel. The combined final-head gate uses its own repository by default.
-    if str(BACKEND_ROOT) != str(ROOT):
-        sys.path.insert(0, str(BACKEND_ROOT / "Backend"))
     temp, base, result = _launch_save_journey(
         binary,
         prefix="mgt-record-save-journey-",
@@ -224,32 +268,11 @@ def _run_record_journey(binary: Path) -> None:
         extra_env={"MGT_SAVE_JOURNEY_RECORDS": "1"},
     )
     try:
-        installed = Hades2SaveDocument.load(base / "saves/Profile2.sav").lua_state
-        state = installed["GameState"]
-        run = state["RunHistory"][1]
-        assert run["RunResult"] == 3 and type(run["RunResult"]) in (int, float)
-        assert run["EndingRoomName"] == "" and run["ActiveBounty"] == "  revised  "
-        assert state["FishingFails"] == 7 and state["FishingSuccesses"] == 9
-        assert state["QuestStatus"]["QuestHelpDora"] == "Complete"
-        assert state["QuestsCompleted"]["QuestHelpDora"] is True
-        assert state["QuestsViewed"]["QuestHelpDora"] is True
-        assert state["TextLinesRecord"]["UnverifiedScene"] is True
-        assert state["TextLinesChoiceRecord"]["UnverifiedScene"] == " Choice B "
-        assert state["SpeechRecord"]["/VO/Unknown_0001"] == 12
-        assert state["SpeechRecord"]["/VO/Legacy_0001"] is False
-        assert state["Resources"]["GiftPoints"] == 5
-        assert state["LifetimeResourcesGained"]["GiftPoints"] == 103
-        assert installed["CurrentRun"]["ResourcesGained"]["GiftPoints"] == 7
-        assert state["UnviewedLastResourceGained"] == "GiftPoints"
-        assert state["QuestStatus"]["QuestUnlockMoros"] == "CashedOut"
-        assert state["QuestsCompleted"]["QuestUnlockMoros"] is True
-        assert state["GiftRecord"]["Hecate"]["GiftPoints"] == 10
-        assert state["GiftResourceRecord"]["GiftPoints"] == 14
-        assert state["GiftRecord"]["Hecate"][1] == "GiftPoints"
-        assert state["GiftTextLinesOrderRecord"]["Hecate"][1] == "OriginalGiftLine"
-        assert installed["CurrentRun"]["GiftRecord"]["Hecate"]["GiftPoints"] == 1
-        assert installed["CurrentRun"]["GiftResourceRecord"]["GiftPoints"] == 1
-        assert installed["CurrentRun"]["RunResult"] == 2 and installed["CurrentRun"]["GameplayTime"] == 999
+        subprocess.run(
+            [sys.executable, "-I", "-c", _RECORD_DECODE_VERIFY_SCRIPT, str(BACKEND_ROOT), str(base / "saves/Profile2.sav")],
+            cwd=str(BACKEND_ROOT),
+            check=True,
+        )
         assert (base / "saves/Profile1.sav").read_bytes() == (base / "source-original.sav").read_bytes()
         requests = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
         commands = [request["command"] for request in requests]
@@ -323,7 +346,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         swiftc=SWIFTC,
         cwd=ROOT,
     )
-    _run_editor_journey(binary)
-    _run_advanced_journey(binary)
-    _run_record_journey(binary)
-    _run_container_journey(binary)
+    failures: list[str] = []
+    for name, fn in (
+        ("editor", _run_editor_journey),
+        ("advanced", _run_advanced_journey),
+        ("record", _run_record_journey),
+        ("container", _run_container_journey),
+    ):
+        try:
+            fn(binary)
+        except (Exception, SystemExit) as exc:
+            print(f"FAILED hades2 save journey {name}: {exc}", file=sys.stderr, flush=True)
+            failures.append(f"{name}: {exc}")
+    if failures:
+        raise SystemExit(
+            f"{len(failures)} hades2 save journey(s) failed: " + "; ".join(failures)
+        )

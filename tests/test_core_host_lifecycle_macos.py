@@ -80,7 +80,14 @@ func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
+func recordPhase(_ stage: String) {
+    guard let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"], !path.isEmpty else { return }
+    let line = "\(Date().timeIntervalSince1970) \(stage)\n"
+    try? line.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
+}
+
 func waitUntil(_ timeout: TimeInterval = 3.0, message: String, _ condition: () -> Bool) {
+    recordPhase("wait: \(message)")
     let deadline = Date().addingTimeInterval(timeout)
     while !condition(), Date() < deadline {
         pump(0.01)
@@ -89,6 +96,7 @@ func waitUntil(_ timeout: TimeInterval = 3.0, message: String, _ condition: () -
 }
 
 func waitWindow(_ host: NSView, _ timeout: TimeInterval = 3.0, message: String, _ condition: () -> Bool) {
+    recordPhase("waitWindow: \(message)")
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         host.layoutSubtreeIfNeeded()
@@ -256,7 +264,7 @@ func spawnTargetProcess(at url: URL) throws -> Process {
     let process = Process()
     // Use the declared fixture worker launcher while preserving the target's
     // real executable URL for the identity and copied-App assertions below.
-    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[3])
     process.arguments = ["-c", "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", url.path]
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
@@ -308,6 +316,7 @@ private func drainMainQueue() {
 
 @MainActor
 private func verifyTextFieldLifecycle() {
+    recordPhase("text-field.start")
     drainMainQueue()
     var text = "observed"
     var focused: String?
@@ -367,6 +376,7 @@ private func verifyTextFieldLifecycle() {
     drainMainQueue()
     precondition(focused == nil && editingChanges == [true, false, true, false, true, false] && commits == 1,
                  "a removed editor retained focus or delivered an extra notification")
+    recordPhase("text-field.complete")
     print("trainer_text_field_lifecycle_ok")
 }
 
@@ -374,10 +384,22 @@ private func verifyTextFieldLifecycle() {
 struct Runner {
     @MainActor
     static func main() throws {
-        let targetURL = URL(fileURLWithPath: CommandLine.arguments[1])
-        let pythonURL = URL(fileURLWithPath: CommandLine.arguments[2])
-        let workerURL = URL(fileURLWithPath: CommandLine.arguments[3])
+        let raw = CommandLine.arguments
+        guard raw.count >= 2 else { fail("expected subcommand") }
+        switch raw[1] {
+        case "text-field":
+            verifyTextFieldLifecycle()
+            return
+        case "lifecycle":
+            guard raw.count >= 5 else { fail("expected target, python, worker") }
+        default:
+            fail("unknown subcommand: \(raw[1])")
+        }
+        let targetURL = URL(fileURLWithPath: raw[2])
+        let pythonURL = URL(fileURLWithPath: raw[3])
+        let workerURL = URL(fileURLWithPath: raw[4])
 
+        recordPhase("startup.localization")
         let app = TestHostApplication.shared as! TestHostApplication
         app.setActivationPolicy(.accessory)
         enableNativeAccessibility()
@@ -410,6 +432,7 @@ struct Runner {
 
         // Keep a live launcher before exec so launch readiness proves the
         // native image, including when ownership registration has completed.
+        recordPhase("0a.delayed-target-exec")
         do {
             let folder = workerURL.deletingLastPathComponent()
             let ready = folder.appendingPathComponent("target-launcher-ready")
@@ -448,6 +471,7 @@ struct Runner {
 
         // A known conflicting bundle identity cannot fall back to an otherwise
         // matching executable suffix, for either workspace or kernel events.
+        recordPhase("0b.conflicting-bundle-id")
         do {
             let monitor = TrainerTargetProcessMonitor(
                 processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
@@ -495,6 +519,7 @@ struct Runner {
         }
 
         // 1. Atomic launch observation and explicit automatic connect.
+        recordPhase("1.atomic-launch-and-autoconnect")
         do {
             let model = LifecycleStubModel()
 
@@ -565,6 +590,7 @@ struct Runner {
         }
 
         // 2. Background gate & didActivateApplicationNotification separation + allowDiscoveryConnect: false.
+        recordPhase("2.background-gate-and-discovery")
         do {
             let model = LifecycleStubModel()
             let context = makeContext(LifecycleStubModule.self, model: model)
@@ -691,6 +717,7 @@ struct Runner {
         }
 
         // 3. PID-only target replacement while connected & running.
+        recordPhase("3.pid-only-replacement")
         do {
             let p1 = try spawnTargetProcess(at: targetURL)
             var p2: Process? = nil
@@ -742,6 +769,7 @@ struct Runner {
 
         // 4. Discovery invalidates in-flight state. Session-owned busy then
         // delays exit and replacement refresh.
+        recordPhase("4.discovery-invalidation-and-busy")
         do {
             let model = LifecycleStubModel()
             let context = makeContext(LifecycleStubModule.self, model: model)
@@ -795,6 +823,7 @@ struct Runner {
         }
 
         // 5. NSApplication.didBecomeActiveNotification (applicationBecameActive).
+        recordPhase("5.did-become-active")
         do {
             // 5a: Silent exit triggers refreshFromHost + hostDidBecomeActive.
             let pSilent = try spawnTargetProcess(at: targetURL)
@@ -829,6 +858,7 @@ struct Runner {
         }
 
         // 6. Rendered TrainerHostView + TrainerHostSidebarCard + connectionStatusCard (en & zh-CN).
+        recordPhase("6.rendered-host-views")
         do {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 let stepLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
@@ -956,6 +986,7 @@ struct Runner {
         }
 
         // 7. TrainerManagementAction.Common, TrainerManagementCatalog & rendered TrainerManagementGroups (en & zh-CN).
+        recordPhase("7.management-catalog-views")
         do {
             let expectedKeys: [(TrainerManagementAction.Common, String)] = [
                 (.refreshStatus, "host.refreshStatus"),
@@ -1094,6 +1125,7 @@ struct Runner {
         }
 
         // 8. Rendered TrainerShortcutSettingsView localization & capture (en & zh-CN).
+        recordPhase("8.shortcut-settings-views")
         do {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
@@ -1321,6 +1353,7 @@ struct Runner {
         // 9. Context trust-gate wiring: discovery and exit invalidate observation
         // without releasing an unknown outcome; only definitive launch or
         // replacement PID releases the trust gate.
+        recordPhase("9.context-trust-gate")
         do {
             let model = LifecycleStubModel()
             let context = makeContext(LifecycleStubModule.self, model: model)
@@ -1392,6 +1425,7 @@ struct Runner {
 
         // 10. A worker that exits before a verified reply exhausts the session
         // retries and one Host fallback, even with a foreground detached target.
+        recordPhase("10.startup-crash-recovery")
         do {
             // Earlier rendered contexts can still observe the workspace launch.
             // Keep this fault and its complete startup journal owned by this case.
@@ -1431,7 +1465,7 @@ struct Runner {
                   "exhausted startup crash did not settle")
         }
 
-        verifyTextFieldLifecycle()
+        recordPhase("complete")
         print("core_host_lifecycle_macos_ok")
     }
 }
@@ -1469,21 +1503,58 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
         cwd=ROOT,
     )
 
-    home = temp / "home"
-    home.mkdir()
-    result = launch_fixture(
-        [str(executable), str(target_bin), FixtureWorker(PYTHON), str(worker_py)],
-        cwd=ROOT,
-        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
-        capture_output=True,
-        text=True,
-        journey="native.core_host_lifecycle",
-        budgets=JOURNEY_BUDGETS,
-    )
-    if result.returncode != 0:
-        print(result.stdout)
-        print(result.stderr)
-        raise SystemExit(result.returncode)
-    assert "trainer_text_field_lifecycle_ok" in result.stdout, result.stdout
-    assert "core_host_lifecycle_macos_ok" in result.stdout, result.stdout
-    print(result.stdout.strip())
+    failures: list[str] = []
+    for name, argv, journey, marker, expected_phase in (
+        (
+            "lifecycle",
+            [str(executable), "lifecycle", str(target_bin), FixtureWorker(PYTHON), str(worker_py)],
+            "native.core_host_lifecycle",
+            "core_host_lifecycle_macos_ok",
+            "complete",
+        ),
+        (
+            "text-field",
+            [str(executable), "text-field"],
+            "native.trainer_text_field_lifecycle",
+            "trainer_text_field_lifecycle_ok",
+            "text-field.complete",
+        ),
+    ):
+        case_dir = temp / f"run-{name}"
+        home = case_dir / "home"
+        home.mkdir(parents=True)
+        phase_file = case_dir / "phase.txt"
+        try:
+            result = launch_fixture(
+                argv,
+                cwd=ROOT,
+                env=dict(
+                    os.environ,
+                    HOME=str(home),
+                    CFFIXED_USER_HOME=str(home),
+                    MGT_FIXTURE_PHASE_FILE=str(phase_file),
+                ),
+                capture_output=True,
+                text=True,
+                journey=journey,
+                budgets=JOURNEY_BUDGETS,
+                phase_file=phase_file,
+            )
+            if result.returncode != 0:
+                if result.stdout:
+                    print(result.stdout)
+                if result.stderr:
+                    print(result.stderr, file=sys.stderr)
+                raise RuntimeError(f"{journey} exited with status {result.returncode}")
+            assert marker in result.stdout, result.stdout
+            recorded = phase_file.read_text(encoding="utf-8").strip() if phase_file.is_file() else ""
+            assert expected_phase in recorded, f"{journey}: missing phase {expected_phase!r} in {recorded!r}"
+            print(result.stdout.strip())
+        except (Exception, SystemExit) as exc:
+            print(f"FAILED {journey}: {exc}", file=sys.stderr, flush=True)
+            failures.append(f"{journey}: {exc}")
+
+    if failures:
+        raise SystemExit(
+            f"{len(failures)} core host lifecycle journey(s) failed: " + "; ".join(failures)
+        )

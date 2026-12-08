@@ -142,6 +142,21 @@ def harness_layout(games: Sequence[str], directory: Path, *, checkout: Path = RO
     return modules
 
 
+def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
+    """Shared Foundation-only TrainerCore module for portable runtime & command checks."""
+    return SwiftModule(
+        SWIFT_CORE_MODULE,
+        (
+            root / "Sources/Core/Runtime/TrainerJSON.swift",
+            root / "Sources/Core/Runtime/BackendProcess.swift",
+            root / "Sources/Core/Runtime/BackendClient.swift",
+            root / "Sources/Core/Runtime/TrainerBackendSession.swift",
+            root / "Sources/Core/Host/TrainerTargetOwnership.swift",
+            root / "tests/fixtures/swift/GameModuleDescriptorStub.swift",
+        ),
+    )
+
+
 def default_cache_dir(environ: Mapping[str, str] | None = None) -> Path:
     """Return the persistent directory for cached test support modules."""
     env = os.environ if environ is None else environ

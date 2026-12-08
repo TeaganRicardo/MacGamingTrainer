@@ -316,55 +316,17 @@ def _parenthesized_calls(source: str, opener: str) -> list[str]:
 def verify_command_swift_flags(
     swift_module_name: str, swift_sources: list[Path], checks_swift: str, *, root: Path = ROOT
 ) -> None:
-    from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, resolve_swiftc
+    from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, portable_runtime_core_module, resolve_swiftc
 
     swiftc = resolve_swiftc()
     with tempfile.TemporaryDirectory(prefix="mgt-cmd-swift-") as tmp:
         work = Path(tmp)
-        stub = work / "Stub.swift"
-        stub.write_text(
-            """
-import Foundation
-
-package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
-    package let id: String
-    package let displayName: String
-    package let targetProcessName: String
-    package let targetBundleIdentifier: String
-    let targetExecutablePathSuffix: String
-    package let expectedHostProtocolVersion: Int
-    package let expectedModuleProtocolVersion: Int
-    let supportsSaveManagement: Bool
-    package init(id: String, displayName: String, targetProcessName: String, targetBundleIdentifier: String,
-                 targetExecutablePathSuffix: String = "", expectedHostProtocolVersion: Int,
-                 expectedModuleProtocolVersion: Int, supportsSaveManagement: Bool) {
-        self.id = id; self.displayName = displayName
-        self.targetProcessName = targetProcessName; self.targetBundleIdentifier = targetBundleIdentifier
-        self.targetExecutablePathSuffix = targetExecutablePathSuffix
-        self.expectedHostProtocolVersion = expectedHostProtocolVersion
-        self.expectedModuleProtocolVersion = expectedModuleProtocolVersion
-        self.supportsSaveManagement = supportsSaveManagement
-    }
-}
-""",
-            encoding="utf-8",
-        )
         main = work / "main.swift"
         main.write_text(checks_swift, encoding="utf-8")
         binary = work / "cmd-contract-check"
         compile_swift_test(
             modules=[
-                SwiftModule(
-                    SWIFT_CORE_MODULE,
-                    [
-                        root / "Sources/Core/Runtime/TrainerJSON.swift",
-                        root / "Sources/Core/Runtime/BackendProcess.swift",
-                        root / "Sources/Core/Runtime/BackendClient.swift",
-                        root / "Sources/Core/Runtime/TrainerBackendSession.swift",
-                        root / "Sources/Core/Host/TrainerTargetOwnership.swift",
-                        stub,
-                    ],
-                ),
+                portable_runtime_core_module(root),
                 SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),
             ],
             harness_sources=[main],
@@ -441,6 +403,7 @@ def check_module_fixture_preference_isolation(
     models = _parenthesized_calls(source, model_ctor)
     assert models, f"{model_file}: fixture no longer exercises {model_ctor}"
     strict_defaults = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*InMemoryDefaults\(\)", defaults_arg)
+    stripped_source = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", source)
     for call in models:
         if strict_defaults:
             label = strict_defaults.group(1)
@@ -450,8 +413,23 @@ def check_module_fixture_preference_isolation(
             assert arg_match is not None, call
             expr = arg_match.group(1).strip()
             assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr), call
-            assert re.search(rf"\blet\s+{re.escape(expr)}\b[^=\n]*=\s*InMemoryDefaults\(\)", source), call
-            assert not re.search(rf"\bvar\s+{re.escape(expr)}\b", source), call
+            declarations = re.findall(rf"\b(?:let|var)\s+{re.escape(expr)}\b", stripped_source)
+            assert declarations, call
+            bindings = list(
+                re.finditer(
+                    rf"\b(let|var)\s+{re.escape(expr)}\b(?:\s*:\s*[^=\n]+)?\s*=\s*([^\n;]+)",
+                    stripped_source,
+                )
+            )
+            assert len(bindings) == len(declarations), call
+            assert all(match.group(1) == "let" and match.group(2).strip() == "InMemoryDefaults()" for match in bindings), (
+                call
+            )
+            assert not re.search(
+                rf"\b(?:func\s+[A-Za-z_][A-Za-z0-9_]*|init)\s*\([^)]*\b{re.escape(expr)}\s*:",
+                stripped_source,
+            ), call
+            assert not re.search(rf"\b{re.escape(expr)}\s+in\b", stripped_source), call
         else:
             assert defaults_arg in call, call
     if require_localization:

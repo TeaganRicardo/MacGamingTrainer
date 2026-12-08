@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
     for bad_source in (
         'let d = InMemoryDefaults()\nlet model = AlphaModel(defaults: .standard)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
         'let other = UserDefaults()\nlet _ = InMemoryDefaults()\nlet model = AlphaModel(defaults: other)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+        'let defaults = InMemoryDefaults()\nfunc f() { let defaults = UserDefaults.standard; _ = AlphaModel(defaults: defaults) }\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+        'let defaults = InMemoryDefaults()\nvar defaults = UserDefaults.standard\nlet model = AlphaModel(defaults: defaults)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+        'let defaults = InMemoryDefaults()\nfunc helper(defaults: UserDefaults) { _ = AlphaModel(defaults: defaults) }\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
     ):
         (tests_dir / "test_alpha_frontend.py").write_text(bad_source, encoding="utf-8")
         try:
@@ -27,9 +30,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
                 defaults_arg="defaults: InMemoryDefaults()",
                 root=fixture,
             )
-            raise AssertionError(f"Expected strict InMemoryDefaults check to fail for:\n{bad_source}")
         except AssertionError:
             pass
+        else:
+            raise AssertionError(f"Expected strict InMemoryDefaults check to fail for:\n{bad_source}")
 
     good_source = (
         'let custom = InMemoryDefaults()\n'
