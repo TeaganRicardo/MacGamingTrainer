@@ -370,12 +370,17 @@ identity_router.close()
 MACOS_MAXCOMLEN = 16
 
 
-# Piped `ps -axo comm=` lists each full executable path; the macOS inventory
-# test test_core_save_target_probe_macos.py proves that on a real host.
+# The native probe test verifies full paths under piped ps. A direct relative
+# launch may instead leave a relative command in either listing.
 def macos_process_table(*executables):
     def run(command, **kwargs):
         if command == ['/bin/ps', '-axo', 'comm=']:
             return SimpleNamespace(returncode=0, stdout=''.join(path + '\n' for path in executables))
+        if command == ['/bin/ps', '-axo', 'pid=,comm=']:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=''.join(f'  {pid} {path}\n' for pid, path in enumerate(executables, 1001)),
+            )
         raise AssertionError(f'unexpected process query: {command}')
     return run
 
@@ -468,6 +473,17 @@ with patch.object(target_probe_module.subprocess, 'run', macos_process_table(oth
         'Save treated a same-named process from another app as the running game'
 with patch.object(target_probe_module.subprocess, 'run', macos_process_table(other_app, own_app)):
     assert bundle_router.save_service.backup()['hot'] is True, 'Save missed the running game'
+
+# On macOS a direct relative launch can publish a relative command. Its process
+# working directory is not ours, but proc_pidpath can still identify its bundle.
+relative_command = './SampleGame II'
+for resolved, expected_hot in ((other_app, False), (own_app, True), (unread_app, True), (None, True)):
+    with patch.object(
+        target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', relative_command)
+    ), patch.object(target_probe_module, 'process_executable_path', side_effect={1002: resolved}.get):
+        assert bundle_router.save_service.backup()['hot'] is expected_hot, (
+            f'Save decided relative-launch presence incorrectly for {resolved!r}'
+        )
 bundle_router.close()
 
 print('core_save_protocol_ok')
