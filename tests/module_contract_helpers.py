@@ -299,14 +299,20 @@ def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
         start = opener.end()
         depth = 0
         value = ""
+        argument_prefix = ""
         for token in _SWIFT_CALL_TOKENS.finditer(source, start):
             delimiter = token.group()
-            if depth == 0 and delimiter in {",", ")"}:
-                name, _, argument = source[start:token.start()].partition(":")
+            if depth == 0 and delimiter.startswith(("//", "/*")):
+                argument_prefix += source[start:token.start()] + " "
+                start = token.end()
+            elif depth == 0 and delimiter in {",", ")"}:
+                field = argument_prefix + source[start:token.start()]
+                name, _, argument = field.partition(":")
                 if name.strip() == label:
                     value = argument.strip()
                 if delimiter == ")":
                     break
+                argument_prefix = ""
                 start = token.end()
             elif delimiter in {"(", "[", "{"}:
                 depth += 1

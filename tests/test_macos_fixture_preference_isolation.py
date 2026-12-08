@@ -49,7 +49,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
     good_source = (
         'let custom = InMemoryDefaults()\n'
         'let model = AlphaModel(defaults: custom as InMemoryDefaults)\n'
-        'let direct = AlphaModel(defaults: InMemoryDefaults())\n'
+        'let direct = AlphaModel(services: configured,\n'
+        '    // Give this model its own store.\n'
+        '    defaults: InMemoryDefaults() /* fixture storage */)\n'
         'let loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n'
         '_ = "CFFIXED_USER_HOME"\n'
     )
