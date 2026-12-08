@@ -26,15 +26,16 @@ package struct TrainerGamePages: View {
                 .frame(width: 1)
                 .accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
-                ForEach(application.contexts) { context in
+                ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
                     context.content
                         .opacity(context.id == application.selectedGameID ? 1 : 0)
-                        .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: application.selectedGameID)
                         .allowsHitTesting(context.id == application.selectedGameID)
                         .accessibilityHidden(context.id != application.selectedGameID)
                         .zIndex(context.id == application.selectedGameID ? 1 : 0)
                 }
             }
+            // On the stack, so a page built on its first selection fades in too.
+            .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: application.selectedGameID)
         }
         .trainerSurface(.canvas)
         .background(TrainerGameSelectionFocus(gameID: application.selectedGameID)

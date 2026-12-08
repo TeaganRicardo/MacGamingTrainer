@@ -597,9 +597,14 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             // Cancel pending navigation synchronously, before SwiftUI updates
             // visibility. A captured old-page callback cannot scroll it later.
             contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
+            if !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
             if !terminationRequested { GlobalHotkeys.selectGame(selectedGameID) }
         }
     }
+    /// Games whose page has been selected since launch. A page is built on its
+    /// first selection and then stays mounted, so launch builds one page and a
+    /// page the player returns to keeps its drafts.
+    @Published package private(set) var mountedGameIDs: Set<String>
     private var subscriptions: Set<AnyCancellable> = []
     @Published package private(set) var terminationRequested = false
     private var terminationCompletion: (() -> Void)?
@@ -612,6 +617,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         self.contexts = contexts
         contexts.forEach { $0.registerPresentation(localization) }
         selectedGameID = contexts[0].id
+        mountedGameIDs = [contexts[0].id]
         contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
         GlobalHotkeys.selectGame(selectedGameID)
         for context in contexts {
