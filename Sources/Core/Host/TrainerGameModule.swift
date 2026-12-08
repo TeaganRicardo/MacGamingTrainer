@@ -283,6 +283,9 @@ package protocol TrainerGameModule {
 
     static var descriptor: GameModuleDescriptor { get }
     static var presentation: TrainerGamePresentation { get }
+    /// Settings paths relative to the Trainer data directory. If any exist,
+    /// the Host starts a dormant worker on quit so the module can reset them.
+    static var quitResetSettingsPaths: [String] { get }
     @MainActor static func makeModel(services: TrainerModuleServices) -> Model
     @MainActor static func makeContent(model: Model) -> ContentView
     @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem]
@@ -310,6 +313,7 @@ package protocol TrainerGameModule {
 }
 
 extension TrainerGameModule {
+    package static var quitResetSettingsPaths: [String] { [] }
     @MainActor package static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem] { [] }
     @MainActor package static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog? { nil }
     @MainActor package static func makeManagementCatalog(
