@@ -126,5 +126,5 @@ class HadesRecoveryJournal:
     def complete(self, pending):
         self._journal.finish(pending)
 
-    def describe(self):
-        return self._journal.describe()
+    def describe(self, lifetime=None):
+        return self._journal.describe(lifetime)

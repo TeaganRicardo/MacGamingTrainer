@@ -334,9 +334,17 @@ for line in sys.stdin:
         if command == "delete_profile":
             profiles = [row for row in profiles if row["name"] != params["name"]]
         result = {"profiles": profiles}
-    elif command == "diagnostics" or (command == "observe_status" and params.get("diagnostics")):
-        checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
-        result = {**state, "diagnostics": {"gameID": "hades", "checks": checks}}
+    elif command in ("diagnostics", "observe_status"):
+        result = state.copy()
+        if command == "observe_status" and not state["connected"]:
+            result["lastRuntimeObservation"] = {
+                "heroReady": True, "health": state["health"],
+                "resourcesReady": True, "resources": {"Gems": 5},
+            }
+            result["target"] = None
+        if command == "diagnostics" or params.get("diagnostics"):
+            checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
+            result["diagnostics"] = {"gameID": "hades", "checks": checks}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)
@@ -664,6 +672,23 @@ func pump(_ seconds: TimeInterval = 0.05) {
                           && !model.diagnostics.isEmpty,
                           "diagnostics after an unknown outcome was refused or sent a live request")
                     check(session.currentStatus.requiresTargetRestart, "a read-only observation released runtime trust")
+                    check(!model.connected && !model.heroReady && !model.resourcesReady && model.target == nil
+                          && !model.canMutate && !model.canMutateResources && model.hostActionsEnabled,
+                          "read-only telemetry restored live capabilities or blocked safe management")
+                    check(model.health == 50 && model.resources["Gems"] == 5 && model.isEnabled(.invincibility)
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "detached read did not preserve and identify frozen observations and desired settings")
+                    let staleFrozen: [String: Any] = [
+                        "connected": false, "heroReady": false, "pid": 41,
+                        "lastRuntimeObservation": ["heroReady": true, "health": 1],
+                        "diagnostics": ["checks": [[String: Any]]()],
+                    ]
+                    if case .process(let observedPID) = model.backendPayloadTarget(staleFrozen) {
+                        check(observedPID == 41, "frozen telemetry is not scoped to the observed process")
+                    } else { fatalError("frozen telemetry must not bypass the target identity check") }
+                    model.applyStaleBackendPayload(staleFrozen)
+                    check(model.health == 50 && !model.diagnostics.isEmpty,
+                          "an old process replaced the current frozen telemetry or diagnostics")
                     let afterOfflineEdit = commands().count
                     model.setValue("health", value: 100, target: HadesHeroTarget(heroId: "run:hero:2")); pump()
                     check(commands().count == afterOfflineEdit, "offline intent enabled a live mutation")

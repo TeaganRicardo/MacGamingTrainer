@@ -44,7 +44,7 @@ struct HadesDiagnosticsView: View {
         localization.string(key)
     }
 
-    private var enabled: Bool { model.canUseBackend && model.canAcceptRuntimeAction }
+    private var enabled: Bool { model.hostActionsEnabled }
 
     var body: some View {
         TrainerDiagnosticsView(

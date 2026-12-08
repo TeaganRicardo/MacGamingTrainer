@@ -14,9 +14,11 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import AdapterError, GameAdapterContext
 from games.hades import config as hades_config
 from games.hades.adapter import HadesAdapter
+from games.hades.client import HadesRuntimeClient
 from games.hades.cheats import to_runtime_features
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.profiles import HadesProfileStore
+from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES
 
 
@@ -179,18 +181,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert len(report['checks']) == 19 and report['passed'] == 19 and report['total'] == 19
     assert all(check['ok'] for check in report['checks']), [c for c in report['checks'] if not c['ok']]
     assert report['desired'] == reset and report['state']['target']['heroId'] == 'run:hero:1'
-    # After an unknown outcome the Host sends only the read-only route. It
-    # answers from the last observation and never sends a runtime status,
-    # which can reinstall hooks.
-    calls = list(runtime.calls)
-    with patched_environment(root):
-        frozen = adapter.dispatch('observe_status', {}, 'observe-connected')
-        frozen_report = adapter.dispatch('observe_status', {'diagnostics': True}, 'observe-diagnostics')
-    assert runtime.calls == calls, 'read-only observation reached the runtime'
-    assert frozen['connected'] and frozen['target']['heroId'] == 'run:hero:1' and 'diagnostics' not in frozen
-    assert frozen_report['diagnostics']['state']['target']['heroId'] == 'run:hero:1'
-    assert len(frozen_report['diagnostics']['checks']) == 19
-
     # Failing install/environment probes & unreadable preferences stay safe and structured.
     preferences.path.write_text('{corrupt-json')
     try:
@@ -329,3 +319,86 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert [row['name'] for row in adapter.dispatch('list_profiles', {}, 'list-final')['profiles']] == ['战斗']
 
 print('hades_management_profiles_and_diagnostics_ok')
+
+
+# Use the real client and journal: an unknown receipt drops live connection
+# before the Host asks for read-only observation, even though the process lives.
+class ObservationSidecar:
+    terminal = False
+    started = True
+
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, params, **_options):
+        self.calls.append(method)
+        if method == 'set_value':
+            return {
+                'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},
+                'state': {'tainted': True},
+            }
+        if method not in ('connect', 'time_warp.current_speed'):
+            raise AssertionError('Observation unexpectedly contacted the sidecar: ' + method)
+        return {'result': {
+            'connected': True, 'pid': params.get('pid', 42), 'heroReady': True, 'health': 77,
+            'resourcesReady': True, 'resources': {'Gems': 5}, 'target': {'heroId': 'fixture:1'},
+            'scene': 'run', 'roomName': 'A_Combat01', 'runtimeRevision': 'live-revision',
+            'gameSpeed': 1.0, 'features': {},
+        }}
+
+
+with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
+    root = Path(directory)
+    pending = HadesRecoveryJournal(root / 'runtime-request.json')
+    preferences = HadesPreferenceStore(root / 'preferences.json')
+    sidecar = ObservationSidecar()
+    active = (42, 'birth-A')
+    image = root / 'synthetic-game'
+    image.touch()
+    runtime = HadesRuntimeClient(sidecar, recovery=pending, identity=lambda _: active[1])
+    adapter = HadesAdapter(context, runtime=runtime, preferences=preferences,
+                           locate_process=lambda: (active[0], str(image)))
+    with patched_environment(root):
+        offline = adapter.dispatch('observe_status', {}, 'initial')
+        assert not offline['connected'] and 'lastRuntimeObservation' not in offline and sidecar.calls == []
+        assert adapter.dispatch('connect', {}, 'connected')['health'] == 77
+        rejected('outcome_unknown', lambda: adapter.dispatch('set_value', {
+            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
+        }, 'unknown'))
+        assert not adapter.connected and pending.describe()['outcome'] == 'unknown'
+        calls = list(sidecar.calls)
+        before = pending.path.read_bytes()
+        # Detached desired edits must not overwrite the last observed telemetry.
+        adapter.dispatch('set_feature', {'feature': 'invincibility', 'value': True}, 'desired')
+        frozen = adapter.dispatch('observe_status', {}, 'observe')
+        assert not frozen['connected'] and not frozen['heroReady'] and frozen['status'] == 'restart_required'
+        assert frozen['features']['invincibility'] is True and frozen['features']['gameSpeed']['actual'] is None
+        assert frozen['lastRuntimeObservation']['health'] == 77
+        assert frozen['lastRuntimeObservation']['resources'] == {'Gems': 5}
+        assert frozen['lastRuntimeObservation']['target'] == {'heroId': 'fixture:1'}
+        assert frozen['recovery']['outcome'] == 'unknown' and 'diagnostics' not in frozen
+        report = adapter.dispatch('observe_status', {'diagnostics': True}, 'diagnostics')['diagnostics']
+        assert report['state']['lastRuntimeObservation'] == frozen['lastRuntimeObservation']
+        checks = {check['id']: check for check in report['checks']}
+        assert len(checks) == 19 and not checks['connection']['ok'] and not checks['recovery']['ok']
+        assert checks['currentScene']['status'] == 'unknown' and 'A_Combat01' in checks['currentScene']['detailArguments']
+        assert checks['hero']['status'] == 'unknown' and checks['hero']['detailArguments'] == ['fixture:1']
+        rejected('not_connected', lambda: adapter.dispatch('set_value', {
+            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
+        }, 'must-not-retry'))
+        assert sidecar.calls == calls and pending.path.read_bytes() == before
+
+        active = (42, None)
+        unclear = adapter.dispatch('observe_status', {}, 'uncertain-birth')
+        assert 'lastRuntimeObservation' not in unclear and unclear['status'] == 'restart_required'
+        # PID equality is insufficient, and a read never retires the recovery file.
+        for active in ((42, 'birth-B'), (43, 'birth-C')):
+            replacement = adapter.dispatch('observe_status', {}, 'replacement')
+            assert replacement['recovery'] is None and 'lastRuntimeObservation' not in replacement
+            assert not replacement['connected'] and sidecar.calls == calls and pending.path.read_bytes() == before
+
+        # A proved new lifetime may apply durable intent on explicit attach.
+        resumed = adapter.dispatch('connect', {}, 'replacement-connect')
+        assert resumed['connected'] and resumed['pid'] == 43
+        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed']
+        assert not pending.path.is_file()

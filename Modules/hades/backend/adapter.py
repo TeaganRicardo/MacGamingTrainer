@@ -5,6 +5,7 @@ from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.errors import PresentableError
+from core.runtime_recovery import ProcessLifetime
 from core.steam_install import launch_steam_app
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import (
@@ -83,6 +84,7 @@ class HadesAdapter(GameAdapter):
         self.locate_process = locate_process or partial(_locate_hades_target, context)
         self._connected = False
         self._last_observation = {}
+        self._last_runtime_observation = None
         self._connected_game_version = ''
         self._connected_release_metadata_warnings = []
         self.preferences = preferences or HadesPreferenceStore(context.data_dir / 'preferences.json')
@@ -255,6 +257,7 @@ class HadesAdapter(GameAdapter):
             self._game_speed_actual = getattr(self.runtime, 'game_speed_actual', 1.0)
             self._game_speed_error = None
             if not state.get('connected'):
+                self._last_runtime_observation = None
                 state = {**state, 'features': self.features}
             return self._observe(state)
         if command == 'set_boon_rarity':
@@ -711,9 +714,8 @@ class HadesAdapter(GameAdapter):
 
     def _observe(self, state):
         self.connected = state['connected']
+        recovery = self._describe_recovery()
         self._project_features(state)
-        pending_recovery = self._describe_recovery()
-        state['recovery'] = pending_recovery
         if state['connected']:
             state['version'] = self._connected_game_version
             state['releaseMetadataWarnings'] = self._connected_release_metadata_warnings
@@ -723,52 +725,92 @@ class HadesAdapter(GameAdapter):
             raw_scene = state.get('scene')
             if not isinstance(raw_scene, str) or not raw_scene:
                 state['scene'] = 'unknown'
+            pid = state.get('pid')
+            identity = getattr(self.runtime, 'process_identity', None)
+            if pid is not None and identity is not None:
+                self._last_runtime_observation = (
+                    ProcessLifetime(pid, identity),
+                    {
+                        key: state[key]
+                        for key in (
+                            'scene',
+                            'roomName',
+                            'runtimeRevision',
+                            'heroReady',
+                            'target',
+                            'health',
+                            'maxHealth',
+                            'money',
+                            'rerolls',
+                            'godGauge',
+                            'maxGodGauge',
+                            'resourcesReady',
+                            'resources',
+                        )
+                        if key in state
+                    },
+                )
         else:
-            located = None
-            locate_error = None
-            try:
-                located = self.locate_process()
-            except (AdapterError, BoundedCommandTimeoutError) as error:
-                locate_error = error
-            located_exe = Path(located[1]) if located is not None and len(located) > 1 and located[1] else None
-            if located_exe is not None and located_exe.is_file():
-                install = config.inspect_install(located_exe)
-                installed, compatible = install['installed'], install['compatible']
-                state['version'] = install['version']
-                state['releaseMetadataWarnings'] = install['releaseMetadataWarnings']
-            else:
-                game_app, executable, _ = config.resolve_game_install()
-                installed = game_app.is_dir() and executable.is_file()
-                compatible = True
-                state['version'] = config.read_build_version(game_app) if installed else ''
-            observed_pid = located[0] if located is not None else state.get('pid')
-            state['pid'] = observed_pid
-            state['scene'] = 'unknown'
-            state['roomName'] = None
-            state['runtimeRevision'] = None
-            if self._recovery_matches(pending_recovery, observed_pid):
-                state['status'] = 'restart_required'
-            elif located is not None:
-                if not compatible:
-                    state['status'] = 'incompatible'
-                else:
-                    state['status'] = 'disconnected'
-            elif locate_error is not None and getattr(locate_error, 'code', None) == 'ambiguous_target':
-                state['status'] = 'disconnected'
-            else:
-                state['status'] = 'not_running' if installed else 'not_installed'
+            located, locate_error = self._locate_for_observation()
+            self._project_offline(state, recovery, located, locate_error)
+        state['recovery'] = recovery
         self._last_observation = state.copy()
         return state
 
-    def _observe_without_runtime(self):
-        """Read process presence, the last observation and recovery without a runtime call.
+    def _locate_for_observation(self):
+        try:
+            return self.locate_process(), None
+        except (AdapterError, BoundedCommandTimeoutError) as error:
+            return None, error
 
-        A runtime status can reinstall hooks and replay settings, so it is never
-        sent while the Host trusts no live request for this game process.
-        """
-        if self.connected and self._last_observation.get('connected'):
-            return {**self._last_observation, 'recovery': self._describe_recovery()}
-        return self._observe({**self._offline(), 'features': self.features})
+    def _project_offline(self, state, recovery, located, locate_error):
+        located_exe = Path(located[1]) if located is not None and len(located) > 1 and located[1] else None
+        if located_exe is not None and located_exe.is_file():
+            install = config.inspect_install(located_exe)
+            installed, compatible = install['installed'], install['compatible']
+            state['version'] = install['version']
+            state['releaseMetadataWarnings'] = install['releaseMetadataWarnings']
+        else:
+            game_app, executable, _ = config.resolve_game_install()
+            installed = game_app.is_dir() and executable.is_file()
+            compatible = True
+            state['version'] = config.read_build_version(game_app) if installed else ''
+        observed_pid = located[0] if located is not None else state.get('pid')
+        state['pid'] = observed_pid
+        state['scene'] = 'unknown'
+        state['roomName'] = None
+        state['runtimeRevision'] = None
+        if self._recovery_matches(recovery, observed_pid):
+            state['status'] = 'restart_required'
+        elif located is not None:
+            state['status'] = 'disconnected' if compatible else 'incompatible'
+        elif locate_error is not None and getattr(locate_error, 'code', None) == 'ambiguous_target':
+            state['status'] = 'disconnected'
+        else:
+            state['status'] = 'not_running' if installed else 'not_installed'
+
+    def _observe_without_runtime(self):
+        """Read OS presence and same-lifetime telemetry, without changing attachment state."""
+        located, locate_error = self._locate_for_observation()
+        lifetime = None
+        if located is not None:
+            identify = getattr(self.runtime, 'identity', None)
+            if callable(identify):
+                try:
+                    lifetime = ProcessLifetime(located[0], identify(located[0]))
+                except BoundedCommandTimeoutError:
+                    pass
+        recovery = self._describe_recovery(lifetime)
+        state = self._project_features({**self._offline(), 'features': self.features})
+        state['features']['gameSpeed'].update(actual=None, active=None)
+        self._project_offline(state, recovery, located, locate_error)
+        state['recovery'] = recovery
+        cached = self._last_runtime_observation
+        if lifetime is not None and cached is not None and lifetime.same(cached[0]):
+            # This remains a detached observation. Old capabilities and action
+            # receipts must not come back with the last known telemetry.
+            state['lastRuntimeObservation'] = cached[1]
+        return state
 
     @staticmethod
     def _recovery_matches(recovery, pid):
@@ -776,11 +818,11 @@ class HadesAdapter(GameAdapter):
             recovery.get('outcome') == 'unavailable' or pid is None or recovery.get('pid') == pid
         )
 
-    def _describe_recovery(self):
+    def _describe_recovery(self, lifetime=None):
         if self.recovery is None or not callable(getattr(self.recovery, 'describe', None)):
             return None
         try:
-            return self.recovery.describe()
+            return self.recovery.describe() if lifetime is None else self.recovery.describe(lifetime)
         except AdapterError as error:
             return {'outcome': 'unavailable', 'presentation': error.presentation}
 
