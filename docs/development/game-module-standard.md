@@ -219,7 +219,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
    - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings. Read a layout version marker with `TrainerHotkeyLayout.storedLayoutVersion`, so a Boolean, fraction or string is unreadable rather than an older layout to migrate. Use the same predicate for `canRead`.
-   - When `canWrite` is false, Core's `set`, `reset` and `applyProfile` change nothing and report `storageUnavailable`. Return `.rejected(messageKey: "host.hotkeys.layoutUnavailable")` from the assignment, show the same key as the Profile warning, and pass it as the settings view's `editingUnavailableReason`.
+   - When `canWrite` is false, Core's `set`, `reset` and `applyProfile` change nothing: `set` and `applyProfile` report `storageUnavailable`, and `reset` returns `false`. Return `.rejected(messageKey: "host.hotkeys.layoutUnavailable")` from the assignment, show the same key as the Profile warning, and pass it as the settings view's `editingUnavailableReason`.
 
 ---
 

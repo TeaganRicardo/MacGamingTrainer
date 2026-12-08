@@ -218,6 +218,8 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         futureDefaults.set(customFishing.payload, forKey: "hades.shortcut.generateFishing")
         var futureStore = HadesShortcutStore(defaults: futureDefaults)
         check(!futureStore.canEdit, "a newer shortcut layout was editable")
+        check(futureStore.chord(.generateFishing) == HadesShortcutStore.defaultLayout()[.generateFishing],
+              "a newer shortcut layout was read as this layout")
         check(futureStore.set(.infiniteHealth, chord: HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X"))
                 == .storageUnavailable, "an edit to a newer shortcut layout claimed to apply")
         check(!futureStore.reset(), "a reset of a newer shortcut layout claimed to apply")
@@ -249,6 +251,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 
         // 7. The model refuses edits it cannot save and keeps the registered binding.
         let registeredText = model.shortcutText(.invincibility)
+        check(model.shortcutText(.infiniteHealth) == migratedChord.displayText, "step 7 needs a customized binding")
         let storedBefore = defaults.object(forKey: "hades.shortcut.invincibility").flatMap { HotkeyChord(payload: $0) }
         defaults.set(NSNumber(value: 99), forKey: HadesShortcutStore.layoutVersionKey)
         check(model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable", "editing stayed available on a newer layout")
@@ -256,6 +259,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               "the model reported an unsaved shortcut edit as applied")
         model.resetShortcuts()
         check(model.shortcutText(.invincibility) == registeredText, "a refused edit changed the registered binding")
+        check(model.shortcutText(.infiniteHealth) == migratedChord.displayText, "a refused reset dropped a customized binding")
         check(defaults.object(forKey: "hades.shortcut.invincibility").flatMap { HotkeyChord(payload: $0) } == storedBefore,
               "a refused edit rewrote the stored binding")
         model.loadProfile("CustomKeys")
