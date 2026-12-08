@@ -50,6 +50,8 @@ record_build_timing() {
 
 GENERATED_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mgt-build.XXXXXX")"
 trap 'rm -rf "$GENERATED_DIR"' EXIT
+# Cached compiler invocations use the generated Swift directory as their cwd.
+GENERATED_DIR="$(cd "$GENERATED_DIR" && pwd -P)"
 
 python_runtime_field() {
     plutil -extract "$1" raw -o - "$PYTHON_RUNTIME_MANIFEST"
@@ -209,6 +211,12 @@ grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.ge
     echo "Generated game catalog is invalid." >&2; exit 1;
 }
 
+if [[ -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
+    MGT_SWIFT_BUILD_COMPILER_VERSION="$("$SWIFTC" --version 2>&1)"
+    MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
+    export MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
+fi
+
 record_build_timing "product-frontend-inputs"
 
 # compile_swift_modules MODE ARCH [BINARY]
@@ -279,6 +287,10 @@ compile_swift_modules() {
                 "${arguments[@]}" "${sources[@]}")
             # Load every object so runtime conformance lookup sees the whole module.
             archives+=(-Xlinker -force_load -Xlinker "$module_dir/lib$name.a")
+        fi
+        if [[ "$role" != "app" && -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
+            command=("$PYTHON" "$ROOT/Tools/swift_build_cache.py" "$name" "$mode"
+                "$module_dir" "$GENERATED_SWIFT_DIR" "${#sources[@]}" "${command[@]}")
         fi
         # TrainerCore has finished by the time its independent games start.
         if [[ "$role" == "game" && "$parallel_games" == 1 ]]; then

@@ -1,0 +1,69 @@
+"""Import and link real Swift modules restored from the App library cache."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+MGT_PLATFORM = "macos"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SwiftBuildCacheMacOSTests(unittest.TestCase):
+    def test_warm_module_typechecks_and_links(self):
+        swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
+        sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+        sdk_version = subprocess.check_output(
+            ["xcrun", "--sdk", "macosx", "--show-sdk-build-version"], text=True,
+        ).strip()
+        compiler_version = subprocess.check_output(
+            [swiftc, "--version"], stderr=subprocess.STDOUT, text=True,
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            env = dict(
+                os.environ,
+                MGT_BUILD_SWIFT_CACHE_DIR=str(root / "cache"),
+                MGT_SWIFT_BUILD_COMPILER_VERSION=compiler_version,
+                MGT_SWIFT_BUILD_SDK_VERSION=sdk_version,
+            )
+            app = root / "main.swift"
+            app.write_text("import Fixture\nprint(bindingPath)\n", encoding="utf-8")
+            for mode in ("typecheck", "optimized"):
+                for run, status in (("cold", "miss"), ("warm", "hit")):
+                    build = root / mode / run
+                    generated = build / "generated"
+                    generated.mkdir(parents=True)
+                    source = generated / "Binding.swift"
+                    source.write_text("public let bindingPath = #filePath\n", encoding="utf-8")
+                    output = build / "Fixture"
+                    output.mkdir()
+                    library = output / "libFixture.a"
+                    flags = [
+                        "-sdk", sdk, "-module-name", "Fixture", "-emit-module",
+                        "-emit-module-path", str(output / "Fixture.swiftmodule"),
+                    ]
+                    if mode == "optimized":
+                        flags += ["-O", "-emit-library", "-static", "-o", str(library)]
+                    result = subprocess.check_output(
+                        [sys.executable, str(ROOT / "Tools/swift_build_cache.py"), "Fixture",
+                         mode, str(output), str(generated), "1", swiftc, *flags, str(source)],
+                        env=env, text=True,
+                    )
+                    self.assertIn(f" {status} ", result)
+
+                app_command = [swiftc, "-sdk", sdk, "-I", str(output), str(app)]
+                if mode == "typecheck":
+                    subprocess.run([*app_command, "-typecheck"], check=True)
+                    self.assertFalse(library.exists())
+                else:
+                    binary = root / "app"
+                    subprocess.run([*app_command, str(library), "-o", str(binary)], check=True)
+                    observed = subprocess.check_output([str(binary)], text=True).strip()
+                    self.assertEqual(observed, "Binding.swift")
+
+
+if __name__ == "__main__":
+    unittest.main()
