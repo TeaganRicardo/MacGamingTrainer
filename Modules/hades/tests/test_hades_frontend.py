@@ -769,6 +769,31 @@ func pump(_ seconds: TimeInterval = 0.05) {
             session.targetLifetimeChanged()
             model.connectFromHost(reason: .manual)
             wait("reconnect after queued unknown-outcome burst") { model.connected && !model.busy && model.canSpawnReward }
+
+            // Another trainer instance owns the connected game: Disable All is
+            // not offered, and neither the button path nor its hotkey sends it.
+            check(model.canDisableAll, "the owner lost Disable All")
+            var occupiedFeedback: [TrainerHotkeyFeedback] = []
+            let occupiedSession = TrainerBackendSession(
+                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
+                acquireTargetOwnership: { .occupied(ownerPID: nil) }
+            )
+            let occupied = makeFixtureModel(HadesGameModule.self, session: occupiedSession,
+                logSink: TrainerLogSink(url: folder.appendingPathComponent("occupied.log")),
+                backendScriptURL: folder.appendingPathComponent("worker.py")) {
+                HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { occupiedFeedback.append($0) })
+            }
+            wait("non-owner backend idle") { occupied.backendAvailable && !occupied.busy && occupied.hostActionsEnabled }
+            check(!occupied.canDisableAll, "a non-owner offered Disable All")
+            let disableAllSent = { commands().filter { $0["command"] as? String == "disable_all" }.count }
+            let beforeOccupied = disableAllSent()
+            var occupiedResult: Bool?
+            occupied.disableAll { occupiedResult = $0 }
+            occupied.performShortcut(HadesShortcutAction.disableAll.rawValue)
+            pump(0.2)
+            check(occupiedResult == false && occupiedFeedback == [.rejected] && disableAllSent() == beforeOccupied,
+                  "a non-owner sent or claimed Disable All: \(String(describing: occupiedResult)) \(occupiedFeedback)")
+            occupiedSession.stop()
             stopBackend()
             print("hades_runtime_interlock_journey_ok")
             return
