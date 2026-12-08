@@ -308,8 +308,8 @@ check_native_tool_paths(
 check_module_fixture_preference_isolation(
     "hades2",
     model_file="test_hades2_model_flow.py",
-    model_ctor="Hades2TrainerModel(",
-    defaults_arg="shortcutDefaults: InMemoryDefaults()",
+    model_ctor="Hades2TrainerModel",
+    defaults_label="shortcutDefaults",
 )
 check_packaged_worker_imports("hades2", ("games.hades2.lldb_worker",))
 assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")

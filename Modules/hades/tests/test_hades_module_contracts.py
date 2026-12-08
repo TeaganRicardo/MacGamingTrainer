@@ -91,8 +91,8 @@ check_native_tool_paths({"Modules/hades/backend/transport.py": {"check_output": 
 check_module_fixture_preference_isolation(
     "hades",
     model_file="test_hades_frontend.py",
-    model_ctor="HadesTrainerModel(",
-    defaults_arg="defaults: InMemoryDefaults()",
+    model_ctor="HadesTrainerModel",
+    defaults_label="defaults",
 )
 check_packaged_worker_imports("hades", ("games.hades.time_warp_worker",))
 assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolation(ROOT, "hades")
