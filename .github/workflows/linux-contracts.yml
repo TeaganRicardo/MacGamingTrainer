@@ -124,14 +124,34 @@ jobs:
           print(digest.hexdigest()[:16])
           ' "$TARGET_SCOPE")"
           echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          recipes="$(python3 -c '
+          import hashlib, pathlib, sys
+          scope = sys.argv[1]
+          if scope == "core":
+              paths = sorted(p for p in pathlib.Path("tests").glob("*.py") if p.is_file())
+          else:
+              paths = [pathlib.Path("tests/module_contract_helpers.py")]
+              tests_dir = pathlib.Path("Modules") / scope / "tests"
+              if tests_dir.is_dir():
+                  paths.extend(sorted(p for p in tests_dir.rglob("*.py") if p.is_file()))
+          digest = hashlib.sha256()
+          for path in sorted({p.as_posix(): p for p in paths if p.is_file()}.values(), key=lambda p: p.as_posix()):
+              digest.update(path.as_posix().encode())
+              digest.update(b"\0")
+              digest.update(path.read_bytes())
+              digest.update(b"\0")
+          print(digest.hexdigest()[:16])
+          ' "$TARGET_SCOPE")"
+          echo "recipes=$recipes" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Linux Swift test cache
         id: linux-swift-cache-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-${{ steps.linux-swift-cache.outputs.inputs }}
+          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-${{ steps.linux-swift-cache.outputs.inputs }}-${{ steps.linux-swift-cache.outputs.recipes }}
           restore-keys: |
+            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-${{ steps.linux-swift-cache.outputs.inputs }}-
             mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-
             mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-
 

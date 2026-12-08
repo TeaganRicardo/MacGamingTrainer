@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from core.module_manifest import GameModuleManifest  # noqa: E402
 from core.registry import discover_manifests  # noqa: E402
-from module_inventory import discover_module_ids, find_module_manifest  # noqa: E402
+from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest  # noqa: E402
 from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
 
 with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
@@ -73,5 +73,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
     (second_module / "module.json").unlink()
     assert list(discover_manifests(checkout / "Modules")) == [MODULE_ID]
     assert discover_module_ids(checkout) == (MODULE_ID,)
+
+    (source_module / "module.json").unlink()
+    assert stale_manifest.is_file()
+    assert discover_manifests(checkout / "Modules") == {}
+    try:
+        discover_module_ids(checkout)
+    except ModuleInventoryError:
+        pass
+    else:
+        raise AssertionError("discover_module_ids fell back to retired Backend/games/")
 
 print("core_module_layout_ok")

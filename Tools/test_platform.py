@@ -32,7 +32,7 @@ HOSTED_SECONDS = {
     'tests/test_reference_fixture_session_integration.py': 8,
     'tests/test_reference_module_save_editor_macos.py': 8,
     'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 7,
-    'tests/test_macos_fixture_worker_ownership.py': 6,
+    'tests/test_macos_fixture_worker_ownership.py': 13,
     'tests/test_backend_stderr_liveness.py': 5,
 }
 DEFAULT_SECONDS = 5
