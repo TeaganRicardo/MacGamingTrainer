@@ -87,11 +87,11 @@ package struct TrainerPercentageSettingRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(width: 14)
-                if hasOverride {
-                    TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
-                } else {
-                    TrainerLockSlot()
-                }
+            }
+            if hasOverride {
+                TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
+            } else {
+                TrainerLockSlot()
             }
             if let onAction, let actionLabel {
                 TrainerShortcutBadgeSlot(text: actionShortcutText)

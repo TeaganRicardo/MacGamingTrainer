@@ -285,7 +285,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: TrainerTheme.inlinePairSpacing) {
             TrainerTextField(
                 title: "—",
                 text: $text,
