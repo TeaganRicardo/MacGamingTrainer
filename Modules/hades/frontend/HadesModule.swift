@@ -984,8 +984,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             warnIfRunOwned: true
         )
     }
+    /// Disable All needs this instance to own the game, connected or not.
+    /// Core refuses it otherwise, so the control is not offered.
+    var canDisableAll: Bool { hostActionsEnabled && session.hasTargetOwnership }
     func disableAll(completion: ((Bool) -> Void)? = nil) {
-        guard hostActionsEnabled else {
+        guard canDisableAll else {
             completion?(false)
             return
         }
@@ -1099,7 +1102,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     private func canPerformShortcut(_ action: HadesShortcutAction) -> Bool {
         switch action {
         case .disableAll:
-            return hostActionsEnabled
+            return canDisableAll
         case .generateFishing:
             return canMutate && canAcceptRuntimeAction && world?.canFish == true
         case .applyWorldExit:
