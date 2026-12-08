@@ -39,7 +39,7 @@ Rules are tagged by how they are enforced:
 
 2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
    - Every shipping game module declares its manifest at `Modules/<id>/module.json` and MUST include `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
-   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) regenerates each shipped module's bindings and fails on drift, and [`tests/test_core_module_packaging_contract.py`](../../tests/test_core_module_packaging_contract.py) validates the reference module contracts.
+   - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, each shipped module's `Modules/<id>/tests/test_<id>_module_contracts.py` (`check_command_contract_codegen`) verifies its own generated command bindings on single-module PRs, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) verifies the generic generator and reference fixture, and [`tests/test_core_module_packaging_contract.py`](../../tests/test_core_module_packaging_contract.py) validates the reference module contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 3. **`@Observable` Model Read by Section Views (`#1112`)** `[Regression-tested]` `[Hard review rule]`
