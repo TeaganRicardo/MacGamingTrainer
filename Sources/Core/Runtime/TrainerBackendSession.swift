@@ -111,9 +111,9 @@ package final class TrainerBackendSession {
         statusObservers.removeAll { $0.id == id }
     }
 
-    /// A target exit invalidates observations immediately. The independent
-    /// trust gate is released only on evidence of a new target lifetime.
-    func invalidateTargetObservation() { targetObservationID = UUID() }
+    /// A target exit or module-observed native reset retires pending
+    /// observations and queued runtime work, not the process trust gate.
+    package func invalidateTargetObservation() { targetObservationID = UUID() }
 
     var activeRequestHasCurrentTargetObservation: Bool {
         activeRequestTargetObservationID == targetObservationID

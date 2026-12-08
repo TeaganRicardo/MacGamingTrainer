@@ -92,11 +92,14 @@ struct HadesTrainerView: View {
     }
 
     /// Hero-owned value edits retain the Hero observed when editing began.
-    /// Permanent resource edits commit against the loaded save and carry no Hero identity.
+    /// Permanent resource edits commit against the loaded save. Both kinds of
+    /// live draft expire when the runtime retires those owners, even at the same PID.
     private func completing(_ edit: HadesTextEdit) -> (TrainerTextField.Completion) -> String {
         let target = model.target
+        let generation = model.runtimeOwnerGeneration
         return { draft in
-            model.completeTextEdit(edit, text: draft.text, changed: draft.changed, target: target) { key in
+            model.completeTextEdit(edit, text: draft.text, changed: draft.changed, target: target,
+                                   runtimeOwnerGeneration: generation) { key in
                 _ = draft.rejected(message: text(key))
             }
         }
@@ -146,6 +149,7 @@ struct HadesTrainerView: View {
                         detail: nil, onCommit: completing(.value(.godGauge)), editable: model.canMutate
                     )
                 }
+                .environment(\.trainerDraftGeneration, model.runtimeOwnerGeneration)
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
@@ -436,6 +440,7 @@ struct HadesTrainerView: View {
                 ),
                 onCommit: completing(.resource(selectedResource))
             )
+            .environment(\.trainerDraftGeneration, model.runtimeOwnerGeneration)
             .trainerPanel()
             .onAppear { repairSelectedResource() }
             .onChange(of: resourceSearch) { _, _ in repairSelectedResource() }
