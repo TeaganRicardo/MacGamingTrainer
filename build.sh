@@ -10,6 +10,9 @@ for tool in xcrun xcode-select codesign plutil grep find uname curl shasum tar f
 done
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+# Export SDKROOT so swiftc's clang linker resolves SDKSettings.json and links
+# against the active macOS SDK instead of falling back to the deployment target.
+export SDKROOT="$SDK"
 SWIFTC="$(xcrun --find swiftc)"
 # Without -j the Swift driver runs one compile job at a time.
 SWIFT_JOBS="$(sysctl -n hw.activecpu)"

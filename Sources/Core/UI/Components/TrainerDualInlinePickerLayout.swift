@@ -9,6 +9,8 @@ package struct TrainerDualInlinePickerLayout: Layout {
     let minimumActionWidth: CGFloat
     private let pairSpacing = TrainerTheme.inlinePairSpacing
     private let groupSpacing = TrainerTheme.inlineGroupSpacing
+    // Match the badge/action lane of the single-picker rows.
+    private let trailingSpacing = TrainerTheme.standard.rowContentSpacing
 
     package init(minimumPickerWidth: CGFloat, maximumPickerWidth: CGFloat, minimumShortcutWidth: CGFloat, minimumActionWidth: CGFloat) {
         self.minimumPickerWidth = minimumPickerWidth
@@ -18,14 +20,17 @@ package struct TrainerDualInlinePickerLayout: Layout {
     }
 
     private func measuredSizes(of subviews: Subviews) -> [CGSize] {
-        guard subviews.count >= 6 else { return subviews.map { $0.sizeThatFits(.unspecified) } }
+        guard subviews.count >= 5 else { return subviews.map { $0.sizeThatFits(.unspecified) } }
         var sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         sizes[1].width = minimumPickerWidth
         sizes[3].width = minimumPickerWidth
-        if sizes[4].width > 0.5 {
-            sizes[4].width = max(sizes[4].width, minimumShortcutWidth)
+        let visibleTrailing = sizes.indices.filter { $0 >= 4 && sizes[$0].width > 0.5 }
+        for index in visibleTrailing.dropLast() {
+            sizes[index].width = max(sizes[index].width, minimumShortcutWidth)
         }
-        sizes[5].width = max(sizes[5].width, minimumActionWidth)
+        if let actionIndex = visibleTrailing.last {
+            sizes[actionIndex].width = max(sizes[actionIndex].width, minimumActionWidth)
+        }
         return sizes
     }
 
@@ -38,14 +43,14 @@ package struct TrainerDualInlinePickerLayout: Layout {
         let labelsWidth = sizes[0].width + sizes[2].width
         let trailingWidth = trailing.reduce(CGFloat.zero) { $0 + sizes[$1].width }
         let inlineGaps = 2 * pairSpacing + groupSpacing
-        let gaps = inlineGaps + CGFloat(trailing.count) * groupSpacing
-        let available = width - labelsWidth - trailingWidth - gaps
+        let trailingGaps = CGFloat(trailing.count) * trailingSpacing
+        let available = width - labelsWidth - trailingWidth - inlineGaps - trailingGaps
         let pickerWidth = max(minimumPickerWidth, min(maximumPickerWidth, available / 2))
-        return (pickerWidth, labelsWidth + trailingWidth + gaps + pickerWidth * 2)
+        return (pickerWidth, labelsWidth + trailingWidth + inlineGaps + trailingGaps + pickerWidth * 2)
     }
 
     package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count >= 6 else { return .zero }
+        guard subviews.count >= 5 else { return .zero }
         let sizes = measuredSizes(of: subviews)
         let minimumWidth = allocation(for: 0, sizes: sizes).occupied
         let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? minimumWidth
@@ -59,7 +64,7 @@ package struct TrainerDualInlinePickerLayout: Layout {
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
                        subviews: Subviews, cache: inout ()) {
-        guard subviews.count >= 6 else { return }
+        guard subviews.count >= 5 else { return }
         let sizes = measuredSizes(of: subviews)
         let trailing = trailingIndices(in: sizes)
         let allocated = allocation(for: bounds.width, sizes: sizes)
@@ -81,7 +86,7 @@ package struct TrainerDualInlinePickerLayout: Layout {
 
         for index in sizes.indices where index >= 4 {
             if trailing.contains(index) {
-                x += groupSpacing
+                x += trailingSpacing
                 subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
                                       proposal: ProposedViewSize(width: sizes[index].width, height: nil))
                 x += sizes[index].width
