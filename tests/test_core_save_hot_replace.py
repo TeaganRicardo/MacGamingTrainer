@@ -183,6 +183,94 @@ for target_race in (True, False):
         assert (snapshot["root"] / "files/main/Profile2.sav").read_bytes() == b"active-before"
 
 
+# The game may also save another profile while the pre-write copy is taken.
+# Only the selected file must hold still; the copy keeps one intact version of
+# each other file. Any change to the selected file still aborts before writing.
+real_copy = save_restore.copy_owned_save_file
+capture_races = {
+    # name: (file being copied, game acts before/after that copy, game action,
+    #        Apply succeeds, Profile2.sav in the pre-edit snapshot)
+    "sibling saved": ("Profile2.sav", "after", "save sibling", True, b"active-before"),
+    "sibling saving": ("Profile2.sav", "before", "save sibling", True, b"active-new-progress-1"),
+    "sibling created": ("Profile1.sav", "after", "create sibling", True, b"active-before"),
+    "sibling deleted": ("Profile1.sav", "after", "delete sibling", True, None),
+    "sibling never settles": ("Profile2.sav", "before", "keep saving sibling", False, None),
+    "selected saved": ("Profile1.sav", "after", "save selected", False, None),
+    "selected deleted": ("Profile1.sav", "after", "delete selected", False, None),
+}
+for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_races.items():
+    with tempfile.TemporaryDirectory(prefix="mgt-core-hot-capture-race-") as temporary:
+        folder = Path(temporary)
+        service, selected = make_service(folder, lambda: True)
+        sibling = selected.with_name("Profile2.sav")
+        sibling.write_bytes(b"active-before")
+        created = selected.with_name("Profile3.sav")
+        row = replacement(folder)
+        acted = []
+
+        def game_acts():
+            if acted and action != "keep saving sibling":
+                return
+            acted.append(action)
+            if action in ("save sibling", "keep saving sibling"):
+                sibling.write_bytes(b"active-new-progress-%d" % len(acted))
+            elif action == "create sibling":
+                created.write_bytes(b"new-profile")
+            elif action == "delete sibling":
+                sibling.unlink()
+            elif action == "save selected":
+                selected.write_bytes(b"selected-race")
+            elif action == "delete selected":
+                selected.unlink()
+
+        def copy_during_game_save(source, destination, *args, **kwargs):
+            capturing = ".rollback-" in str(destination) and Path(source).name == trigger
+            if capturing and timing == "before":
+                game_acts()
+            copied = real_copy(source, destination, *args, **kwargs)
+            if capturing and timing == "after":
+                game_acts()
+            return copied
+
+        with patch.object(save_restore, "copy_owned_save_file", copy_during_game_save):
+            try:
+                result = service.replace_files(
+                    (row,),
+                    expected_paths={("main", "Profile1.sav"): selected.resolve()},
+                    allow_running=True,
+                )
+            except (SaveBusyError, SaveRestoreError, FileNotFoundError):
+                assert not succeeds, "{}: another profile's save aborted the selected Apply".format(race_name)
+                assert service.list_state()["snapshots"] == [], race_name
+                if action == "save selected":
+                    assert selected.read_bytes() == b"selected-race", race_name
+                elif action == "delete selected":
+                    assert not selected.exists(), race_name
+                else:
+                    assert selected.read_bytes() == b"current", race_name
+            else:
+                assert succeeds and result["replaced"], "{}: selected file change did not abort".format(race_name)
+                assert selected.read_bytes() == b"edited", race_name
+                snapshot = service.store.load_verified_snapshot(result["previousSnapshotId"])
+                files = snapshot["root"] / "files/main"
+                assert (files / "Profile1.sav").read_bytes() == b"current", race_name
+                if snapshot_sibling is None:
+                    assert not (files / "Profile2.sav").exists(), race_name
+                else:
+                    assert (files / "Profile2.sav").read_bytes() == snapshot_sibling, race_name
+                assert not (files / "Profile3.sav").exists(), race_name
+        assert acted, race_name
+        assert not service.recovery_paths(), race_name
+        # Neither outcome writes another profile.
+        if action in ("save sibling", "keep saving sibling"):
+            assert sibling.read_bytes() == b"active-new-progress-%d" % len(acted), race_name
+        elif action == "delete sibling":
+            assert not sibling.exists(), race_name
+        else:
+            assert sibling.read_bytes() == b"active-before", race_name
+        assert created.exists() == (action == "create sibling"), race_name
+
+
 # Publish after the final baseline read but before the native rename. Both
 # normal entry points recover the exact displaced inode, including its mode.
 for action in ("apply", "restore", "restore delete", "restore create"):

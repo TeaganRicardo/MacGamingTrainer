@@ -236,7 +236,23 @@ class SaveRestoreTransaction:
         if not target_running and self.target_running_probe is not None and self.target_running_probe():
             raise SaveTargetRunningError('Game started during a stopped-game save operation.')
 
-    def _capture_rollback(self, target_running, require_idle=False):
+    def _copy_unowned(self, source, destination, target_running):
+        # The game may keep saving a file the mutation does not own. Keep one
+        # intact version it had during capture, or nothing if it disappeared.
+        for _attempt in range(3):
+            try:
+                before = _sha256(source)
+                copy_owned_save_file(source, destination)
+            except FileNotFoundError:
+                return None
+            if _sha256(destination) == before:
+                return before
+            destination.unlink()
+        self._raise_race(target_running, 'Save changed while preparing restore.')
+
+    def _capture_rollback(self, target_running, require_idle=False, owned_keys=None):
+        # The pre-write copy always covers the whole save set. With owned_keys,
+        # only those files must stay unchanged until the capture is verified.
         self._ensure_cold_target_still_stopped(target_running)
         current = list(self.resolver())
         if self.busy_probe is not None and (target_running or require_idle) and self.busy_probe(tuple(current)):
@@ -247,18 +263,25 @@ class SaveRestoreTransaction:
         hashes = {}
         try:
             for row in current:
-                before = _sha256(row.source_path)
+                key = self._key(row)
                 destination = rollback / 'files' / row.root_id / _safe_relative(row.relative_path)
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                copy_owned_save_file(row.source_path, destination)
-                if _sha256(destination) != before or _sha256(row.source_path) != before:
-                    self._raise_race(target_running, 'Save changed while preparing restore.')
-                key = self._key(row)
+                if owned_keys is None or key in owned_keys:
+                    before = _sha256(row.source_path)
+                    copy_owned_save_file(row.source_path, destination)
+                    if _sha256(destination) != before or _sha256(row.source_path) != before:
+                        self._raise_race(target_running, 'Save changed while preparing restore.')
+                else:
+                    before = self._copy_unowned(row.source_path, destination, target_running)
+                    if before is None:
+                        continue
                 hashes[key] = before
                 rollback_rows.append(ResolvedSaveFile(row.root_id, row.relative_path, destination))
 
-            after = list(self.resolver())
-            if [self._key(row) for row in after] != [self._key(row) for row in current]:
+            after = self._current_files(owned_keys)
+            if [self._key(row) for row in after] != [
+                self._key(row) for row in current if owned_keys is None or self._key(row) in owned_keys
+            ]:
                 self._raise_race(target_running, 'Save file set changed while preparing restore.')
             for row in after:
                 if _sha256(row.source_path) != hashes[self._key(row)]:
@@ -867,6 +890,7 @@ class SaveRestoreTransaction:
             rollback_root, rollback_rows, baseline_hashes = self._capture_rollback(
                 target_running,
                 require_idle=True,
+                owned_keys=replacement_keys,
             )
         except (SaveBusyError, SaveRestoreError, FileNotFoundError) as error:
             if expected_hashes is not None and not self._verify_state(expected_hashes, replacement_keys):
