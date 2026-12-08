@@ -261,7 +261,7 @@ class SaveRestoreTransaction:
         # Start with the whole resolved save set. With owned_keys, only the
         # replaced files must stay unchanged until the capture is verified.
         self._ensure_cold_target_still_stopped(target_running)
-        current = list(self.resolver())
+        current = self._resolved_files(owned_keys)
         if self.busy_probe is not None and (target_running or require_idle) and self.busy_probe(tuple(current)):
             raise SaveBusyError('Save files are currently busy.')
 
@@ -448,8 +448,13 @@ class SaveRestoreTransaction:
             json.dumps(payload, ensure_ascii=False, allow_nan=False),
         )
 
+    def _resolved_files(self, owned_keys):
+        if owned_keys is None:
+            return list(self.resolver())
+        return list(self.resolver(owned_keys=owned_keys))
+
     def _current_files(self, owned_keys=None):
-        current = list(self.resolver())
+        current = self._resolved_files(owned_keys)
         if owned_keys is not None:
             current = [row for row in current if self._key(row) in owned_keys]
         return current
@@ -695,7 +700,7 @@ class SaveRestoreTransaction:
 
             self._verify_pre_mutation_state(baseline_hashes, owned_keys, target_running)
             if require_idle and self.busy_probe is not None:
-                current = list(self.resolver())
+                current = self._resolved_files(owned_keys)
                 if self.busy_probe(tuple(current)):
                     raise SaveBusyError('Save files are currently busy.')
                 self._verify_pre_mutation_state(baseline_hashes, owned_keys, target_running)

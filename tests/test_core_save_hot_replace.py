@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core import save_metadata, save_restore
-from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile
+from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile, SaveResolutionError
 from core.save_restore import SaveBusyError, SaveRestoreError, SaveRollbackError
 from core.save_service import CoreSaveService
 
@@ -279,6 +279,65 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
         else:
             assert sibling.read_bytes() == b"active-before", race_name
         assert created.exists() == (action == "create sibling"), race_name
+
+
+# A glob can observe a file that is unlinked before its resolver validation.
+# The member may be absent during initial capture or the final capture check.
+original_glob = Path.glob
+for resolution_call in (1, 2):
+    for operation in ("apply", "remove selected", "restore"):
+        with tempfile.TemporaryDirectory(prefix="mgt-core-hot-resolution-race-") as temporary:
+            folder = Path(temporary)
+            service, selected = make_service(folder, lambda: True)
+            sibling = selected.with_name("Profile2.sav")
+            sibling.write_bytes(b"sibling before")
+            snapshot_id = service.backup()["id"] if operation == "restore" else None
+            vanished = selected if operation == "remove selected" else sibling
+            row = ResolvedSaveFile("main", "Profile1.sav", folder / "edited")
+            row.source_path.write_bytes(b"edited")
+            inventory_calls = []
+
+            def glob_and_unlink(directory, pattern):
+                members = list(original_glob(directory, pattern))
+                if directory == selected.parent and pattern == "*.sav":
+                    inventory_calls.append(directory)
+                    if len(inventory_calls) == resolution_call:
+                        assert vanished in members
+                        vanished.unlink()
+                return iter(members)
+
+            with patch.object(Path, "glob", glob_and_unlink):
+                if operation == "apply":
+                    result = service.replace_files((row,), allow_running=True)
+                    assert result["replaced"]
+                else:
+                    try:
+                        if operation == "restore":
+                            service.restore(snapshot_id, preserve_current=False)
+                        else:
+                            service.replace_files((row,), allow_running=True)
+                    except SaveResolutionError:
+                        pass
+                    else:
+                        raise AssertionError(f"{operation} ignored a missing required member")
+
+            assert len(inventory_calls) >= resolution_call
+            assert not vanished.exists()
+            assert not service.recovery_paths()
+            if operation == "apply":
+                assert selected.read_bytes() == b"edited"
+                snapshot = service.store.load_verified_snapshot(result["previousSnapshotId"])
+                files = snapshot["root"] / "files/main"
+                assert (files / selected.name).read_bytes() == b"current"
+                if resolution_call == 1:
+                    assert not (files / sibling.name).exists()
+                else:
+                    assert (files / sibling.name).read_bytes() == b"sibling before"
+            elif operation == "remove selected":
+                assert sibling.read_bytes() == b"sibling before"
+                assert not service.list_state()["snapshots"]
+            else:
+                assert selected.read_bytes() == b"current"
 
 
 # Publish after the final baseline read but before the native rename. Both

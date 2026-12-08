@@ -87,6 +87,37 @@ assert [(row.root_id, row.relative_path) for row in provider_rows] == [
     ('main', 'Profile1.sav'), ('main', 'dynamic.bin')
 ]
 
+# Apply can omit a discovered sibling that goes away before Provider rows
+# are validated. A Provider claiming an unobserved, missing file still fails.
+class DisappearingProvider(DefaultSaveProvider):
+    def resolve(self, roots, declared):
+        sibling = next(row for row in declared if row.relative_path == 'Profile2.sav')
+        sibling.source_path.unlink()
+        return super().resolve(roots, declared)
+
+
+owned = {('main', 'Profile1.sav')}
+rows = resolve_save_files(
+    provider_spec,
+    provider_loader=lambda target: DisappearingProvider(context),
+    owned_keys=owned,
+)
+assert [(row.root_id, row.relative_path) for row in rows] == [('main', 'Profile1.sav')]
+
+
+class MissingProvider(DefaultSaveProvider):
+    def resolve(self, roots, declared):
+        return [('main', 'Profile99.sav')]
+
+
+try:
+    resolve_save_files(provider_spec, provider_loader=lambda target: MissingProvider(context), owned_keys=owned)
+except SaveResolutionError:
+    pass
+else:
+    raise AssertionError('Apply accepted a missing file that no glob had observed')
+
+
 class EscapeProvider(DefaultSaveProvider):
     def resolve(self, roots, declared):
         return [('main', '../outside.sav')]

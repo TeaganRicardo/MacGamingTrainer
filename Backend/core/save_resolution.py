@@ -148,7 +148,7 @@ def _validate_relative(value):
     return path
 
 
-def _validate_file(root_id, root, relative):
+def _validate_file(root_id, root, relative, *, vanished_allowed=()):
     relative_path = _validate_relative(relative)
     candidate = root / relative_path
     if candidate.is_symlink():
@@ -158,17 +158,29 @@ def _validate_file(root_id, root, relative):
         candidate.resolve(strict=False).relative_to(root_resolved)
     except ValueError as error:
         raise SaveResolutionError('存档文件越过声明的根目录。') from error
-    if not candidate.is_file():
+    key = (root_id, relative_path.as_posix())
+    try:
+        mode = candidate.lstat().st_mode
+    except FileNotFoundError as error:
+        if key in vanished_allowed:
+            return None
+        raise SaveResolutionError('存档 Provider 返回的文件不存在或不是常规文件。') from error
+    if not stat.S_ISREG(mode):
         raise SaveResolutionError('存档 Provider 返回的文件不存在或不是常规文件。')
-    return ResolvedSaveFile(root_id, relative_path.as_posix(), candidate)
+    return ResolvedSaveFile(*key, candidate)
 
 
 def resolve_save_files(
     spec: SaveManagementSpec,
     provider_loader: Optional[Callable[[str], SaveProvider]] = None,
+    *,
+    owned_keys: Optional[set[Tuple[str, str]]] = None,
 ) -> List[ResolvedSaveFile]:
     roots: Dict[str, Path] = {}
     declared: List[ResolvedSaveFile] = []
+    # Only a glob candidate outside the replacement set can disappear without
+    # failing Apply. A provider cannot turn an arbitrary missing path into one.
+    vanished_allowed: set[Tuple[str, str]] = set()
 
     for root_spec in spec.roots:
         root = Path(root_spec.path).expanduser()
@@ -184,7 +196,12 @@ def resolve_save_files(
                 if _HOT_SAVE_HOLDING_NAME.fullmatch(candidate.name) or candidate.is_dir():
                     continue
                 relative = candidate.relative_to(root).as_posix()
-                declared.append(_validate_file(root_spec.id, root, relative))
+                key = (root_spec.id, relative)
+                if owned_keys is not None and key not in owned_keys:
+                    vanished_allowed.add(key)
+                resolved = _validate_file(root_spec.id, root, relative, vanished_allowed=vanished_allowed)
+                if resolved is not None:
+                    declared.append(resolved)
 
     unique = {}
     try:
@@ -201,8 +218,9 @@ def resolve_save_files(
             root_id, relative = row
             if root_id not in roots:
                 raise SaveResolutionError('存档 Provider 返回了未声明的根目录。')
-            resolved = _validate_file(root_id, roots[root_id], relative)
-            unique[(resolved.root_id, resolved.relative_path)] = resolved
+            resolved = _validate_file(root_id, roots[root_id], relative, vanished_allowed=vanished_allowed)
+            if resolved is not None:
+                unique[(resolved.root_id, resolved.relative_path)] = resolved
     except SaveResolutionError:
         raise
     except Exception as error:
