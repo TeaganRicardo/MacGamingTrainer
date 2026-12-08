@@ -24,6 +24,7 @@ package struct TrainerGamePages: View {
             Rectangle()
                 .fill(theme.boundaryColor(for: contrast))
                 .frame(width: 1)
+                .ignoresSafeArea(edges: .top)
                 .accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in

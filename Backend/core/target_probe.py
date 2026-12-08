@@ -10,7 +10,7 @@ import subprocess
 import sys
 import xml.parsers.expat
 from pathlib import Path
-from typing import Any, Callable, Collection, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Collection, Iterator, Mapping, NamedTuple, Optional, Sequence
 
 from core.save_restore import SaveBusyError
 
@@ -241,30 +241,74 @@ def _matches_relative_command(command: str, *, process_name: str, expected_name:
     return command_name == expected_name or command_name == process_name or truncated_match
 
 
-def target_process_running(process_name: str, executable_path_suffix: str = '') -> bool:
-    """Return whether a target game executable is running on Darwin."""
-    if not process_name:
+def _other_app(executable: str, bundle_identifier: str) -> bool:
+    """Whether a readable bundle identifier shows the executable belongs to another app.
+
+    Presence errs toward running: a game reported stopped while it runs would let
+    a stopped-only Save write proceed under it, so only a positive mismatch
+    rules a process out.
+    """
+    if not bundle_identifier or not executable.startswith('/'):
         return False
-    expected_suffix = executable_path_suffix.strip().lstrip('/')
-    # macOS `ps -o comm` prints each executable path; the kernel name that
-    # `pgrep` compares is truncated to MAXCOMLEN and cannot identify long names.
+    actual = _bundle_identifier(enclosing_app_bundle(Path(executable)))
+    return actual is not None and actual != bundle_identifier
+
+
+def _save_process_table(columns: str) -> str:
     try:
-        result = bounded_run(
-            ['/bin/ps', '-axo', 'comm='],
+        return bounded_run(
+            ['/bin/ps', '-axo', columns],
             TARGET_QUERY_TIMEOUT_SECONDS,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             check=True,
-        )
+        ).stdout
     except (OSError, subprocess.CalledProcessError, BoundedCommandTimeoutError) as error:
         raise SaveBusyError('无法确认目标游戏是否正在运行，请稍后重试。') from error
 
-    executables = [row.strip() for row in result.stdout.splitlines()]
+
+def _pid_commands(stdout: str) -> Iterator[tuple[int, str]]:
+    for row in stdout.splitlines():
+        parts = row.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        yield pid, parts[1].strip()
+
+
+def target_process_running(process_name: str, executable_path_suffix: str = '', bundle_identifier: str = '') -> bool:
+    """Return whether a target game executable is running on Darwin."""
+    if not process_name:
+        return False
+    bundle_identifier = bundle_identifier.strip()
+    expected_suffix = executable_path_suffix.strip().lstrip('/')
+    # macOS ps -o comm prints the executable path, which may be relative.
+    # The kernel name that pgrep compares is truncated to MAXCOMLEN.
+    if bundle_identifier and not expected_suffix:
+        for pid, command in _pid_commands(_save_process_table('pid=,comm=')):
+            if command.rsplit('/', 1)[-1] != process_name:
+                continue
+            # A relative command belongs to the target's working directory.
+            # Keep counting it as running if its identity can't be read.
+            executable = command if command.startswith('/') else process_executable_path(pid)
+            if not executable or not _other_app(executable, bundle_identifier):
+                return True
+        return False
+
+    executables = [row.strip() for row in _save_process_table('comm=').splitlines()]
     if not expected_suffix:
         return any(executable.rsplit('/', 1)[-1] == process_name for executable in executables)
 
-    if any(executable.startswith('/') and executable.endswith('/' + expected_suffix) for executable in executables):
+    if any(
+        executable.startswith('/')
+        and executable.endswith('/' + expected_suffix)
+        and not _other_app(executable, bundle_identifier)
+        for executable in executables
+    ):
         return True
 
     expected_name = Path(expected_suffix).name or process_name
@@ -277,33 +321,13 @@ def target_process_running(process_name: str, executable_path_suffix: str = '') 
     # Direct relative launches can omit the leading path (and long basenames
     # may be truncated to MAXCOMLEN). Inspect `pid=,comm=` and resolve the full
     # executable via `proc_pidpath` before deciding whether the suffix matches.
-    try:
-        pid_result = bounded_run(
-            ['/bin/ps', '-axo', 'pid=,comm='],
-            TARGET_QUERY_TIMEOUT_SECONDS,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError, BoundedCommandTimeoutError) as error:
-        raise SaveBusyError('无法确认目标游戏是否正在运行，请稍后重试。') from error
-
-    for row in pid_result.stdout.splitlines():
-        parts = row.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        try:
-            pid = int(parts[0])
-        except ValueError:
-            continue
-        command = parts[1].strip()
+    for pid, command in _pid_commands(_save_process_table('pid=,comm=')):
         if command.startswith('/'):
-            if command.endswith('/' + expected_suffix):
+            if command.endswith('/' + expected_suffix) and not _other_app(command, bundle_identifier):
                 return True
             continue
         if _matches_relative_command(command, process_name=process_name, expected_name=expected_name):
             resolved = process_executable_path(pid)
-            if resolved and resolved.endswith('/' + expected_suffix):
+            if resolved and resolved.endswith('/' + expected_suffix) and not _other_app(resolved, bundle_identifier):
                 return True
     return False

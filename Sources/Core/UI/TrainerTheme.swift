@@ -64,6 +64,8 @@ package struct TrainerTheme {
     package let compactFieldWidth: CGFloat
     package let inlineFieldWidth: CGFloat
     package let occurrenceFieldWidth: CGFloat
+    package let resourceFieldWidth: CGFloat
+    package let panelSearchWidth: CGFloat
     let disabledOpacity: Double
     let unavailableOpacity: Double
     let selectionHighlightOpacity: Double
@@ -129,6 +131,8 @@ package struct TrainerTheme {
         compactFieldWidth: 58,
         inlineFieldWidth: 64,
         occurrenceFieldWidth: 82,
+        resourceFieldWidth: 100,
+        panelSearchWidth: 260,
         disabledOpacity: 0.45,
         unavailableOpacity: 0.65,
         selectionHighlightOpacity: 0.14,
@@ -199,32 +203,29 @@ private struct TrainerPickerWidthModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        let flexible = content.modifier(TrainerNativeFlexiblePickerSizing())
         Group {
             switch role {
             case .compactValue:
-                content.frame(width: theme.pickerCompactWidth)
+                flexible.frame(width: theme.pickerCompactWidth)
             case .rowValue:
-                content.frame(width: theme.pickerStandardWidth)
+                flexible.frame(width: theme.pickerStandardWidth)
             case .rowAction:
                 // Our custom row Layout proposes the exact remaining width.
                 // macOS 26+ requires flexible native button sizing so the
                 // popup bezel also fills that proposed width.
-                content
-                    .modifier(TrainerNativeFlexiblePickerSizing())
-                    .frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
+                flexible.frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
             case .layoutAllocated:
                 // The parent Layout owns the picker minimum and proposed width.
-                content.modifier(TrainerNativeFlexiblePickerSizing())
+                flexible
             case .form:
-                content.frame(
+                flexible.frame(
                     minWidth: theme.pickerStandardWidth,
                     idealWidth: theme.pickerWideWidth,
                     maxWidth: theme.pickerWideWidth
                 )
             case .expanding:
-                content
-                    .modifier(TrainerNativeFlexiblePickerSizing())
-                    .frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
+                flexible.frame(minWidth: theme.pickerStandardWidth, maxWidth: .infinity)
             }
         }
         .transaction { transaction in
@@ -253,10 +254,19 @@ private struct TrainerThemeKey: EnvironmentKey {
     static let defaultValue = TrainerTheme.standard
 }
 
+private struct TrainerUnifiedTopBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     package var trainerTheme: TrainerTheme {
         get { self[TrainerThemeKey.self] }
         set { self[TrainerThemeKey.self] = newValue }
+    }
+
+    package var trainerUnifiedTopBar: Bool {
+        get { self[TrainerUnifiedTopBarKey.self] }
+        set { self[TrainerUnifiedTopBarKey.self] = newValue }
     }
 }
 
@@ -326,7 +336,7 @@ private struct TrainerSurfaceModifier: ViewModifier {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-        } else if case .canvas = role {
+        } else if role == .canvas || role == .sidebar {
             content.background(fill.ignoresSafeArea())
         } else {
             content.background(fill)

@@ -48,8 +48,8 @@ Rules are tagged by how they are enforced:
    - **Never** set `.preferredColorScheme(...)` per module view, sheet, or row to fix dark-mode rendering, and **never** use translucent light/glass materials that bypass the opaque graphite palette.
 
 2. **Single Product Accent Color Owner** `[Regression-tested]`
-   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L70) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
-   - `.pickerStyle(.menu)` applies `.tint(theme.accent)` via [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L31-L37) so SwiftUI-rendered popups keep product purple even when macOS System Settings uses a non-Multicolor system accent.
+   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L77) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
+   - `.tint(theme.accent)` is scoped to accent-bearing controls ([`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L158), latched [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L211-L215), [`TrainerToggleControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L55), and [`TrainerCheckboxControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L86)) rather than window roots or [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L26-L32), so SwiftUI `Picker`s keep neutral native dark chrome matching `TrainerNestedPopupButton` and unlatched `.bordered` buttons stay neutral under macOS 26+ SDK rendering.
 
 3. **All Colors, Surfaces & Borders Come from `@Environment(\.trainerTheme)`** `[Hard review rule]`
    - Never hardcode background hex/RGB colors or custom corner radii in a game module. Use [`.trainerSurface(_:cornerRadius:)`](../../Sources/Core/UI/TrainerTheme.swift#L243-L302) or `.trainerPanel()` on [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L66-L139):
@@ -124,7 +124,7 @@ Rules are tagged by how they are enforced:
 
    | Category | Token / View | Exact Specification |
    | --- | --- | --- |
-   | Main Window | `Window` scene | Default `1160 × 860`, `.windowResizability(.contentMinSize)`, `titlebarAppearsTransparent = true`, `backgroundColor = .clear` |
+   | Main Window | `Window` scene | Default `1160 × 860`, `.windowResizability(.contentMinSize)`, `.windowStyle(.hiddenTitleBar)`, `.windowToolbarStyle(.unified)`, `.toolbarBackground(.hidden, for: .windowToolbar)`, `backgroundColor = .clear` |
    | Viewport Minimum | `TrainerHostView` | `contentMinWidth: 760`, `contentMinHeight: 740` |
    | Sidebar | `TrainerSidebar` | `sidebarWidth: 260`, `sidebarPadding: 18`, `sidebarCardPadding: 14` |
    | Page & Sections | `TrainerWorkbenchViewport`, `TrainerSection` | `pagePadding: 28`, `pageSpacing: 22`, `sectionSpacing: 12`, `panelPadding: 20` |
@@ -132,7 +132,8 @@ Rules are tagged by how they are enforced:
    | Radii | `.continuous` rounded rects | `panelCornerRadius: 12`, `cardCornerRadius: 10`, `controlCornerRadius: 8`, `compactCornerRadius: 6` |
    | Action Widths | `TrainerActionWidthRole` | `connectionActionWidth: 160`, `compactActionWidth: 88`, `shortcutBadgeMinimumWidth: 52`, `shortcutCaptureWidth: 180` |
    | Picker Widths | `TrainerPickerWidthRole` | `pickerCompactWidth: 152`, `pickerStandardWidth: 216`, `pickerWideWidth: 288`, `pickerActionMaxWidth: 420`, `pickerActionLabelWidth: 200` |
-   | Numeric Inputs | `TrainerTheme` & metric cards | `compactFieldWidth: 58`, `inlineFieldWidth: 64`, `occurrenceFieldWidth: 82`, vital card fields `54pt`, multiplier row `70pt`, resource amount `100pt` |
+   | Numeric Inputs | `TrainerTheme`, `TrainerNumberField`, metric cards | `compactFieldWidth: 58` (metric cards), `inlineFieldWidth: 64` (short inline numeric fields and multiplier rows), `occurrenceFieldWidth: 82` (percentage/native rows), `resourceFieldWidth: 100` (resource/gain amounts and save retention limits), vital card fields `54pt`; `TrainerNumberField` keeps default `.center` alignment (never override to `.leading`) |
+   | Panel Search | `TrainerTheme` & `TrainerSearchField` | `panelSearchWidth: 260` (`TrainerResourceEditor`, `TrainerManagedRowLayout.searchWidth`; `TrainerAcquisitionPanel` uses `minWidth: 128`, `idealWidth`/`maxWidth: 260`) |
    | Cards & Notices | `TrainerListCard`, `TrainerInlineNotice` | `listCardPadding: 12`, `noticePadding: 12`, `noticeFillOpacity: 0.08`, `emptyStatePadding: 24` |
    | Overlays & Tool Windows | Sheets, Popover, Toast, Save Editor | `sheetPadding: 28`, `sheetSpacing: 16`, `popoverDetailsWidth: 360`, `toastMaxWidth: 560`; `.trainerSaveEditorWindow()` = `width: 980`, `minHeight: 700`, `idealHeight: 850`; `TrainerSaveEditorWorkspace` results `minHeight: 300`, ideal `445` (review open) / `610` (closed), review height `240` |
 
@@ -143,6 +144,8 @@ Rules are tagged by how they are enforced:
    | 1,077 pt minimum | 816 pt | 760 pt |
    | 1,160 pt default | 899 pt | 843 pt |
    | 1,280 pt wider window | 1,019 pt | 963 pt |
+
+   Hosted App packaging and Release use Xcode 27.2. Verification checks the linked macOS SDK and declared minimum macOS in the delivered executable, not just the build machine's toolchain. The macOS fixture lane keeps its older SDK for compatibility coverage.
 
    The viewport starts after the 260 pt sidebar and 1 pt divider. The workbench content column has 28 pt of padding on each side. Compare other modules at these viewport widths when using Hades II as the layout reference.
 
@@ -166,13 +169,14 @@ Rules are tagged by how they are enforced:
 1. **Single Presentation Owner & Accessibility Titles** `[Regression-tested]` `[Hard review rule]`
    - Every in-window SwiftUI `Picker` MUST supply a real localized accessibility title (`Picker(text("..."), selection: ...)`, **never `Picker("", ...)`**), apply `.labelsHidden()` when a sibling label owns the row title, and use [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48).
    - Attach [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48) on `TrainerNestedPopupButton` too (matching [`Hades2View.swift`](../../Modules/hades2/frontend/Hades2View.swift#L1525-L1526)) so width allocation, availability state, and animation suppression align cleanly with sibling `Picker`s.
-   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L141-L196)):
+   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L183-L237)), all applying macOS 26+ `.buttonSizing(.flexible)` so native popups fill their allocated width:
      - `.compactValue`: fixed `152pt` (comparison/slot selectors)
      - `.rowValue`: fixed `216pt` (standard row selectors, Save Editor domain picker)
-     - `.rowAction`: `minWidth: 216pt`, `maxWidth: .infinity`, macOS 26+ `.buttonSizing(.flexible)` (single-picker action rows)
-     - `.layoutAllocated`: width proposed by custom parent `Layout`, macOS 26+ `.buttonSizing(.flexible)` (dual selectors inside `TrainerPickerActionLayout`, `TrainerDualPickerActionRow`, or `TrainerDualInlinePickerLayout`, ensuring paired comparison pickers share balanced columns)
+     - `.rowAction`: `minWidth: 216pt`, `maxWidth: .infinity` (single-picker action rows)
+     - `.layoutAllocated`: width proposed by custom parent `Layout` (dual selectors inside `TrainerPickerActionLayout`, `TrainerDualPickerActionRow`, or `TrainerDualInlinePickerLayout`, ensuring paired comparison pickers share balanced columns)
      - `.form`: `minWidth: 216pt`, `idealWidth: 288pt`, `maxWidth: 288pt` (Save Editor source/target bar, sheet forms)
-     - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity`, macOS 26+ `.buttonSizing(.flexible)` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
+     - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
+   - In Rooms & Rewards, Modify Exit's two native pickers share the overall picker lane of Next Occurrence. Size both rows' shortcut lanes from the same live bindings: leave no slot when neither is bound and reserve the wider badge for both when either is bound.
 
 2. **Hard Prohibitions on `Picker`** `[Regression-tested]` `[Hard review rule]`
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
@@ -250,6 +254,7 @@ Rules are tagged by how they are enforced:
 
 1. **Draft Isolation, `completion.changed` No-Op & Reset Barrier** `[Regression-tested]` `[Hard review rule]`
    - Use [`TrainerTextField`](../../Sources/Core/UI/Primitives/TrainerTextField.swift) / [`TrainerNumberField`](../../Sources/Core/UI/Primitives/TrainerField.swift) backed by [`TrainerObservedDrafts`](../../Sources/Core/UI/TrainerObservedDrafts.swift) (`.trainerObservedDrafts(...)`) so background observations never overwrite the currently focused field while keeping unfocused fields synced.
+   - **Numeric vs free-form text alignment**: [`TrainerNumberField`](../../Sources/Core/UI/Primitives/TrainerField.swift) defaults to `.center` alignment for numeric inputs (never override to `.leading`); [`TrainerTextField`](../../Sources/Core/UI/Primitives/TrainerTextField.swift) keeps default `.left` alignment for free-form text, search fields, profile names, and Save Editor form fields.
    - **Mandatory `guard completion.changed` no-op**: Every `onCommit` handler MUST start with `guard completion.changed else { return completion.text }` so focusing and blurring/tabbing through an unchanged field never sends phantom mutations or feedback toasts.
    - **Live vs desired draft reset barrier**: Clear live-observed drafts (`vitals`, resources, stats) to `""` on disconnect, and bump an `editGeneration` identity barrier on session/run resets (as in [`Hades2View.swift`](../../Modules/hades2/frontend/Hades2View.swift#L953-L965)) so stale drafts and orange validation frames cannot carry into a new run.
    - **No keystroke commits**: Modules validate once inside `onCommit(TrainerTextField.Completion)`. Return commits by calling `window?.makeFirstResponder(nil)` and consuming the Return event (`return true`) so AppKit does not re-select text and leave the editor open.

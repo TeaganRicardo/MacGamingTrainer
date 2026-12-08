@@ -39,14 +39,14 @@ struct TrainerSaveRetentionSettings: View {
                 HStack {
                     Text(localization.localized("host.save.retention.count"))
                     Spacer()
-                    TrainerNumberField(text: $count, placeholder: "host.save.retention.count", width: 110,
+                    TrainerNumberField(text: $count, placeholder: "host.save.retention.count", width: theme.resourceFieldWidth,
                         enabled: !saving, onEditingChanged: { setEditing("count", $0) })
                 }
                 .help(inputHelp)
                 HStack {
                     Text(localization.localized("host.save.retention.bytes"))
                     Spacer()
-                    TrainerNumberField(text: $mebibytes, placeholder: "host.save.retention.bytes", width: 110,
+                    TrainerNumberField(text: $mebibytes, placeholder: "host.save.retention.bytes", width: theme.resourceFieldWidth,
                         enabled: !saving, onEditingChanged: { setEditing("bytes", $0) })
                 }
                 .help(inputHelp)

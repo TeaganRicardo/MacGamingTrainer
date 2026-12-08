@@ -898,7 +898,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                     text: .constant(""),
                     placeholder: "—",
                     accessibilityLabel: text("hades.level"),
-                    width: theme.compactFieldWidth,
+                    width: theme.inlineFieldWidth,
                     enabled: false,
                     onCommit: { $0.text }
                 )
@@ -911,7 +911,8 @@ private struct HadesCurrentTraitPlaceholderRow: View {
             }
             .frame(
                 width: TrainerManagedRowLayout.numericAdjustmentWidth(
-                    compactActionWidth: theme.compactActionWidth
+                    compactActionWidth: theme.compactActionWidth,
+                    fieldWidth: theme.inlineFieldWidth
                 ),
                 alignment: .trailing
             )
@@ -956,7 +957,8 @@ private struct HadesCurrentTraitPlaceholderRow: View {
         .frame(
             width: TrainerManagedRowLayout.trailingControlsWidth(
                 compactActionWidth: theme.compactActionWidth,
-                pickerWidth: theme.pickerCompactWidth
+                pickerWidth: theme.pickerCompactWidth,
+                fieldWidth: theme.inlineFieldWidth
             ),
             alignment: .trailing
         )
@@ -1039,7 +1041,7 @@ private struct HadesCurrentTraitRow: View {
                         text: $level,
                         accessibilityLabel: text("hades.level"),
                         accessibilityIdentifier: "hades.currentTrait.level",
-                        width: theme.compactFieldWidth,
+                        width: theme.inlineFieldWidth,
                         enabled: model.canMutate && trait.canEdit && entry?.supportsLevel != false,
                         onEditingChanged: { active in if active { owner = model.target } },
                         onCommit: { completion in
@@ -1063,7 +1065,8 @@ private struct HadesCurrentTraitRow: View {
                 }
                 .frame(
                     width: TrainerManagedRowLayout.numericAdjustmentWidth(
-                        compactActionWidth: theme.compactActionWidth
+                        compactActionWidth: theme.compactActionWidth,
+                        fieldWidth: theme.inlineFieldWidth
                     ),
                     alignment: .trailing
                 )
@@ -1118,7 +1121,8 @@ private struct HadesCurrentTraitRow: View {
             .frame(
                 width: TrainerManagedRowLayout.trailingControlsWidth(
                     compactActionWidth: theme.compactActionWidth,
-                    pickerWidth: theme.pickerCompactWidth
+                    pickerWidth: theme.pickerCompactWidth,
+                    fieldWidth: theme.inlineFieldWidth
                 ),
                 alignment: .trailing
             )
