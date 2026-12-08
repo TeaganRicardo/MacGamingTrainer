@@ -1,0 +1,177 @@
+"""Cache build.sh's Swift library outputs within a checkout."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+FORMAT_VERSION = 1
+KEY_FILE = ".swift-build-key"
+MANIFEST = "manifest.json"
+CACHE_DIR_ENV = "MGT_BUILD_SWIFT_CACHE_DIR"
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def normalized_flags(flags: list[str]) -> list:
+    """Replace build-local dependency paths with the keys of their libraries."""
+    normalized = []
+    arguments = iter(flags)
+    for flag in arguments:
+        if flag in {"-j", "-o", "-emit-module-path"}:
+            next(arguments)
+        elif flag == "-I":
+            directory = Path(next(arguments))
+            normalized.append((flag, directory.name, (directory / KEY_FILE).read_text().strip()))
+        else:
+            normalized.append(flag)
+    return normalized
+
+
+def compile_sources(sources: list[str], generated: Path) -> list[str]:
+    # Swift uses the spelling of a source argument for #filePath. Give generated
+    # sources stable, relative spellings and preserve repository source paths.
+    return [
+        str(Path(source).relative_to(generated)) if Path(source).is_relative_to(generated) else source
+        for source in sources
+    ]
+
+
+def cache_key(
+    name: str, mode: str, toolchain: dict, flags: list, sources: list[str], generated: Path
+) -> str:
+    records = []
+    for source in sources:
+        path = Path(source)
+        if path.is_absolute():
+            identity = ("source", source, str(path.resolve()))
+        else:
+            identity = ("generated", source)
+            path = generated / path
+        records.append((identity, sha256_file(path)))
+    inputs = (FORMAT_VERSION, name, mode, toolchain, flags, records)
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def artifact_manifest(directory: Path, name: str, mode: str, key: str) -> dict:
+    required = {f"{name}.{suffix}" for suffix in ("swiftmodule", "swiftdoc", "swiftsourceinfo")}
+    if mode == "optimized":
+        required.add(f"lib{name}.a")
+    # Newer Swift toolchains can also emit an ABI descriptor.
+    artifacts = required | {f"{name}.abi.json"}
+    files = {path.name for path in directory.iterdir()} - {MANIFEST}
+    if not required <= files <= artifacts:
+        raise ValueError(f"Unexpected Swift {mode} artifacts for {name}: {sorted(files)}")
+    digests = {}
+    for filename in sorted(files):
+        path = directory / filename
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Invalid Swift cache artifact: {path}")
+        digests[filename] = sha256_file(path)
+    return {"version": FORMAT_VERSION, "key": key, "artifacts": digests}
+
+
+def restore(entry: Path, output: Path, name: str, mode: str, key: str) -> bool:
+    try:
+        if entry.is_symlink() or (entry / MANIFEST).is_symlink():
+            return False
+        manifest = json.loads((entry / MANIFEST).read_text(encoding="utf-8"))
+        if manifest != artifact_manifest(entry, name, mode, key):
+            return False
+    except (OSError, ValueError):
+        return False
+    for filename in manifest["artifacts"]:
+        shutil.copyfile(entry / filename, output / filename)
+    return True
+
+
+def compile_library(
+    cache: Path, output: Path, name: str, mode: str, toolchain: dict,
+    command: list[str], source_count: int, generated: Path,
+) -> None:
+    compiler_and_flags = command[:-source_count]
+    sources = compile_sources(command[-source_count:], generated)
+    flags = normalized_flags(compiler_and_flags[1:])
+    key = cache_key(name, mode, toolchain, flags, sources, generated)
+    locks = cache / ".locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    entry = cache / key
+
+    with (locks / key).open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        hit = restore(entry, output, name, mode, key)
+        if not hit:
+            subprocess.run([*compiler_and_flags, *sources], cwd=generated, check=True)
+            if key != cache_key(name, mode, toolchain, flags, sources, generated):
+                raise ValueError(f"Swift sources for {name} changed during compilation")
+            with tempfile.TemporaryDirectory(prefix=".staging-", dir=cache) as temporary:
+                staged = Path(temporary) / "entry"
+                shutil.copytree(output, staged)
+                manifest = artifact_manifest(staged, name, mode, key)
+                (staged / MANIFEST).write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+                if entry.is_symlink() or entry.is_file():
+                    entry.unlink()
+                elif entry.exists():
+                    shutil.rmtree(entry)
+                staged.rename(entry)
+    (output / KEY_FILE).write_text(key + "\n", encoding="utf-8")
+    status = "hit" if hit else "miss"
+    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={name}", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name")
+    parser.add_argument("mode", choices=("typecheck", "optimized"))
+    parser.add_argument("output", type=Path)
+    parser.add_argument("generated", type=Path)
+    parser.add_argument("source_count", type=int)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command
+    cache = os.environ.get(CACHE_DIR_ENV)
+    try:
+        if not cache:
+            subprocess.run(command, check=True)
+            return 0
+        toolchain = {
+            "compiler": str(Path(command[0]).resolve()),
+            "version": os.environ["MGT_SWIFT_BUILD_COMPILER_VERSION"],
+            "sdk": str(Path(command[command.index("-sdk") + 1]).resolve()),
+            "sdk_build": os.environ["MGT_SWIFT_BUILD_SDK_VERSION"],
+            "environment": {
+                variable: os.environ.get(variable)
+                for variable in (
+                    "DEVELOPER_DIR", "TOOLCHAINS", "SWIFT_EXEC", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
+                    "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
+                )
+            },
+        }
+        compile_library(
+            Path(cache), args.output, args.name, args.mode, toolchain,
+            command, args.source_count, args.generated,
+        )
+    except subprocess.CalledProcessError as error:
+        return error.returncode if error.returncode > 0 else 128 - error.returncode
+    except (OSError, ValueError) as error:
+        print(f"Swift library cache: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

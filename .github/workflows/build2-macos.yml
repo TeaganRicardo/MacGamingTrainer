@@ -79,17 +79,26 @@ jobs:
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Build unified and planned diagnostic Apps
+        shell: bash
         run: |
           started=$SECONDS
-          trap 'echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          ./build.sh --all
+          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
+          build_log="$RUNNER_TEMP/app-build.log"
+          : > "$build_log"
+          summarize() {
+            echo "App build(s), verification and archive: $((SECONDS-started))s"
+            awk '$1 == "MGT_SWIFT_BUILD_CACHE" { count[$2]++ }
+                 END { printf "Swift library cache: %d hits, %d misses\n", count["hit"], count["miss"] }' "$build_log"
+          }
+          trap 'summarize >> "$GITHUB_STEP_SUMMARY"' EXIT
+          ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
           python3 Tools/verify_module_build.py all --archive "$archive"
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
-            ./build.sh "$game"
+            ./build.sh "$game" | tee -a "$build_log"
             python3 Tools/verify_module_build.py "$game"
           done
 
