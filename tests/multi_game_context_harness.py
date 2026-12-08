@@ -1,5 +1,6 @@
 """Two live backend workers keep their identity, requests and shutdown state across selection,
-and a game page is built on its first selection and then kept."""
+a game page is built on its first selection and then kept, and a game's worker starts the
+first time it is needed: on selection, its target running, the Save manager or a staged restore."""
 
 import json
 import os
@@ -144,6 +145,7 @@ func navigationPump(_ seconds: TimeInterval) {
             backendScriptURL: server,
             logSink: TrainerLogSink(url: logFolder.appendingPathComponent("first.log")),
             localization: localization,
+            startsBackendOnDemand: true,
             makeModel: { FirstFixtureModel(services: $0, defaults: InMemoryDefaults()) }
         )
         let secondContext = TrainerGameContext<SecondFixtureGameModule>(
@@ -151,6 +153,7 @@ func navigationPump(_ seconds: TimeInterval) {
             backendScriptURL: server,
             logSink: TrainerLogSink(url: logFolder.appendingPathComponent("second.log")),
             localization: localization,
+            startsBackendOnDemand: true,
             makeModel: { SecondFixtureModel(services: $0, defaults: InMemoryDefaults()) }
         )
         let first = firstContext.model
@@ -169,6 +172,9 @@ func navigationPump(_ seconds: TimeInterval) {
         // ScrollView, so the window's NSScrollView instances identify built
         // pages: a page that is torn down and rebuilt gets a new instance.
         precondition(application.mountedGameIDs == ["first_fixture"], "launch mounted an unselected page")
+        // With no game running, launch starts one worker, for the selected game.
+        precondition(firstSession.isStarted && !secondSession.isStarted,
+                     "launch started no worker for the selected game, or one for another game")
         _ = NSApplication.shared
         let pagesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 860),
                                    styleMask: [.titled], backing: .buffered, defer: false)
@@ -196,6 +202,7 @@ func navigationPump(_ seconds: TimeInterval) {
         navigationPump(1.0)
         let launchScrollViews = builtScrollViews()
         application.selectedGameID = "second_fixture"
+        precondition(secondSession.isStarted, "selecting a game did not start its worker")
         waitForPages("selecting a game did not build its page, or launch had already built it") {
             builtScrollViews().isStrictSuperset(of: launchScrollViews)
         }
@@ -273,6 +280,110 @@ func navigationPump(_ seconds: TimeInterval) {
 
         first.finishPostponedTermination()
         wait { terminated && !firstSession.isStarted && !secondSession.isStarted }
+
+        // The other triggers. These contexts have no coordinator, so selection
+        // never starts their workers.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        func makeContext(_ name: String, _ target: @escaping () -> TrainerTargetObservation)
+            -> (TrainerGameContext<FirstFixtureGameModule>, TrainerBackendSession) {
+            let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+            let context = TrainerGameContext<FirstFixtureGameModule>(
+                session: session,
+                backendScriptURL: server,
+                logSink: TrainerLogSink(url: logFolder.appendingPathComponent("\(name).log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: target),
+                startsBackendOnDemand: true,
+                makeModel: { FirstFixtureModel(services: $0, defaults: InMemoryDefaults()) }
+            )
+            return (context, session)
+        }
+        let stopped = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+
+        // A game already running at launch starts its worker with its context.
+        let (runningContext, runningSession) = makeContext("running") {
+            TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4243)
+        }
+        precondition(runningSession.isStarted, "a game running at launch did not start its worker")
+        withExtendedLifetime(runningContext) { runningSession.stop() }
+
+        // Its game starting starts the worker. The worker started late, but
+        // the game did not: the module sees only the launch the monitor
+        // reported, reads it with the worker's first request, and connects
+        // once, after the worker's first reply.
+        var observed = stopped
+        let (targetContext, targetSession) = makeContext("target") { observed }
+        let targetModel = targetContext.model
+        navigationPump(0.2)
+        precondition(!targetSession.isStarted, "a game that is neither selected nor running started its worker")
+        observed = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 4242)
+        targetContext.targetMonitor.refresh()
+        precondition(targetSession.isStarted, "its game starting did not start the worker")
+        wait { targetModel.connected && !targetModel.busy }
+        precondition(targetModel.targetLifetimes.map(\.launchGeneration) == [0, 1]
+                     && targetModel.connectReasons == [.automatic(targetJustLaunched: true)]
+                     && targetModel.connectsBeforeReady == 0 && targetModel.stalePayloads == 0
+                     && !targetSession.currentStatus.requiresTargetRestart,
+                     "a late worker start changed the target lifetime or connected before it was ready")
+        targetSession.stop()
+
+        // Opening the Save manager starts the worker. Its backup is restored below.
+        let slot = home.appendingPathComponent("ReferenceFixture/Saves/Slot1.json")
+        try! FileManager.default.createDirectory(at: slot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! Data("{\"value\": \"kept\"}".utf8).write(to: slot)
+        let (saveContext, saveSession) = makeContext("save") { stopped }
+        let saves = saveContext.saveManager
+        precondition(!saveSession.isStarted, "a game that is neither selected nor running started its worker")
+        saveContext.openSaveManagement(localization: TrainerLocalizationStore(defaults: InMemoryDefaults()), theme: .standard)
+        precondition(saveSession.isStarted, "opening the Save manager did not start the worker")
+        wait { !saves.busy && saves.retention != nil }
+        precondition(saves.error.isEmpty, "the Save manager could not list backups: \(saves.error)")
+        saves.backup(name: "staged")
+        wait { !saves.busy && !saves.snapshots.isEmpty }
+        let snapshotID = saves.snapshots[0].id
+        saveContext.toolWindows.closeAll()
+        saveSession.stop()
+        wait { !saveSession.isStarted }
+
+        // A restore staged in an earlier session starts the worker at launch,
+        // which applies it while the game is stopped.
+        try! Data("{\"value\": \"changed\"}".utf8).write(to: slot)
+        let marker = home.appendingPathComponent(
+            "Library/Application Support/MacGamingTrainer/first_fixture/saves/staged-restore.json")
+        try! JSONSerialization.data(withJSONObject: [
+            "snapshotId": snapshotID, "preserveCurrent": false, "stagedAt": "2026-12-08T00:00:00",
+        ]).write(to: marker)
+        let (stagedContext, stagedSession) = makeContext("staged") { stopped }
+        precondition(stagedSession.isStarted, "a staged restore on disk did not start the worker at launch")
+        wait {
+            !stagedContext.saveManager.busy && !FileManager.default.fileExists(atPath: marker.path)
+                && (try? String(contentsOf: slot, encoding: .utf8)) == "{\"value\": \"kept\"}"
+        }
+        stagedSession.stop()
+        wait { !runningSession.isStarted && !targetSession.isStarted && !stagedSession.isStarted }
+
+        // Quit stops the selected game's worker and finishes with a game whose
+        // worker never started.
+        let (quitFirst, quitFirstSession) = makeContext("quit-first") { stopped }
+        let quitSecondSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+        let quitSecond = TrainerGameContext<SecondFixtureGameModule>(
+            session: quitSecondSession,
+            backendScriptURL: server,
+            logSink: TrainerLogSink(url: logFolder.appendingPathComponent("quit-second.log")),
+            targetMonitor: TrainerTargetProcessMonitor(snapshot: { stopped }),
+            startsBackendOnDemand: true,
+            makeModel: { SecondFixtureModel(services: $0, defaults: InMemoryDefaults()) }
+        )
+        let quitApplication = TrainerApplicationCoordinator(contexts: [
+            AnyTrainerGameContext(quitFirst), AnyTrainerGameContext(quitSecond),
+        ], localization: TrainerLocalizationStore(defaults: InMemoryDefaults()))
+        precondition(quitFirstSession.isStarted && !quitSecondSession.isStarted,
+                     "launch started no worker for the selected game, or one for another game")
+        wait { !quitFirst.model.busy }
+        var quit = false
+        quitApplication.prepareForTermination { quit = true }
+        wait { quit && !quitFirstSession.isStarted }
+        precondition(!quitSecondSession.isStarted && quitSecond.backendStatus.errorCode == nil,
+                     "quit started or failed a worker that never started")
         print("multi_game_context_state_ok")
     }
 }
@@ -348,7 +459,24 @@ def run_context_journey(*, state_only=True):
                 .replace("reference_fixture.", f"{name}.")
                 .replace("ReferenceFixture", word + "Fixture")
                 .replace(
+                    "        guard !connected, hostActionsEnabled else { return }\n"
+                    "        send(.connect, operation: \"host.connectGame\")",
+                    "        guard !connected, hostActionsEnabled else { return }\n"
+                    "        connectReasons.append(reason)\n"
+                    "        if backendStatus.backendProtocolVersion == nil { connectsBeforeReady += 1 }\n"
+                    "        send(.connect, operation: \"host.connectGame\")",
+                )
+                .replace(
+                    "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n",
+                    "    var stalePayloads = 0\n"
+                    "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n        stalePayloads += 1\n",
+                )
+                .replace(
                     "    func setEnabled(_ value: Bool)",
+                    "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
+                    "    var targetLifetimes: [TrainerTargetObservation] = []\n"
+                    "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
+                    "        targetLifetimes.append(observation)\n    }\n"
                     "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
                     "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
                     "        pendingTermination = nil\n        done?()\n    }\n"

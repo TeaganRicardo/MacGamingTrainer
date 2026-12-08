@@ -39,6 +39,14 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
     isolated deinit { if let lifecycleObserver { session.removeLifecycleObserver(lifecycleObserver) } }
 
+    /// Whether a restore staged in an earlier session waits on disk. Core Save
+    /// (`Backend/core/save_service.py`) keeps it in the game's data folder.
+    static func restoreIsStaged(gameID: String) -> Bool {
+        let marker = TrainerLogSink.moduleLogDirectory(gameID: gameID)
+            .appendingPathComponent("saves/staged-restore.json")
+        return FileManager.default.fileExists(atPath: marker.path)
+    }
+
     func refresh(preservingFeedback: Bool = false) {
         request("core.save.list", operation: "host.save.operation.refresh", successNotice: nil,
                 writesToDisk: false, preservingFeedback: preservingFeedback)
