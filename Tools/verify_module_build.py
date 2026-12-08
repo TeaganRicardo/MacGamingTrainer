@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -184,7 +185,34 @@ def _verify_shipped_runtime(module, module_dir):
         _verify_lua_syntax(packaged)
 
 
-def verify_module_build(game_id, dist_dir):
+def _version_components(version):
+    return tuple(map(int, (version.split('.') + ['0', '0'])[:3]))
+
+
+def _verify_executable_build_version(executable, manifest, linked_sdk):
+    """Check the Mach-O the user gets, not the compiler's requested SDK."""
+    expected_minimum = manifest.minimum_macos
+    for architecture in manifest.architectures:
+        metadata = subprocess.run(
+            ['xcrun', 'vtool', '-arch', architecture, '-show-build', str(executable)],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        version = re.search(
+            r'(?m)^\s*cmd LC_BUILD_VERSION\s*\n\s*cmdsize \d+\s*\n\s*platform MACOS\s*\n'
+            r'\s*minos ([\d.]+)\s*\n\s*sdk ([\d.]+)\s*$',
+            metadata,
+        )
+        if version is None:
+            raise ValueError(f'Missing macOS build version in main executable ({architecture})')
+        minimum, sdk = version.groups()
+        if _version_components(minimum) != _version_components(expected_minimum):
+            raise ValueError(f'Main executable ({architecture}) minimum macOS is {minimum}; expected {expected_minimum}')
+        if _version_components(sdk) != _version_components(linked_sdk):
+            raise ValueError(f'Main executable ({architecture}) linked SDK is {sdk}; expected {linked_sdk}')
+        print(f'Main executable ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
+
+
+def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
     app, manifest = expected_app_path(game_id, dist_dir)
     if app.is_symlink() or not app.is_dir():
         raise ValueError(f'Expected built app is missing or not a real app directory: {app}')
@@ -208,6 +236,8 @@ def verify_module_build(game_id, dist_dir):
     executable = contents / 'MacOS' / manifest.app.executable
     if not executable.is_file() or executable.is_symlink():
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
+    if linked_sdk is not None:
+        _verify_executable_build_version(executable, manifest, linked_sdk)
     if game_marker.read_text(encoding='utf-8').strip() != manifest.selection_id:
         raise ValueError(f'Selected module marker mismatch in {game_marker}')
     if modules_dir.is_symlink() or not modules_dir.is_dir():
@@ -307,11 +337,11 @@ def write_archive(app, archive):
     subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(archive)], check=True)
 
 
-def verify_archive(game_id, archive):
+def verify_archive(game_id, archive, *, linked_sdk=None):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
-        app = verify_module_build(game_id, extraction)
+        app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk)
         signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
                                    capture_output=True, text=True)
         if signature.returncode:
@@ -326,15 +356,18 @@ def main(argv=None):
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
                              'including its strict code signature, instead of the App itself')
+    parser.add_argument('--linked-sdk', help='require this linked macOS SDK and the declared minimum OS in every slice')
     args = parser.parse_args(argv)
+    if args.linked_sdk is not None and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', args.linked_sdk):
+        parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
             app, _manifest = expected_app_path(args.game_id, args.dist_dir)
             write_archive(app, args.archive)
-            verify_archive(args.game_id, args.archive)
+            verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk)
             verified = args.archive
         else:
-            verified = verify_module_build(args.game_id, args.dist_dir)
+            verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk)
     except (ModuleInventoryError, ManifestError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 2

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError, GameAdapterContext
+from core.protocol import JsonlRequestRouter
 from games.hades import config as hades_config
 from games.hades.adapter import HadesAdapter
 from games.hades.client import HadesRuntimeClient
@@ -334,7 +335,7 @@ class ObservationSidecar:
         self.calls.append(method)
         if method == 'disconnect':
             return {'result': {'connected': False}}
-        if method == 'set_value':
+        if method in ('configure', 'set_value'):
             return {
                 'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},
                 'state': {'tainted': True},
@@ -364,10 +365,28 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
         offline = adapter.dispatch('observe_status', {}, 'initial')
         assert not offline['connected'] and 'lastRuntimeObservation' not in offline and sidecar.calls == []
         assert adapter.dispatch('connect', {}, 'connected')['health'] == 77
-        rejected('outcome_unknown', lambda: adapter.dispatch('set_value', {
-            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
-        }, 'unknown'))
-        assert not adapter.connected and pending.describe()['outcome'] == 'unknown'
+        # RG-25 and RG-24 together: replay dies after the selected Profile is
+        # saved. The error delivers its shortcuts once, without regaining authority.
+        router = JsonlRequestRouter(adapter, save_data_root=root / 'save-data', target_running_probe=lambda: False)
+        shortcuts = {
+            '_layoutVersion': 1,
+            'invincibility': {'keyCode': 99, 'keyLabel': 'F3', 'modifiers': 4352},
+        }
+        desired = {**DEFAULT_PREFERENCES, 'infiniteMoney': True}
+        adapter.profiles.save('Interrupted', desired, shortcuts)
+        calls_before_replay = list(sidecar.calls)
+        request = {'id': 'failed-profile-replay', 'command': 'load_profile', 'params': {'name': 'Interrupted'}}
+        with patch('core.protocol.logging.exception'):
+            failed = router.handle(request)
+        assert not failed['ok'] and failed['error']['code'] == 'outcome_unknown'
+        assert not failed['state']['connected'] and not failed['state']['heroReady']
+        assert failed['state']['recovery']['outcome'] == 'unknown'
+        assert failed['state']['status'] == 'restart_required' and failed['state']['shortcuts'] == shortcuts
+        assert failed['state']['features']['gameSpeed']['actual'] is None and preferences.load() == desired
+        assert not adapter.connected and pending.describe()['method'] == 'configure'
+        assert sidecar.calls == [*calls_before_replay, 'configure']
+        assert router.handle(request) == failed, 'same request must return its receipt without replay'
+        assert sidecar.calls == [*calls_before_replay, 'configure']
         calls = list(sidecar.calls)
         before = pending.path.read_bytes()
         frozen = adapter.dispatch('observe_status', {}, 'observe')
@@ -377,6 +396,20 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
         assert snapshot['health'] == 77 and snapshot['resources'] == {'Gems': 5}
         assert snapshot['target'] == {'heroId': 'fixture:1'}
         assert frozen['recovery']['outcome'] == 'unknown' and 'diagnostics' not in frozen
+        assert 'shortcuts' not in frozen, 'an unrelated Refresh re-applied the profile shortcuts'
+
+        # The outer guard must cover the detached observation too: preferences
+        # are already saved if the local install inspection fails.
+        offline_shortcuts = {'_layoutVersion': 1, 'invincibility': {'keyCode': 118, 'keyLabel': 'F4', 'modifiers': 4352}}
+        adapter.profiles.save('Local', DEFAULT_PREFERENCES, offline_shortcuts)
+        with (
+            patch.object(hades_config, 'inspect_install', side_effect=OSError('fixture inspection failed')),
+            patch('core.protocol.logging.exception'),
+        ):
+            local_failure = router.handle({'id': 'failed-local-profile', 'command': 'load_profile', 'params': {'name': 'Local'}})
+        assert not local_failure['ok'] and local_failure['state']['shortcuts'] == offline_shortcuts
+        assert not local_failure['state']['connected'] and preferences.load() == DEFAULT_PREFERENCES
+        assert sidecar.calls == calls and pending.path.read_bytes() == before
 
         # Observe first, then use every command that accepts detached durable intent.
         # Each edit must carry the same frozen values, not blank the display until Refresh.

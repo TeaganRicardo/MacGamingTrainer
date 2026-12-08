@@ -365,7 +365,13 @@ class Hades2Adapter(GameAdapter):
         self.preference_dirty = True
         self._overlay_preferences()
         if self.runtime.has_attachment and isinstance(observed_state, dict):
-            self._replay_preferences(observed_state, force_full=True)
+            try:
+                self._replay_preferences(observed_state, force_full=True)
+            except Exception as error:
+                # The Profile is stored. Its shortcuts go out with the failure;
+                # the live effect stays pending and is never retried here.
+                error.durable_state = {'shortcuts': profile['shortcuts']}
+                raise
         result = dict(self.state)
         result.update(loadedProfile=profile['name'], shortcuts=profile['shortcuts'], profiles=self.list_profiles())
         return result

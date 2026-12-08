@@ -11,20 +11,16 @@ package enum TrainerPickerPresentationState: Equatable {
     fileprivate var allowsInteraction: Bool { self == .interactive }
 }
 
-/// Shared owner for geometry, availability and accent of an in-window Picker.
+/// Shared owner for geometry and availability of an in-window Picker.
 ///
 /// The native popup owns its bezel, title, indicator, menu, keyboard behavior
 /// and accessibility. On macOS 26 and later SwiftUI draws it itself, with no
 /// `NSPopUpButton` in the view tree, so it cannot be restyled by repainting
-/// around it or by patching AppKit views. The
-/// dark appearance is declared once on `NSApp` and the product purple once as
-/// the application accent color (see `AppDelegate` and the asset catalog), so
-/// every window, sheet, panel, menu and reconstructed popup resolves the same
-/// dark chrome and purple indicator without a per-control bridge. The SwiftUI
-/// tint below supplies the same purple where the user's explicit system accent
-/// choice would otherwise replace the application accent.
+/// around it or by patching AppKit views. The dark appearance is declared once
+/// on `NSApp` (see `AppDelegate`), so SwiftUI `Picker`s and AppKit
+/// `TrainerNestedPopupButton`s share the same neutral dark chrome without
+/// over-tinting the popup bezel or label text.
 private struct TrainerPickerPresentationModifier: ViewModifier {
-    @Environment(\.trainerTheme) private var theme
     let role: TrainerPickerWidthRole
     let state: TrainerPickerPresentationState
 
@@ -32,7 +28,6 @@ private struct TrainerPickerPresentationModifier: ViewModifier {
         content
             .pickerStyle(.menu)
             .trainerPickerWidth(role)
-            .tint(theme.accent)
             .disabled(!state.allowsInteraction)
     }
 }
