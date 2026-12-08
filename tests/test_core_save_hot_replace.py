@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core import save_restore
+from core import save_metadata, save_restore
 from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile
 from core.save_restore import SaveBusyError, SaveRestoreError, SaveRollbackError
 from core.save_service import CoreSaveService
@@ -186,12 +186,14 @@ for target_race in (True, False):
 # The game may also save another profile while the pre-write copy is taken.
 # Only the selected file must hold still; the copy keeps one intact version of
 # each other file. Any change to the selected file still aborts before writing.
-real_copy = save_restore.copy_owned_save_file
+real_copy = save_metadata.copy_owned_save_contents
 capture_races = {
     # name: (file being copied, game acts before/after that copy, game action,
     #        Apply succeeds, Profile2.sav in the pre-edit snapshot)
     "sibling saved": ("Profile2.sav", "after", "save sibling", True, b"active-before"),
     "sibling saving": ("Profile2.sav", "before", "save sibling", True, b"active-new-progress-1"),
+    "sibling replaced": ("Profile2.sav", "before", "replace sibling", True, b"active-before"),
+    "opened sibling deleted": ("Profile2.sav", "before", "delete sibling", True, b"active-before"),
     "sibling created": ("Profile1.sav", "after", "create sibling", True, b"active-before"),
     "sibling deleted": ("Profile1.sav", "after", "delete sibling", True, None),
     "sibling never settles": ("Profile2.sav", "before", "keep saving sibling", False, None),
@@ -204,6 +206,7 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
         service, selected = make_service(folder, lambda: True)
         sibling = selected.with_name("Profile2.sav")
         sibling.write_bytes(b"active-before")
+        sibling.chmod(0o640)
         created = selected.with_name("Profile3.sav")
         row = replacement(folder)
         acted = []
@@ -214,6 +217,10 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
             acted.append(action)
             if action in ("save sibling", "keep saving sibling"):
                 sibling.write_bytes(b"active-new-progress-%d" % len(acted))
+            elif action == "replace sibling":
+                newer = folder / "newer.sav"
+                newer.write_bytes(b"atomically replaced sibling")
+                newer.replace(sibling)
             elif action == "create sibling":
                 created.write_bytes(b"new-profile")
             elif action == "delete sibling":
@@ -224,7 +231,7 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
                 selected.unlink()
 
         def copy_during_game_save(source, destination, *args, **kwargs):
-            capturing = ".rollback-" in str(destination) and Path(source).name == trigger
+            capturing = ".rollback-" in str(destination) and Path(destination).name == trigger
             if capturing and timing == "before":
                 game_acts()
             copied = real_copy(source, destination, *args, **kwargs)
@@ -232,7 +239,7 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
                 game_acts()
             return copied
 
-        with patch.object(save_restore, "copy_owned_save_file", copy_during_game_save):
+        with patch.object(save_metadata, "copy_owned_save_contents", copy_during_game_save):
             try:
                 result = service.replace_files(
                     (row,),
@@ -258,6 +265,7 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
                     assert not (files / "Profile2.sav").exists(), race_name
                 else:
                     assert (files / "Profile2.sav").read_bytes() == snapshot_sibling, race_name
+                    assert stat.S_IMODE((files / "Profile2.sav").stat().st_mode) == 0o640, race_name
                 assert not (files / "Profile3.sav").exists(), race_name
         assert acted, race_name
         assert not service.recovery_paths(), race_name
@@ -266,6 +274,8 @@ for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_
             assert sibling.read_bytes() == b"active-new-progress-%d" % len(acted), race_name
         elif action == "delete sibling":
             assert not sibling.exists(), race_name
+        elif action == "replace sibling":
+            assert sibling.read_bytes() == b"atomically replaced sibling", race_name
         else:
             assert sibling.read_bytes() == b"active-before", race_name
         assert created.exists() == (action == "create sibling"), race_name

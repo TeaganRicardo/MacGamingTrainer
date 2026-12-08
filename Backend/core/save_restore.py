@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import save_metadata
 from .errors import CoreSaveError
 from .persistence import atomic_write_text, fsync_directory
-from .save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile
+from .save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile, open_resolved_save_file
 from .save_metadata import copy_owned_save_file, copy_save_metadata, remove_owned_save_tree
 from .save_snapshots import SaveSnapshotError, _safe_relative, _sha256
 
@@ -236,23 +237,29 @@ class SaveRestoreTransaction:
         if not target_running and self.target_running_probe is not None and self.target_running_probe():
             raise SaveTargetRunningError('Game started during a stopped-game save operation.')
 
-    def _copy_unowned(self, source, destination, target_running):
-        # The game may keep saving a file the mutation does not own. Keep one
-        # intact version it had during capture, or nothing if it disappeared.
+    def _copy_unowned(self, row, destination, target_running):
+        # Compare and copy bytes from the same contained descriptor. A renamed
+        # or unlinked sibling can leave a valid open version to keep.
         for _attempt in range(3):
-            try:
-                before = _sha256(source)
-                copy_owned_save_file(source, destination)
-            except FileNotFoundError:
-                return None
+            with ExitStack() as stack:
+                try:
+                    source = stack.enter_context(open_resolved_save_file(self.roots[row.root_id], row))
+                except FileNotFoundError:
+                    return None
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                    digest.update(chunk)
+                before = digest.hexdigest()
+                source.seek(0)
+                save_metadata.copy_owned_save_contents(source, destination)
             if _sha256(destination) == before:
                 return before
             destination.unlink()
         self._raise_race(target_running, 'Save changed while preparing restore.')
 
     def _capture_rollback(self, target_running, require_idle=False, owned_keys=None):
-        # The pre-write copy always covers the whole save set. With owned_keys,
-        # only those files must stay unchanged until the capture is verified.
+        # Start with the whole resolved save set. With owned_keys, only the
+        # replaced files must stay unchanged until the capture is verified.
         self._ensure_cold_target_still_stopped(target_running)
         current = list(self.resolver())
         if self.busy_probe is not None and (target_running or require_idle) and self.busy_probe(tuple(current)):
@@ -272,7 +279,7 @@ class SaveRestoreTransaction:
                     if _sha256(destination) != before or _sha256(row.source_path) != before:
                         self._raise_race(target_running, 'Save changed while preparing restore.')
                 else:
-                    before = self._copy_unowned(row.source_path, destination, target_running)
+                    before = self._copy_unowned(row, destination, target_running)
                     if before is None:
                         continue
                 hashes[key] = before

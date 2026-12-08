@@ -116,7 +116,12 @@ def copy_save_metadata(source_fd, destination_fd, *, timestamps=None):
 
 
 def copy_owned_save_file(source, destination, *, sync=False):
-    with Path(source).open('rb') as original, Path(destination).open('xb') as copied:
+    with Path(source).open('rb') as original:
+        copy_owned_save_contents(original, destination, sync=sync)
+
+
+def copy_owned_save_contents(original, destination, *, sync=False):
+    with Path(destination).open('xb') as copied:
         shutil.copyfileobj(original, copied)
         copied.flush()
         copy_save_metadata(original.fileno(), copied.fileno())
