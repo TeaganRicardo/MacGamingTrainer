@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 from core.adapter import AdapterError
+from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.preferences import Hades2PreferenceStore
 from games.hades2.resident_session import ResidentMetrics, ResidentReply
@@ -344,15 +345,20 @@ retry_state = default_runtime_state()
 seed_stale_locks(retry_state)
 retry_session = ProfileSession(retry_state)
 retry_adapter = make_adapter('mgt-profile-reconcile-retry-', retry_session)
-retry_adapter.profile_service.save('retry-unlocked', Hades2PreferenceStore.defaults())
+retry_shortcuts = {
+    '_layoutVersion': 1,
+    'increaseGameSpeed': {'keyCode': 24, 'modifiers': (1 << 8) | (1 << 12), 'keyLabel': '+'},
+}
+retry_adapter.profile_service.save('retry-unlocked', Hades2PreferenceStore.defaults(), retry_shortcuts)
 
 retry_session.fail_once = True
-try:
-    retry_adapter.load_profile('retry-unlocked')
-except AdapterError as error:
-    assert error.code == 'lua_error'
-else:
-    raise AssertionError('expected first Profile reconciliation to fail')
+retry_router = JsonlRequestRouter(retry_adapter, target_running_probe=lambda: False)
+failed = retry_router.handle({'id': 'load-retry', 'command': 'load_profile', 'params': {'name': 'retry-unlocked'}})
+assert failed['ok'] is False and failed['error']['code'] == 'lua_error', failed
+# The stored Profile's shortcuts reach the Host with the failure, so durable
+# desired state and shortcuts stay one selection while the live effect is pending.
+assert failed['state']['shortcuts'] == retry_shortcuts, failed.get('state')
+assert 'shortcuts' not in retry_adapter.state, 'reply-only shortcuts leaked into the adapter projection'
 
 assert not locks_are_clear(retry_session.state)
 assert retry_adapter.preference_dirty is True

@@ -14,6 +14,7 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 
 from core.adapter import AdapterError, GameAdapterContext  # noqa: E402
 from core.persistence import normalize_shortcut_map  # noqa: E402
+from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.hades.adapter import HadesAdapter  # noqa: E402
 from games.hades.preferences import HadesPreferenceStore  # noqa: E402
 from games.hades.profiles import HadesProfileStore  # noqa: E402
@@ -158,6 +159,32 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-persistence-") as directory:
     )["profiles"]
     assert [row["name"] for row in saved_rows] == ["With Shortcuts"]
     assert hades_adapter.dispatch("load_profile", {"name": "With Shortcuts"}, "load-shortcuts")["shortcuts"] == shortcut_patch
+
+    # A live replay that fails after the Profile is stored still returns its
+    # shortcuts with the failure, keeps the stored intent and is not retried.
+    class _FailingReplayRuntime(_FakeHadesRuntime):
+        def command(self, command, params):
+            self.calls.append((command, params))
+            raise AdapterError("lua_error", "simulated replay failure")
+
+    failing_runtime = _FailingReplayRuntime()
+    failing_runtime.connected = True
+    failing_preferences = HadesPreferenceStore(hades_data / "preferences.json")
+    failing_preferences.save(dict(DEFAULT_PREFERENCES))
+    failing_adapter = HadesAdapter(
+        hades_context,
+        runtime=failing_runtime,
+        preferences=failing_preferences,
+        locate_process=lambda: (42, "/tmp/Hades/Game.macOS"),
+    )
+    failing_adapter.connected = True
+    failed = JsonlRequestRouter(failing_adapter, target_running_probe=lambda: False).handle(
+        {"id": "load-live-fails", "command": "load_profile", "params": {"name": "With Shortcuts"}}
+    )
+    assert failed["ok"] is False and failed["error"]["code"] == "lua_error", failed
+    assert failed["state"]["shortcuts"] == shortcut_patch, failed.get("state")
+    assert [command for command, _params in failing_runtime.calls] == ["configure"]
+    assert failing_preferences.load()["invincibility"] is True, "the stored Profile intent was rolled back"
 
     try:
         hades_adapter.dispatch("save_profile", {"name": "Bad Shortcuts", "shortcuts": ["not-a-dict"]}, "bad-shortcuts")
