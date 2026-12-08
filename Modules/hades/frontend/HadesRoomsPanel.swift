@@ -571,11 +571,14 @@ struct HadesRoomsPanel: View {
     }
 
     var body: some View {
-        TrainerSection(title: text(HadesWorkbenchSection.rooms.titleKey), icon: HadesWorkbenchSection.rooms.icon) {
+        let roomActionShortcuts = [HadesShortcutAction.applyWorldExit, .applyWorldOccurrence].map(model.shortcutText)
+        return TrainerSection(title: text(HadesWorkbenchSection.rooms.titleKey), icon: HadesWorkbenchSection.rooms.icon) {
             worldExitRow
+                .trainerShortcutBadgeLane(roomActionShortcuts)
                 .trainerGroupedRows()
 
             worldOccurrenceRow
+                .trainerShortcutBadgeLane(roomActionShortcuts)
                 .trainerGroupedRows()
 
             chamberObjectRow

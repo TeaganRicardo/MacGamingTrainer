@@ -41,6 +41,7 @@ struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
             Rectangle()
                 .fill(theme.boundaryColor(for: contrast))
                 .frame(width: 1)
+                .ignoresSafeArea(edges: .top)
                 .accessibilityHidden(true)
             TrainerWorkbenchViewport(navigation: navigation) {
                 content
@@ -59,6 +60,7 @@ struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
 /// requests to this owner instead of storing a proxy from a disappearing page.
 struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var sectionScroll = TrainerSectionScroll()
@@ -77,7 +79,9 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
         ScrollView {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(theme.pagePadding)
+                .padding(.horizontal, theme.pagePadding)
+                .padding(.bottom, theme.pagePadding)
+                .padding(.top, unifiedTopBar ? 0 : theme.pagePadding)
                 .background(TrainerSectionViewportProbe().allowsHitTesting(false).accessibilityHidden(true))
         }
         .overlay(alignment: .bottom) { feedback.padding(16) }
