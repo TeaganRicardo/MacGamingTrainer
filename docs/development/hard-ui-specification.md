@@ -293,7 +293,8 @@ Rules are tagged by how they are enforced:
    - [`TrainerMappedSlider`](../../Sources/Core/UI/Primitives/TrainerMappedSlider.swift) uses zero animation during drag, applies `.interactiveSpring(response: 0.18, dampingFraction: 0.82, blendDuration: 0.04)` only on keyboard/mouse settle (unless Reduce Motion is on), cleans up previews on `@GestureState` cancellation (not just `onEnded`), and MUST keep `.accessibilityRepresentation { Slider(...) }`.
 
 2. **Visibility Isolation Rule (`TrainerGamePageVisibilityGate`)** `[Hard review rule]`
-   - [`TrainerGamePages`](../../Sources/Core/Host/TrainerGamePages.swift#L29-L36) keeps every game page mounted in a `ZStack` (using `.opacity`, `.allowsHitTesting`, `.accessibilityHidden`, `.zIndex`).
+   - [`TrainerGamePages`](../../Sources/Core/Host/TrainerGamePages.swift#L28-L38) builds a game page on its first selection and then keeps it mounted in a `ZStack` (using `.opacity`, `.allowsHitTesting`, `.accessibilityHidden`, `.zIndex`). Launch builds only the selected page, so each added module costs no page build or page memory until the player opens it (`#1118`). A page the player returns to keeps its drafts, scroll position and section state.
+   - A page MUST NOT depend on being built at launch. Work that has to run for an unopened game (target monitoring, hotkeys, connection, Save management, localization registration) belongs to its `TrainerGameContext` or model, never to a page's `onAppear` or `task`.
    - Subscribe to [`TrainerGamePageVisibilityGate` / `TrainerGamePageVisibilityObserver`](../../Sources/Core/Host/TrainerGameContext.swift#L29-L68) **at the narrowest leaf view that needs visibility** (e.g., an individual slider, `TrainerWorkbenchSearchField`, `TrainerFeedbackOverlay`, `TrainerCurrentIssuesEntry`, or `TrainerDisclosure`). **Never** attach it at a module's root page view, or switching games invalidates and diffs the entire workbench tree.
 
 3. **One View per Workbench Section (`#1112`)** `[Regression-tested]` `[Hard review rule]`
@@ -320,7 +321,7 @@ Rules are tagged by how they are enforced:
    - Modules **must not** allocate raw `NSWindow` instances. Open auxiliary windows exclusively through `@Environment(\.trainerToolWindows)` (`TrainerToolWindowStore` in [`Sources/Core/UI/TrainerToolWindows.swift`](../../Sources/Core/UI/TrainerToolWindows.swift)).
    - `TrainerToolWindowStore.open(id:title:content:)` brings an existing window to front **before invoking the `content()` factory** so re-opening never re-reads disk or clobbers staged Save Editor drafts.
    - Provide `canClose` (`{ !model.busy }`) and `onClose` cleanup; host termination checks `toolWindows.canCloseAll`.
-   - Switching games ([`TrainerGameSelectionFocus`](../../Sources/Core/Host/TrainerGamePages.swift#L49-L72)) resigns active field editors in the main window only — never in open independent tool windows.
+   - Switching games ([`TrainerGameSelectionFocus`](../../Sources/Core/Host/TrainerGamePages.swift#L50-L73)) resigns active field editors in the main window only — never in open independent tool windows.
 
 4. **Shared Management, Shortcuts, Diagnostics & Core Save Foundation (`#607`, `#749`, `#752`, `#757`, `#758`, `#902`, `#996`)** `[Regression-tested]` `[Hard review rule]`
    - Route sidebar/page/menu management actions through `TrainerManagementCatalog` (`TrainerManagementGroups`), Profiles through `TrainerProfileManagerView` ([`TrainerProfileSelection`](../../Sources/Core/UI/Components/TrainerProfileSelection.swift) + `isNewer` newer-schema visibility), and Diagnostics through [`TrainerDiagnosticsView`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift).

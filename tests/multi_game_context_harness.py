@@ -1,4 +1,5 @@
-"""Two live backend workers keep their identity, requests and shutdown state across selection."""
+"""Two live backend workers keep their identity, requests and shutdown state across selection,
+and a game page is built on its first selection and then kept."""
 
 import json
 import os
@@ -19,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "ContractFixtures/reference_module"
 
 HARNESS = r"""
+import AppKit
 import Foundation
+import SwiftUI
 
 func navigationPump(_ seconds: TimeInterval) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
@@ -160,6 +163,49 @@ func navigationPump(_ seconds: TimeInterval) {
             while !condition() && Date() < limit { navigationPump(0.01) }
             precondition(condition(), "Live context did not reach expected state at \(line); first=\(first.backendStatus), second=\(second.backendStatus)")
         }
+
+        // Launch builds only the selected page. Another page is built on its
+        // first selection and kept after that. Each page owns one workbench
+        // ScrollView, so the window's NSScrollView count tracks built pages.
+        precondition(application.mountedGameIDs == ["first_fixture"], "launch mounted an unselected page")
+        _ = NSApplication.shared
+        let pagesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 860),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        pagesWindow.isReleasedWhenClosed = false
+        let pagesHost = NSHostingView(rootView: TrainerGamePages(application: application)
+            .trainerTheme(.standard)
+            .environmentObject(localization))
+        pagesWindow.contentView = pagesHost
+        pagesWindow.orderBack(nil)
+        func builtScrollViews() -> Int {
+            pagesHost.layoutSubtreeIfNeeded()
+            func count(_ view: NSView) -> Int {
+                view.subviews.reduce(view is NSScrollView ? 1 : 0) { $0 + count($1) }
+            }
+            return count(pagesHost)
+        }
+        func waitForPages(_ message: String, _ condition: () -> Bool) {
+            let limit = Date(timeIntervalSinceNow: 30)
+            while !condition() && Date() < limit { navigationPump(0.01) }
+            precondition(condition(), message)
+        }
+        waitForPages("the selected page was not built at launch") { builtScrollViews() > 0 }
+        navigationPump(0.2)
+        let launchScrollViews = builtScrollViews()
+        application.selectedGameID = "second_fixture"
+        waitForPages("selecting a game did not build its page, or launch had already built it") {
+            builtScrollViews() > launchScrollViews
+        }
+        navigationPump(0.2)
+        let openedScrollViews = builtScrollViews()
+        application.selectedGameID = "first_fixture"
+        navigationPump(0.2)
+        precondition(builtScrollViews() == openedScrollViews
+                     && application.mountedGameIDs == ["first_fixture", "second_fixture"],
+                     "leaving a page tore it down or rebuilt it")
+        pagesWindow.contentView = nil
+        pagesWindow.close()
+
         wait { first.backendAvailable && second.backendAvailable && !first.busy && !second.busy }
         firstContext.performConnectionAction()
         secondContext.performConnectionAction()
