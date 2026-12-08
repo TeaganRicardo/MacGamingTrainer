@@ -464,10 +464,10 @@ if launchOwned.nextAutomaticAction(
     fail("launchOwned mode issued automatic attach")
 }
 
-print("host_connection_policy_dev8_ok")
+print("host_connection_policy_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix='mgt-dev8-host-policy-') as td:
+with tempfile.TemporaryDirectory(prefix='mgt-host-policy-') as td:
     td = Path(td)
     main = td / 'main.swift'
     binary = td / 'policy_test'
