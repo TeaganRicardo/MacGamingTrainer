@@ -260,7 +260,7 @@ class HadesAdapter(GameAdapter):
             if not state.get('connected'):
                 self._last_runtime_observation = None
                 state = {**state, 'features': self.features}
-            return self._observe(state)
+            return self._observe(state, confirmed_speed_reset=True)
         if command == 'set_boon_rarity':
             self._require_known_desired_state()
             target = preference_value('boonRarityTarget', params.get('target'))
@@ -672,14 +672,19 @@ class HadesAdapter(GameAdapter):
             'errorArguments': [str(value) for value in error.get('arguments', ())],
         }
 
-    def _project_features(self, state):
+    def _project_features(self, state, *, confirmed_speed_reset=False):
         observed = state.get('features')
         features = from_runtime_feature_map(observed, DEFAULT_FEATURES) if isinstance(observed, dict) else {}
-        features['gameSpeed'] = self._game_speed_projection()
+        live = state.get('connected') is True
+        speed = self._game_speed_projection()
+        # Only a live observation or this disconnect's confirmed reset can
+        # attest to actual native speed. Desired speed remains independently editable.
+        if not live and not confirmed_speed_reset:
+            speed.update(actual=None, active=None)
+        features['gameSpeed'] = speed
         state['features'] = features
         # A live resident reply reports what it actually enforces; only a
         # detached projection shows durable desired state.
-        live = state.get('connected') is True
         active = state.get('activeFeatures')
         if isinstance(active, dict):
             state['activeFeatures'] = from_runtime_feature_map(active, DEFAULT_FEATURES) if live else {}
@@ -713,10 +718,10 @@ class HadesAdapter(GameAdapter):
                 state[key] = self.features.get(key)
         return state
 
-    def _observe(self, state):
+    def _observe(self, state, *, confirmed_speed_reset=False):
         self.connected = state['connected']
         recovery = self._describe_recovery()
-        self._project_features(state)
+        self._project_features(state, confirmed_speed_reset=confirmed_speed_reset)
         if state['connected']:
             state['version'] = self._connected_game_version
             state['releaseMetadataWarnings'] = self._connected_release_metadata_warnings
@@ -803,7 +808,6 @@ class HadesAdapter(GameAdapter):
                     pass
         recovery = self._describe_recovery(lifetime)
         state = self._project_features({**self._offline(), 'features': self.features})
-        state['features']['gameSpeed'].update(actual=None, active=None)
         self._project_offline(state, recovery, located, locate_error)
         state['recovery'] = recovery
         cached = self._last_runtime_observation
@@ -820,7 +824,6 @@ class HadesAdapter(GameAdapter):
         state = self._observe_without_runtime()
         if state['status'] != 'restart_required':
             state.pop('lastRuntimeObservation', None)
-            state['features']['gameSpeed'] = self._game_speed_projection()
         self.connected = False
         self._last_observation = state.copy()
         return state
@@ -874,8 +877,6 @@ class HadesAdapter(GameAdapter):
                 'releaseMetadataWarnings': observed.get('releaseMetadataWarnings', []),
             }
         )
-        if observed.get('connected'):
-            state['features']['gameSpeed'].update(actual=None, active=None)
         return state
 
     @staticmethod

@@ -318,9 +318,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert [row['name'] for row in deleted['profiles']] == ['战斗']
     assert [row['name'] for row in adapter.dispatch('list_profiles', {}, 'list-final')['profiles']] == ['战斗']
 
-print('hades_management_profiles_and_diagnostics_ok')
-
-
 # Use the real client and journal: an unknown receipt drops live connection
 # before the Host asks for read-only observation, even though the process lives.
 class ObservationSidecar:
@@ -330,8 +327,13 @@ class ObservationSidecar:
     def __init__(self):
         self.calls = []
 
+    def close(self):
+        self.started = False
+
     def request(self, method, params, **_options):
         self.calls.append(method)
+        if method == 'disconnect':
+            return {'result': {'connected': False}}
         if method == 'set_value':
             return {
                 'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},
@@ -426,3 +428,56 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-observation-') as directory:
         assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed', 'time_warp.set_speed']
         assert resumed['features']['gameSpeed']['actual'] == 2.0
         assert not pending.path.is_file()
+
+
+# Unlike a confirmed reset, an old non-default speed is never evidence about
+# a new birth, even when the OS has reused its PID.
+with tempfile.TemporaryDirectory(prefix='mgt-hades-speed-observation-') as directory:
+    root = Path(directory)
+    pending = HadesRecoveryJournal(root / 'runtime-request.json')
+    preferences = HadesPreferenceStore(root / 'preferences.json')
+    preferences.save({**DEFAULT_PREFERENCES, 'gameSpeed': 2.25})
+    sidecar = ObservationSidecar()
+    birth = 'speed-A'
+    image = root / 'synthetic-game'
+    image.touch()
+    runtime = HadesRuntimeClient(sidecar, recovery=pending, identity=lambda _: birth)
+    adapter = HadesAdapter(context, runtime=runtime, preferences=preferences,
+                           locate_process=lambda: (42, str(image)))
+    with patched_environment(root):
+        before = adapter.dispatch('connect', {}, 'speed-A')
+        assert before['features']['gameSpeed']['actual'] == 2.25 and before['features']['gameSpeed']['active'] is True
+        rejected('outcome_unknown', lambda: adapter.dispatch('set_value', {
+            'field': 'health', 'value': 99, 'target': {'heroId': 'fixture:1'},
+        }, 'speed-A-unknown'))
+        calls = list(sidecar.calls)
+        journal = pending.path.read_bytes()
+
+        birth = 'speed-B'
+        read = adapter.dispatch('observe_status', {}, 'speed-B-read')
+        edited = adapter.dispatch('set_feature', {'feature': 'infiniteMoney', 'value': True}, 'speed-B-edit')
+        for reply in (read, edited):
+            assert not reply['connected'] and reply['recovery'] is None and 'lastRuntimeObservation' not in reply
+            speed = reply['features']['gameSpeed']
+            assert speed['desired'] == 2.25
+            assert speed['actual'] is None and speed['active'] is None, 'new birth inherited old native speed'
+        assert preferences.load()['infiniteMoney']
+        # The ordinary status route is also a local read while the worker is detached.
+        for projection in (adapter.dispatch('status', {}, 'detached-status'), adapter.state_for_error()):
+            speed = projection['features']['gameSpeed']
+            assert speed['desired'] == 2.25 and speed['actual'] is None and speed['active'] is None
+        assert sidecar.calls == calls and pending.path.read_bytes() == journal
+
+        fresh = adapter.dispatch('connect', {}, 'speed-B-connect')
+        assert fresh['connected'] and fresh['pid'] == 42
+        assert fresh['features']['gameSpeed']['actual'] == 2.25 and fresh['features']['gameSpeed']['active'] is True
+        assert sidecar.calls[len(calls):] == ['connect', 'time_warp.current_speed', 'time_warp.set_speed']
+        assert not pending.path.is_file()
+
+        reset = adapter.dispatch('disconnect', {}, 'confirmed-reset')['features']['gameSpeed']
+        assert reset['actual'] == 1.0 and reset['active'] is False
+        later_edit = adapter.dispatch('set_feature', {'feature': 'infiniteMoney', 'value': False}, 'detached-edit')
+        assert later_edit['features']['gameSpeed']['actual'] is None
+        assert later_edit['features']['gameSpeed']['active'] is None
+
+print('hades_management_profiles_and_diagnostics_ok')
