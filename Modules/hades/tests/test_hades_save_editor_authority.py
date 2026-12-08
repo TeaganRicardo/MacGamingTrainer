@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'tests/fixtures'))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 
 from hades_save import build_save, environment, root_state
 from games.hades.save_document import HadesSaveDocument

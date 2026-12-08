@@ -15,24 +15,23 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
+import module_support
 import package_app
 import product_support
 import verify_module_build
 from clean_signing_metadata import clean_signing_metadata
-
-GAME = "hades"
+from reference_module_project import MODULE_ID, create_project
 
 
 def sign(app):
-    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)],
-                   check=True, capture_output=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
 
 
-def signed_app(dist, selection):
-    """A small signed App that passes verify_module_build for GAME."""
+def signed_app(project, dist, selection):
+    """A small signed App that passes verify_module_build for reference_fixture."""
     app = dist / f"{selection.app.display_name}.app"
     resources = app / "Contents/Resources"
-    package_app.stage_runtime(selection.normalized(), ROOT, resources)
+    package_app.stage_runtime(selection.normalized(), project, resources)
     (resources / "ACTIVE_GAME_ID").write_text(f"{selection.selection_id}\n", encoding="utf-8")
     for module in selection.modules:
         for library in module.native_libraries:
@@ -43,16 +42,21 @@ def signed_app(dist, selection):
     executable.parent.mkdir()
     shutil.copyfile("/usr/bin/true", executable)
     executable.chmod(0o755)
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-        "CFBundleIdentifier": selection.app.bundle_identifier,
-        "CFBundleName": selection.app.display_name,
-        "CFBundleDisplayName": selection.app.display_name,
-        "CFBundleExecutable": selection.app.executable,
-    }))
+    (app / "Contents/Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": selection.app.bundle_identifier,
+                "CFBundleName": selection.app.display_name,
+                "CFBundleDisplayName": selection.app.display_name,
+                "CFBundleExecutable": selection.app.executable,
+            }
+        )
+    )
     python = resources / "Python"
     python.mkdir()
     package_app.write_python_runtime_metadata(
-        ROOT / "Tools/python_runtime.json", python / "runtime.json", selection.architectures)
+        project / "Tools/python_runtime.json", python / "runtime.json", selection.architectures
+    )
     for architecture in selection.architectures:
         interpreter = python / architecture / "bin/python3"
         interpreter.parent.mkdir(parents=True)
@@ -67,47 +71,56 @@ def verify_delivery(dist, archive, delivered_app=None):
     """Run the workflow command; delivered_app stands in for a ZIP that differs from dist."""
     write = verify_module_build.write_archive
     stderr = io.StringIO()
-    with patch.object(verify_module_build, "write_archive",
-                      side_effect=lambda app, path: write(delivered_app or app, path)), \
-            contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
-        status = verify_module_build.main([GAME, "--dist-dir", str(dist), "--archive", str(archive)])
+    with patch.object(verify_module_build, "write_archive", side_effect=lambda app, path: write(delivered_app or app, path)), (
+        contextlib.redirect_stderr(stderr)
+    ), contextlib.redirect_stdout(io.StringIO()):
+        status = verify_module_build.main([MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive)])
     return status, stderr.getvalue()
 
 
 def test_delivered_archive_rejects_bad_content_and_signatures():
-    # Lua syntax and native slices have their own tests; the fixture library is not Mach-O.
-    with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary, \
-            patch.object(verify_module_build, "_verify_shipped_runtime"), \
-            patch.object(verify_module_build, "_verify_native_library_architectures"):
+    with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary, patch.object(
+        verify_module_build, "_verify_shipped_runtime"
+    ), patch.object(verify_module_build, "_verify_native_library_architectures"):
         root = Path(temporary)
-        selection = product_support.load_selection(GAME)
-        dist = root / "dist"
-        app = signed_app(dist, selection)
-        assert verify_delivery(dist, root / "delivered.zip") == (0, "")
+        project = root / "project"
+        create_project(project)
+        orig_roots = (module_support.ROOT, product_support.ROOT, verify_module_build.ROOT)
+        module_support.ROOT = project
+        product_support.ROOT = project
+        verify_module_build.ROOT = project
+        try:
+            selection = product_support.load_selection(MODULE_ID)
+            dist = root / "dist"
+            app = signed_app(project, dist, selection)
+            assert verify_delivery(dist, root / "delivered.zip") == (0, "")
 
-        module = selection.modules[0]
-        backend_file = (verify_module_build._packaged_backend(module, Path("Contents/Resources/Modules") / module.id)
-                        / sorted(module.backend_files)[0])
-        interpreter = Path("Contents/Resources/Python") / selection.architectures[0] / "bin/python3"
-        defects = (
-            # Re-signed, so only the module-content check can refuse these.
-            ("missing", lambda copy: (copy / backend_file).unlink(), True, "missing: ["),
-            ("corrupt", lambda copy: (copy / backend_file).write_bytes(b"# corrupt\n"), True,
-             "packaged backend file differs from source"),
-            # The verifier checks only that the interpreter exists and is executable,
-            # so only the signature check can refuse this.
-            ("signature", lambda copy: (copy / interpreter).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8"),
-             False, "failed strict signature verification"),
-        )
-        for name, damage, resign, reason in defects:
-            delivered = root / name / app.name
-            shutil.copytree(app, delivered, symlinks=True)
-            damage(delivered)
-            if resign:
-                sign(delivered)
-            # The App in dist stays valid; only the ZIP carries the defect.
-            status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered)
-            assert status == 2 and reason in diagnostic, (name, status, diagnostic)
+            module = selection.modules[0]
+            backend_file = (
+                verify_module_build._packaged_backend(module, Path("Contents/Resources/Modules") / module.id)
+                / sorted(module.backend_files)[0]
+            )
+            interpreter = Path("Contents/Resources/Python") / selection.architectures[0] / "bin/python3"
+            defects = (
+                ("missing", lambda copy: (copy / backend_file).unlink(), True, "missing: ["),
+                ("corrupt", lambda copy: (copy / backend_file).write_bytes(b"# corrupt\n"), True, "packaged backend file differs from source"),
+                (
+                    "signature",
+                    lambda copy: (copy / interpreter).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8"),
+                    False,
+                    "failed strict signature verification",
+                ),
+            )
+            for name, damage, resign, reason in defects:
+                delivered = root / name / app.name
+                shutil.copytree(app, delivered, symlinks=True)
+                damage(delivered)
+                if resign:
+                    sign(delivered)
+                status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered)
+                assert status == 2 and reason in diagnostic, (name, status, diagnostic)
+        finally:
+            module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
 
 
 if __name__ == "__main__":

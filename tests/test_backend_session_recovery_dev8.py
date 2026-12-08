@@ -330,10 +330,14 @@ do {
     if !admittedDuringReply || duringReplyStarted || duringReplyDone != false {
         fail("work admitted by the first reply status escaped unknown-outcome cancellation")
     }
-    let api = Hades2API(session: session)
     var offlineDone: Bool?
-    api.request(.setDesired(feature: "invincibility", value: true), runtimeConnected: false,
-        operation: "offline intent", completion: { offlineDone = $0 })
+    session.send(
+        ReferenceFixtureCommand.setEnabled.rawValue,
+        params: ["value": true],
+        operation: "offline intent",
+        requiresTrustedTarget: ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: false),
+        completion: { offlineDone = $0 }
+    )
     if !waitUntil(waitBudget, { offlineDone != nil }) || offlineDone != true || !session.currentStatus.requiresTargetRestart {
         fail("a detached durable edit was blocked or cleared target uncertainty")
     }
@@ -342,8 +346,14 @@ do {
     }
     var connectedDone: Bool?
     var connectedStarted = false
-    api.request(.setDesired(feature: "invincibility", value: false), runtimeConnected: true,
-        operation: "connected intent", started: { connectedStarted = true }, completion: { connectedDone = $0 })
+    session.send(
+        ReferenceFixtureCommand.setEnabled.rawValue,
+        params: ["value": false],
+        operation: "connected intent",
+        requiresTrustedTarget: ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: true),
+        started: { connectedStarted = true },
+        completion: { connectedDone = $0 }
+    )
     if connectedDone != false || connectedStarted { fail("connected desired edit bypassed target uncertainty") }
     session.invalidateTargetObservation()
     if !session.currentStatus.requiresTargetRestart { fail("target absence released unknown runtime trust") }
@@ -485,14 +495,11 @@ with tempfile.TemporaryDirectory(prefix='mgt-dev8-session-') as td:
                 ROOT / 'Sources/Core/Host/TrainerTargetOwnership.swift',
                 stub_path,
             ]),
-            SwiftModule('Hades2', [
-                ROOT / 'Modules/hades2/frontend/Hades2API.swift',
-                ROOT / 'Modules/hades2/frontend/Hades2Types.swift',
-                ROOT / 'Modules/hades2/frontend/Generated/Hades2Command.generated.swift',
-                ROOT / 'Modules/hades2/frontend/Generated/Hades2Feature.generated.swift',
-            ], (SWIFT_CORE_MODULE,)),
         ],
-        harness_sources=[main_path], output=binary, swiftc=SWIFTC, cwd=ROOT,
+        harness_sources=[
+            ROOT / 'ContractFixtures/reference_module/frontend/Generated/ReferenceFixtureCommand.generated.swift',
+            main_path,
+        ], output=binary, swiftc=SWIFTC, cwd=ROOT,
     )
     env = os.environ.copy()
     env['MGT_DEV8_WORKER_LOG'] = str(command_log)
@@ -515,7 +522,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-dev8-session-') as td:
         raise AssertionError(f'encoding rejection reached worker: {commands!r}')
     if any(command in commands for command in ('queued-after-unknown', 'queued-during-unknown-status', 'stale-queued-target')) or commands.count('unknown-reply') != 2:
         raise AssertionError(f'unknown reply replayed or released queued target work: {commands!r}')
-    if commands.count('set_desired') != 1:
+    if commands.count('set_enabled') != 1:
         raise AssertionError(f'detached durable edit was blocked or its connected counterpart executed: {commands!r}')
     for required in ('ping-after-crash', 'ping-after-timeout', 'ping-after-manual', 'independent-across-target', 'fresh-target-ping'):
         if commands.count(required) != 1:

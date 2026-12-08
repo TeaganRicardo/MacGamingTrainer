@@ -20,7 +20,7 @@ Equivalence and staleness guarantees:
   every source file's identity + exact SHA-256 bytes.
 - Repository files include their exact resolved path in the key so different
   worktrees/checkouts never share compiled ``#filePath`` literals (which
-  ``Hades2Presentation`` uses to locate repository assets).
+  a game presentation module uses to locate repository assets).
 - Generated bindings are keyed by their place in the generated tree and their
   content digest so equal generated outputs share one cache entry across tests.
 - A module with other temporary source files (a patched or copied tree), and

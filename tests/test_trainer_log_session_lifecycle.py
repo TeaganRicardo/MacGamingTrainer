@@ -1,7 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture
-from fixture_budgets.core_runtime import JOURNEY_BUDGETS
+from core_journey_budgets import JOURNEY_BUDGETS
 import shutil
 import tempfile
 import textwrap
@@ -74,7 +74,7 @@ func streamText(_ bundle: URL, _ name: String) -> String {
 func writeRecoveryFixture(home: URL, id: String, state: String, pid: Int) throws -> (URL, URL) {
     let gameDirectory = home
         .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-        .appendingPathComponent("hades2", isDirectory: true)
+        .appendingPathComponent("sample_game", isDirectory: true)
     let history = gameDirectory.appendingPathComponent("sessions", isDirectory: true)
     let bundle = history.appendingPathComponent(id, isDirectory: true)
     try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
@@ -84,8 +84,8 @@ func writeRecoveryFixture(home: URL, id: String, state: String, pid: Int) throws
         "id": id,
         "startedAt": "2026-10-16T10:00:00Z",
         "endedAt": state == "active" ? NSNull() : "2026-10-16T10:05:00Z",
-        "targetProcessName": "Hades II",
-        "targetBundleIdentifier": "com.supergiantgames.hades2",
+        "targetProcessName": "Sample Game",
+        "targetBundleIdentifier": "com.example.samplegame",
         "targetPID": pid,
         "appVersion": "0.3.0",
         "appBuild": "6",
@@ -126,13 +126,13 @@ guard CommandLine.arguments.count == 2 else { fail("temporary home required") }
 let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let gameDirectory = home
     .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-    .appendingPathComponent("hades2", isDirectory: true)
+    .appendingPathComponent("sample_game", isDirectory: true)
 let legacyCurrent = gameDirectory.appendingPathComponent("trainer.log")
 let host = gameDirectory.appendingPathComponent("trainer-host.log")
 let history = gameDirectory.appendingPathComponent("sessions", isDirectory: true)
 let metadata = gameDirectory.appendingPathComponent("current-session.json")
 let nativeLog = home.appendingPathComponent(
-    "Library/Application Support/Supergiant Games/Hades II/Hades II.log"
+    "Library/Application Support/Example Studio/Sample Game/Sample Game.log"
 )
 try FileManager.default.createDirectory(
     at: nativeLog.deletingLastPathComponent(),
@@ -140,13 +140,13 @@ try FileManager.default.createDirectory(
 )
 try Data("native game log must survive\n".utf8).write(to: nativeLog)
 
-guard TrainerLogSink.moduleLogURL(gameID: "hades2", homeDirectory: home) == legacyCurrent else {
+guard TrainerLogSink.moduleLogURL(gameID: "sample_game", homeDirectory: home) == legacyCurrent else {
     fail("legacy module log path compatibility changed")
 }
 
 // Before a target lifetime exists, diagnostics belong to bounded Host context.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     sink.append("host-before-target")
     sink.append(String(repeating: "h", count: 1_200_000))
     sink.flush()
@@ -165,11 +165,11 @@ do {
 // descriptor must not redirect session records back into trainer-host.log.
 do {
     let transitionHome = home.appendingPathComponent("same-sink-transition", isDirectory: true)
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: transitionHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: transitionHome)
     let hostContext = sink.hostURL
     let target = TrainerLogSink.TargetIdentity(
-        processName: "Hades II",
-        bundleIdentifier: "com.supergiantgames.hades2",
+        processName: "Sample Game",
+        bundleIdentifier: "com.example.samplegame",
         processIdentifier: 7701
     )
     sink.append("before-target-only", source: "HOST")
@@ -200,8 +200,8 @@ do {
     sink.targetLifetimeChanged(
         running: false,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: nil
         )
     )
@@ -218,8 +218,8 @@ do {
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 7702
         )
     )
@@ -238,12 +238,12 @@ do {
 
 // A target lifetime is one self-contained bundle with independent source streams.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 1001
         )
     )
@@ -274,8 +274,8 @@ do {
     }
     if manifest["schemaVersion"] as? Int != 2 { fail("unexpected manifest schema") }
     if manifest["state"] as? String != "active" { fail("active session state missing") }
-    if manifest["targetProcessName"] as? String != "Hades II" { fail("target identity missing") }
-    if manifest["targetBundleIdentifier"] as? String != "com.supergiantgames.hades2" {
+    if manifest["targetProcessName"] as? String != "Sample Game" { fail("target identity missing") }
+    if manifest["targetBundleIdentifier"] as? String != "com.example.samplegame" {
         fail("target bundle identity missing")
     }
     if manifest["gameVersion"] as? String != "1.143476" { fail("game version identity missing") }
@@ -312,12 +312,12 @@ do {
 // Trainer restart with the same target PID resumes the same bundle. A large
 // Backend burst is bounded independently from Host and Runtime.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 1001
         )
     )
@@ -343,12 +343,12 @@ do {
 
 // A replacement PID closes the previous lifetime and creates a new bundle.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 1002
         )
     )
@@ -369,8 +369,8 @@ do {
     sink.targetLifetimeChanged(
         running: false,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: nil
         )
     )
@@ -397,13 +397,13 @@ do {
 // Retention is session-oriented. Completed bundles are bounded by count and
 // by the hard per-game total; active bundles are never evicted.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     for index in 0..<10 {
         sink.targetLifetimeChanged(
             running: true,
             identity: .init(
-                processName: "Hades II",
-                bundleIdentifier: "com.supergiantgames.hades2",
+                processName: "Sample Game",
+                bundleIdentifier: "com.example.samplegame",
                 processIdentifier: Int32(2000 + index)
             )
         )
@@ -415,8 +415,8 @@ do {
         sink.targetLifetimeChanged(
             running: false,
             identity: .init(
-                processName: "Hades II",
-                bundleIdentifier: "com.supergiantgames.hades2",
+                processName: "Sample Game",
+                bundleIdentifier: "com.example.samplegame",
                 processIdentifier: nil
             )
         )
@@ -434,14 +434,14 @@ do {
 }
 
 // Cleanup only removes completed Trainer session bundles. The active bundle and
-// native Hades log remain untouched.
+// native game log remain untouched.
 do {
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: home)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: home)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 4001
         )
     )
@@ -459,19 +459,19 @@ do {
         fail("cleanup removed active session evidence")
     }
     if !FileManager.default.fileExists(atPath: nativeLog.path) {
-        fail("cleanup touched native Hades II.log")
+        fail("cleanup touched native Sample Game.log")
     }
 }
 
 // Queue overflow remains explicit and is recorded in the Host stream.
 do {
     let queueHome = home.appendingPathComponent("queue-home", isDirectory: true)
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: queueHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: queueHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 4501
         )
     )
@@ -504,12 +504,12 @@ do {
         state: "finalizing",
         pid: 9000
     )
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: recoveryHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: recoveryHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 9000
         )
     )
@@ -534,8 +534,8 @@ do {
     sink.targetLifetimeChanged(
         running: false,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: nil
         )
     )
@@ -552,12 +552,12 @@ do {
         state: "active",
         pid: 9100
     )
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: recoveryHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: recoveryHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 9101
         )
     )
@@ -582,18 +582,18 @@ do {
     let legacyHome = home.appendingPathComponent("legacy-root", isDirectory: true)
     let directory = legacyHome
         .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-        .appendingPathComponent("hades2", isDirectory: true)
+        .appendingPathComponent("sample_game", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let current = directory.appendingPathComponent("trainer.log")
     try Data("legacy-current\n".utf8).write(to: current)
     try Data("legacy-older\n".utf8).write(to: current.appendingPathExtension("1"))
 
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: legacyHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: legacyHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 5001
         )
     )
@@ -618,7 +618,7 @@ do {
     let orphanHome = home.appendingPathComponent("orphan-bundle", isDirectory: true)
     let directory = orphanHome
         .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-        .appendingPathComponent("hades2", isDirectory: true)
+        .appendingPathComponent("sample_game", isDirectory: true)
     let orphan = directory
         .appendingPathComponent("sessions", isDirectory: true)
         .appendingPathComponent("orphaned-session", isDirectory: true)
@@ -628,12 +628,12 @@ do {
         options: .atomic
     )
 
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: orphanHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: orphanHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 8801
         )
     )
@@ -669,12 +669,12 @@ do {
         options: [.prettyPrinted, .sortedKeys]
     ).write(to: bundle.appendingPathComponent("manifest.json"), options: .atomic)
 
-    let sink = TrainerLogSink(gameID: "hades2", homeDirectory: futureHome)
+    let sink = TrainerLogSink(gameID: "sample_game", homeDirectory: futureHome)
     sink.targetLifetimeChanged(
         running: true,
         identity: .init(
-            processName: "Hades II",
-            bundleIdentifier: "com.supergiantgames.hades2",
+            processName: "Sample Game",
+            bundleIdentifier: "com.example.samplegame",
             processIdentifier: 9901
         )
     )

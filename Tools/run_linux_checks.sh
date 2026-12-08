@@ -4,6 +4,18 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
+usage() { echo "usage: run_linux_checks.sh [--scope <all|core|module_id>]" >&2; exit 2; }
+scope="${MGT_CI_SCOPE:-all}"
+while (($#)); do
+  case "$1" in
+    --scope)
+      [ $# -ge 2 ] || usage
+      scope="$2"; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
@@ -21,9 +33,13 @@ run() {
   return 1
 }
 
-tests="$(python3 Tools/test_platform.py linux)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
+if [ "$scope" = "all" ]; then
+  tests="$(python3 Tools/test_platform.py linux --scope all)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
+else
+  tests="$(python3 Tools/test_platform.py linux --scope "$scope")" || { echo "ERROR: portable test discovery failed for scope '$scope'" >&2; exit 2; }
+fi
 scope_base="${MGT_CI_SCOPE_BASE:-}"
-if [ -n "$scope_base" ]; then
+if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
   printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
   if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
     tests="$scoped"
@@ -32,9 +48,20 @@ if [ -n "$scope_base" ]; then
   fi
 fi
 
-run "Compile backend" python3 -m compileall -q Backend Modules
-run "Validate game modules" python3 Tools/validate_game_module.py --all
-# An empty shard is valid after scoping; full discovery above must find tests.
+case "$scope" in
+  all)
+    run "Compile backend" python3 -m compileall -q Backend Modules
+    run "Validate game modules" python3 Tools/validate_game_module.py --all
+    ;;
+  core)
+    run "Compile backend" python3 -m compileall -q Backend
+    ;;
+  *)
+    run "Compile backend ($scope)" python3 -m compileall -q "Modules/$scope"
+    run "Validate game module ($scope)" python3 Tools/validate_game_module.py "$scope"
+    ;;
+esac
+# An empty test list for an isolated scope is valid; full discovery above must find tests.
 : > "$LANE_TMP/test-results"
 : > "$LANE_TMP/scheduled-tests"
 if [ -n "$tests" ]; then
@@ -44,7 +71,7 @@ if [ -n "$tests" ]; then
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
 fi
-if [ -n "$scope_base" ]; then
+if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
   python3 Tools/ci_scope.py --base "$scope_base" --lane linux \
     --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
     --scheduled "$LANE_TMP/scheduled-tests" ||

@@ -14,7 +14,6 @@ import core.target_probe as target_probe_module
 from core.adapter import GameAdapter, GameAdapterContext
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.protocol import JsonlRequestRouter
-from core.registry import create_adapter
 from core.save_restore import SaveRollbackError
 
 
@@ -300,17 +299,36 @@ assert probe_restore['error']['presentation'] == 'host.save.error.busy'
 assert protocol_module._target_process_running is target_probe_module.target_process_running
 assert (saves / 'Profile1.sav').read_bytes() == b'probe-current'
 
-identity_adapter = create_adapter('hades', home=base / 'host-home')
-identity_data = base / 'host-home/Library/Application Support/MacGamingTrainer/hades'
-assert identity_adapter.preferences.path == identity_data / 'preferences.json'
-assert identity_adapter.runtime.recovery.path == identity_data / 'runtime-request.json'
 identity_saves = base / 'identity-saves'; identity_saves.mkdir()
 identity_file = identity_saves / 'Profile1.sav'
 identity_file.write_bytes(b'identity-original')
-declared = identity_adapter.context.save_management
-identity_adapter.context = replace(identity_adapter.context, save_management=replace(
-    declared, roots=(replace(declared.roots[0], path=str(identity_saves)),)))
+identity_spec = SaveManagementSpec(
+    roots=(SaveRootSpec('main', str(identity_saves), ('Profile*.sav',)),), provider=None,
+    hot_backup=True, restore_policy='hotPreferred', staged_restore=True,
+)
+identity_context = GameAdapterContext(
+    game_id='sample_game', display_name='Sample Game', module_protocol_version=1,
+    module_dir=base, public_metadata={
+        'id': 'sample_game', 'displayName': 'Sample Game', 'protocolVersion': 1,
+        'targetApplication': {
+            'processName': 'Game.macOS',
+            'executablePathSuffix': 'SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS',
+        },
+        'saveManagement': {'supported': True, 'hotBackup': True, 'restorePolicy': 'hotPreferred', 'stagedRestore': True},
+    },
+    process_name='Game.macOS',
+    executable_path_suffix='SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS',
+    save_management=identity_spec,
+    home=base / 'host-home',
+)
+identity_adapter = FakeAdapter(identity_context)
+identity_data = base / 'host-home/Library/Application Support/MacGamingTrainer/sample_game'
+assert identity_adapter.context.data_dir == identity_data
 identity_router = JsonlRequestRouter(identity_adapter, save_data_root=base / 'identity-data')
+identity_router.save_service.provider = SimpleNamespace(
+    restore_busy=lambda files: False,
+    describe_snapshot=lambda files, created_at: None,
+)
 process_rows = SimpleNamespace(returncode=0, stdout='/tmp/AnotherGame/Game.macOS\n')
 with patch.object(target_probe_module.subprocess, 'run', return_value=process_rows):
     snapshot = identity_router.save_service.backup()
@@ -319,7 +337,7 @@ with patch.object(target_probe_module.subprocess, 'run', return_value=process_ro
     restored = identity_router.save_service.restore(snapshot['id'], preserve_current=False)
     assert restored.get('staged') is not True
     assert identity_file.read_bytes() == b'identity-original'
-    process_rows.stdout = '/tmp/Steam/common/Hades/Game.macOS.app/Contents/MacOS/Game.macOS\n'
+    process_rows.stdout = '/tmp/Steam/common/SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS\n'
     assert identity_router.save_service.backup()['hot'] is True
     identity_file.write_bytes(b'identity-running')
     with patch.object(identity_router.save_service, '_provider_busy', return_value=True):
@@ -368,23 +386,23 @@ with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/s
     assert protocol_module._target_process_running(long_name) is True, \
         'A running target whose name exceeds MAXCOMLEN was reported stopped'
 with patch.object(target_probe_module.subprocess, 'run', macos_process_table(
-        '/Applications/Hades II.app/Contents/MacOS/Hades II', '/opt/Hades/launcher', '/usr/libexec/Hadesd')):
-    assert protocol_module._target_process_running('Hades') is False, \
+        '/Applications/SampleGame II.app/Contents/MacOS/SampleGame II', '/opt/SampleGame/launcher', '/usr/libexec/SampleGamed')):
+    assert protocol_module._target_process_running('SampleGame') is False, \
         'A name that is only a prefix, substring or directory of an executable matched the target'
-hades_suffix = 'Hades/Game.macOS.app/Contents/MacOS/Game.macOS'
-steam_hades = '/Users/fixture/Library/Application Support/Steam/steamapps/common/' + hades_suffix
-steam_hades2 = '/Users/fixture/Library/Application Support/Steam/steamapps/common/Hades II/Hades II.app/Contents/MacOS/Hades II'
-with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', steam_hades)):
-    assert protocol_module._target_process_running('Game.macOS', hades_suffix) is True, \
+sample_suffix = 'SampleGame/Game.macOS.app/Contents/MacOS/Game.macOS'
+steam_sample = '/Users/fixture/Library/Application Support/Steam/steamapps/common/' + sample_suffix
+steam_sample2 = '/Users/fixture/Library/Application Support/Steam/steamapps/common/SampleGame II/SampleGame II.app/Contents/MacOS/SampleGame II'
+with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', steam_sample)):
+    assert protocol_module._target_process_running('Game.macOS', sample_suffix) is True, \
         'A running Steam install was reported stopped (path suffix)'
-with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', steam_hades2)):
-    assert protocol_module._target_process_running('Hades II') is True, \
+with patch.object(target_probe_module.subprocess, 'run', macos_process_table('/sbin/launchd', steam_sample2)):
+    assert protocol_module._target_process_running('SampleGame II') is True, \
         'A running Steam install whose path contains spaces was reported stopped (executable name)'
 with patch.object(target_probe_module.subprocess, 'run', macos_process_table(
-        '/tmp/AnotherGame/Game.macOS', '/tmp/NotHades/Game.macOS.app/Contents/MacOS/Game.macOS')):
-    assert protocol_module._target_process_running('Game.macOS', hades_suffix) is False, \
+        '/tmp/AnotherGame/Game.macOS', '/tmp/NotSampleGame/Game.macOS.app/Contents/MacOS/Game.macOS')):
+    assert protocol_module._target_process_running('Game.macOS', sample_suffix) is False, \
         'An executable outside the declared path suffix matched the target'
-for executable_path_suffix in ('', hades_suffix):
+for executable_path_suffix in ('', sample_suffix):
     for failure in (
             {'return_value': SimpleNamespace(returncode=1, stdout='')},
             {'side_effect': OSError('ps unavailable')},

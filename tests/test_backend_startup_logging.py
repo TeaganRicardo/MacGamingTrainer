@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from core import server
 from core.adapter import GameAdapter, GameAdapterContext
-from games.hades2.preferences import Hades2PreferenceStore
+from core.persistence import VersionedDocumentStore
 
 
 class StartupAdapter(GameAdapter):
@@ -68,7 +68,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-backend-startup-log-") as td:
     def create_startup_adapter(game_id):
         assert game_id == "startup_fixture"
         logging.warning("startup fixture constructor warning")
-        Hades2PreferenceStore(desired).load()
+        VersionedDocumentStore(
+            desired,
+            schema_version=1,
+            compatibility_floor=1,
+            defaults=dict,
+            normalize=lambda raw, _version: raw,
+            document_label="desired-state profile",
+            quarantine_corrupt=True,
+            fallback_on_error=True,
+        ).load()
         adapter = StartupAdapter(data_dir)
         created.append(adapter)
         return adapter

@@ -67,7 +67,7 @@ class FakeDriver:
 
 helper = time_warp_helper_path()
 assert helper == ROOT / "Backend/core/native/libMGTTimeWarp.dylib"
-assert ProcessTimeWarpController(FakeDriver(), image_names=["Hades II"]).helper_path == helper
+assert ProcessTimeWarpController(FakeDriver(), image_names=["SampleGame"]).helper_path == helper
 
 # Presentation ownership is enforced by the error type itself, not by a CJK
 # grep. Both localized raw copy and neutral English copy are rejected at the
@@ -86,7 +86,7 @@ assert install_error.arguments == [-9]
 assert install_error.diagnostic == "Time Warp helper 安装失败（-9）。"
 
 driver = FakeDriver()
-controller = ProcessTimeWarpController(driver, helper, ["Hades II"])
+controller = ProcessTimeWarpController(driver, helper, ["SampleGame"])
 
 for invalid in (True, float("nan"), -0.01, 10.01):
     try:
@@ -99,19 +99,19 @@ assert driver.sessions == 0
 
 assert controller.set_speed(0.0) == 0.0
 assert driver.loads == 1
-assert driver.installs == [(b"Hades II", 0.0)]
+assert driver.installs == [(b"SampleGame", 0.0)]
 assert driver.sets == []
 assert driver.sessions == 1
 
 assert controller.set_speed(2.0) == 2.0
 assert driver.loads == 1
-assert driver.installs == [(b"Hades II", 0.0)]
+assert driver.installs == [(b"SampleGame", 0.0)]
 assert driver.sets == [2.0]
 assert driver.sessions == 2
 
 assert controller.set_speed(0.5) == 0.5
 assert driver.loads == 1
-assert driver.installs == [(b"Hades II", 0.0)]
+assert driver.installs == [(b"SampleGame", 0.0)]
 assert driver.sets == [2.0, 0.5]
 
 driver.pid = 101
@@ -119,11 +119,11 @@ driver.present = False
 driver.state = 0
 assert controller.set_speed(3.0) == 3.0
 assert driver.loads == 2
-assert driver.installs[-1] == (b"Hades II", 3.0)
+assert driver.installs[-1] == (b"SampleGame", 3.0)
 
 # A fresh backend/controller against the same PID must adopt a resident helper,
 # not load a second image.
-reuse = ProcessTimeWarpController(driver, helper, ["Hades II"])
+reuse = ProcessTimeWarpController(driver, helper, ["SampleGame"])
 loads_before = driver.loads
 installs_before = list(driver.installs)
 assert reuse.set_speed(1.5) == 1.5
@@ -134,7 +134,7 @@ assert driver.sets[-1] == 1.5
 # Unsupported target: selected images contain none of the clock imports.
 unsupported_driver = FakeDriver()
 unsupported_driver.hooks = 0
-unsupported = ProcessTimeWarpController(unsupported_driver, helper, ["Hades II"])
+unsupported = ProcessTimeWarpController(unsupported_driver, helper, ["SampleGame"])
 try:
     unsupported.set_speed(2.0)
 except ProcessTimeWarpError as error:
@@ -146,7 +146,7 @@ else:
 
 # Reset is intentionally lazy: do not inject a helper just to establish 1x.
 clean_driver = FakeDriver()
-clean = ProcessTimeWarpController(clean_driver, helper, ["Hades II"])
+clean = ProcessTimeWarpController(clean_driver, helper, ["SampleGame"])
 assert clean.reset() == 1.0
 assert clean_driver.loads == 0
 assert clean_driver.sessions == 0
