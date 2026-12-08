@@ -20,7 +20,7 @@ struct HadesEffectLifecycleControls: View {
     var body: some View {
         HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
             if let remaining = trait.remainingUses {
-                HStack(spacing: 6) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades.remainingUses"))
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -129,6 +129,7 @@ Rules are tagged by how they are enforced:
    | Sidebar | `TrainerSidebar` | `sidebarWidth: 260`, `sidebarPadding: 18`, `sidebarCardPadding: 14` |
    | Page & Sections | `TrainerWorkbenchViewport`, `TrainerSection`, `.trainerPanel()` | `pagePadding: 28`, `pageSpacing: 22`, `sectionSpacing: 12`, `panelPadding: 20` (default panel horizontal padding uses `rowHorizontalPadding: 22`) |
    | Rows & Icons | `TrainerRow`, `TrainerIconLabel` | `rowHorizontalPadding: 22`, `rowMinimumHeight: 64`, `inlineRowVerticalPadding: 10`, `rowContentSpacing: 16`, `rowIconSpacing: 14`, badge box `40 × 40` (`rowIconSize`), glyph `20 × 20` (`rowGlyphSize`), bg opacity `0.12` active / `0.045` idle |
+   | Inline Control Groups | `TrainerTheme` | `inlinePairSpacing: 6` between related controls (label/control, field/unit); `inlineGroupSpacing: 12` between groups; `compactControlSpacing: 8` for compact management actions |
    | Radii | `.continuous` rounded rects | `panelCornerRadius: 12`, `cardCornerRadius: 10`, `controlCornerRadius: 8`, `compactCornerRadius: 6` |
    | Action Widths | `TrainerActionWidthRole` | `connectionActionWidth: 160`, `compactActionWidth: 88`, `shortcutBadgeMinimumWidth: 52`, `shortcutCaptureWidth: 180` |
    | Picker Widths | `TrainerPickerWidthRole` | `pickerCompactWidth: 152`, `pickerStandardWidth: 216`, `pickerWideWidth: 288`, `pickerActionMaxWidth: 420`, `pickerActionLabelWidth: 200` |

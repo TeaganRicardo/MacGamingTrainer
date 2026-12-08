@@ -302,8 +302,8 @@ struct Hades2BoonAcquisitionPanel: View {
     /// Session-only settings for the currently active acquisition target.
     /// Neither the source nor the displayed rarity is the natural-offer policy.
     private var acquisitionSettingsRow: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
+        HStack(spacing: TrainerTheme.inlineGroupSpacing) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.acquisition.level"))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
@@ -330,7 +330,7 @@ struct Hades2BoonAcquisitionPanel: View {
                 .id(model.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.acquisition.rarity"))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)

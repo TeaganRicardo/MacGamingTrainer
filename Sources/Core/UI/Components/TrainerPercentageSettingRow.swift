@@ -72,7 +72,7 @@ package struct TrainerPercentageSettingRow: View {
             emphasized: hasOverride,
             helpText: probabilityHelp
         ) {
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(
                     text: $input,
                     placeholder: nativeLabel,

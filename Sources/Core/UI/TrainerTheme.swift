@@ -7,6 +7,10 @@ package enum TrainerMetricTint {
 }
 
 package struct TrainerTheme {
+    /// Inline label/control and field/unit groups share the same rhythm in every game.
+    package static let inlinePairSpacing: CGFloat = 6
+    package static let inlineGroupSpacing: CGFloat = 12
+
     let background: Color
     package let accent: Color
     let panel: Color

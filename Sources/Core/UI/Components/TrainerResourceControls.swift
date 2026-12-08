@@ -281,7 +281,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
                     }
                 } else {
                     TrainerRow {
-                        HStack(spacing: 16) {
+                        HStack(spacing: theme.rowContentSpacing) {
                             optionPicker
                             actionControls
                         }

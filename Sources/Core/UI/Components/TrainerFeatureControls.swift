@@ -188,7 +188,7 @@ package struct TrainerFeatureMultiplierRow: View {
     package var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: 70, enabled: state.canEditValue, alignment: .leading, onEditingChanged: onEditingChanged, onCommit: onCommit)
                 Text("×").foregroundStyle(.secondary)
             }

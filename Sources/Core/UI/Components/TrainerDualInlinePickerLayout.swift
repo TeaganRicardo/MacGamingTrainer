@@ -7,8 +7,8 @@ package struct TrainerDualInlinePickerLayout: Layout {
     let maximumPickerWidth: CGFloat
     let minimumShortcutWidth: CGFloat
     let minimumActionWidth: CGFloat
-    let pairSpacing: CGFloat = 6
-    let groupSpacing: CGFloat = 12
+    private let pairSpacing = TrainerTheme.inlinePairSpacing
+    private let groupSpacing = TrainerTheme.inlineGroupSpacing
 
     package init(minimumPickerWidth: CGFloat, maximumPickerWidth: CGFloat, minimumShortcutWidth: CGFloat, minimumActionWidth: CGFloat) {
         self.minimumPickerWidth = minimumPickerWidth

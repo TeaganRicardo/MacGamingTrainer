@@ -74,7 +74,7 @@ package struct TrainerTimeWarpRow: View {
             emphasized: emphasized,
             helpText: helpText
         ) {
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(
                     text: $input,
                     placeholder: placeholder,

@@ -287,7 +287,7 @@ struct Hades2CurrentRunEffectsPanel: View {
     private func currentRunTraitContextualControls(_ trait: CurrentRunTrait) -> some View {
         if trait.hasTemporaryContextualControls {
             HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-                HStack(spacing: 6) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades2.traits.remainingUses"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -357,7 +357,7 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func currentRunTraitCommonControls(_ trait: CurrentRunTrait?) -> some View {
         HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.traits.levelLabel"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -393,7 +393,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             }
             .frame(width: TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth), alignment: .trailing)
 
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.traits.targetRarity"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
