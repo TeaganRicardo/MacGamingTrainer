@@ -60,7 +60,17 @@ def _packaged_resource_sources(module_dir: Path) -> list[str] | None:
         manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
         if not isinstance(manifest, dict):
             return None
-        return [resource.source for resource in _parse_app_resources(manifest)]
+        resolved_module_dir = module_dir.resolve()
+        sources: list[str] = []
+        for resource in _parse_app_resources(manifest):
+            sources.append(resource.source)
+            source_path = (module_dir / resource.source).resolve()
+            if not source_path.is_file() or resolved_module_dir not in source_path.parents:
+                return None
+            resolved_rel = source_path.relative_to(resolved_module_dir).as_posix()
+            if resolved_rel != resource.source:
+                sources.append(resolved_rel)
+        return sources
     except (OSError, ValueError, ManifestError):
         return None
 

@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swift_test_compiler import compile_swift_test, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFTC = shutil.which('swiftc')
@@ -240,9 +240,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-large-message-lifecycle-') as tempo
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files.
     compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT / 'Sources/Core/Runtime/TrainerJSON.swift',
-                                                 ROOT / 'Sources/Core/Runtime/BackendProcess.swift',
-                                                 ROOT / 'Sources/Core/Runtime/BackendClient.swift'])],
+        modules=[portable_runtime_core_module(ROOT)],
         harness_sources=[harness], output=binary, swiftc=SWIFTC, cwd=ROOT,
     )
     try:
