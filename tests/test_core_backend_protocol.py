@@ -35,6 +35,7 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
             self.state = {"connected": False}
             self.calls = []
             self.closed = False
+            self.sticky = None
 
         def state_for_error(self):
             return self.state
@@ -52,6 +53,15 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
                     self.dispatch("durable-fail", params, request_id)
                 except RuntimeError as error:
                     raise ValueError("presented failure") from error
+            if command == "durable-sticky":
+                # A module may keep one error object and raise it again on
+                # every later request, as a lost connection does.
+                if self.sticky is None:
+                    self.sticky = RuntimeError("connection lost")
+                    self.sticky.durable_state = {"shortcuts": {"_layoutVersion": 2}}
+                if params.get("present"):
+                    raise ValueError("presented failure") from self.sticky
+                raise self.sticky
             if command == "scalar":
                 return 1
             if command == "nan":
@@ -107,6 +117,14 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
         wrapped = router.handle({"id": "b-wrapped", "command": "durable-wrapped", "params": {}})
         assert wrapped["error"]["code"] == "invalid_request"
         assert wrapped["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 1}}, wrapped
+        sticky_replies = [
+            router.handle({"id": f"b-sticky-{index}", "command": "durable-sticky", "params": params})
+            for index, params in enumerate(({}, {}, {"present": True}))
+        ]
+        assert sticky_replies[0]["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 2}}
+        assert [reply["state"] for reply in sticky_replies[1:]] == [{"connected": False}] * 2, (
+            "a re-raised error replayed an earlier request's durable fields"
+        )
         scalar = router.handle({"id": "c", "command": "scalar", "params": {}})
         assert scalar["error"]["code"] == "outcome_unknown"
         assert scalar["error"]["outcomeUnknown"] and scalar["error"]["terminal"]

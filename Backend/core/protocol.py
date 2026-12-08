@@ -53,11 +53,13 @@ def _durable_state(error):
     A module sets `durable_state` on the failure, for example a loaded
     Profile's shortcuts, so the Host keeps that selection while the live
     effect stays pending. Presentation wrappers raised `from` it keep it.
+    Reading removes the mark: a module may raise the same error object on
+    later requests, and their replies must not carry this one's fields.
     """
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
-        durable = getattr(error, 'durable_state', None)
+        durable = error.__dict__.pop('durable_state', None)
         if isinstance(durable, dict) and durable:
             return durable
         error = error.__cause__

@@ -182,12 +182,12 @@ class HadesAdapter(GameAdapter):
                     speed_error = self._reconcile_game_speed()
                     if speed_error:
                         raise speed_error
+                observed = self._observe(state)
             except Exception as error:
                 # The Profile is stored. Its shortcuts go out with the failure;
                 # the live effect stays pending and is never retried here.
                 error.durable_state = {'shortcuts': profile['shortcuts']}
                 raise
-            observed = self._observe(state)
             observed['shortcuts'] = profile['shortcuts']
             return observed
         if command == 'diagnostics':
