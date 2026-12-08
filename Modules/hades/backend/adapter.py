@@ -184,6 +184,11 @@ class HadesAdapter(GameAdapter):
             observed = self._observe(state)
             observed['shortcuts'] = profile['shortcuts']
             return observed
+        if command == 'observe_status':
+            state = self._observe_without_runtime()
+            if params.get('diagnostics'):
+                return {**state, 'diagnostics': build_diagnostics(self, state)}
+            return state
         if command == 'diagnostics':
             state = self.dispatch('status', {}, request_id)
             return {**state, 'diagnostics': build_diagnostics(self, state)}
@@ -754,6 +759,16 @@ class HadesAdapter(GameAdapter):
                 state['status'] = 'not_running' if installed else 'not_installed'
         self._last_observation = state.copy()
         return state
+
+    def _observe_without_runtime(self):
+        """Read process presence, the last observation and recovery without a runtime call.
+
+        A runtime status can reinstall hooks and replay settings, so it is never
+        sent while the Host trusts no live request for this game process.
+        """
+        if self.connected and self._last_observation.get('connected'):
+            return {**self._last_observation, 'recovery': self._describe_recovery()}
+        return self._observe({**self._offline(), 'features': self.features})
 
     @staticmethod
     def _recovery_matches(recovery, pid):

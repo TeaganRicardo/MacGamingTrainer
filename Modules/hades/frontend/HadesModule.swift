@@ -324,7 +324,18 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         cancelPendingRunLogSettle()
         send(.disconnect, operation: "host.disconnectGame")
     }
-    func refreshFromHost() { send(.status, operation: "host.refreshStatus", announceSuccess: false) }
+    func refreshFromHost() {
+        send(readsWithoutRuntime ? .observeStatus() : .status, operation: "host.refreshStatus", announceSuccess: false)
+    }
+    /// Without ownership, or after an unknown outcome on this game process,
+    /// the Host trusts no live request. Status and diagnostics then take the
+    /// read-only route, which never calls the runtime.
+    private var readsWithoutRuntime: Bool {
+        !session.hasTargetOwnership || backendStatus.requiresTargetRestart
+    }
+    private var diagnosticsRequest: HadesRequest {
+        readsWithoutRuntime ? .observeStatus(diagnostics: true) : .diagnostics
+    }
     func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // The definitive launch notification can follow discovery of this PID.
@@ -997,11 +1008,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         session.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
                                    timeout: command.timeout, completion: completion)
     }
-    func runDiagnostics() { send(.diagnostics, operation: "hades.manage.diagnostics", announceSuccess: false) }
+    func runDiagnostics() { send(diagnosticsRequest, operation: "hades.manage.diagnostics", announceSuccess: false) }
     func exportDiagnostics() {
         session.flushDiagnostics()
         logSink.flush()
-        send(.diagnostics, operation: "hades.diagnostics.export", announceSuccess: false) { [weak self] ok in
+        send(diagnosticsRequest, operation: "hades.diagnostics.export", announceSuccess: false) { [weak self] ok in
             guard ok, let self, let report = self.diagnosticsReport else { return }
             self.services.diagnostics.exportReport(report)
         }
@@ -1233,17 +1244,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         var payload = request.params
         for (key, value) in extraParams { payload[key] = value }
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
-        // A worker that never held the lease has no runtime to diagnose. Its
-        // diagnostics route still reports local installation and file checks.
-        let offlineRead = (request.command == .diagnostics || request.command == .status)
-            && !session.hasTargetOwnership
         let restartGeneration = backendRestartGeneration
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command.rawValue, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
                      timeout: request.command.timeout,
-                     requiresTrustedTarget: !offlineRead && request.command.requiresTrustedTarget(connected: connected),
+                     requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
                      requiresTargetOwnership: request.command == .launch
                          || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
                      completion: { [weak self] ok in

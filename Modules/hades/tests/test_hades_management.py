@@ -179,6 +179,17 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert len(report['checks']) == 19 and report['passed'] == 19 and report['total'] == 19
     assert all(check['ok'] for check in report['checks']), [c for c in report['checks'] if not c['ok']]
     assert report['desired'] == reset and report['state']['target']['heroId'] == 'run:hero:1'
+    # After an unknown outcome the Host sends only the read-only route. It
+    # answers from the last observation and never sends a runtime status,
+    # which can reinstall hooks.
+    calls = list(runtime.calls)
+    with patched_environment(root):
+        frozen = adapter.dispatch('observe_status', {}, 'observe-connected')
+        frozen_report = adapter.dispatch('observe_status', {'diagnostics': True}, 'observe-diagnostics')
+    assert runtime.calls == calls, 'read-only observation reached the runtime'
+    assert frozen['connected'] and frozen['target']['heroId'] == 'run:hero:1' and 'diagnostics' not in frozen
+    assert frozen_report['diagnostics']['state']['target']['heroId'] == 'run:hero:1'
+    assert len(frozen_report['diagnostics']['checks']) == 19
 
     # Failing install/environment probes & unreadable preferences stay safe and structured.
     preferences.path.write_text('{corrupt-json')

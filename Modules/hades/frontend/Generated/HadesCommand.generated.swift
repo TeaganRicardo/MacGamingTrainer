@@ -3,6 +3,7 @@ import Foundation
 
 enum HadesCommand: String {
     case status = "status"
+    case observeStatus = "observe_status"
     case reloadPreferences = "reload_preferences"
     case connect = "connect"
     case disconnect = "disconnect"
@@ -92,7 +93,7 @@ enum HadesCommand: String {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .reloadPreferences, .launch, .catalog, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .observeStatus, .reloadPreferences, .launch, .catalog, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
         default: return true
         }
     }

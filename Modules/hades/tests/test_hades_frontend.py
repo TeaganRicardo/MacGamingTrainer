@@ -334,7 +334,7 @@ for line in sys.stdin:
         if command == "delete_profile":
             profiles = [row for row in profiles if row["name"] != params["name"]]
         result = {"profiles": profiles}
-    elif command == "diagnostics":
+    elif command == "diagnostics" or (command == "observe_status" and params.get("diagnostics")):
         checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
         result = {**state, "diagnostics": {"gameID": "hades", "checks": checks}}
     else:
@@ -651,6 +651,19 @@ func pump(_ seconds: TimeInterval = 0.05) {
                     }
                     check(session.currentStatus.requiresTargetRestart,
                           "detached desired edit released unresolved runtime trust")
+                    // Refresh and diagnostics stay available on the read-only route.
+                    let beforeReads = commands().count
+                    model.refreshFromHost()
+                    wait("read-only refresh after unknown outcome") { !model.busy && commands().count == beforeReads + 1 }
+                    check(commands().last?["command"] as? String == "observe_status",
+                          "refresh after an unknown outcome was refused or sent a live status")
+                    model.runDiagnostics()
+                    wait("read-only diagnostics after unknown outcome") { !model.busy && commands().count == beforeReads + 2 }
+                    check(commands().last?["command"] as? String == "observe_status"
+                          && (commands().last?["params"] as? [String: Any])?["diagnostics"] as? Bool == true
+                          && !model.diagnostics.isEmpty,
+                          "diagnostics after an unknown outcome was refused or sent a live request")
+                    check(session.currentStatus.requiresTargetRestart, "a read-only observation released runtime trust")
                     let afterOfflineEdit = commands().count
                     model.setValue("health", value: 100, target: HadesHeroTarget(heroId: "run:hero:2")); pump()
                     check(commands().count == afterOfflineEdit, "offline intent enabled a live mutation")
