@@ -223,7 +223,7 @@ do {
     }) { fail("stdout overflow semantics wrong") }
 }
 
-print("runtime_reliability_round17_ok")
+print("backend_client_reliability_ok")
 '''
 
 with tempfile.TemporaryDirectory() as td:

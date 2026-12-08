@@ -208,9 +208,10 @@ def run_case(binary, worker_script, folder, environment, mode, exit_status, unre
         with patch.object(policy.subprocess, "Popen", launch), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             try:
+                budget_seconds = 2.0 if mode == "orphan" else 8.0
                 outcome = policy.run_watchdog(
                     command,
-                    budget=policy.FixtureBudget(f"fixture.foundation-worker.{mode}", "test", 8.0),
+                    budget=policy.FixtureBudget(f"fixture.foundation-worker.{mode}", "test", budget_seconds),
                     env=environment, environ=environment, phase_file=folder / "phase",
                     capture_output=True, text=True, check=True,
                 )
@@ -306,7 +307,7 @@ def main():
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             try:
-                for mode, status in (("orphan", 0), ("terminate", 0), ("complete", 0), ("complete", 7)):
+                for mode, status in (("complete", 0), ("complete", 7), ("terminate", 0), ("orphan", 0)):
                     run_case(binary, worker_script, folder / f"{mode}-{status}",
                              environment, mode, status, unrelated)
             finally:

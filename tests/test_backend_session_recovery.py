@@ -50,21 +50,7 @@ for raw in sys.stdin:
         sys.exit(7)
 '''
 
-# Stands in for Core's GameModuleDescriptor (Host/TrainerGameModule.swift),
-# which TrainerBackendSession reads; it compiles into TrainerCore.
-descriptor_stub = r'''
-package struct GameModuleDescriptor {
-    package let id: String
-    package let expectedHostProtocolVersion: Int
-    package let expectedModuleProtocolVersion: Int
-
-    package init(id: String, expectedHostProtocolVersion: Int, expectedModuleProtocolVersion: Int) {
-        self.id = id
-        self.expectedHostProtocolVersion = expectedHostProtocolVersion
-        self.expectedModuleProtocolVersion = expectedModuleProtocolVersion
-    }
-}
-'''
+stub_path = ROOT / 'tests/fixtures/swift/GameModuleDescriptorStub.swift'
 
 harness = r'''
 import Foundation
@@ -471,19 +457,17 @@ do {
     }
 }
 
-print("backend_session_recovery_dev8_ok")
+print("backend_session_recovery_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix='mgt-dev8-session-') as td:
+with tempfile.TemporaryDirectory(prefix='mgt-session-recovery-') as td:
     td = Path(td)
     worker_path = td / 'fake_backend.py'
     main_path = td / 'main.swift'
-    stub_path = td / 'GameModuleDescriptorStub.swift'
     binary = td / 'session_test'
     command_log = td / 'commands.log'
     worker_path.write_text(textwrap.dedent(worker), encoding='utf-8')
     main_path.write_text(harness + main_actor_entrypoint(journey), encoding='utf-8')
-    stub_path.write_text(descriptor_stub, encoding='utf-8')
     # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
     # Foundation-level files and a stub for GameModuleDescriptor.
     compile_swift_test(

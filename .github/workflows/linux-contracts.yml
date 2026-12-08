@@ -86,11 +86,67 @@ jobs:
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
+      - name: Configure Linux Swift test cache
+        id: linux-swift-cache
+        env:
+          TARGET_SCOPE: ${{ matrix.scope }}
+        run: |
+          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
+          toolchain="$({ command -v swiftc >/dev/null 2>&1 && swiftc --version || echo none; } | sha256sum | cut -c1-16)"
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          inputs="$(python3 -c '
+          import hashlib, pathlib, sys
+          scope = sys.argv[1]
+          paths = [
+              pathlib.Path("tests/swift_test_compiler.py"),
+              pathlib.Path("tests/fixtures/swift/GameModuleDescriptorStub.swift"),
+          ]
+          core_sources = pathlib.Path("Sources/Core")
+          if core_sources.is_dir():
+              paths.extend(sorted(p for p in core_sources.rglob("*.swift") if p.is_file()))
+          scope_base = (
+              pathlib.Path("ContractFixtures/reference_module")
+              if scope == "core"
+              else pathlib.Path("Modules") / scope
+          )
+          manifest = scope_base / "module.json"
+          if manifest.is_file():
+              paths.append(manifest)
+          scope_frontend = scope_base / "frontend"
+          if scope_frontend.is_dir():
+              paths.extend(sorted(p for p in scope_frontend.rglob("*.swift") if p.is_file()))
+          digest = hashlib.sha256()
+          for path in sorted({p.as_posix(): p for p in paths if p.is_file()}.values(), key=lambda p: p.as_posix()):
+              digest.update(path.as_posix().encode())
+              digest.update(b"\0")
+              digest.update(path.read_bytes())
+              digest.update(b"\0")
+          print(digest.hexdigest()[:16])
+          ' "$TARGET_SCOPE")"
+          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Linux Swift test cache
+        id: linux-swift-cache-restore
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/swift-test-cache
+          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-${{ steps.linux-swift-cache.outputs.inputs }}
+          restore-keys: |
+            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.scope }}-
+            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-
+
       - name: Run portable tests (${{ matrix.scope }})
         run: |
           started=$SECONDS
           trap 'echo "Portable lane (${{ matrix.scope }}) duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/run_linux_checks.sh --scope "${{ matrix.scope }}"
+
+      - name: Report Linux Swift test cache restore
+        if: always()
+        env:
+          SWIFT_HIT: ${{ steps.linux-swift-cache-restore.outputs.cache-hit }}
+        run: |
+          echo "Linux Swift exact cache hit (${{ matrix.scope }}): ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
   # Required check. Only known non-build documentation changes skip the work.
   backend-contracts:
