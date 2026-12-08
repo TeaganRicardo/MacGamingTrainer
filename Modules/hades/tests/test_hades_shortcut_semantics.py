@@ -388,6 +388,34 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               && playedSounds == [.completed, .completed],
               "rapid speed presses sent \(speedRequests().suffix(2)), ended at \(model.number(.gameSpeed)), sounds \(playedSounds)")
 
+        // If the worker is slow enough to fill its queue, refusing the newest
+        // submission must not erase the latest speed already accepted.
+        try writeStateAndRefresh { state in
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0, "active": false]]
+        }
+        try Data().write(to: holdFirst)
+        try Data().write(to: holdSecond)
+        let beforeCapacity = speedRequests().count
+        playedSounds.removeAll()
+        for _ in 0..<65 {
+            model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        }
+        check(model.number(.gameSpeed) == 7.5 && playedSounds.isEmpty, "expected one active and 64 queued speed requests")
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.backendStatus.errorCode == "backend_queue_full" && playedSounds == [.rejected]
+              && model.number(.gameSpeed) == 7.5, "an unsent speed press displaced an accepted request")
+        wait("the first speed request filled the active slot") { speedRequests().count == beforeCapacity + 1 }
+        try FileManager.default.removeItem(at: holdFirst)
+        wait("one speed queue slot freed") { speedRequests().count == beforeCapacity + 2 }
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 7.6, "the new press did not step from the latest accepted request")
+        try FileManager.default.removeItem(at: holdSecond)
+        wait("speed backlog settled") { !model.busy && playedSounds.count == 67 }
+        let admitted = (11...76).map { Double($0) / 10 }
+        check(Array(speedRequests().dropFirst(beforeCapacity)) == admitted && model.number(.gameSpeed) == 7.6
+              && playedSounds.filter { $0 == .rejected }.count == 1,
+              "rejected speed was sent or an accepted speed was lost")
+
         // 4f. Disable All shortcut -> .disabled on success, and .deferred when disconnected toggle.
         playedSounds.removeAll()
         model.performShortcut(HadesShortcutAction.disableAll.rawValue)

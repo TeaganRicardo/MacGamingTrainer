@@ -34,9 +34,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// Optimistic toggle intent while its request is in flight. The reply's
     /// observation replaces it; a newer intent is never rolled back by an older reply.
     @Published private var pendingFeatureIntents: [HadesFeature: PendingFeatureIntent] = [:]
-    /// The speed this instance last asked for, while that request is in flight.
-    /// Speed shortcuts step from it; an older reply never moves it back.
-    @Published private var pendingGameSpeed: PendingGameSpeed?
+    /// Outstanding speed requests in submission order. Keep earlier requests
+    /// until they settle in case the backend refuses a later submission.
+    @Published private var pendingGameSpeedIntents: [PendingGameSpeed] = []
     @Published private var pendingBoonRarityIntent: PendingBoonRarityIntent?
     @Published private var pendingBlockingRequests = 0
     @Published private var pendingRepeatableSpawns = 0
@@ -273,7 +273,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func backendWillRestart() {
         backendRestartGeneration &+= 1
         pendingFeatureIntents.removeAll()
-        pendingGameSpeed = nil
+        pendingGameSpeedIntents.removeAll()
         pendingBoonRarityIntent = nil
         pendingBlockingRequests = 0
         pendingRepeatableSpawns = 0
@@ -471,7 +471,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     func isActive(_ feature: HadesFeature) -> Bool { activeFeatures[feature.rawValue] ?? false }
     func number(_ feature: HadesFeature) -> Double {
-        if feature == .gameSpeed, let pendingGameSpeed { return pendingGameSpeed.value }
+        if feature == .gameSpeed, let pending = pendingGameSpeedIntents.last { return pending.value }
         return features[feature.rawValue]?.number ?? feature.neutralValue
     }
     func observed(_ value: HadesHeroValue) -> Double? {
@@ -581,13 +581,16 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if feature.isToggle, let enabled = value as? Bool {
             pendingFeatureIntents[feature] = PendingFeatureIntent(requestID: requestID, enabled: enabled)
         } else if feature == .gameSpeed, let speed = value as? Double {
-            pendingGameSpeed = PendingGameSpeed(requestID: requestID, value: speed)
+            pendingGameSpeedIntents.append(PendingGameSpeed(requestID: requestID, value: speed))
         }
         send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
             if let self {
                 if self.pendingFeatureIntents[feature]?.requestID == requestID { self.pendingFeatureIntents[feature] = nil }
-                if self.pendingGameSpeed?.requestID == requestID { self.pendingGameSpeed = nil }
+                if feature == .gameSpeed,
+                   let index = self.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == requestID }) {
+                    self.pendingGameSpeedIntents.remove(at: index)
+                }
             }
             completion?(ok)
         }
