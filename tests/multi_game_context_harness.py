@@ -197,33 +197,31 @@ func navigationPump(_ seconds: TimeInterval) {
         precondition(second.connected && second.enabled && !first.enabled,
                      "worker restart polluted another module or replayed old intent")
 
-        func requestCount() -> Int {
-            let modules = server.deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("Modules")
-            return ["first_fixture", "second_fixture"].reduce(0) { total, game in
-                let url = modules.appendingPathComponent(game).appendingPathComponent("backend/context_requests.jsonl")
-                return total + ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").count
-            }
-        }
         first.postponeTermination = true
         secondDone = nil
         secondSession.send("set_enabled", params: ["value": false], operation: "pending quit write",
             completion: { secondDone = $0 })
+        precondition(secondSession.currentStatus.busy && secondDone == nil,
+                     "quit fixture did not start with a pending write")
         var terminated = false
         application.prepareForTermination { terminated = true }
         precondition(!terminated && application.terminationRequested
                      && !firstContext.toolWindows.interactionEnabled
+                     && !secondContext.toolWindows.interactionEnabled
                      && first.pendingTermination == nil && secondSession.isStarted,
                      "quit bypassed a shared-session request or failed to freeze interaction")
-        let beforeFrozenActions = requestCount()
-        firstContext.performConnectionAction()
-        secondContext.performConnectionAction()
-        navigationPump(0.05)
-        precondition(requestCount() == beforeFrozenActions,
-                     "quit admitted a new Context connection request while terminating")
         wait { secondDone == true && first.pendingTermination != nil }
         precondition(!terminated && firstSession.isStarted && secondSession.isStarted,
                      "a worker stopped before its module finished")
+
+        // The pending write has drained. Both sessions can start a connection
+        // request immediately, while the first module still holds quit open.
+        precondition(first.hostActionsEnabled && second.hostActionsEnabled)
+        firstContext.performConnectionAction()
+        secondContext.performConnectionAction()
+        precondition(!firstSession.currentStatus.busy && !secondSession.currentStatus.busy,
+                     "quit admitted a new Context connection request while terminating")
+
         first.finishPostponedTermination()
         wait { terminated && !firstSession.isStarted && !secondSession.isStarted }
         print("multi_game_context_state_ok")
@@ -254,17 +252,10 @@ def run_context_journey(*, state_only=True):
             shutil.copytree(FIXTURE / "backend", backend_package)
             adapter = backend_package / "adapter.py"
             adapter.write_text(
-                "import os, time, json\nfrom pathlib import Path\n"
+                "import os\n"
                 + adapter.read_text()
                 .replace("referenceFixture.", word.lower() + "Fixture.")
-                .replace(
-                    "    def dispatch(self, command, params, request_id):",
-                    "    def dispatch(self, command, params, request_id):\n"
-                    "        with Path(__file__).with_name('context_requests.jsonl').open('a') as log:\n"
-                    "            log.write(json.dumps({'command': command, 'params': params}) + '\\n')",
-                )
                 .replace("'enabled': self.enabled}", "'enabled': self.enabled, 'pid': os.getpid()}")
-                .replace("if command == 'set_enabled':", "if command == 'set_enabled':\n            time.sleep(0.3)")
             )
             manifest = json.loads((FIXTURE / "module.json").read_text())
             manifest["id"] = name

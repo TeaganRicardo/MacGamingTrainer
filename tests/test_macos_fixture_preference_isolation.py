@@ -62,7 +62,7 @@ for call in models:
 localizations = calls(model_flow, "TrainerLocalizationStore(")
 assert localizations, "test_hades2_model_flow.py: fixture no longer constructs a localization store"
 for call in localizations:
-    assert "defaults:" in call, call
+    assert "defaults: InMemoryDefaults()" in call, call
 
 # The environment is still scoped for the other CF consumers; it is simply not
 # the mechanism the preference stores rely on.
