@@ -269,6 +269,7 @@
     "hades.section.collapse": "收起",
     "hades.workbench.search": "搜索功能…",
     "hades.workbench.searchEmpty": "未找到匹配的功能。",
+    "hades.workbench.unavailable": "此项功能暂时无法使用。",
     "hades.combat": "战斗功能",
     "hades.values": "角色数值",
     "hades.resources": "永久资源",
