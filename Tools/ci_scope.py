@@ -83,6 +83,14 @@ def _packaged_resource_sources(module_dir: Path) -> list[str] | None:
         return None
 
 
+def _may_be_packaged_resource(module_dir: Path, relative_path: str) -> bool:
+    sources = _packaged_resource_sources(module_dir)
+    if sources is None:
+        return True
+    module_path = Path(relative_path).as_posix()
+    return any(module_path == source or module_path.startswith(source + "/") for source in sources)
+
+
 def non_build_documentation(path: str, modules: set[str] | None = None, root: Path | None = None) -> bool:
     if path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md")):
         return True
@@ -95,24 +103,18 @@ def non_build_documentation(path: str, modules: set[str] | None = None, root: Pa
         return False
     if root is None:
         return True
-    module_dir = root / "Modules" / parts[1]
-    declared_sources = _packaged_resource_sources(module_dir)
-    if declared_sources is None:
-        return False
-    module_rel = Path("/".join(parts[2:])).as_posix()
-    for declared in declared_sources:
-        if module_rel == declared or module_rel.startswith(declared + "/"):
-            return False
-    return True
+    return not _may_be_packaged_resource(root / "Modules" / parts[1], "/".join(parts[2:]))
 
 
 def build_input(path: str, modules: set[str], root: Path | None = None) -> bool:
-    """Tests, their helpers and non-build documentation never enter an App."""
+    """Exclude ordinary tests and docs while keeping declared package inputs."""
     parts = path.split("/")
-    test_only = parts[0] == "tests" or (
-        len(parts) > 3 and path_owner(path, modules) is not None and parts[2] == "tests"
-    )
-    return not (test_only or non_build_documentation(path, modules, root))
+    if parts[0] == "tests":
+        return False
+    module = path_owner(path, modules)
+    if module is not None and len(parts) > 3 and parts[2] == "tests":
+        return root is not None and _may_be_packaged_resource(root / "Modules" / module, "/".join(parts[2:]))
+    return not non_build_documentation(path, modules, root)
 
 
 _SCOPE_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, ModuleInventoryError)
