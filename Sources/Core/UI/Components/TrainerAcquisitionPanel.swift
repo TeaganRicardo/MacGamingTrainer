@@ -48,7 +48,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
                     placeholder: searchPlaceholder,
                     clearLabel: clearLabel
                 )
-                .frame(minWidth: 128, maxWidth: 280)
+                .frame(minWidth: 128, idealWidth: theme.panelSearchWidth, maxWidth: theme.panelSearchWidth)
             }
             rows
         }

@@ -368,7 +368,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     text: trait.map(traitLevelInput) ?? .constant(""),
                     placeholder: "—",
                     accessibilityLabel: text("hades2.traits.targetLevel"),
-                    width: theme.compactFieldWidth,
+                    width: theme.inlineFieldWidth,
                     enabled: model.canMutateTraits && trait?.canIncreaseLevel == true,
                     onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
                     onCommit: { completion in
@@ -391,7 +391,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
                 }
             }
-            .frame(width: TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth), alignment: .trailing)
+            .frame(width: TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth, fieldWidth: theme.inlineFieldWidth), alignment: .trailing)
 
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.traits.targetRarity"))
@@ -433,6 +433,6 @@ struct Hades2CurrentRunEffectsPanel: View {
                 model.removeTrait(trait)
             }
         }
-        .frame(width: TrainerManagedRowLayout.trailingControlsWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth), alignment: .trailing)
+        .frame(width: TrainerManagedRowLayout.trailingControlsWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth, fieldWidth: theme.inlineFieldWidth), alignment: .trailing)
     }
 }

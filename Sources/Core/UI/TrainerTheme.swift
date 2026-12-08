@@ -68,6 +68,8 @@ package struct TrainerTheme {
     package let compactFieldWidth: CGFloat
     package let inlineFieldWidth: CGFloat
     package let occurrenceFieldWidth: CGFloat
+    package let resourceFieldWidth: CGFloat
+    package let panelSearchWidth: CGFloat
     let disabledOpacity: Double
     let unavailableOpacity: Double
     let selectionHighlightOpacity: Double
@@ -133,6 +135,8 @@ package struct TrainerTheme {
         compactFieldWidth: 58,
         inlineFieldWidth: 64,
         occurrenceFieldWidth: 82,
+        resourceFieldWidth: 100,
+        panelSearchWidth: 260,
         disabledOpacity: 0.45,
         unavailableOpacity: 0.65,
         selectionHighlightOpacity: 0.14,

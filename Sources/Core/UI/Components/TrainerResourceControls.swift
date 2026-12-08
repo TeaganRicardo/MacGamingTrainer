@@ -132,7 +132,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     placeholder: localization.presentation(searchPlaceholder),
                     clearLabel: localization.localized("host.search.clear")
                 )
-                .frame(maxWidth: 260)
+                .frame(width: theme.panelSearchWidth)
             }
 
             HStack(spacing: theme.rowContentSpacing) {
@@ -141,9 +141,8 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 TrainerNumberField(
                     text: $amount,
                     placeholder: "host.amount",
-                    width: 100,
+                    width: theme.resourceFieldWidth,
                     enabled: enabled && !selection.isEmpty,
-                    alignment: .leading,
                     onEditingChanged: onEditingChanged,
                     onCommit: onCommit
                 )
