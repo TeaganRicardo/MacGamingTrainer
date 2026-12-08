@@ -158,6 +158,12 @@ for raw in sys.stdin:
     elif cmd == 'lock_biome_time':
         state['biomeTimeLocked'] = params['locked']
         payload = json.loads(json.dumps(state))
+    elif cmd == 'lock_vital':
+        state['healthLocked'] = params['locked']
+        payload = json.loads(json.dumps(state))
+    elif cmd == 'load_profile':
+        state['money'] = 200
+        payload = json.loads(json.dumps(state))
     elif cmd == 'set_element':
         state['elements'][0]['count'] = params['amount']
         payload = json.loads(json.dumps(state))
@@ -984,6 +990,14 @@ struct Main {
                     && ackModel.currentIssues.contains { $0.text.key == "hades2.error.commandResultConnectionLost" },
                   "ACK recovery details incomplete")
             let feedback = ackModel.feedbackNotice!
+            let previousLang = localization.language
+            localization.language = .en
+            let renderedAck = localization.string(feedback.text)
+            localization.language = previousLang
+            check(renderedAck.contains("result was received")
+                    && renderedAck.contains("Restart the game and the trainer")
+                    && renderedAck.contains("do not repeat"),
+                  "ACK recovery guidance implied a retry or an unknown action: \(renderedAck)")
             ackModel.showFeedbackDetails(for: feedback.id)
             check(ackModel.feedbackDetailsPresented, "ACK recovery details unreachable")
             ackModel.dismissFeedback(feedback.id)
@@ -1105,6 +1119,16 @@ struct Main {
         model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
         model.lockBiomeTime(false)
         waitEdit("unlock unavailable biome timer") { !model.biomeTimeLocked && !model.busy && sent("lock_biome_time").count == 1 }
+        model.applyBackendPayload(["health": NSNull(), "maxHealth": 80, "healthLocked": true])
+        check(model.health == nil && model.maxHealth == 80 && model.healthLocked && model.canSetVital("health"),
+              "vital state lost maxHealth or unlock readiness when current health became unavailable")
+        model.lockVital("health", locked: false)
+        waitEdit("unlock active vital lock without current sample") {
+            !model.healthLocked && !model.busy && sent("lock_vital").count == 1
+        }
+        let vitalUnlock = sent("lock_vital").last?["params"] as? [String: Any]
+        check(vitalUnlock?["vital"] as? String == "health" && vitalUnlock?["locked"] as? Bool == false,
+              "vital unlock with missing current sample sent wrong parameters")
         complete(.element("Fire"), "26", command: "set_element")
         complete(.stat("dodge"), "27.5", command: "set_stat")
 
@@ -1171,10 +1195,22 @@ struct Main {
         check(locks.map { $0["locked"] as? Bool } == [nil, true, false, nil, true] && model.dodgeLocked && model.dodgeValue == 44.4,
               "queued lock/unlock/lock changed order or dropped final intent")
 
+        let preProfileGeneration = model.editGeneration
+        let moneyBeforeProfileBarrier = sent("set_resource").count
+        model.loadProfile("fixture-replacement")
+        waitEdit("replacement profile loaded") {
+            !model.busy && model.money == 200 && model.editGeneration != preProfileGeneration
+        }
+        check(model.completeTextEdit(.resource("Money"), text: "444", generation: preProfileGeneration) == "200",
+              "stale profile edit returned wrong restored value")
+        pump(0.10)
+        check(model.money == 200 && sent("set_resource").count == moneyBeforeProfileBarrier,
+              "stale profile generation edit affected replacement profile")
+
         model.disconnectFromHost()
         waitEdit("disconnected") { !model.connected && !model.busy }
         let moneyBeforeDisconnect = sent("set_resource").count
-        check(model.completeTextEdit(.resource("Money"), text: "999", generation: model.editGeneration) == "123",
+        check(model.completeTextEdit(.resource("Money"), text: "999", generation: model.editGeneration) == "200",
               "disconnected direct edit did not restore current state")
         pump(0.10)
         check(sent("set_resource").count == moneyBeforeDisconnect, "disconnected runtime edit submitted")

@@ -1,27 +1,85 @@
+"""Consolidated macOS frontend suites for Hades II Chaos Gate, Force Enable Rerolls, and Gathering/Garden panels."""
+
 MGT_PLATFORM = "macos"
 
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from macos_fixture_policy import launch_fixture, FixtureWorker
 from hades2_panels_journey_budgets import JOURNEY_BUDGETS
-from swift_test_compiler import compile_swift_test
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 import json
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
-from pathlib import Path
 
-if sys.platform != 'darwin':
-    raise SystemExit('macOS-only Hades gathering model/view seam')
+if sys.platform != "darwin":
+    raise SystemExit("macOS-only Hades II panels model/view seam")
 
 ROOT = Path(__file__).resolve().parents[3]
-SWIFTC = shutil.which('swiftc')
-PYTHON = shutil.which('python3')
+PYTHON, SWIFTC = shutil.which("python3"), shutil.which("swiftc")
+if not PYTHON or not SWIFTC:
+    raise SystemExit("python3/swiftc required for Hades II panels tests")
 
-WORKER = r'''
+MODULE_PROTOCOL = str(json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"])
+
+CHAOS_GATE_WORKER = r'''
+import argparse, json, pathlib, sys
+p = argparse.ArgumentParser(); p.add_argument('--game', required=True)
+args, _ = p.parse_known_args()
+probability = None
+trace = pathlib.Path(__file__).with_suffix('.trace')
+for line in sys.stdin:
+ req = json.loads(line)
+ with trace.open('a') as out: out.write(json.dumps(req) + '\n')
+ if req['command'] == 'set_chaos_gate_desired':
+  assert set(req['params']) == {'probability'}
+  probability = req['params']['probability']
+ state = {'connected': True, 'status': 'ready', 'scene': 'run',
+          'chaosGateProbability': probability, 'gatheringProbabilities': {'mining': 25}}
+ if req['command'] == 'status': state.pop('chaosGateProbability')
+ if req['command'] == 'reset_desired': probability = None; state['chaosGateProbability'] = None
+ print(json.dumps({'type': 'result', 'id': req['id'], 'protocolVersion': 6, 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__,
+                   'gameID': args.game, 'ok': True, 'result': state}), flush=True)
+'''.replace("__MGT_MODULE_PROTOCOL__", MODULE_PROTOCOL)
+
+FORCE_REROLLS_WORKER = r'''
+import argparse, json, pathlib, sys
+p = argparse.ArgumentParser(); p.add_argument('--game', required=True)
+args, _ = p.parse_known_args()
+enabled = False
+trace = pathlib.Path(__file__).with_suffix('.trace')
+for raw in sys.stdin:
+    req = json.loads(raw)
+    with trace.open('a') as out:
+        out.write(json.dumps(req) + '\n')
+    if req['command'] == 'set_desired':
+        assert req['params'] == {'feature': 'forceEnableRerolls', 'value': (not enabled)}
+        enabled = not enabled
+    state = {
+        'connected': True,
+        'status': 'ready',
+        'scene': 'run',
+        'capabilities': {'setFeature': True},
+        'desiredFeatures': {'forceEnableRerolls': enabled},
+        'activeFeatures': {'forceEnableRerolls': enabled},
+        'featureSupport': {'forceEnableRerolls': True},
+        'rerolls': 10,
+    }
+    reply = {
+        'type': 'result',
+        'id': req['id'],
+        'protocolVersion': 6,
+        'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__,
+        'gameID': args.game,
+        'ok': True,
+        'result': state,
+    }
+    print(json.dumps(reply), flush=True)
+'''.replace("__MGT_MODULE_PROTOCOL__", MODULE_PROTOCOL)
+
+GATHERING_WORKER = r'''
 import argparse, json, pathlib, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--game', required=True)
 args, _ = p.parse_known_args()
@@ -95,22 +153,193 @@ for raw in sys.stdin:
     state = {'checks': [{'name': 'Worker verified', 'ok': True, 'detail': 'fixture'}], 'passed': 1, 'total': 1}
  reply = {'type': 'result', 'id': req['id'], 'protocolVersion': 6, 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': True, 'result': state}
  print(json.dumps(reply), flush=True)
-'''
-HARNESS = r'''
+'''.replace("__MGT_MODULE_PROTOCOL__", MODULE_PROTOCOL)
+
+CHAOS_GATE_SWIFT = r'''
 import AppKit
 import Foundation
+import Hades2
 import SwiftUI
-func check(_ value: @autoclosure () -> Bool, _ message: String) { if !value() { fatalError(message) } }
-func pump(_ time: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
-func wait(_ message: String = "worker/model did not reach expected state", _ predicate: () -> Bool) {
+import __CORE_MODULE__
+
+private func check(_ value: @autoclosure () -> Bool, _ message: String) { if !value() { fatalError(message) } }
+private func pump() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+private func wait(_ predicate: () -> Bool) {
+    let deadline = Date().addingTimeInterval(4)
+    while !predicate(), Date() < deadline { pump() }
+    check(predicate(), "worker/model did not reach expected state")
+}
+
+enum ChaosGateJourney {
+    @MainActor static func run(_ args: [String]) throws {
+        let python = URL(fileURLWithPath: args[1])
+        let worker = URL(fileURLWithPath: args[2])
+        let temp = worker.deletingLastPathComponent()
+        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"])))
+        let model = makeFixtureModel(Hades2GameModule.self, session: session,
+            logSink: TrainerLogSink(url: temp.appendingPathComponent("log")),
+            backendScriptURL: worker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: temp.appendingPathComponent("no-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+
+        wait { model.backendAvailable && !model.busy && model.protocolCompatible }
+        check(model.chaosGateProbability == nil, "default is not Native")
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        let host = NSHostingView(rootView: Hades2GameModule.makeContent(model: model).environmentObject(localization))
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 2400); host.layoutSubtreeIfNeeded()
+
+        let generation = model.editGeneration
+        check(model.completeTextEdit(.chaosGate, text: "", changed: false, generation: generation).isEmpty,
+              "Native did not remain an empty optional value after focus/blur")
+        model.setChaosGateProbability(0)
+        wait { !model.busy && model.chaosGateProbability == 0 }
+        model.setChaosGateProbability(25.5)
+        wait { !model.busy && model.chaosGateProbability == 25.5 }
+        model.setChaosGateProbability(100)
+        wait { !model.busy && model.chaosGateProbability == 100 }
+        for invalid in [101.0, -1.0, .nan, .infinity] { model.setChaosGateProbability(invalid) }
+        for invalid in ["101", "-1", "nan", "inf", ""] {
+            check(model.completeTextEdit(.chaosGate, text: invalid, generation: generation) == "100",
+                  "invalid edit did not restore the previous explicit override")
+        }
+        model.refreshFromHost(); wait { !model.busy }
+        check(model.chaosGateProbability == 100, "sparse status erased accepted setting")
+        check(model.gatheringProbabilities[.mining] == 25, "Chaos setting erased Gathering state")
+        check(localization.string("hades2.chaosGate.title") == "混沌之门", "HealthGate Chinese identity drift")
+        localization.language = .en
+        check(localization.string("hades2.chaosGate.title") == "Chaos Gate", "HealthGate English identity drift")
+        let explanation = localization.string("hades2.chaosGate.explanation")
+        check(explanation.contains("newly created") && explanation.contains("0%") && explanation.contains("100%"), "conditional/future-room bounds missing")
+        model.setChaosGateProbability(nil)
+        wait { !model.busy && model.chaosGateProbability == nil }
+        let trace = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("trace"), encoding: .utf8)
+        let requests = trace.split(separator: "\n").map { try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+        let sets = requests.filter { $0["command"] as? String == "set_chaos_gate_desired" }
+        check(sets.count == 4 && (sets.last?["params"] as? [String: Any])?["probability"] is NSNull, "invalid edit sent or Native restore omitted explicit null")
+        check(requests.filter { $0["command"] as? String == "status" }.count == 1, "setting automatically polled")
+        check(!requests.contains { $0["command"] as? String == "generate_gathering" }, "setting fabricated a generation intent")
+        check(!Hades2StatePatch([:]).chaosGateProbability.isPresent, "absent field became null")
+        check(Hades2StatePatch(["chaosGateProbability": NSNull()]).chaosGateProbability.isPresent, "explicit null became absent")
+        for invalid: Any in [true, -1, 101, Double.nan, Double.infinity, "25"] {
+            check(Hades2StatePatch(["chaosGateProbability": invalid]).chaosGateProbability.value == nil, "invalid probability decoded")
+        }
+        session.stop(suppressTerminationError: true)
+        print("hades2_chaos_gate_frontend_ok")
+    }
+}
+'''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
+
+FORCE_REROLLS_SWIFT = r'''
+import AppKit
+import Foundation
+import Hades2
+import SwiftUI
+import __CORE_MODULE__
+
+private func check(_ value: @autoclosure () -> Bool, _ message: String) {
+    if !value() { fatalError(message) }
+}
+private func pump(_ time: TimeInterval) {
+    RunLoop.current.run(until: Date().addingTimeInterval(time))
+}
+private func wait(_ predicate: () -> Bool) {
+    let deadline = Date().addingTimeInterval(4)
+    while !predicate(), Date() < deadline { pump(0.02) }
+    check(predicate(), "worker/model did not reach expected state")
+}
+
+enum ForceEnableRerollsJourney {
+    @MainActor static func run(_ args: [String]) throws {
+        let python = URL(fileURLWithPath: args[1])
+        let worker = URL(fileURLWithPath: args[2])
+        let temporary = worker.deletingLastPathComponent()
+        let session = TrainerBackendSession(
+            client: BackendClient(
+                process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"])
+            )
+        )
+        let model = makeFixtureModel(Hades2GameModule.self, session: session,
+            logSink: TrainerLogSink(url: temporary.appendingPathComponent("log")),
+            backendScriptURL: worker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: temporary.appendingPathComponent("no-real-game-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+
+        wait { model.backendAvailable && !model.busy }
+        check(!model.forceEnableRerolls, "force rerolls unexpectedly enabled")
+        check(ShortcutAction.forceEnableRerolls.featureKey == .forceEnableRerolls,
+              "shortcut identity does not route to the durable feature")
+
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        let host = NSHostingView(
+            rootView: Hades2GameModule.makeContent(model: model).environmentObject(localization)
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 1600)
+        host.layoutSubtreeIfNeeded()
+
+        check(localization.string(
+            TrainerTextToken(key: "hades2.feature.forceEnableRerolls")
+        ) == "强制重骰", "Chinese product label drifted")
+        localization.language = .en
+        check(localization.string(
+            TrainerTextToken(key: "hades2.feature.forceEnableRerolls")
+        ) == "Force Enable Rerolls", "English product label drifted")
+
+        model.feature(.forceEnableRerolls, value: true)
+        wait { !model.busy && model.forceEnableRerolls
+            && model.activeFeatures["forceEnableRerolls"] == true }
+        check(model.rerolls == 10, "feature enablement changed observed reroll currency")
+
+        model.feature(.forceEnableRerolls, value: false)
+        wait { !model.busy && !model.forceEnableRerolls
+            && model.activeFeatures["forceEnableRerolls"] == false }
+
+        let trace = try String(
+            contentsOf: worker.deletingPathExtension().appendingPathExtension("trace"),
+            encoding: .utf8
+        )
+        let rows = trace.split(separator: "\n").map {
+            try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+        }
+        let desired = rows.filter { $0["command"] as? String == "set_desired" }
+        check(desired.count == 2, "durable toggle did not use exactly two desired-state writes")
+        check(!rows.contains { $0["command"] as? String == "reroll_choice" },
+              "obsolete Trainer-issued reroll command was emitted")
+        check(!trace.contains("choiceReroll") && !trace.contains("menuToken"),
+              "obsolete observed reroll transaction leaked into Host traffic")
+
+        session.stop(suppressTerminationError: true)
+        print("hades2_force_enable_rerolls_frontend_ok")
+    }
+}
+'''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
+
+GATHERING_SWIFT = r'''
+import AppKit
+import Foundation
+import Hades2
+import SwiftUI
+import __CORE_MODULE__
+
+private func check(_ value: @autoclosure () -> Bool, _ message: String) { if !value() { fatalError(message) } }
+private func pump(_ time: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
+private func wait(_ message: String = "worker/model did not reach expected state", _ predicate: () -> Bool) {
     let deadline = Date().addingTimeInterval(4)
     while !predicate(), Date() < deadline { pump(0.02) }
     check(predicate(), message)
 }
-@main struct Main {
-    @MainActor static func main() throws {
-        let python = URL(fileURLWithPath: CommandLine.arguments[1])
-        let worker = URL(fileURLWithPath: CommandLine.arguments[2])
+
+enum GatheringJourney {
+    @MainActor static func run(_ args: [String]) throws {
+        let python = URL(fileURLWithPath: args[1])
+        let worker = URL(fileURLWithPath: args[2])
         let temporary = worker.deletingLastPathComponent()
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"])))
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
@@ -258,21 +487,75 @@ func wait(_ message: String = "worker/model did not reach expected state", _ pre
         print("hades2_gathering_frontend_ok")
     }
 }
-'''
+'''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
 
-with tempfile.TemporaryDirectory(prefix='mgt-gathering-frontend-') as td:
-    td = Path(td)
-    main, binary, worker = td / 'main.swift', td / 'reroll', td / 'worker.py'
-    main.write_text(HARNESS); worker.write_text(WORKER.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"])))
-    home = td / 'home'; home.mkdir()
+MAIN_SWIFT = """import Foundation
+
+@main
+struct Hades2PanelsRunner {
+    @MainActor
+    static func main() throws {
+        let raw = CommandLine.arguments
+        guard raw.count >= 2 else {
+            fputs("expected subcommand\\n", stderr)
+            exit(2)
+        }
+        let args = [raw[0]] + Array(raw.dropFirst(2))
+        switch raw[1] {
+        case "chaos-gate":
+            try ChaosGateJourney.run(args)
+        case "force-enable-rerolls":
+            try ForceEnableRerollsJourney.run(args)
+        case "gathering":
+            try GatheringJourney.run(args)
+        default:
+            fputs("unknown subcommand: \\(raw[1])\\n", stderr)
+            exit(2)
+        }
+    }
+}
+"""
+
+with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
+    build_root = Path(build_dir)
+    sources = []
+    for name, body in (
+        ("ChaosGateJourney.swift", CHAOS_GATE_SWIFT),
+        ("ForceEnableRerollsJourney.swift", FORCE_REROLLS_SWIFT),
+        ("GatheringJourney.swift", GATHERING_SWIFT),
+        ("Main.swift", MAIN_SWIFT),
+    ):
+        path = build_root / name
+        path.write_text(body, encoding="utf-8")
+        sources.append(path)
+
+    binary = build_root / "hades2_panels"
     compile_swift_test(
-        games=('hades2',),
+        games=("hades2",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
-            ROOT / 'tests/fixtures/swift/InMemoryDefaults.swift',
-            main,
+            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            *sources,
         ],
         output=binary,
         swiftc=SWIFTC,
     )
-    launch_fixture([str(binary), FixtureWorker(PYTHON), str(worker)], env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True, journey='native.hades2_gathering_frontend', budgets=JOURNEY_BUDGETS)
+
+    for subcommand, worker_body, journey in (
+        ("chaos-gate", CHAOS_GATE_WORKER, "native.hades2_chaos_gate_frontend"),
+        ("force-enable-rerolls", FORCE_REROLLS_WORKER, "native.hades2_force_enable_rerolls_frontend"),
+        ("gathering", GATHERING_WORKER, "native.hades2_gathering_frontend"),
+    ):
+        with tempfile.TemporaryDirectory(prefix=f"mgt-{subcommand}-") as td:
+            temp = Path(td)
+            worker = temp / "worker.py"
+            home = temp / "home"
+            home.mkdir()
+            worker.write_text(worker_body, encoding="utf-8")
+            launch_fixture(
+                [str(binary), subcommand, FixtureWorker(PYTHON), str(worker)],
+                env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+                check=True,
+                journey=journey,
+                budgets=JOURNEY_BUDGETS,
+            )

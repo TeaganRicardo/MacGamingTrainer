@@ -1,12 +1,50 @@
 """Core native fixtures must never touch the user's real preference tree."""
 
 from pathlib import Path
+import tempfile
 
-from module_contract_helpers import assert_no_global_defaults_mutation
+from module_contract_helpers import assert_no_global_defaults_mutation, check_module_fixture_preference_isolation
 
 TESTS = Path(__file__).resolve().parent
 
 assert_no_global_defaults_mutation(TESTS, exempt=(Path(__file__).name, "module_contract_helpers.py"))
+
+# Reject unverified `.standard` or unbound variables in strict `InMemoryDefaults()` checks.
+with tempfile.TemporaryDirectory(prefix="mgt-defaults-guard-") as temporary:
+    fixture = Path(temporary)
+    tests_dir = fixture / "Modules/alpha/tests"
+    tests_dir.mkdir(parents=True)
+    for bad_source in (
+        'let d = InMemoryDefaults()\nlet model = AlphaModel(defaults: .standard)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+        'let other = UserDefaults()\nlet _ = InMemoryDefaults()\nlet model = AlphaModel(defaults: other)\nlet loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n_ = "CFFIXED_USER_HOME"\n',
+    ):
+        (tests_dir / "test_alpha_frontend.py").write_text(bad_source, encoding="utf-8")
+        try:
+            check_module_fixture_preference_isolation(
+                "alpha",
+                model_file="test_alpha_frontend.py",
+                model_ctor="AlphaModel(",
+                defaults_arg="defaults: InMemoryDefaults()",
+                root=fixture,
+            )
+            raise AssertionError(f"Expected strict InMemoryDefaults check to fail for:\n{bad_source}")
+        except AssertionError:
+            pass
+
+    good_source = (
+        'let custom = InMemoryDefaults()\n'
+        'let model = AlphaModel(defaults: custom)\n'
+        'let loc = TrainerLocalizationStore(defaults: InMemoryDefaults())\n'
+        '_ = "CFFIXED_USER_HOME"\n'
+    )
+    (tests_dir / "test_alpha_frontend.py").write_text(good_source, encoding="utf-8")
+    check_module_fixture_preference_isolation(
+        "alpha",
+        model_file="test_alpha_frontend.py",
+        model_ctor="AlphaModel(",
+        defaults_arg="defaults: InMemoryDefaults()",
+        root=fixture,
+    )
 
 # The test double has to override every accessor the stores use, or a write
 # would fall through to the real suite.
