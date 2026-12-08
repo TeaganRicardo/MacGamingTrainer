@@ -144,6 +144,8 @@ Rules are tagged by how they are enforced:
    | 1,160 pt default | 899 pt | 843 pt |
    | 1,280 pt wider window | 1,019 pt | 963 pt |
 
+   Hosted App packaging and Release use Xcode 27.2. Verification checks the linked macOS SDK and declared minimum macOS in the delivered executable, not just the build machine's toolchain. The macOS fixture lane keeps its older SDK for compatibility coverage.
+
    The viewport starts after the 260 pt sidebar and 1 pt divider. The workbench content column has 28 pt of padding on each side. Compare other modules at these viewport widths when using Hades II as the layout reference.
 
 2. **Cross-Module Geometry Invariants** `[Hard review rule]`
@@ -173,6 +175,7 @@ Rules are tagged by how they are enforced:
      - `.layoutAllocated`: width proposed by custom parent `Layout` (dual selectors inside `TrainerPickerActionLayout`, `TrainerDualPickerActionRow`, or `TrainerDualInlinePickerLayout`, ensuring paired comparison pickers share balanced columns)
      - `.form`: `minWidth: 216pt`, `idealWidth: 288pt`, `maxWidth: 288pt` (Save Editor source/target bar, sheet forms)
      - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
+   - In Rooms & Rewards, Modify Exit's two native pickers share the overall picker lane of Next Occurrence. Size both rows' shortcut lanes from the same live bindings: leave no slot when neither is bound and reserve the wider badge for both when either is bound.
 
 2. **Hard Prohibitions on `Picker`** `[Regression-tested]` `[Hard review rule]`
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
