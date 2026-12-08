@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core import save_restore
-from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile
+from core import save_metadata, save_restore
+from core.save_resolution import HOT_SAVE_HOLDING_PREFIX, ResolvedSaveFile, SaveResolutionError
 from core.save_restore import SaveBusyError, SaveRestoreError, SaveRollbackError
 from core.save_service import CoreSaveService
 
@@ -181,6 +181,163 @@ for target_race in (True, False):
         snapshot = service.store.load_verified_snapshot(service.list_state()["snapshots"][0]["id"])
         assert (snapshot["root"] / "files/main/Profile1.sav").read_bytes() == b"current"
         assert (snapshot["root"] / "files/main/Profile2.sav").read_bytes() == b"active-before"
+
+
+# The game may also save another profile while the pre-write copy is taken.
+# Only the selected file must hold still; the copy keeps one intact version of
+# each other file. Any change to the selected file still aborts before writing.
+real_copy = save_metadata.copy_owned_save_contents
+capture_races = {
+    # name: (file being copied, game acts before/after that copy, game action,
+    #        Apply succeeds, Profile2.sav in the pre-edit snapshot)
+    "sibling saved": ("Profile2.sav", "after", "save sibling", True, b"active-before"),
+    "sibling saving": ("Profile2.sav", "before", "save sibling", True, b"active-new-progress-1"),
+    "sibling replaced": ("Profile2.sav", "before", "replace sibling", True, b"active-before"),
+    "opened sibling deleted": ("Profile2.sav", "before", "delete sibling", True, b"active-before"),
+    "sibling created": ("Profile1.sav", "after", "create sibling", True, b"active-before"),
+    "sibling deleted": ("Profile1.sav", "after", "delete sibling", True, None),
+    "sibling never settles": ("Profile2.sav", "before", "keep saving sibling", False, None),
+    "selected saved": ("Profile1.sav", "after", "save selected", False, None),
+    "selected deleted": ("Profile1.sav", "after", "delete selected", False, None),
+}
+for race_name, (trigger, timing, action, succeeds, snapshot_sibling) in capture_races.items():
+    with tempfile.TemporaryDirectory(prefix="mgt-core-hot-capture-race-") as temporary:
+        folder = Path(temporary)
+        service, selected = make_service(folder, lambda: True)
+        sibling = selected.with_name("Profile2.sav")
+        sibling.write_bytes(b"active-before")
+        sibling.chmod(0o640)
+        created = selected.with_name("Profile3.sav")
+        row = replacement(folder)
+        acted = []
+
+        def game_acts():
+            if acted and action != "keep saving sibling":
+                return
+            acted.append(action)
+            if action in ("save sibling", "keep saving sibling"):
+                sibling.write_bytes(b"active-new-progress-%d" % len(acted))
+            elif action == "replace sibling":
+                newer = folder / "newer.sav"
+                newer.write_bytes(b"atomically replaced sibling")
+                newer.replace(sibling)
+            elif action == "create sibling":
+                created.write_bytes(b"new-profile")
+            elif action == "delete sibling":
+                sibling.unlink()
+            elif action == "save selected":
+                selected.write_bytes(b"selected-race")
+            elif action == "delete selected":
+                selected.unlink()
+
+        def copy_during_game_save(source, destination, *args, **kwargs):
+            capturing = ".rollback-" in str(destination) and Path(destination).name == trigger
+            if capturing and timing == "before":
+                game_acts()
+            copied = real_copy(source, destination, *args, **kwargs)
+            if capturing and timing == "after":
+                game_acts()
+            return copied
+
+        with patch.object(save_metadata, "copy_owned_save_contents", copy_during_game_save):
+            try:
+                result = service.replace_files(
+                    (row,),
+                    expected_paths={("main", "Profile1.sav"): selected.resolve()},
+                    allow_running=True,
+                )
+            except (SaveBusyError, SaveRestoreError, FileNotFoundError):
+                assert not succeeds, "{}: another profile's save aborted the selected Apply".format(race_name)
+                assert service.list_state()["snapshots"] == [], race_name
+                if action == "save selected":
+                    assert selected.read_bytes() == b"selected-race", race_name
+                elif action == "delete selected":
+                    assert not selected.exists(), race_name
+                else:
+                    assert selected.read_bytes() == b"current", race_name
+            else:
+                assert succeeds and result["replaced"], "{}: selected file change did not abort".format(race_name)
+                assert selected.read_bytes() == b"edited", race_name
+                snapshot = service.store.load_verified_snapshot(result["previousSnapshotId"])
+                files = snapshot["root"] / "files/main"
+                assert (files / "Profile1.sav").read_bytes() == b"current", race_name
+                if snapshot_sibling is None:
+                    assert not (files / "Profile2.sav").exists(), race_name
+                else:
+                    assert (files / "Profile2.sav").read_bytes() == snapshot_sibling, race_name
+                    assert stat.S_IMODE((files / "Profile2.sav").stat().st_mode) == 0o640, race_name
+                assert not (files / "Profile3.sav").exists(), race_name
+        assert acted, race_name
+        assert not service.recovery_paths(), race_name
+        # Neither outcome writes another profile.
+        if action in ("save sibling", "keep saving sibling"):
+            assert sibling.read_bytes() == b"active-new-progress-%d" % len(acted), race_name
+        elif action == "delete sibling":
+            assert not sibling.exists(), race_name
+        elif action == "replace sibling":
+            assert sibling.read_bytes() == b"atomically replaced sibling", race_name
+        else:
+            assert sibling.read_bytes() == b"active-before", race_name
+        assert created.exists() == (action == "create sibling"), race_name
+
+
+# A glob can observe a file that is unlinked before its resolver validation.
+# The member may be absent during initial capture or the final capture check.
+original_glob = Path.glob
+for resolution_call in (1, 2):
+    for operation in ("apply", "remove selected", "restore"):
+        with tempfile.TemporaryDirectory(prefix="mgt-core-hot-resolution-race-") as temporary:
+            folder = Path(temporary)
+            service, selected = make_service(folder, lambda: True)
+            sibling = selected.with_name("Profile2.sav")
+            sibling.write_bytes(b"sibling before")
+            snapshot_id = service.backup()["id"] if operation == "restore" else None
+            vanished = selected if operation == "remove selected" else sibling
+            row = ResolvedSaveFile("main", "Profile1.sav", folder / "edited")
+            row.source_path.write_bytes(b"edited")
+            inventory_calls = []
+
+            def glob_and_unlink(directory, pattern, *args, **kwargs):
+                members = list(original_glob(directory, pattern, *args, **kwargs))
+                if directory == selected.parent and pattern == "*.sav":
+                    inventory_calls.append(directory)
+                    if len(inventory_calls) == resolution_call:
+                        assert vanished in members
+                        vanished.unlink()
+                return iter(members)
+
+            with patch.object(Path, "glob", glob_and_unlink):
+                if operation == "apply":
+                    result = service.replace_files((row,), allow_running=True)
+                    assert result["replaced"]
+                else:
+                    try:
+                        if operation == "restore":
+                            service.restore(snapshot_id, preserve_current=False)
+                        else:
+                            service.replace_files((row,), allow_running=True)
+                    except SaveResolutionError:
+                        pass
+                    else:
+                        raise AssertionError(f"{operation} ignored a missing required member")
+
+            assert len(inventory_calls) >= resolution_call
+            assert not vanished.exists()
+            assert not service.recovery_paths()
+            if operation == "apply":
+                assert selected.read_bytes() == b"edited"
+                snapshot = service.store.load_verified_snapshot(result["previousSnapshotId"])
+                files = snapshot["root"] / "files/main"
+                assert (files / selected.name).read_bytes() == b"current"
+                if resolution_call == 1:
+                    assert not (files / sibling.name).exists()
+                else:
+                    assert (files / sibling.name).read_bytes() == b"sibling before"
+            elif operation == "remove selected":
+                assert sibling.read_bytes() == b"sibling before"
+                assert not service.list_state()["snapshots"]
+            else:
+                assert selected.read_bytes() == b"current"
 
 
 # Publish after the final baseline read but before the native rename. Both

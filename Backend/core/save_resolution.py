@@ -1,7 +1,7 @@
 import os
 import re
 import stat
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -67,47 +67,56 @@ class DefaultSaveProvider(SaveProvider):
         self.context = context
 
 
+@contextmanager
+def open_resolved_save_file(root, row):
+    """Open one regular file through a contained, captured directory chain."""
+    root = Path(root).expanduser()
+    if root.is_symlink() or row.source_path.is_symlink():
+        raise SaveResolutionError('Save source cannot be a symbolic link.')
+    canonical_root = root.resolve(strict=True)
+    canonical_file = row.source_path.resolve(strict=True)
+    try:
+        relative = canonical_file.relative_to(canonical_root)
+    except ValueError as error:
+        raise SaveResolutionError('Save source is missing or outside its declared directory.') from error
+    root_metadata = canonical_root.stat()
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        descriptor = os.open(canonical_root, flags)
+        stack.callback(os.close, descriptor)
+        captured = os.fstat(descriptor)
+        if (captured.st_dev, captured.st_ino) != (root_metadata.st_dev, root_metadata.st_ino):
+            raise SaveResolutionError('Save source directory changed while opening.')
+        directories = [(canonical_root, descriptor)]
+        parent = canonical_root
+        for component in relative.parts[:-1]:
+            descriptor = os.open(component, flags, dir_fd=descriptor)
+            stack.callback(os.close, descriptor)
+            parent /= component
+            directories.append((parent, descriptor))
+        file_descriptor = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+        source = stack.enter_context(os.fdopen(file_descriptor, 'rb'))
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise SaveResolutionError('Save source is not a regular file.')
+        yield source
+        if (
+            root.is_symlink()
+            or root.resolve() != canonical_root
+            or row.source_path.is_symlink()
+            or row.source_path.resolve() != canonical_file
+        ):
+            raise SaveResolutionError('Save source path changed while reading.')
+        for path, directory in directories:
+            captured, current = os.fstat(directory), path.stat()
+            if (captured.st_dev, captured.st_ino) != (current.st_dev, current.st_ino):
+                raise SaveResolutionError('Save source directory changed while reading.')
+
+
 def read_resolved_save_file(root, row):
     """Read one regular file through a contained, captured directory chain."""
-    root = Path(root).expanduser()
     try:
-        if root.is_symlink() or row.source_path.is_symlink():
-            raise SaveResolutionError('Save source cannot be a symbolic link.')
-        canonical_root = root.resolve(strict=True)
-        canonical_file = row.source_path.resolve(strict=True)
-        relative = canonical_file.relative_to(canonical_root)
-        root_metadata = canonical_root.stat()
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        with ExitStack() as stack:
-            descriptor = os.open(canonical_root, flags)
-            stack.callback(os.close, descriptor)
-            captured = os.fstat(descriptor)
-            if (captured.st_dev, captured.st_ino) != (root_metadata.st_dev, root_metadata.st_ino):
-                raise SaveResolutionError('Save source directory changed while opening.')
-            directories = [(canonical_root, descriptor)]
-            parent = canonical_root
-            for component in relative.parts[:-1]:
-                descriptor = os.open(component, flags, dir_fd=descriptor)
-                stack.callback(os.close, descriptor)
-                parent /= component
-                directories.append((parent, descriptor))
-            file_descriptor = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
-            source = stack.enter_context(os.fdopen(file_descriptor, 'rb'))
-            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                raise SaveResolutionError('Save source is not a regular file.')
-            raw = source.read()
-            if (
-                root.is_symlink()
-                or root.resolve() != canonical_root
-                or row.source_path.is_symlink()
-                or row.source_path.resolve() != canonical_file
-            ):
-                raise SaveResolutionError('Save source path changed while reading.')
-            for path, directory in directories:
-                captured, current = os.fstat(directory), path.stat()
-                if (captured.st_dev, captured.st_ino) != (current.st_dev, current.st_ino):
-                    raise SaveResolutionError('Save source directory changed while reading.')
-            return raw
+        with open_resolved_save_file(root, row) as source:
+            return source.read()
     except (OSError, ValueError) as error:
         raise SaveResolutionError('Save source is missing or outside its declared directory.') from error
 
@@ -139,7 +148,7 @@ def _validate_relative(value):
     return path
 
 
-def _validate_file(root_id, root, relative):
+def _validate_file(root_id, root, relative, *, vanished_allowed=()):
     relative_path = _validate_relative(relative)
     candidate = root / relative_path
     if candidate.is_symlink():
@@ -149,17 +158,29 @@ def _validate_file(root_id, root, relative):
         candidate.resolve(strict=False).relative_to(root_resolved)
     except ValueError as error:
         raise SaveResolutionError('存档文件越过声明的根目录。') from error
-    if not candidate.is_file():
+    key = (root_id, relative_path.as_posix())
+    try:
+        mode = candidate.lstat().st_mode
+    except OSError as error:
+        if isinstance(error, FileNotFoundError) and key in vanished_allowed:
+            return None
+        raise SaveResolutionError('存档 Provider 返回的文件不存在或不是常规文件。') from error
+    if not stat.S_ISREG(mode):
         raise SaveResolutionError('存档 Provider 返回的文件不存在或不是常规文件。')
-    return ResolvedSaveFile(root_id, relative_path.as_posix(), candidate)
+    return ResolvedSaveFile(*key, candidate)
 
 
 def resolve_save_files(
     spec: SaveManagementSpec,
     provider_loader: Optional[Callable[[str], SaveProvider]] = None,
+    *,
+    owned_keys: Optional[set[Tuple[str, str]]] = None,
 ) -> List[ResolvedSaveFile]:
     roots: Dict[str, Path] = {}
     declared: List[ResolvedSaveFile] = []
+    # Only a glob candidate outside the replacement set can disappear without
+    # failing Apply. A provider cannot turn an arbitrary missing path into one.
+    vanished_allowed: set[Tuple[str, str]] = set()
 
     for root_spec in spec.roots:
         root = Path(root_spec.path).expanduser()
@@ -175,7 +196,12 @@ def resolve_save_files(
                 if _HOT_SAVE_HOLDING_NAME.fullmatch(candidate.name) or candidate.is_dir():
                     continue
                 relative = candidate.relative_to(root).as_posix()
-                declared.append(_validate_file(root_spec.id, root, relative))
+                key = (root_spec.id, relative)
+                if owned_keys is not None and key not in owned_keys:
+                    vanished_allowed.add(key)
+                resolved = _validate_file(root_spec.id, root, relative, vanished_allowed=vanished_allowed)
+                if resolved is not None:
+                    declared.append(resolved)
 
     unique = {}
     try:
@@ -192,8 +218,9 @@ def resolve_save_files(
             root_id, relative = row
             if root_id not in roots:
                 raise SaveResolutionError('存档 Provider 返回了未声明的根目录。')
-            resolved = _validate_file(root_id, roots[root_id], relative)
-            unique[(resolved.root_id, resolved.relative_path)] = resolved
+            resolved = _validate_file(root_id, roots[root_id], relative, vanished_allowed=vanished_allowed)
+            if resolved is not None:
+                unique[(resolved.root_id, resolved.relative_path)] = resolved
     except SaveResolutionError:
         raise
     except Exception as error:

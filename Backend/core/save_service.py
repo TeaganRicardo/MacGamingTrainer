@@ -67,11 +67,11 @@ class CoreSaveService:
         if self.spec is None:
             raise SaveManagementUnsupportedError('This game does not support save management.')
 
-    def _resolve(self):
+    def _resolve(self, *, owned_keys=None):
         self._require_supported()
         if self.provider is None:
-            return resolve_save_files(self.spec)
-        return resolve_save_files(self.spec, provider_loader=lambda target: self.provider)
+            return resolve_save_files(self.spec, owned_keys=owned_keys)
+        return resolve_save_files(self.spec, provider_loader=lambda target: self.provider, owned_keys=owned_keys)
 
     def _provider_busy(self, files):
         if self.provider is None:
