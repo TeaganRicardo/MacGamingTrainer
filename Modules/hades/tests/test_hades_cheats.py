@@ -115,7 +115,7 @@ class FakeRuntime:
 
 
 module_protocol = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))["protocolVersion"]
-assert module_protocol == 9
+assert module_protocol == 10
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     root = Path(td)

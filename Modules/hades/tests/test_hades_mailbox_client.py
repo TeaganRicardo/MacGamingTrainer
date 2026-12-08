@@ -499,30 +499,26 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
     # 8c. Command identity mismatch in worker: wrong __mgtReceipt.id or wrong __mgtReceipt.method
     for wrong_meta in ({"id": "0" * 32, "method": "set_value"}, {"id": None, "method": "wrong_method"}):
         with tempfile.TemporaryDirectory(prefix="hades-id-mismatch-") as recovery_dir:
-            mb_id = HadesCommandMailbox(shared_lib, os.getpid(), alive=lambda: True)
-            mb_id.installed_in_target()
-
-            def wrong_worker_fn():
+            def complete_wrong_command(_delay):
+                # Drive the same native consumer from the mailbox's wait seam.
+                # The slot has already been published; a free-running helper
+                # could exhaust its polling before the journal fsync finishes.
                 req = Req()
-                for _ in range(500):
-                    rc = c_mod.test_claim(mb_id.address, mb_id.generation_hi, mb_id.generation_lo, ctypes.byref(req))
-                    if rc == OK:
-                        raw_src = ctypes.string_at(req.source, req.length).decode("utf-8")
-                        found = re.search(r'\\034id\\034:\\034([0-9a-f]{32})\\034', raw_src).group(1)
-                        meta = dict(wrong_meta)
-                        if meta["id"] is None:
-                            meta["id"] = found
-                        reply = json.dumps({"__mgtReceipt": meta, "result": {"heroId": "h1"}}).encode("utf-8")
-                        buf = ctypes.create_string_buffer(reply, len(reply))
-                        c_mod.test_complete(
-                            mb_id.address, mb_id.generation_hi, mb_id.generation_lo,
-                            req.sequence, SUCCESS, 0, buf, len(reply),
-                        )
-                        return
-                    time.sleep(0.001)
+                assert c_mod.test_claim(mb_id.address, mb_id.generation_hi, mb_id.generation_lo, ctypes.byref(req)) == OK
+                raw_src = ctypes.string_at(req.source, req.length).decode("utf-8")
+                found = re.search(r'\\034id\\034:\\034([0-9a-f]{32})\\034', raw_src).group(1)
+                meta = dict(wrong_meta)
+                if meta["id"] is None:
+                    meta["id"] = found
+                reply = json.dumps({"__mgtReceipt": meta, "result": {"heroId": "h1"}}).encode("utf-8")
+                buf = ctypes.create_string_buffer(reply, len(reply))
+                assert c_mod.test_complete(
+                    mb_id.address, mb_id.generation_hi, mb_id.generation_lo,
+                    req.sequence, SUCCESS, 0, buf, len(reply),
+                ) == OK
 
-            th = threading.Thread(target=wrong_worker_fn, daemon=True)
-            th.start()
+            mb_id = HadesCommandMailbox(shared_lib, os.getpid(), alive=lambda: True, wait=complete_wrong_command)
+            mb_id.installed_in_target()
             worker_id = HadesLLDBWorker(RealMailboxTransport(mb_id))
             journal_id = HadesRecoveryJournal(Path(recovery_dir) / "runtime-request.json")
             sidecar_id = EndToEndWorkerSidecar(worker_id)
@@ -534,7 +530,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-mailbox-client-") as temporar
                 assert error.code == "outcome_unknown"
             else:
                 raise AssertionError(f"mismatched command identity {wrong_meta!r} succeeded")
-            th.join(timeout=2)
             assert journal_id.path.is_file() and mb_id.tainted and mb_id._pending_sequence == 1
             assert [m for m, _ in sidecar_id.calls] == ["set_value"]
             mb_id.close()

@@ -320,7 +320,20 @@ struct HadesWorldObservation: Decodable, Equatable {
     }
 }
 
+struct HadesLastRuntimeObservation: Decodable {
+    let heroReady: Bool?
+    let health: Double?
+    let maxHealth: Double?
+    let money: Double?
+    let rerolls: Double?
+    let godGauge: Double?
+    let maxGodGauge: Double?
+    let resourcesReady: Bool?
+    let resources: [String: Double]?
+}
+
 struct HadesObservation: Decodable {
+    let lastRuntimeObservation: HadesLastRuntimeObservation?
     let connected: Bool
     let pid: Int32?
     let status: String?
