@@ -7,6 +7,13 @@ struct HadesTrainerView: View {
         case value(HadesHeroValue)
         case feature(HadesFeature)
         case resource(String)
+
+        var isRuntimeOwned: Bool {
+            switch self {
+            case .value, .resource: true
+            case .feature: false
+            }
+        }
     }
 
     @ObservedObject var model: HadesTrainerModel
@@ -57,32 +64,46 @@ struct HadesTrainerView: View {
                 }
             }
         }
-        // Drafts are owned through edit completion: an observation refreshes
-        // every unfocused value and never replaces the focused draft.
-        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedObservation)
+        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: focusedRuntimeDraft)
+        .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
+        .onChange(of: model.runtimeOwnerGeneration) { _, _ in
+            // Native retirement ends the editor, not the text it already wrote
+            // to its binding. Reproject live text even if the observation is equal.
+            var next = observedRuntimeDrafts
+            for (field, text) in drafts.values where !field.isRuntimeOwned {
+                next[field] = text
+            }
+            drafts.reset(to: next)
+            if focusedField?.isRuntimeOwned == true { focusedField = nil }
+        }
     }
 
-    private var focusedObservation: EditField? {
+    private var focusedRuntimeDraft: EditField? {
         switch focusedField {
         case .value:
             return model.connected && model.heroReady ? focusedField : nil
         case .resource:
             return model.connected && model.resourcesReady ? focusedField : nil
         case .feature, nil:
-            return focusedField
+            return nil
         }
     }
 
-    private var observedDrafts: [EditField: String] {
+    private var observedRuntimeDrafts: [EditField: String] {
         var observed: [EditField: String] = [:]
         for value in Self.heroValues {
             observed[.value(value)] = model.observed(value).map(HadesTrainerModel.displayText) ?? ""
         }
-        for feature in HadesFeature.allCases where !feature.isToggle && feature != .gameSpeed {
-            observed[.feature(feature)] = HadesTrainerModel.displayText(model.number(feature))
-        }
         if !selectedResource.isEmpty {
             observed[.resource(selectedResource)] = model.resources[selectedResource].map(HadesTrainerModel.displayText) ?? ""
+        }
+        return observed
+    }
+
+    private var observedFeatureDrafts: [EditField: String] {
+        var observed: [EditField: String] = [:]
+        for feature in HadesFeature.allCases where !feature.isToggle && feature != .gameSpeed {
+            observed[.feature(feature)] = HadesTrainerModel.displayText(model.number(feature))
         }
         return observed
     }

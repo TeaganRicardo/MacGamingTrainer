@@ -475,7 +475,9 @@ for line in sys.stdin:
 """
 
 HARNESS = r"""
+import AppKit
 import Foundation
+import SwiftUI
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
     if !condition() { fatalError(message, file: file, line: line) }
@@ -943,6 +945,42 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let releaseStatus = folder.appendingPathComponent("release-pre-reset-receipt")
             let retiredTarget = model.target
             let retiredGeneration = model.runtimeOwnerGeneration
+
+            // Exercise the actual Hades page's native editors and SwiftUI bindings
+            // without presenting a window or waiting for a real game.
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            model.numericControlsExpanded = true
+            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+            draftWindow.isReleasedWhenClosed = false
+            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            draftWindow.contentView = draftHost
+            func textFields(in view: NSView) -> [NSTextField] {
+                let current = (view as? NSTextField).map { [$0] } ?? []
+                return current + view.subviews.flatMap { textFields(in: $0) }
+            }
+            func draftField(_ description: String, matching matches: (NSTextField) -> Bool) -> NSTextField {
+                wait("native Hades draft field: " + description) {
+                    draftHost.layoutSubtreeIfNeeded()
+                    return textFields(in: draftHost).contains(where: matches)
+                }
+                return textFields(in: draftHost).first(where: matches)!
+            }
+            @discardableResult
+            func typeDraft(_ text: String, in field: NSTextField) -> NSTextView {
+                field.selectText(nil)
+                guard let editor = field.currentEditor() as? NSTextView else {
+                    fatalError("native Hades draft field did not acquire its editor")
+                }
+                editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                check(editor.string == text, "the native Hades field did not receive the draft")
+                return editor
+            }
+            let moneyField = draftField("Money") {
+                $0.accessibilityLabel() == localization.string("hades.money") && $0.stringValue == "25"
+            }
+            typeDraft("987", in: moneyField)
             let beforeHeld = commands().count
             try modifyState { $0["holdRuntimeReply"] = "status" }
             model.refreshFromHost()
@@ -966,6 +1004,10 @@ func pump(_ seconds: TimeInterval = 0.05) {
             wait("fresh same-process status after room load restored owners") {
                 !model.busy && model.canMutate && model.canMutateResources && model.target == retiredTarget
             }
+            wait("native Money editor showed the equal fresh observation, not its retired draft") {
+                draftHost.layoutSubtreeIfNeeded()
+                return moneyField.currentEditor() == nil && moneyField.stringValue == "25"
+            }
             var staleRejections: [String] = []
             let moneyAfter = model.completeTextEdit(.value(.money), text: "999", changed: true, target: retiredTarget,
                                                    runtimeOwnerGeneration: retiredGeneration) {
@@ -978,6 +1020,58 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(moneyAfter == "25" && gemsAfter == "12" && staleRejections.count == 2
                   && commands().count == beforeHeld + 2,
                   "a pre-reset draft became actionable again on a fresh same-Hero observation")
+
+            let resourceField = draftField("Gems") {
+                $0.placeholderString == localization.string("host.amount") && $0.stringValue == "12"
+            }
+            let multiplier = HadesTrainerModel.displayText(model.number(.damageMultiplier))
+            let durableField = draftField("Damage Multiplier") {
+                $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier
+            }
+            let beforeDraftResets = commands().count
+            typeDraft("3.75", in: durableField)
+            model.numericControlsExpanded = false
+            wait("disclosure suspended the dirty desired-feature draft without completing it") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !durableField.isEnabled && durableField.currentEditor() == nil && durableField.stringValue == "3.75"
+            }
+            typeDraft("654", in: resourceField)
+            try appendRunLog("App.cpp:1488 DBG| App.Reset Start")
+            wait("native reset retired the resource draft") {
+                model.status == "waiting" && !model.resourcesReady
+            }
+            try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
+            wait("same resource observation after the reset") {
+                !model.busy && model.canMutateResources && model.resources["Gems"] == 12
+            }
+            wait("native Gems editor showed the equal fresh observation, not its retired draft") {
+                draftHost.layoutSubtreeIfNeeded()
+                return resourceField.currentEditor() == nil && resourceField.stringValue == "12"
+            }
+            model.numericControlsExpanded = true
+            wait("disclosure reopened with the suspended desired-feature draft after reset") {
+                draftHost.layoutSubtreeIfNeeded()
+                return durableField.isEnabled && durableField.stringValue == "3.75"
+            }
+            durableField.selectText(nil)
+            let durableEditor = durableField.currentEditor() as! NSTextView
+            try appendRunLog("World.cpp:1526 INFO| World::Begin() -> RoomOpening")
+            wait("room transition while a desired feature was being edited") {
+                model.status == "waiting" && !model.heroReady
+            }
+            try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
+            wait("same observation after the room transition") { !model.busy && model.canMutate }
+            draftHost.layoutSubtreeIfNeeded()
+            check(durableField.currentEditor() === durableEditor && durableEditor.string == "3.75",
+                  "the native reset discarded or blurred the unrelated desired-feature draft")
+            model.numericControlsExpanded = false
+            wait("disclosure suspended the desired draft again before fixture teardown") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !durableField.isEnabled && durableField.currentEditor() == nil
+            }
+            draftWindow.close()
+            check(commands().dropFirst(beforeDraftResets).map { $0["command"] as? String } == ["status", "status"],
+                  "the retired resource draft or the unrelated feature draft was committed")
 
             // Dropping stale observation fields does not drop the unknown
             // receipt for the already-issued operation in this OS lifetime.
