@@ -526,10 +526,22 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let client = BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1))
         let session = TrainerBackendSession(client: client)
         var resetFeedback: [TrainerHotkeyFeedback] = []
+        // A temporary Hades support folder: journeys write native log lines here.
+        let runLogFolder = folder.appendingPathComponent("hades-support", isDirectory: true)
+        try FileManager.default.createDirectory(at: runLogFolder, withIntermediateDirectories: true)
+        let runLogURL = runLogFolder.appendingPathComponent("Hades.log")
+        try Data("seed\n".utf8).write(to: runLogURL)
+        func appendRunLog(_ line: String) throws {
+            let handle = try FileHandle(forWritingTo: runLogURL)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data((line + "\n").utf8))
+            try handle.close()
+        }
         let model = makeFixtureModel(HadesGameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("trainer.log")),
             backendScriptURL: folder.appendingPathComponent("worker.py")) {
-            HadesTrainerModel(services: $0, defaults: defaults as InMemoryDefaults, hotkeyFeedback: { resetFeedback.append($0) })
+            HadesTrainerModel(services: $0, defaults: defaults as InMemoryDefaults, runLogDirectoryURL: runLogFolder,
+                              hotkeyFeedback: { resetFeedback.append($0) })
         }
         func recordPhase(_ stage: String) {
             try? (String(Date().timeIntervalSince1970) + " " + stage).write(
@@ -852,6 +864,46 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try setConnection(true, heroReady: true)
             model.refreshFromHost()
             wait("restored hero status") { !model.busy && model.canMutate }
+
+            // 1b. A native reset, room load or return to the main menu retires the
+            // observed Hero, room and loaded save until a status reply verifies them.
+            for (logLine, scene) in [("World.cpp:1526 INFO| World::Begin() -> RoomOpening", "loading"),
+                                     ("App.cpp:1488 DBG| App.Reset Start", "loading"),
+                                     ("UnixFileSystem.cpp:94 ERR| Error opening file: .../Content/Game/MainMenuScreen.sjson", "main_menu")] {
+                check(model.canMutate && model.canMutateResources && model.world?.canFish == true
+                      && model.canAcceptRuntimeAction && model.target?.heroId == "run:hero:1",
+                      "fixture did not start from a ready Hero, room and loaded save")
+                let heroTarget = model.target
+                let sentBefore = commands().count
+                let feedbackBefore = resetFeedback.count
+                try appendRunLog(logLine)
+                wait("native log event withdrew readiness: \(scene)") {
+                    model.status == "waiting" && model.scene == scene && !model.heroReady
+                }
+                check(!model.canMutate && !model.canMutateResources && !model.canOpenSellTraitsAction
+                      && !model.canSpawnReward && !model.canAcquireExactTrait,
+                      "a native reset left the retired Hero, room or save actionable (\(scene))")
+                var rejections: [String] = []
+                let heroText = model.completeTextEdit(.value(.money), text: "999", changed: true, target: heroTarget) {
+                    rejections.append($0)
+                }
+                let resourceText = model.completeTextEdit(.resource("Gems"), text: "99", changed: true, target: heroTarget) {
+                    rejections.append($0)
+                }
+                check(heroText == "25" && resourceText == "12"
+                      && rejections == ["hades.input.unavailable", "hades.input.unavailable"],
+                      "a draft from before the reset was accepted (\(scene))")
+                check(!model.generateFishing(), "Generate Fishing stayed available after a reset (\(scene))")
+                model.performShortcut(HadesShortcutAction.generateFishing.rawValue)
+                pump(0.2)
+                check(commands().count == sentBefore && resetFeedback.count == feedbackBefore + 1
+                      && resetFeedback.last == .rejected,
+                      "a pre-reset control reached the game or claimed success (\(scene))")
+                model.refreshFromHost()
+                wait("status reply verified the Hero and loaded save again (\(scene))") {
+                    !model.busy && model.canMutate && model.canMutateResources
+                }
+            }
             try setFixtureError("host.timeWarp.error.verifyFailed", code: "time_warp_verify_failed")
             model.refreshFromHost()
             wait("known Time Warp verification failure") { !model.busy && model.backendStatus.errorCode == "time_warp_verify_failed" }

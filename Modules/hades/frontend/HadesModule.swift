@@ -381,6 +381,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             recordLaunchReadiness()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "main_menu"
             roomName = nil
@@ -390,6 +391,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "loading"
             roomName = nil
@@ -399,6 +401,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "loading"
         case .roomLoaded:
@@ -406,6 +409,14 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             guard connected else { return }
             scheduleRunLogSettleRefresh()
         }
+    }
+
+    /// A native reset or room load retires the observed Hero, room and loaded
+    /// save. Their controls wait until a status reply verifies them again.
+    private func withdrawRuntimeOwners() {
+        heroReady = false
+        resourcesReady = false
+        canOpenSellTraits = false
     }
 
     private func recordLaunchReadiness() {
