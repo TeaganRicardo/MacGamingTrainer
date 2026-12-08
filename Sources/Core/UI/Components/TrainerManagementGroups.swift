@@ -221,12 +221,10 @@ package struct TrainerManagementGroups: View {
         self.groups = groups
     }
 
-    private func buttons(_ actions: [TrainerManagementAction], note: String?) -> some View {
+    private func buttons(_ actions: [TrainerManagementAction]) -> some View {
         ForEach(actions) { action in
             TrainerSecondaryActionButton(title: action.title,
-                                         enabled: action.isEnabled,
-                                         helpText: note,
-                                         action: action.perform)
+                                         enabled: action.isEnabled, action: action.perform)
                 .accessibilityIdentifier("trainer.management.\(action.id)")
         }
     }
@@ -242,9 +240,13 @@ package struct TrainerManagementGroups: View {
                     }
                     ForEach(group.rows.indices, id: \.self) { rowIndex in
                         let row = group.rows[rowIndex]
+                        if let note = row.note {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: theme.controlPadding) { buttons(row.actions, note: row.note) }
-                            VStack(alignment: .leading, spacing: theme.controlPadding) { buttons(row.actions, note: row.note) }
+                            HStack(spacing: theme.controlPadding) { buttons(row.actions) }
+                            VStack(alignment: .leading, spacing: theme.controlPadding) { buttons(row.actions) }
                         }
                     }
                 }

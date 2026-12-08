@@ -41,7 +41,6 @@ struct Hades2SaveAdvancedValueView: View {
     private var typedFieldHelp: String {
         [
             detail?.readOnlyReason,
-            impactNotice,
             loaded ? text("hades2.saveEditor.advanced.typedHint") : nil,
         ]
         .compactMap { $0 }
@@ -55,6 +54,13 @@ struct Hades2SaveAdvancedValueView: View {
             if loading { TrainerLoadingIndicator() }
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+                TrainerInlineNotice(color: theme.warning) {
+                    Text(impactNotice)
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let failure {
                     TrainerInlineNotice(color: theme.warning) {
                         HStack(spacing: theme.compactControlSpacing) {
@@ -86,6 +92,9 @@ struct Hades2SaveAdvancedValueView: View {
                         }
                     )
                     .disabled(!editable || !mutations.contains("set"))
+                    if let reason = detail?.readOnlyReason {
+                        Text(reason).font(.caption).foregroundStyle(theme.warning)
+                    }
                     if let correction = model.editFailures[entry.id] {
                         TrainerInlineNotice(color: theme.warning) {
                             Text(localization.string(correction))

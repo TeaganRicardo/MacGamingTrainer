@@ -532,30 +532,18 @@ package struct TrainerSaveEditorReceiptPanel<Details: View>: View {
     let title: String
     let maintenanceWarning: String?
     let namingWarning: String?
-    let footnoteHelp: String?
     let details: Details
 
     package init(
         title: String,
         maintenanceWarning: String?,
         namingWarning: String?,
-        footnoteHelp: String? = nil,
         @ViewBuilder details: () -> Details
     ) {
         self.title = title
         self.maintenanceWarning = maintenanceWarning
         self.namingWarning = namingWarning
-        self.footnoteHelp = footnoteHelp
         self.details = details()
-    }
-
-    private var receiptHeaderHelp: String {
-        [
-            maintenanceWarning != nil ? localization.localized("host.save.warning.maintenance") : nil,
-            namingWarning != nil ? localization.localized("host.save.warning.providerName") : nil,
-        ]
-        .compactMap { $0 }
-        .joined(separator: "\n")
     }
 
     package var body: some View {
@@ -567,11 +555,17 @@ package struct TrainerSaveEditorReceiptPanel<Details: View>: View {
                     .font(.callout.weight(.semibold))
                 Spacer()
             }
-            .help(receiptHeaderHelp)
-            VStack(alignment: .leading, spacing: 4) {
-                details
+            details
+            if maintenanceWarning != nil {
+                Text(localization.localized("host.save.warning.maintenance"))
+                    .font(.caption)
+                    .foregroundStyle(theme.warning)
             }
-            .help(footnoteHelp ?? "")
+            if namingWarning != nil {
+                Text(localization.localized("host.save.warning.providerName"))
+                    .font(.caption)
+                    .foregroundStyle(theme.warning)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, theme.rowHorizontalPadding)

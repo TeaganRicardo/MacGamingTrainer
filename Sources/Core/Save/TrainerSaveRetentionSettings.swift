@@ -50,6 +50,11 @@ struct TrainerSaveRetentionSettings: View {
                         enabled: !saving, onEditingChanged: { setEditing("bytes", $0) })
                 }
                 .help(inputHelp)
+                if let invalidHelp {
+                    Text(invalidHelp)
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
+                }
                 if !model.error.isEmpty {
                     Text(localization.presentation(model.error, arguments: model.errorArguments))
                         .font(.caption)

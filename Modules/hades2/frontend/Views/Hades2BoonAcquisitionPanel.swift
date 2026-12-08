@@ -28,6 +28,12 @@ struct Hades2BoonAcquisitionPanel: View {
             acquisitionSettingsRow
         } rows: {
             VStack(alignment: .leading, spacing: 16) {
+                if review != nil {
+                    TrainerInlineNotice(color: theme.warning) {
+                        Text(text("hades2.acquisition.reviewChanged")).font(.caption)
+                    }
+                    .accessibilityIdentifier("hades2.acquisition.review")
+                }
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
@@ -49,8 +55,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         enabled: model.canAcquireChaosPair
                             && chaosBlessingOptions.contains(where: { $0.id == blessing })
                             && chaosCurseOptions.contains(where: { $0.id == curse }),
-                        widthRole: .compactRow,
-                        helpText: review == .chaos ? text("hades2.acquisition.reviewChanged") : nil
+                        widthRole: .compactRow
                     ) {
                         _ = model.acquireChaosPair(
                             blessingReward: blessing,
@@ -95,8 +100,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
                         enabled: model.canAcquireExactReward && exactOption != nil,
-                        widthRole: .compactRow,
-                        helpText: review == .exact ? text("hades2.acquisition.reviewChanged") : nil
+                        widthRole: .compactRow
                     ) {
                         guard let exactOption else { return }
                         _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
@@ -109,8 +113,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
                             enabled: model.canAcquireExactReward,
-                            widthRole: .automatic,
-                            helpText: review == .forceExact ? text("hades2.acquisition.reviewChanged") : nil
+                            widthRole: .automatic
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)

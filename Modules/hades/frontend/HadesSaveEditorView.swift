@@ -245,7 +245,6 @@ struct HadesSaveEditorView: View {
         .labelsHidden()
         .trainerPicker(.rowValue,
             state: model.workspaceID == nil || model.busy ? .unavailable : .interactive)
-        .help(model.domain == .advanced ? text("hades.saveEditor.advancedWarning") : "")
     }
 
     @ViewBuilder
@@ -263,6 +262,17 @@ struct HadesSaveEditorView: View {
                 }
             }
             .font(.caption)
+            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.bottom, theme.compactControlSpacing)
+        }
+        if model.domain == .advanced {
+            TrainerInlineNotice(color: theme.warning) {
+                Text(text("hades.saveEditor.advancedWarning"))
+                    .font(.caption)
+                    .foregroundStyle(theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             .padding(.horizontal, theme.rowHorizontalPadding)
             .padding(.bottom, theme.compactControlSpacing)
         }
@@ -454,8 +464,7 @@ struct HadesSaveEditorView: View {
         return TrainerSaveEditorReceiptPanel(
             title: text("hades.saveEditor.applied"),
             maintenanceWarning: receipt.maintenanceWarning,
-            namingWarning: receipt.namingWarning,
-            footnoteHelp: text(receipt.hot == true ? "hades.saveEditor.hot" : "hades.saveEditor.loadInGame")
+            namingWarning: receipt.namingWarning
         ) {
             if !sourceSummary.isEmpty {
                 Text(text("hades.saveEditor.applyOutcome.sourceTarget", arguments: [
@@ -477,6 +486,8 @@ struct HadesSaveEditorView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
+            Text(text(receipt.hot == true ? "hades.saveEditor.hot" : "hades.saveEditor.loadInGame"))
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -659,6 +670,14 @@ private struct HadesSaveEditorField: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, theme.rowHorizontalPadding)
             }
+            if let warning = row.warning, !warning.isEmpty {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(theme.warning)
+                    .padding(.horizontal, theme.rowHorizontalPadding)
+                    .padding(.bottom, theme.compactControlSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
     private var hasNativeControl: Bool {
@@ -707,13 +726,16 @@ private struct HadesSaveTypedEditor: View {
                 if native {
                     HadesSaveEditorField(model: model, row: row, workspace: workspace)
                 } else {
-                    let typedEditorHelp = [
-                        row.warning.flatMap { $0.isEmpty ? nil : $0 },
-                        text("hades.saveEditor.advancedWarning"),
-                        text("hades.saveEditor.typedHelp"),
-                    ]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                    if let warning = row.warning {
+                        Text(warning).font(.caption).foregroundStyle(theme.warning)
+                    }
+                    TrainerInlineNotice(color: theme.warning) {
+                        Text(text("hades.saveEditor.advancedWarning"))
+                            .font(.caption)
+                            .foregroundStyle(theme.warning)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    let typedEditorHelp = text("hades.saveEditor.typedHelp")
                     if row.operations.contains("append") {
                         TrainerCheckboxControl(
                             title: text("hades.saveEditor.append"),

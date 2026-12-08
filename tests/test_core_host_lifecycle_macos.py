@@ -1177,15 +1177,13 @@ struct Runner {
                 waitWindow(shortcutHost, message: "shortcut settings chrome & registration conflict in \(language)") {
                     hasAXText(expectedTitle, in: shortcutHost)
                         && !hasAXText(expectedHelp, in: shortcutHost)
-                        && !hasAXText(expectedRegFailed, in: shortcutHost)
+                        && hasAXText(expectedRegFailed, in: shortcutHost)
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.enabled == true
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.help == expectedHelp
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedDone)?.enabled == true
                         && nativeAccessibilityControls(shortcutHost).contains {
-                            $0.role == "AXButton"
-                                && $0.identifier == "trainer.shortcut.capture.first"
-                                && ($0.help?.contains(expectedHelp) == true)
-                                && ($0.help?.contains(expectedRegFailed) == true)
+                            $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first"
+                                && $0.help == expectedHelp
                         }
                 }
                 check(namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)!.press(),
@@ -1215,15 +1213,10 @@ struct Runner {
                 app.sendEvent(badKey)
                 let expectedUnrecognized = localization.localized("host.hotkeys.unrecognized")
                 waitWindow(shortcutHost, message: "unrecognized key issue in \(language)") {
-                    !hasAXText(expectedUnrecognized, in: shortcutHost)
-                        && nativeAccessibilityControls(shortcutHost).contains {
-                            $0.role == "AXButton"
-                                && $0.identifier == "trainer.shortcut.capture.first"
-                                && ($0.help?.contains(expectedUnrecognized) == true)
-                        }
+                    hasAXText(expectedUnrecognized, in: shortcutHost)
                 }
 
-                // Send valid chord -> onAssign returns .conflict(actionID: "second") -> exposes host.hotkeys.conflict via AXHelp.
+                // Send valid chord -> onAssign returns .conflict(actionID: "second") -> shows host.hotkeys.conflict.
                 let chordKey = NSEvent.keyEvent(
                     with: .keyDown, location: .zero, modifierFlags: [.control, .option],
                     timestamp: 0, windowNumber: 0, context: nil,
@@ -1235,12 +1228,7 @@ struct Runner {
                     "host.hotkeys.conflict", arguments: ["⌃⌥1", secondTitle]
                 )
                 waitWindow(shortcutHost, message: "capture conflict issue in \(language)") {
-                    !hasAXText(expectedConflict, in: shortcutHost)
-                        && nativeAccessibilityControls(shortcutHost).contains {
-                            $0.role == "AXButton"
-                                && $0.identifier == "trainer.shortcut.capture.first"
-                                && ($0.help?.contains(expectedConflict) == true)
-                        }
+                    hasAXText(expectedConflict, in: shortcutHost)
                 }
                 check(assignedCalls.count == 1 && assignedCalls[0].0 == "first" && assignedCalls[0].1 == "⌃⌥1",
                       "shortcut assign callback received wrong values: \(assignedCalls)")
@@ -1271,12 +1259,7 @@ struct Runner {
                     "host.hotkeys.listenerFailed", arguments: ["-50"]
                 )
                 waitWindow(listenerHost, message: "listenerInitialization failure in \(language)") {
-                    !hasAXText(expectedListenerFailed, in: listenerHost)
-                        && nativeAccessibilityControls(listenerHost).contains {
-                            $0.role == "AXButton"
-                                && $0.identifier == "trainer.shortcut.capture.first"
-                                && ($0.help?.contains(expectedListenerFailed) == true)
-                        }
+                    hasAXText(expectedListenerFailed, in: listenerHost)
                 }
                 listenerWindow.contentView = nil
                 listenerWindow.close()
@@ -1350,17 +1333,12 @@ struct Runner {
                 readOnlyWindow.contentView = readOnlyHost
                 readOnlyWindow.orderBack(nil)
                 waitWindow(readOnlyHost, message: "read-only shortcut settings UI in \(language)") {
-                    !hasAXText(unavailableReason, in: readOnlyHost)
+                    hasAXText(unavailableReason, in: readOnlyHost)
                         && !hasAXText(expectedHelp, in: readOnlyHost)
-                        && !nativeAccessibilityControls(readOnlyHost).contains {
-                            $0.help?.contains(expectedHelp) == true
-                        }
                         && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.enabled == false
                         && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.help == unavailableReason
                         && nativeAccessibilityControls(readOnlyHost).contains {
-                            $0.role == "AXButton"
-                                && $0.identifier == "trainer.shortcut.capture.first"
-                                && !$0.enabled
+                            $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first" && !$0.enabled
                                 && $0.help == unavailableReason
                         }
                         && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)?.enabled == true
@@ -1372,6 +1350,37 @@ struct Runner {
                 }
                 readOnlyWindow.contentView = nil
                 readOnlyWindow.close()
+                pump(0.05)
+
+                // A partially compatible load must stay discoverable while the
+                // profile list is empty, when there is no row to hover.
+                let profileWarning = localization.localized("host.hotkeys.layoutUnavailable")
+                let profileWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                    styleMask: [.titled], backing: .buffered, defer: false
+                )
+                profileWindow.isReleasedWhenClosed = false
+                let profileHost = NSHostingView(rootView:
+                    TrainerProfileManagerView(
+                        labels: TrainerProfileManagerLabels(
+                            title: "Profiles", explanation: "Instructions", name: "Name",
+                            picker: "Profile", save: "Save", load: "Load", empty: "Empty"
+                        ),
+                        entries: [], busy: false, enabled: true, warning: profileWarning,
+                        actions: TrainerProfileManagerActions(
+                            refresh: {}, save: { _, _ in }, load: { _ in }, delete: { _ in }, dismiss: {}
+                        )
+                    )
+                    .environmentObject(localization)
+                    .trainerTheme(.standard)
+                )
+                profileWindow.contentView = profileHost
+                profileWindow.orderBack(nil)
+                waitWindow(profileHost, message: "partial profile-load warning in \(language)") {
+                    hasAXText(profileWarning, in: profileHost)
+                }
+                profileWindow.contentView = nil
+                profileWindow.close()
                 pump(0.05)
             }
         }

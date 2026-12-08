@@ -428,6 +428,9 @@ struct Hades2SaveEditorView: View {
                             .textSelection(.enabled)
                     }
                 }
+                if let reasonHelp {
+                    Text(reasonHelp).font(.caption).foregroundStyle(theme.warning)
+                }
                 editFailure(entry)
             }
             .padding(.horizontal, theme.rowHorizontalPadding)
@@ -570,9 +573,9 @@ struct Hades2SaveEditorView: View {
     private func browseButton(for entry: Hades2SaveEditorEntry, helpText: String? = nil) -> some View {
         TrainerSecondaryActionButton(
             title: text("hades2.saveEditor.workbench.browse"),
-            enabled: !model.busy && !entry.pathAmbiguous,
+            enabled: !model.busy,
             widthRole: .sheet,
-            helpText: entry.pathAmbiguous ? text("hades2.saveEditor.ambiguousPath") : helpText
+            helpText: helpText
         ) {
             if model.selectedDomain == .discover {
                 section = .advanced
@@ -599,7 +602,9 @@ struct Hades2SaveEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help(rowHelp)
-                browseButton(for: entry, helpText: warningHelp)
+                if !entry.pathAmbiguous {
+                    browseButton(for: entry, helpText: warningHelp)
+                }
             } else {
                 if entry.editable { editorControl(entry, warningHelp: rowHelp.isEmpty ? nil : rowHelp) }
                 else {
@@ -608,7 +613,7 @@ struct Hades2SaveEditorView: View {
                         .textSelection(.enabled)
                         .help(rowHelp)
                 }
-                if model.selectedDomain == .discover {
+                if model.selectedDomain == .discover && !entry.pathAmbiguous {
                     browseButton(for: entry, helpText: warningHelp)
                 }
             }
@@ -637,7 +642,16 @@ struct Hades2SaveEditorView: View {
                     .accessibilityIdentifier("hades2.saveEditor.unset." + entry.id)
                 }
             }
+            if let warningHelp {
+                Text(warningHelp).font(.caption).foregroundStyle(theme.warning)
+            }
+            if let reasonHelp {
+                Text(reasonHelp).font(.caption).foregroundStyle(theme.warning)
+            }
             editFailure(entry)
+            if let ambiguousHelp {
+                Text(ambiguousHelp).font(.caption).foregroundStyle(theme.warning)
+            }
         }
     }
 
@@ -796,8 +810,7 @@ struct Hades2SaveEditorView: View {
         return TrainerSaveEditorReceiptPanel(
             title: text("hades2.saveEditor.applyOutcome.title"),
             maintenanceWarning: receipt.maintenanceWarning,
-            namingWarning: receipt.namingWarning,
-            footnoteHelp: text("hades2.saveEditor.applyOutcome.laterSave")
+            namingWarning: receipt.namingWarning
         ) {
             Text(text("hades2.saveEditor.applyOutcome.sourceTarget", arguments: [
                 receipt.source,
@@ -813,6 +826,10 @@ struct Hades2SaveEditorView: View {
             ]))
             .font(.caption)
             .foregroundStyle(.secondary)
+            Text(text("hades2.saveEditor.applyOutcome.laterSave"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
     }
 

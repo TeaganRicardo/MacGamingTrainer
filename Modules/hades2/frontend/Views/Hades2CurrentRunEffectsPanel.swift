@@ -243,6 +243,13 @@ struct Hades2CurrentRunEffectsPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 currentRunTraitCommonControls(managedCurrentRunTrait)
                     .frame(maxWidth: .infinity, alignment: .trailing)
+                if let trait = managedCurrentRunTrait {
+                    ForEach(currentRunTraitLimitations(trait), id: \.self) { limitation in
+                        Text(limitation)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let trait = managedCurrentRunTrait, trait.hasContextualControls {
                     currentRunTraitContextualControls(trait)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,14 +273,14 @@ struct Hades2CurrentRunEffectsPanel: View {
         }
     }
 
-    private func currentRunTraitLevelLimitation(_ trait: CurrentRunTrait?) -> String? {
-        guard let trait, !trait.canIncreaseLevel else { return nil }
-        return Hades2Presentation.traitLimitation(trait.levelReason, using: localization)
-    }
-
-    private func currentRunTraitRarityLimitation(_ trait: CurrentRunTrait?) -> String? {
-        guard let trait, !trait.canSetRarity else { return nil }
-        return Hades2Presentation.traitLimitation(trait.rarityReason, using: localization)
+    private func currentRunTraitLimitations(_ trait: CurrentRunTrait) -> [String] {
+        let level = trait.canIncreaseLevel ? nil : Hades2Presentation.traitLimitation(trait.levelReason, using: localization)
+        let rarity = trait.canSetRarity ? nil : Hades2Presentation.traitLimitation(trait.rarityReason, using: localization)
+        if let level, level == rarity { return [level] }
+        return [
+            level.map { text("hades2.traits.levelLabel") + " · " + $0 },
+            rarity.map { text("hades2.traits.targetRarity") + " · " + $0 },
+        ].compactMap { $0 }
     }
 
     @ViewBuilder
@@ -347,10 +354,8 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private func currentRunTraitCommonControls(_ trait: CurrentRunTrait?) -> some View {
-        let levelLimitation = currentRunTraitLevelLimitation(trait)
-        let rarityLimitation = currentRunTraitRarityLimitation(trait)
-        return HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-            let levelControls = HStack(spacing: 6) {
+        HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
+            HStack(spacing: 6) {
                 Text(text("hades2.traits.levelLabel"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -378,21 +383,15 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.applyLevel"),
                     enabled: trait.map(canApplyTraitLevel) ?? false,
-                    widthRole: .compactRow,
-                    helpText: levelLimitation
+                    widthRole: .compactRow
                 ) {
                     guard let trait else { return }
                     model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
                 }
             }
             .frame(width: TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth), alignment: .trailing)
-            if let levelLimitation, !levelLimitation.isEmpty {
-                levelControls.help(levelLimitation)
-            } else {
-                levelControls
-            }
 
-            let rarityControls = HStack(spacing: 6) {
+            HStack(spacing: 6) {
                 Text(text("hades2.traits.targetRarity"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -416,19 +415,13 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.applyRarity"),
                     enabled: trait.map(canApplyTraitRarity) ?? false,
-                    widthRole: .compactRow,
-                    helpText: rarityLimitation
+                    widthRole: .compactRow
                 ) {
                     guard let trait else { return }
                     model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
                 }
             }
             .frame(width: TrainerManagedRowLayout.pickerAdjustmentWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth), alignment: .trailing)
-            if let rarityLimitation, !rarityLimitation.isEmpty {
-                rarityControls.help(rarityLimitation)
-            } else {
-                rarityControls
-            }
 
             TrainerSecondaryActionButton(
                 title: currentRunTraitRemovalLabel(trait),

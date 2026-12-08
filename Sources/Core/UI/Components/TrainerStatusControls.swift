@@ -94,6 +94,11 @@ struct TrainerConnectionStatusCard: View {
         }
     }
 
+    private var unavailableReasonToken: TrainerTextToken? {
+        guard backendAvailable, case .unavailable(_, let reason) = primaryActionOverride else { return nil }
+        return reason
+    }
+
     func performPrimaryAction() {
         guard primaryActionEnabled else { return }
         if !backendAvailable {
@@ -108,34 +113,38 @@ struct TrainerConnectionStatusCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showsPrimaryButton {
-                let button = TrainerPrimaryActionButton(
-                    title: primaryButtonTitle,
-                    enabled: primaryActionEnabled,
-                    widthRole: .connection,
-                    action: performPrimaryAction
-                )
-                .contentTransition(.opacity)
-                .animation(
-                    TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
-                    value: primaryButtonTitle
-                )
-                if let primaryButtonHelp, !primaryButtonHelp.isEmpty {
-                    button.help(primaryButtonHelp)
-                } else {
-                    button
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                if showsPrimaryButton {
+                    let button = TrainerPrimaryActionButton(
+                        title: primaryButtonTitle,
+                        enabled: primaryActionEnabled,
+                        widthRole: .connection,
+                        action: performPrimaryAction
+                    )
+                    .contentTransition(.opacity)
+                    .animation(
+                        TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                        value: primaryButtonTitle
+                    )
+                    button.help(primaryButtonHelp ?? "")
                 }
+                Spacer(minLength: 8)
+                Button(action: onRefresh) {
+                    Image(systemName: TrainerSemanticIcon.Tool.refreshStatus)
+                        .frame(width: theme.sidebarTrailingColumnWidth)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!backendAvailable || !refreshEnabled)
+                .help(localization.localized("host.refreshStatusHelp"))
+                .accessibilityLabel(localization.localized("host.refreshStatus"))
             }
-            Spacer(minLength: 8)
-            Button(action: onRefresh) {
-                Image(systemName: TrainerSemanticIcon.Tool.refreshStatus)
-                    .frame(width: theme.sidebarTrailingColumnWidth)
-                    .contentShape(Rectangle())
+            if let unavailableReasonToken {
+                Text(localization.string(unavailableReasonToken))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .disabled(!backendAvailable || !refreshEnabled)
-            .help(localization.localized("host.refreshStatusHelp"))
-            .accessibilityLabel(localization.localized("host.refreshStatus"))
         }
     }
 }

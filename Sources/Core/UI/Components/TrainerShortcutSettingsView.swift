@@ -34,7 +34,6 @@ package struct TrainerShortcutSettingsView: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @StateObject private var capture = TrainerShortcutCaptureController()
     @State private var lifetime = TrainerSheetLifetime()
-    @State private var issueActionID: String?
 
     package init(
         isPresented: Binding<Bool>,
@@ -57,7 +56,8 @@ package struct TrainerShortcutSettingsView: View {
     package var body: some View {
         let presentationID = lifetime.id
         let canEdit = editingUnavailableReason == nil
-        let baseHelp = editingUnavailableReason ?? localization.localized("host.hotkeys.help")
+        let instructions = localization.localized("host.hotkeys.help")
+        let shortcutHelp = editingUnavailableReason ?? instructions
         TrainerSheetScaffold(
             title: localization.localized("host.shortcutSettings"),
             icon: TrainerSemanticIcon.Tool.shortcuts, width: 560, minimumWidth: 360
@@ -67,31 +67,28 @@ package struct TrainerShortcutSettingsView: View {
                     guard canEdit, lifetime.accepts(presentationID), isPresented,
                           pageVisibility?.isVisible ?? true else { return }
                     capture.cancel()
-                    issueActionID = nil
                     onReset()
                 }
                 .disabled(!canEdit)
-                .help(baseHelp)
+                .help(shortcutHelp)
             }
         } content: {
+            if let editingUnavailableReason {
+                Text(editingUnavailableReason)
+                    .foregroundStyle(theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: theme.sheetSpacing) {
                     ForEach(entries) { entry in
-                        let rowIssue = rowIssueText(for: entry.id)
-                        let buttonHelp = [baseHelp, rowIssue]
-                            .compactMap { $0 }
-                            .filter { !$0.isEmpty }
-                            .joined(separator: "\n")
                         HStack {
                             Label(entry.title, systemImage: entry.icon)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .help(rowIssue ?? "")
                             Spacer()
                             if entry.isEditable {
                                 Button {
                                     guard canEdit, lifetime.accepts(presentationID), isPresented,
                                           pageVisibility?.isVisible ?? true else { return }
-                                    issueActionID = entry.id
                                     capture.begin(actionID: entry.id, onAssign: onAssign)
                                 } label: {
                                     shortcutLabel(
@@ -104,13 +101,12 @@ package struct TrainerShortcutSettingsView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .disabled(!canEdit)
-                                .help(buttonHelp)
+                                .help(shortcutHelp)
                                 .accessibilityIdentifier("trainer.shortcut.capture." + entry.id)
                             } else {
                                 // Fixed panic bindings are displayed, not clickable.
                                 shortcutLabel(entry.chordText)
                                     .foregroundStyle(.secondary)
-                                    .help(rowIssue ?? "")
                                     .accessibilityIdentifier("trainer.shortcut.fixed." + entry.id)
                             }
                         }
@@ -118,6 +114,14 @@ package struct TrainerShortcutSettingsView: View {
                 }
             }
             .frame(maxHeight: 560)
+            if let message = issueText {
+                Text(message)
+                    .foregroundStyle(theme.warning)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: message)
+            }
         } footer: {
             HStack {
                 Spacer()
@@ -131,24 +135,23 @@ package struct TrainerShortcutSettingsView: View {
             perform: finishSheet
         )
         .onAppear { lifetime.appear() }
-        .onDisappear { lifetime.invalidate(); capture.cancel(); issueActionID = nil }
+        .onDisappear { lifetime.invalidate(); capture.cancel() }
         .onExitCommand {
             // During capture the hotkey controller owns Esc and must not close the sheet.
-            if capture.capturingActionID != nil { capture.cancel(); issueActionID = nil }
+            if capture.capturingActionID != nil { capture.cancel() }
         }
         .onChange(of: isPresented) { _, visible in
             if visible { lifetime.appear() }
-            else { lifetime.invalidate(); capture.cancel(); issueActionID = nil }
+            else { lifetime.invalidate(); capture.cancel() }
         }
         .onChange(of: canEdit) { _, canEdit in
-            if !canEdit { capture.cancel(); issueActionID = nil }
+            if !canEdit { capture.cancel() }
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
                     lifetime.invalidate()
                     capture.cancel()
-                    issueActionID = nil
                     isPresented = false
                 }
             }
@@ -157,9 +160,6 @@ package struct TrainerShortcutSettingsView: View {
             if let selected = capture.capturingActionID, !ids.contains(selected) {
                 capture.cancel()
             }
-            if let issueActionID, !ids.contains(issueActionID) {
-                self.issueActionID = nil
-            }
         }
     }
 
@@ -167,7 +167,6 @@ package struct TrainerShortcutSettingsView: View {
         guard lifetime.isActive, isPresented, capture.capturingActionID == nil else { return }
         lifetime.invalidate()
         capture.cancel()
-        issueActionID = nil
         isPresented = false
     }
 
@@ -177,18 +176,16 @@ package struct TrainerShortcutSettingsView: View {
             .frame(width: theme.shortcutCaptureWidth, alignment: .center)
     }
 
-    private func rowIssueText(for actionID: String) -> String? {
+    private var issueText: String? {
         if let issue = capture.issue {
-            let activeTarget = capture.capturingActionID ?? issueActionID
-            let matchesTarget = activeTarget == nil || activeTarget == actionID
-            let matchesConflict: Bool
-            if case .conflict(_, let conflictID) = issue {
-                matchesConflict = conflictID == actionID
-            } else {
-                matchesConflict = false
-            }
-            if matchesTarget || matchesConflict {
-                return captureIssueText(issue)
+            switch issue {
+            case .unrecognized:
+                return localization.localized("host.hotkeys.unrecognized")
+            case .conflict(let chord, let actionID):
+                let title = entries.first(where: { $0.id == actionID })?.title ?? actionID
+                return localization.localized("host.hotkeys.conflict", arguments: [chord, title])
+            case .rejected(let key):
+                return localization.string(key)
             }
         }
         guard let failure = registrationFailure else { return nil }
@@ -196,24 +193,11 @@ package struct TrainerShortcutSettingsView: View {
         case .listenerInitialization(let status):
             return localization.localized("host.hotkeys.listenerFailed", arguments: [String(status)])
         case .registrationConflicts(let conflicts):
-            guard conflicts.contains(where: { $0.actionID == actionID }) else { return nil }
             let details = conflicts.map { conflict in
                 let title = entries.first(where: { $0.id == conflict.actionID })?.title ?? conflict.actionID
                 return "\(conflict.chordText) \(title) (\(conflict.status))"
             }.joined(separator: ", ")
             return localization.localized("host.hotkeys.registrationFailed", arguments: [details])
-        }
-    }
-
-    private func captureIssueText(_ issue: TrainerShortcutCaptureIssue) -> String {
-        switch issue {
-        case .unrecognized:
-            return localization.localized("host.hotkeys.unrecognized")
-        case .conflict(let chord, let actionID):
-            let title = entries.first(where: { $0.id == actionID })?.title ?? actionID
-            return localization.localized("host.hotkeys.conflict", arguments: [chord, title])
-        case .rejected(let key):
-            return localization.string(key)
         }
     }
 }

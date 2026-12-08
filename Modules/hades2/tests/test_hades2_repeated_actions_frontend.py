@@ -852,12 +852,12 @@ struct Main {
             host.layoutSubtreeIfNeeded()
             pump(0.10)
             let reviewText = localization.string("hades2.acquisition.reviewChanged")
-            check(namedNativeControl(host, role: "AXStaticText", name: reviewText) == nil,
-                  "review warning notice should move to tooltip instead of inline static text")
-            let confirmButton = namedNativeControl(host, role: "AXButton",
-                                                   name: localization.string("hades2.acquisition.confirm"))
-            check(confirmButton?.enabled == true && confirmButton?.help == reviewText,
-                  "Confirm button missing or missing AXHelp during .exact review: \(String(describing: confirmButton?.help))")
+            check(namedNativeControl(host, role: "AXStaticText", name: reviewText) != nil
+                  || nativeAccessibilityControls(host).contains(where: { $0.identifier == "hades2.acquisition.review" }),
+                  "review warning notice did not render")
+            check(namedNativeControl(host, role: "AXButton",
+                                   name: localization.string("hades2.acquisition.confirm"))?.enabled == true,
+                  "Confirm button missing during .exact review")
             model.acquisitionLevel = "2"
             host.layoutSubtreeIfNeeded()
             pump(0.08)
@@ -877,10 +877,9 @@ struct Main {
                   "Force button did not enter .forceExact review in view fixture")
             host.layoutSubtreeIfNeeded()
             pump(0.10)
-            let confirmForceButton = namedNativeControl(host, role: "AXButton",
-                                                        name: localization.string("hades2.acquisition.confirmForce"))
-            check(confirmForceButton?.enabled == true && confirmForceButton?.help == reviewText,
-                  "Confirm Forced Acquisition button missing or missing AXHelp during .forceExact review: \(String(describing: confirmForceButton?.help))")
+            check(namedNativeControl(host, role: "AXButton",
+                                   name: localization.string("hades2.acquisition.confirmForce"))?.enabled == true,
+                  "Confirm Forced Acquisition button missing during .forceExact review")
             try "disconnected".write(to: worldModeURL, atomically: true, encoding: .utf8)
             model.refreshFromHost()
             let disconnectDeadline = Date().addingTimeInterval(5)

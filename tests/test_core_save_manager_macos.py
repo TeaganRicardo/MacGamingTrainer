@@ -1355,8 +1355,10 @@ enum RetentionJourney {
         let saveButton = namedNativeControl(sheetContent, role: "AXButton", name: saveTitle)
         check(saveButton?.enabled == false,
               "invalid count left the actual Save Policy button enabled")
-        check(saveButton?.help == localization.localized("host.save.retention.invalid"),
+        let invalidPolicy = localization.localized("host.save.retention.invalid")
+        check(saveButton?.help == invalidPolicy,
               "disabled Save Policy button missing invalid policy AXHelp: \(String(describing: saveButton?.help))")
+        check(hasText(sheetContent, invalidPolicy), "invalid policy reason is not visible without hover")
         check(requests("core.save.set_retention", log: log).isEmpty, "Return unexpectedly saved invalid policy")
         edit(count, in: sheet, text: "3", submit: true)
         check(count.currentEditor() == nil && count.stringValue == "3", "Return did not commit the native count field")

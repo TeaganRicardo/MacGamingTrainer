@@ -2435,12 +2435,7 @@ struct Main {
         advancedWindow.contentView = advancedHost
         pumpUntil {
             advancedHost.layoutSubtreeIfNeeded()
-            return nativeAccessibilityControls(advancedHost).contains {
-                $0.help?.contains("Fixture read-only table") == true
-            }
-        }
-        if namedNativeControl(advancedHost, role: "AXStaticText", name: "Fixture read-only table") != nil {
-            fail("readOnlyReason unexpectedly rendered inline in Hades2SaveAdvancedValueView")
+            return namedNativeControl(advancedHost, role: "AXStaticText", name: "Fixture read-only table") != nil
         }
         let keyField = fields(advancedHost).first { $0.placeholderString == localization.string("hades2.saveEditor.advanced.key") }
         let memberField = fields(advancedHost).first { $0.placeholderString == localization.string("hades2.saveEditor.advanced.memberValue") }

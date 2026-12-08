@@ -382,9 +382,7 @@ package struct TrainerSaveEditorView: View {
         TrainerSaveEditorReceiptPanel(
             title: text("host.saveEditor.applied"),
             maintenanceWarning: receipt.maintenanceWarning,
-            namingWarning: receipt.namingWarning,
-            footnoteHelp: text(receipt.runtimeReloaded == true ? "host.saveEditor.runtimeReloaded" :
-                               receipt.hot == true ? "host.saveEditor.hot" : "host.saveEditor.loadInGame")
+            namingWarning: receipt.namingWarning
         ) {
             Text(receipt.target.id).font(.caption).textSelection(.enabled)
             Text("SHA-256 · " + receipt.installedSHA256)
@@ -395,6 +393,11 @@ package struct TrainerSaveEditorView: View {
                     .font(.caption)
                     .textSelection(.enabled)
             }
+            Text(text(receipt.runtimeReloaded == true ? "host.saveEditor.runtimeReloaded" :
+                      receipt.hot == true ? "host.saveEditor.hot" : "host.saveEditor.loadInGame"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -466,6 +469,14 @@ private struct TrainerSaveEditorFieldRow: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, theme.rowHorizontalPadding)
+            }
+            if let warning = row.warning, !warning.isEmpty {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(theme.warning)
+                    .padding(.horizontal, theme.rowHorizontalPadding)
+                    .padding(.bottom, theme.compactControlSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onChange(of: model.editRevision) { _, _ in
@@ -731,13 +742,14 @@ private struct TrainerSaveJSONSheet: View {
                     .foregroundStyle(.secondary)
             }
         } content: {
-            let editorHelp = [
-                row.warning.flatMap { $0.isEmpty ? nil : $0 },
-                text("host.saveEditor.jsonHelp"),
-            ]
-            .compactMap { $0 }
-            .joined(separator: "\n")
+            let editorHelp = text("host.saveEditor.jsonHelp")
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+                if let warning = row.warning, !warning.isEmpty {
+                    Text(warning)
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 TrainerSaveJSONEditorView(
                     title: row.name,
                     text: $json,

@@ -117,7 +117,7 @@ package struct TrainerProfileManagerView: View {
             }.disabled(!canAct)
         } content: {
             HStack(spacing: 10) {
-                TrainerTextField(title: labels.name, text: $selection.draftName)
+                TrainerTextField(title: labels.name, text: $selection.draftName, helpText: labels.explanation)
                     .frame(maxWidth: .infinity)
                 TrainerPrimaryActionButton(title: labels.save,
                     enabled: canAct && !selection.trimmedName.isEmpty,
@@ -127,44 +127,37 @@ package struct TrainerProfileManagerView: View {
                         selection.completeSave(request, succeeded: succeeded)
                     }
                 }
+                .help(labels.explanation)
             }
-            .help(labels.explanation)
             Divider()
             let newerExplanation = localization.localized("host.profile.newerExplanation")
-            let loadHelp = [
-                selectedEntry?.isNewer == true ? newerExplanation : nil,
-                warning.isEmpty ? nil : warning,
-            ].compactMap { $0 }.joined(separator: "\n")
+            let loadHelp = selectedEntry?.isNewer == true ? newerExplanation : ""
             VStack(alignment: .leading, spacing: theme.sheetSpacing) {
                 if entries.isEmpty {
                     TrainerEmptyState(text: labels.empty).transition(.opacity)
                 } else {
-                    VStack(alignment: .leading, spacing: theme.sheetSpacing) {
-                        Picker(labels.picker, selection: $selection.selectedID) {
-                            ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
+                    Picker(labels.picker, selection: $selection.selectedID) {
+                        ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
+                    }
+                    .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
+                    HStack {
+                        TrainerPrimaryActionButton(title: labels.load,
+                            enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
+                            widthRole: .sheet) {
+                            guard lifetime.accepts(presentationID), canUseSelection, loadEnabled,
+                                  let selectedEntry, !selectedEntry.isNewer else { return }
+                            actions.load(selectedEntry.name)
                         }
-                        .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
-                        .help(warning)
-                        HStack {
-                            TrainerPrimaryActionButton(title: labels.load,
-                                enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
-                                widthRole: .sheet) {
-                                guard lifetime.accepts(presentationID), canUseSelection, loadEnabled,
-                                      let selectedEntry, !selectedEntry.isNewer else { return }
-                                actions.load(selectedEntry.name)
-                            }
-                            .help(loadHelp)
-                            Button(role: .destructive) {
-                                guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
-                                if selectedEntry.isNewer { newerToDelete = selectedEntry }
-                                else { actions.delete(selectedEntry.name) }
-                            } label: {
-                                Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
-                            }
-                            .disabled(!canUseSelection)
-                            .help(warning)
-                            Spacer()
+                        .help(loadHelp)
+                        Button(role: .destructive) {
+                            guard lifetime.accepts(presentationID), canUseSelection, let selectedEntry else { return }
+                            if selectedEntry.isNewer { newerToDelete = selectedEntry }
+                            else { actions.delete(selectedEntry.name) }
+                        } label: {
+                            Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
                         }
+                        .disabled(!canUseSelection)
+                        Spacer()
                     }
                     if let entry = selectedEntry, entry.isNewer, let manage = actions.manageNewer {
                         HStack {
@@ -187,20 +180,28 @@ package struct TrainerProfileManagerView: View {
                             }
                             .disabled(!canAct || selection.trimmedName.isEmpty
                                       || entry.name.utf8.elementsEqual(selection.trimmedName.utf8))
-                            .help(newerExplanation + "\n" + localization.localized("host.profile.copyHelp"))
+                            .help(localization.localized("host.profile.copyHelp"))
                         }
+                    }
+                    if selectedEntry?.isNewer == true {
+                        Text(newerExplanation)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .frame(minHeight: 104, alignment: .topLeading)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: entries.isEmpty)
-            let message = exportError ? localization.localized("host.profile.exportFailed") : error
+            let message = [exportError ? localization.localized("host.profile.exportFailed") : error, warning]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
             Text(message).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(minHeight: 18, alignment: .leading)
                 .accessibilityHidden(message.isEmpty)
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: error)
+                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: message)
         } footer: {
             HStack {
                 Spacer()
