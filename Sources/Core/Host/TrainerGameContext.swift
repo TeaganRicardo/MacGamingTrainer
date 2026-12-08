@@ -86,6 +86,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private var previousBackendAvailable: Bool
     private var previousConnected: Bool
     private var terminationRequested = false
+    private let backendScriptURL: URL?
+    private var backendStartAttempted = false
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
     package convenience init() {
@@ -98,7 +100,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                 processName: target.targetProcessName, bundleIdentifier: target.targetBundleIdentifier,
                 executablePathSuffix: target.targetExecutablePathSuffix
             )
-        }))
+        }), startsBackendOnDemand: true)
     }
 
     package convenience init(localization: TrainerLocalizationStore) {
@@ -112,9 +114,11 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         logSink: TrainerLogSink? = nil,
         targetMonitor: TrainerTargetProcessMonitor? = nil,
         localization: TrainerLocalizationStore? = nil,
+        startsBackendOnDemand: Bool = false,
         makeModel: ((TrainerModuleServices) -> Module.Model)? = nil
     ) {
         let descriptor = Module.descriptor
+        self.backendScriptURL = backendScriptURL
         let monitor = targetMonitor ?? TrainerTargetProcessMonitor(
             processName: descriptor.targetProcessName,
             bundleIdentifier: descriptor.targetBundleIdentifier,
@@ -175,21 +179,39 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             registerPresentation(localization)
         }
         if session.isStarted {
+            backendStartAttempted = true
             modelChanged()
-        } else {
-            startBackend(scriptURL: backendScriptURL)
+        } else if !startsBackendOnDemand || target.isRunning
+                    // A restore staged in an earlier session is applied once the
+                    // worker is available and the game is stopped (`modelChanged`).
+                    // Start for it at launch, so the game cannot load its old save.
+                    || descriptor.supportsSaveManagement && TrainerSaveManagerModel.restoreIsStaged(gameID: descriptor.id) {
+            startBackendIfNeeded()
         }
     }
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
     var canTerminate: Bool { !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll }
 
-    private func startBackend(scriptURL: URL?) {
+    /// The App starts a game's worker the first time it is needed, not at
+    /// launch (#1205): when its page is selected, which every Host action
+    /// requires, when its target process is observed running, or at launch
+    /// for a restore staged on disk. It starts once; later recovery is
+    /// `restartBackend`. A worker that starts late is not a new game process,
+    /// so starting one leaves the target lifetime and its trust gate alone.
+    func startBackendIfNeeded() {
+        guard !terminationRequested, startBackend() else { return }
+        model.backendDidStart()
+    }
+
+    private func startBackend() -> Bool {
+        guard !backendStartAttempted else { return false }
+        backendStartAttempted = true
         let logSink = services.logSink
         do {
             try session.start(
                 descriptor: services.descriptor,
-                backendScriptURL: scriptURL,
+                backendScriptURL: backendScriptURL,
                 applyPayload: { [weak self] in self?.applyBackendPayload($0) },
                 resetGameState: { [weak model, feedback = services.feedback] in
                     feedback.clearNotice()
@@ -198,9 +220,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                 log: { logSink.append($0) },
                 backendLog: { logSink.append($0, source: "BACKEND") }
             )
-            model.backendDidStart()
+            return true
         } catch {
             // The session publishes the startup failure and records diagnostics.
+            return false
         }
     }
 
@@ -463,6 +486,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         } else {
             session.invalidateTargetObservation()
         }
+        // After the lifetime update, so the worker's first reads belong to it.
+        if observed.isRunning { startBackendIfNeeded() }
         if !observed.isRunning, services.descriptor.supportsSaveManagement, backendStatus.backendAvailable {
             saveManager.applyStagedIfPossible()
         }
@@ -513,9 +538,23 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 
     func beginTermination() {
         terminationRequested = true
+        // A clean quit must reset settings left by an earlier session even
+        // if this one never selected the game. Start only the transport so
+        // quit can use the module reset without running its startup reads.
+        if !backendStartAttempted, session.targetOwnershipIssue == nil, hasSettingsToResetOnQuit {
+            _ = startBackend()
+        }
         model.beginTerminationFromHost()
         session.beginTermination()
         toolWindows.setInteractionEnabled(false)
+    }
+
+    private var hasSettingsToResetOnQuit: Bool {
+        let dataDirectory = TrainerLogSink.moduleLogDirectory(gameID: services.descriptor.id)
+            .deletingLastPathComponent()
+        return Module.quitResetSettingsPaths.contains {
+            FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
+        }
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
@@ -546,6 +585,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let terminate: (@escaping () -> Void) -> Void
     private let closeWindows: () -> Void
     private let registerPresentationResolver: (TrainerLocalizationStore) -> Void
+    private let startBackend: () -> Void
     private var subscription: AnyCancellable?
 
     package init<Module>(_ context: TrainerGameContext<Module>) {
@@ -565,6 +605,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         closeWindows = context.toolWindows.closeAll
         suspendInteraction = context.beginTermination
         registerPresentationResolver = context.registerPresentation
+        startBackend = context.startBackendIfNeeded
         subscription = context.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
@@ -575,6 +616,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         sidebarCard(selected, onSelect)
     }
     func pageVisibilityChanged(_ visible: Bool) { setPageVisible(visible) }
+    func startBackendIfNeeded() { startBackend() }
 
     package func typed<Module: TrainerGameModule>(as module: Module.Type) -> TrainerGameContext<Module>? {
         storage as? TrainerGameContext<Module>
@@ -598,12 +640,14 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             // visibility. A captured old-page callback cannot scroll it later.
             contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
             if !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
+            context(id: selectedGameID)?.startBackendIfNeeded()
             if !terminationRequested { GlobalHotkeys.selectGame(selectedGameID) }
         }
     }
     /// Games whose page has been selected since launch. A page is built on its
     /// first selection and then stays mounted, so launch builds one page and a
-    /// page the player returns to keeps its drafts.
+    /// page the player returns to keeps its drafts. Selection also starts the
+    /// game's worker, so launch starts one for the selected game.
     @Published package private(set) var mountedGameIDs: Set<String>
     private var subscriptions: Set<AnyCancellable> = []
     @Published package private(set) var terminationRequested = false
@@ -619,6 +663,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         selectedGameID = contexts[0].id
         mountedGameIDs = [contexts[0].id]
         contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
+        contexts[0].startBackendIfNeeded()
         GlobalHotkeys.selectGame(selectedGameID)
         for context in contexts {
             context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in

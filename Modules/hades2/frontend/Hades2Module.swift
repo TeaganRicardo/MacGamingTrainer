@@ -7,6 +7,8 @@ struct Hades2GameModule: TrainerGameModule {
     static let presentation = TrainerGamePresentation(
         moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns"
     )
+    // The backend migrates the legacy root file when it starts.
+    static let quitResetSettingsPaths = ["\(descriptor.id)/desired-state.json", "desired-state.json"]
 
     /// Hades-owned presentation namespace. The Host registers this so it can
     /// resolve Hades model tokens without Core learning any Hades vocabulary.
