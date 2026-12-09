@@ -4,23 +4,45 @@ Only text/resource discovery belongs here; trainer preparation and save restore
 do not depend on localization.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 from pathlib import Path
+import threading
 
 from .config import GAME_APP
 
 _DEFAULT_GAME_APP = GAME_APP
+_CACHE_LOCK = threading.RLock()
 _OFFICIAL_TEXT_CACHE = {}
 _OFFICIAL_DESCRIPTION_CACHE = {}
 _RESOLVED_GAME_APP = None
+_PREWARMED_GAMES = set()
+_SIGNATURE_SCOPE = ContextVar("hades2_localization_signature_scope", default=None)
+
+
+@contextmanager
+def signature_scope():
+    """Deduplicate repeated SJSON/Lua stat signature checks within one localization pass."""
+    current = _SIGNATURE_SCOPE.get()
+    if current is not None:
+        yield current
+        return
+    token = _SIGNATURE_SCOPE.set({})
+    try:
+        yield _SIGNATURE_SCOPE.get()
+    finally:
+        _SIGNATURE_SCOPE.reset(token)
 
 
 def invalidate_display_names():
     """A new resident/source generation must resolve installed text afresh."""
     global _RESOLVED_GAME_APP
-    _RESOLVED_GAME_APP = None
-    _OFFICIAL_TEXT_CACHE.clear()
-    _OFFICIAL_DESCRIPTION_CACHE.clear()
+    with _CACHE_LOCK:
+        _RESOLVED_GAME_APP = None
+        _OFFICIAL_TEXT_CACHE.clear()
+        _OFFICIAL_DESCRIPTION_CACHE.clear()
+        _PREWARMED_GAMES.clear()
 
 
 def _resolve_game_app(game_path=None):
@@ -29,20 +51,22 @@ def _resolve_game_app(game_path=None):
         return Path(game_path)
     if GAME_APP != _DEFAULT_GAME_APP:
         return Path(GAME_APP)
-    # Some tests clear _OFFICIAL_TEXT_CACHE directly without calling invalidate_display_names().
-    if not _OFFICIAL_TEXT_CACHE:
-        _RESOLVED_GAME_APP = None
-    if _RESOLVED_GAME_APP is not None:
-        if _RESOLVED_GAME_APP.exists():
-            return _RESOLVED_GAME_APP
-        invalidate_display_names()
+    with _CACHE_LOCK:
+        # Some tests clear _OFFICIAL_TEXT_CACHE directly without calling invalidate_display_names().
+        if not _OFFICIAL_TEXT_CACHE:
+            _RESOLVED_GAME_APP = None
+        if _RESOLVED_GAME_APP is not None:
+            if _RESOLVED_GAME_APP.exists():
+                return _RESOLVED_GAME_APP
+            invalidate_display_names()
     from .preparation import resolve_paths
 
     # Unpinned live lookups prefer the active game bundle. Offline Save Editor
     # callers resolve their install without a process probe and pass it explicitly.
     game = resolve_paths()[0]
-    if game.exists():
-        _RESOLVED_GAME_APP = game
+    with _CACHE_LOCK:
+        if game.exists():
+            _RESOLVED_GAME_APP = game
     return game
 
 
@@ -207,6 +231,9 @@ def _load_garden_seed_grow_times(paths):
 
 
 def _source_signature(paths):
+    scope = _SIGNATURE_SCOPE.get()
+    if scope is not None and paths in scope:
+        return scope[paths]
     signature = []
     for path in paths:
         try:
@@ -214,7 +241,10 @@ def _source_signature(paths):
             signature.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size))
         except OSError:
             signature.append(None)
-    return tuple(signature)
+    result = tuple(signature)
+    if scope is not None:
+        scope[paths] = result
+    return result
 
 
 class _DescriptionIndex:
@@ -257,13 +287,14 @@ class _DescriptionIndex:
 
 def _load_official_display_names(language, game):
     cache_key = (str(game), language)
-    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
-    if index is not None and index.source_signature != _source_signature(index.source_paths):
-        _OFFICIAL_DESCRIPTION_CACHE.pop(cache_key, None)
-        _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
-    cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    with _CACHE_LOCK:
+        index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+        if index is not None and index.source_signature != _source_signature(index.source_paths):
+            _OFFICIAL_DESCRIPTION_CACHE.pop(cache_key, None)
+            _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
+        cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     names = {}
     if not game.exists():
         return names
@@ -359,8 +390,7 @@ def _load_official_display_names(language, game):
         names[identifier] = _clean_display_name(title.replace('{!Icons.Omega}', 'Ω'))
 
     if names or descriptions:
-        _OFFICIAL_TEXT_CACHE[cache_key] = names
-        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
+        description_index = _DescriptionIndex(
             descriptions,
             description_parents,
             names,
@@ -369,7 +399,32 @@ def _load_official_display_names(language, game):
             tuple(sorted(source_paths)),
             garden_seed_grow_times,
         )
+        with _CACHE_LOCK:
+            _OFFICIAL_TEXT_CACHE[cache_key] = names
+            _OFFICIAL_DESCRIPTION_CACHE[cache_key] = description_index
     return names
+
+
+def prewarm_async(game_path=None):
+    """Parse game text tables in the background so first status localization is instant."""
+    game = _resolve_game_app(game_path)
+    key = str(game)
+    with _CACHE_LOCK:
+        if key in _PREWARMED_GAMES or not game.exists():
+            return
+        if (key, 'zh-CN') in _OFFICIAL_TEXT_CACHE and (key, 'en') in _OFFICIAL_TEXT_CACHE:
+            _PREWARMED_GAMES.add(key)
+            return
+        _PREWARMED_GAMES.add(key)
+
+    def _warm():
+        try:
+            _load_official_display_names('zh-CN', game)
+            _load_official_display_names('en', game)
+        except OSError:
+            pass
+
+    threading.Thread(target=_warm, name='mgt-h2-localization-prewarm', daemon=True).start()
 
 
 def official_display_names(identifiers, language='zh-CN', game_path=None):
@@ -382,7 +437,9 @@ def official_descriptions(identifiers, language='zh-CN', game_path=None):
     game = _resolve_game_app(game_path)
     cache_key = (str(game), language)
     _load_official_display_names(language, game)
-    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
-    if index is None or cache_key not in _OFFICIAL_TEXT_CACHE:
+    with _CACHE_LOCK:
+        index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+        text_present = cache_key in _OFFICIAL_TEXT_CACHE
+    if index is None or not text_present:
         return {}
     return {identifier: value for identifier in identifiers if (value := index.get(identifier)) is not None}

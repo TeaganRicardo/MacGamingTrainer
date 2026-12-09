@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import importlib
 import logging
-import subprocess
-import sys
-import time
 from contextlib import contextmanager
 from pathlib import Path
+import time
 
 from core.process_time_warp import ProcessTimeWarpError
+from debugger.lldb_python import import_sidecar_lldb
 
 
 class LLDBProcessTimeWarpDriver:
     def __init__(self, transport, lldb_module=None):
         self.transport = transport
         self._lldb_module = lldb_module
+        self._helper_modules = {}
+        self._export_cache = {}
 
     @property
     def pid(self):
@@ -28,13 +28,7 @@ class LLDBProcessTimeWarpDriver:
     def _lldb(self):
         if self._lldb_module is not None:
             return self._lldb_module
-        try:
-            module = importlib.import_module("lldb")
-        except ImportError:
-            path = subprocess.check_output(['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=10).strip()
-            if path and path not in sys.path:
-                sys.path.insert(0, path)
-            module = importlib.import_module("lldb")
+        module = import_sidecar_lldb(10)
         self._lldb_module = module
         return module
 
@@ -89,9 +83,20 @@ class LLDBProcessTimeWarpDriver:
                     diagnostic="Debugger target is unavailable.",
                 )
             return None
+        target_key = id(target)
+        cached = self._export_cache.get((target_key, name))
+        if cached is not None:
+            return cached
+        helper_module = self._helper_modules.get(target_key)
+        modules = []
+        if helper_module is not None and helper_module.IsValid():
+            modules.append(helper_module)
+        else:
+            for index in range(target.GetNumModules()):
+                modules.append(target.GetModuleAtIndex(index))
         addresses = set()
-        for index in range(target.GetNumModules()):
-            module = target.GetModuleAtIndex(index)
+        matched_modules = []
+        for module in modules:
             for candidate in (name, "_" + name):
                 symbol = module.FindSymbol(candidate, lldb.eSymbolTypeCode)
                 if not symbol.IsValid():
@@ -99,8 +104,13 @@ class LLDBProcessTimeWarpDriver:
                 address = symbol.GetStartAddress().GetLoadAddress(target)
                 if address not in (0, lldb.LLDB_INVALID_ADDRESS):
                     addresses.add(address)
+                    matched_modules.append(module)
         if len(addresses) == 1:
-            return addresses.pop()
+            resolved = addresses.pop()
+            if len(matched_modules) == 1:
+                self._helper_modules[target_key] = matched_modules[0]
+            self._export_cache[(target_key, name)] = resolved
+            return resolved
         if required:
             detail = "not found" if not addresses else "resolved ambiguously"
             raise ProcessTimeWarpError(
@@ -126,6 +136,11 @@ class LLDBProcessTimeWarpDriver:
                 diagnostic=f"Time Warp helper is missing: {path}",
             )
         lldb = self._lldb()
+        target = self.transport.target
+        if target is not None:
+            self._helper_modules.pop(id(target), None)
+            for key in [k for k in self._export_cache if k[0] == id(target)]:
+                del self._export_cache[key]
         error = lldb.SBError()
         token = self.transport.process.LoadImage(lldb.SBFileSpec(str(path)), error)
         if error.Fail() or token == lldb.LLDB_INVALID_IMAGE_TOKEN:
@@ -135,6 +150,12 @@ class LLDBProcessTimeWarpDriver:
                 arguments=(str(error),),
                 diagnostic="Time Warp helper load failed: " + str(error),
             )
+        if target is not None:
+            find_module = getattr(target, "FindModule", None)
+            if callable(find_module):
+                found = find_module(lldb.SBFileSpec(str(path.resolve())))
+                if found.IsValid():
+                    self._helper_modules[id(target)] = found
         if not self.helper_present():
             raise ProcessTimeWarpError(
                 "time_warp_load_failed",

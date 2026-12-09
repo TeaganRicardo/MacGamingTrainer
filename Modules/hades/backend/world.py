@@ -37,14 +37,28 @@ def world_descriptions():
     return _DATA['descriptions']
 
 
+_RUNTIME_DEFINITIONS = None
+_RUNTIME_DEFINITIONS_IDENTITY = None
+
+
 def runtime_definitions():
-    return {
-        identifier: {key: value for key, value in row.items() if key not in _PRESENTATION_FIELDS}
-        for identifier, row in REWARDS.items()
-    }
+    global _RUNTIME_DEFINITIONS
+    if _RUNTIME_DEFINITIONS is None:
+        _RUNTIME_DEFINITIONS = {
+            identifier: {key: value for key, value in row.items() if key not in _PRESENTATION_FIELDS}
+            for identifier, row in REWARDS.items()
+        }
+    return {identifier: row.copy() for identifier, row in _RUNTIME_DEFINITIONS.items()}
 
 
 def runtime_definitions_identity(definitions):
+    global _RUNTIME_DEFINITIONS_IDENTITY
+    if _RUNTIME_DEFINITIONS_IDENTITY is None:
+        base = runtime_definitions() if _RUNTIME_DEFINITIONS is None else _RUNTIME_DEFINITIONS
+        canonical = json.dumps(base, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        _RUNTIME_DEFINITIONS_IDENTITY = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+    if definitions == _RUNTIME_DEFINITIONS:
+        return _RUNTIME_DEFINITIONS_IDENTITY
     canonical = json.dumps(definitions, sort_keys=True, separators=(',', ':'), allow_nan=False)
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 

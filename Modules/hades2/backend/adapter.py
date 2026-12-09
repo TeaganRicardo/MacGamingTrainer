@@ -1158,6 +1158,7 @@ class Hades2Adapter(GameAdapter):
                 set_game_path = getattr(self.runtime, 'set_game_path', None)
                 if callable(set_game_path):
                     set_game_path(self._game_path)
+                localization.prewarm_async(self._game_path)
             version = str(identity['version'])
             self.state.update(
                 version=version if version.startswith('1.') else '1.' + version,
@@ -1216,6 +1217,9 @@ class Hades2Adapter(GameAdapter):
             self.state['status'] = 'not_running'
         elif not self.state['connected']:
             self.state['status'] = 'disconnected'
+            prewarm = getattr(getattr(self.runtime, '_transport', None), 'prewarm', None)
+            if callable(prewarm):
+                prewarm(pid)
         if not self.state['connected']:
             self.state['scene'] = 'unknown'
             self.state['capabilities'] = disconnected_capabilities()

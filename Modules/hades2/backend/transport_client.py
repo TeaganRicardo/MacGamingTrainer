@@ -8,13 +8,37 @@ all LLDB methods, failure meaning and runtime state remain Hades-owned here.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
+import struct
+import sys
+import threading
+import time
 
 from core.adapter import AdapterError
+from core.mailbox_rendezvous import (
+    MGT_RDV_OK,
+    MGT_RDV_RESTART_REQUIRED,
+    MGT_RDV_WAITING,
+    MailboxRendezvousClient,
+    RendezvousMismatchError,
+    RendezvousProtocolError,
+    parse_uuid_bytes,
+    pid_alive,
+    rendezvous_socket_path,
+    slice_uuid_bytes,
+)
+from core.process_time_warp import ProcessTimeWarpController, ProcessTimeWarpError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
 
-from .config import BACKEND_ROOT, LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS
+from .config import (
+    BACKEND_ROOT,
+    LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS,
+    MODULE_NATIVE_DIR,
+    SUPPORTED_BUILD,
+)
+from .mailbox import Hades2CommandMailbox
 from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
@@ -37,11 +61,41 @@ _TERMINAL_CLEANUP_METHODS = frozenset(
 class _LLDBWorkerClient:
     def __init__(self, sidecar=None, on_state=None):
         self._sidecar = sidecar or self._make_sidecar()
+        self._using_default_sidecar = sidecar is None and type(self)._make_sidecar is _DEFAULT_MAKE_SIDECAR
         self._on_state = on_state
+        self._lock = threading.RLock()
         self._hello_complete = False
+        self._supports_bootstrap = False
+        self._prewarm_started = False
         self._terminal_error = None
         self._semantic_terminal_error = None
         self._initial_attach_reply_lost = False
+
+    @property
+    def supports_bootstrap(self):
+        return self._supports_bootstrap
+
+    @property
+    def uses_default_sidecar(self):
+        return self._using_default_sidecar and isinstance(self._sidecar, JsonLineSidecarClient)
+
+    def prewarm_async(self):
+        with self._lock:
+            if not self.uses_default_sidecar or self._prewarm_started or self._hello_complete or self.terminal:
+                return
+            self._prewarm_started = True
+
+        def _warm():
+            with self._lock:
+                if self.terminal or self._hello_complete:
+                    return
+                try:
+                    self._start()
+                except AdapterError:
+                    pass
+
+        thread = threading.Thread(target=_warm, name="mgt-h2-sidecar-prewarm", daemon=True)
+        thread.start()
 
     @staticmethod
     def _make_sidecar():
@@ -127,7 +181,11 @@ class _LLDBWorkerClient:
                 allow_start=False,
             )
         except (SidecarStartError, SidecarTerminalError) as error:
-            if method == "transport.attach" and isinstance(error, SidecarTerminalError) and not error.outcome_unknown:
+            if (
+                method in ("transport.attach", "transport.bootstrap_mailbox")
+                and isinstance(error, SidecarTerminalError)
+                and not error.outcome_unknown
+            ):
                 # The worker was terminated without acknowledging a pre-session
                 # attach. No Lua or Time Warp mutation crossed this IPC seam.
                 # Only a *later explicit attach* may create a fresh worker.
@@ -135,29 +193,32 @@ class _LLDBWorkerClient:
             self._raise_sidecar_failure(error)
 
     def _start(self):
-        if self._terminal_error is not None:
-            raise self._terminal_error
-        if self._semantic_terminal_error is not None:
-            if self.cleanup_available:
+        with self._lock:
+            if self._terminal_error is not None:
+                raise self._terminal_error
+            if self._semantic_terminal_error is not None:
+                if self.cleanup_available:
+                    return
+                raise self._semantic_terminal_error
+            if self._hello_complete and self._sidecar.started:
                 return
-            raise self._semantic_terminal_error
-        if self._hello_complete and self._sidecar.started:
-            return
-        try:
-            response = self._sidecar.request("hello", {})
-        except (SidecarStartError, SidecarTerminalError) as error:
-            self._raise_sidecar_failure(error)
+            try:
+                response = self._sidecar.request("hello", {})
+            except (SidecarStartError, SidecarTerminalError) as error:
+                self._raise_sidecar_failure(error)
 
-        result = response.get("result")
-        if not isinstance(result, dict) or result.get("protocolVersion") != _WORKER_PROTOCOL_VERSION:
-            self._sidecar.close()
-            self._hello_complete = False
-            raise AdapterError(
-                "debugger_protocol",
-                "hades2.error.debuggerProtocol",
-                diagnostic=f"worker hello={result!r}",
-            )
-        self._hello_complete = True
+            result = response.get("result")
+            if not isinstance(result, dict) or result.get("protocolVersion") != _WORKER_PROTOCOL_VERSION:
+                self._sidecar.close()
+                self._hello_complete = False
+                self._supports_bootstrap = False
+                raise AdapterError(
+                    "debugger_protocol",
+                    "hades2.error.debuggerProtocol",
+                    diagnostic=f"worker hello={result!r}",
+                )
+            self._supports_bootstrap = result.get("supportsBootstrap") is True
+            self._hello_complete = True
 
     def _protocol_failure(self, method, detail):
         try:
@@ -232,27 +293,31 @@ class _LLDBWorkerClient:
                 # sidecar only terminalizes itself for IPC trust failures.
                 self._semantic_terminal_error = raised
             raise raised
-        if method == "transport.attach":
+        if method in ("transport.attach", "transport.bootstrap_mailbox"):
             self._initial_attach_reply_lost = False
         return response.get("result"), response.get("state")
 
     def reopen_after_initial_attach_loss(self):
         """Discard a dead pre-session worker on the next explicit attach only."""
-        if (
-            not self._initial_attach_reply_lost
-            or self._terminal_error is None
-            or self._terminal_error.code != "restart_required"
-        ):
-            return False
-        # Generic sidecar loss already terminated the old worker. A fresh
-        # attach must independently pass the native debugger's ownership and
-        # permission checks; we do not assume that a prior attach completed.
-        self._sidecar.close()
-        self._sidecar = self._make_sidecar()
-        self._hello_complete = False
-        self._terminal_error = None
-        self._initial_attach_reply_lost = False
-        return True
+        with self._lock:
+            if (
+                not self._initial_attach_reply_lost
+                or self._terminal_error is None
+                or self._terminal_error.code != "restart_required"
+            ):
+                return False
+            # Generic sidecar loss already terminated the old worker. A fresh
+            # attach must independently pass the native debugger's ownership and
+            # permission checks; we do not assume that a prior attach completed.
+            self._sidecar.close()
+            self._sidecar = self._make_sidecar()
+            self._using_default_sidecar = type(self)._make_sidecar is _DEFAULT_MAKE_SIDECAR
+            self._hello_complete = False
+            self._supports_bootstrap = False
+            self._prewarm_started = False
+            self._terminal_error = None
+            self._initial_attach_reply_lost = False
+            return True
 
     def mark_tainted(self, value):
         if self.terminal or not self.started:
@@ -265,19 +330,39 @@ class _LLDBWorkerClient:
             pass
 
     def close(self):
-        # Semantic outcome-unknown blocks game work, but a trusted live worker
-        # may still detach the debugger and release the target safely.
-        if self.cleanup_available:
-            self.call("transport.close")
-            self._semantic_terminal_error = None
-        # Never respawn a dead worker or send cleanup over an untrusted IPC seam.
-        self._sidecar.close()
-        self._hello_complete = False
-        self._initial_attach_reply_lost = False
+        with self._lock:
+            # Semantic outcome-unknown blocks game work, but a trusted live worker
+            # may still detach the debugger and release the target safely.
+            if self.cleanup_available:
+                self.call("transport.close")
+                self._semantic_terminal_error = None
+            # Never respawn a dead worker or send cleanup over an untrusted IPC seam.
+            self._sidecar.close()
+            self._hello_complete = False
+            self._supports_bootstrap = False
+            self._prewarm_started = False
+            self._initial_attach_reply_lost = False
+
+
+_DEFAULT_MAKE_SIDECAR = _LLDBWorkerClient._make_sidecar
+_MAILBOX_LIBRARY_PATH = MODULE_NATIVE_DIR / "libMGTCommandMailbox.dylib"
+_MGT_H2_TW_CURRENT = 1
+_MGT_H2_TW_SET_SPEED = 2
+_MGT_H2_TW_RESET = 3
+_TW_RES_OK = 0
+_TW_RES_ABI_MISMATCH = 1
+_TW_RES_INSTALL_ERR = 2
+_TW_RES_STATE_UNKNOWN = 3
+_TW_RES_NO_CLOCK_BINDINGS = 4
+_TW_RES_SET_FAILED = 5
+_TW_RES_HELPER_MISSING = 6
+_TW_RES_LOAD_FAILED = 7
+_TW_RES_LOADED_SYMBOLS_MISSING = 8
+_TW_CONTROL_HEADER_STRUCT = struct.Struct("<d16sII")
 
 
 class Hades2LuaTransport:
-    """Resident-session transport facade backed by one LLDB sidecar process."""
+    """Resident-session transport backed by direct mailbox rendezvous or LLDB sidecar."""
 
     def __init__(self):
         self.pid = None
@@ -289,6 +374,11 @@ class Hades2LuaTransport:
         self.cleanup_pending = False
         self.pending_resume_pid = None
         self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
+        self._direct_client = None
+        self._direct_mailbox = None
+        self._direct_slot_pending = False
+        self._helper_uuid_bytes = None
+        self._game_uuid_bytes = None
 
     def _adopt_state(self, state):
         if not isinstance(state, dict):
@@ -316,14 +406,82 @@ class Hades2LuaTransport:
 
     @property
     def tainted(self):
-        return self._tainted or self._worker.terminal
+        return (
+            self._tainted
+            or self._worker.terminal
+            or (self._direct_mailbox is not None and self._direct_mailbox.tainted)
+        )
 
     @tainted.setter
     def tainted(self, value):
         self._tainted = bool(value)
-        self._worker.mark_tainted(self._tainted)
+        if self._tainted and self._direct_mailbox is not None:
+            self._direct_mailbox.poison()
+        if self._direct_client is None:
+            self._worker.mark_tainted(self._tainted)
+
+    def _rendezvous_identities(self):
+        if self._helper_uuid_bytes is None:
+            self._helper_uuid_bytes = slice_uuid_bytes(_MAILBOX_LIBRARY_PATH, architecture="arm64")
+        if self._game_uuid_bytes is None:
+            self._game_uuid_bytes = parse_uuid_bytes(SUPPORTED_BUILD["uuid"])
+        return self._helper_uuid_bytes, self._game_uuid_bytes
+
+    def _direct_eligible(self, pid):
+        if (
+            sys.platform != "darwin"
+            or os.environ.get("MGT_HADES2_TRANSPORT", "mailbox") != "mailbox"
+            or type(self._worker) is not _LLDBWorkerClient
+            or not self._worker.uses_default_sidecar
+            or type(pid) is not int
+            or pid <= 0
+            or rendezvous_socket_path("h2", pid) is None
+        ):
+            return False
+        try:
+            self._rendezvous_identities()
+        except (OSError, ValueError):
+            return False
+        return True
+
+    def prewarm(self, pid=None):
+        if (
+            sys.platform != "darwin"
+            or os.environ.get("MGT_HADES2_TRANSPORT", "mailbox") != "mailbox"
+            or type(self._worker) is not _LLDBWorkerClient
+            or not self._worker.uses_default_sidecar
+        ):
+            return
+        if type(pid) is int and pid > 0:
+            sock = rendezvous_socket_path("h2", pid)
+            if sock is not None and sock.exists():
+                return
+        self._worker.prewarm_async()
+
+    def _install_direct_slot(self, pid, client):
+        mailbox = Hades2CommandMailbox(_MAILBOX_LIBRARY_PATH, pid, alive=lambda: pid_alive(pid))
+        try:
+            status, diag = client.install_slot(mailbox)
+        except Exception:
+            mailbox.close()
+            raise
+        if status == MGT_RDV_OK:
+            self._direct_mailbox = mailbox
+            self._direct_slot_pending = False
+            return True
+        mailbox.close()
+        self._direct_mailbox = None
+        if status == MGT_RDV_WAITING:
+            self._direct_slot_pending = True
+            return False
+        if status == MGT_RDV_RESTART_REQUIRED:
+            self._tainted = True
+            raise AdapterError("restart_required", "hades2.error.restartRequired", diagnostic=diag)
+        raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable", diagnostic=diag)
 
     def alive(self):
+        if self._direct_client is not None:
+            return self.pid is not None and pid_alive(self.pid)
         if not self._worker.started or self._worker.terminal:
             return False
         try:
@@ -332,9 +490,109 @@ class Hades2LuaTransport:
             return False
 
     def attach(self, pid, *, recover_lost_attach=False):
+        started = time.monotonic()
+        if self._direct_client is not None:
+            if self.pid == pid and not self.tainted and self.alive():
+                self.last_attach_profile = {"reused": True, "warmRendezvous": True, "total": 0.0}
+                return
+            self.detach()
         if recover_lost_attach and self.pid is None and not self._tainted:
             # Only a deliberate user connection can replace the terminal worker.
             self._worker.reopen_after_initial_attach_loss()
+        if self._direct_eligible(pid):
+            sock = rendezvous_socket_path("h2", pid)
+            if sock is not None:
+                dylib_uuid, game_uuid = self._rendezvous_identities()
+                client = MailboxRendezvousClient(
+                    sock,
+                    pid,
+                    dylib_uuid_bytes=dylib_uuid,
+                    game_uuid_bytes=game_uuid,
+                )
+                try:
+                    ping = client.ping()
+                except RendezvousMismatchError as exc:
+                    raise AdapterError(
+                        "incompatible",
+                        "hades2.error.commandConnectionUnavailable",
+                        diagnostic=str(exc),
+                    ) from exc
+                except RendezvousProtocolError as exc:
+                    raise AdapterError(
+                        "incompatible",
+                        "hades2.error.commandConnectionUnavailable",
+                        diagnostic=str(exc),
+                    ) from exc
+                if ping is not None:
+                    if ping.tainted:
+                        self._tainted = True
+                        raise AdapterError(
+                            "restart_required",
+                            "hades2.error.restartRequired",
+                            diagnostic="Target mailbox consumer is tainted.",
+                        )
+                    try:
+                        self._install_direct_slot(pid, client)
+                    except (RendezvousMismatchError, RendezvousProtocolError) as exc:
+                        raise AdapterError(
+                            "incompatible",
+                            "hades2.error.commandConnectionUnavailable",
+                            diagnostic=str(exc),
+                        ) from exc
+                    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError, OSError):
+                        ping = None
+                    if ping is not None:
+                        self._direct_client = client
+                        self.pid = pid
+                        self._tainted = False
+                        self.cleanup_pending = False
+                        self.pending_resume_pid = None
+                        self.last_attach_profile = {
+                            "warmRendezvous": True,
+                            "total": time.monotonic() - started,
+                        }
+                        return
+                self._worker._start()
+                if self._worker.supports_bootstrap:
+                    self._call("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(sock)})
+                    bootstrap_profile = dict(self.last_attach_profile)
+                    try:
+                        self._worker.close()
+                    except AdapterError:
+                        pass
+                    try:
+                        self._install_direct_slot(pid, client)
+                    except (RendezvousMismatchError, RendezvousProtocolError) as exc:
+                        raise AdapterError(
+                            "incompatible",
+                            "hades2.error.commandConnectionUnavailable",
+                            diagnostic=str(exc),
+                        ) from exc
+                    except (
+                        FileNotFoundError,
+                        ConnectionRefusedError,
+                        ConnectionResetError,
+                        BrokenPipeError,
+                        OSError,
+                    ) as exc:
+                        raise AdapterError(
+                            "disconnected",
+                            "hades2.error.notAttached",
+                            diagnostic=str(exc),
+                        ) from exc
+                    self._direct_client = client
+                    self.pid = pid
+                    self._tainted = False
+                    self.cleanup_pending = False
+                    self.pending_resume_pid = None
+                    self.last_attach_profile = {
+                        **bootstrap_profile,
+                        "coldBootstrap": True,
+                        "total": time.monotonic() - started,
+                    }
+                    return
+                self._call("transport.attach", {"pid": pid})
+                return
         self._call("transport.attach", {"pid": pid})
 
     def _cleanup_unavailable_error(self):
@@ -350,6 +608,18 @@ class Hades2LuaTransport:
         )
 
     def detach(self):
+        if self._direct_client is not None:
+            mailbox = self._direct_mailbox
+            self._direct_mailbox = None
+            if mailbox is not None:
+                mailbox.close()
+            self._direct_client = None
+            self._direct_slot_pending = False
+            self.pid = None
+            self._tainted = False
+            self.cleanup_pending = False
+            self.pending_resume_pid = None
+            return
         if not self._worker.cleanup_available:
             if self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None:
                 raise self._cleanup_unavailable_error()
@@ -360,6 +630,54 @@ class Hades2LuaTransport:
         self._call("transport.detach")
 
     def execute(self, source, *, expression_timeout_seconds=LUA_EXPRESSION_TIMEOUT_SECONDS):
+        if self._direct_client is not None:
+            if self._tainted:
+                raise AdapterError("restart_required", "hades2.error.restartRequired")
+            if self.pid is None:
+                raise AdapterError("disconnected", "hades2.error.notAttached")
+            if self._direct_mailbox is None or not self._direct_mailbox.installed or self._direct_mailbox._closed:
+                try:
+                    installed = self._install_direct_slot(self.pid, self._direct_client)
+                except (RendezvousMismatchError, RendezvousProtocolError) as exc:
+                    raise AdapterError(
+                        "incompatible",
+                        "hades2.error.commandConnectionUnavailable",
+                        diagnostic=str(exc),
+                    ) from exc
+                except (
+                    FileNotFoundError,
+                    ConnectionRefusedError,
+                    ConnectionResetError,
+                    BrokenPipeError,
+                    OSError,
+                ) as exc:
+                    raise AdapterError("disconnected", "hades2.error.notAttached", diagnostic=str(exc)) from exc
+                if not installed:
+                    raise AdapterError("waiting", "hades2.error.commandNotExecuted")
+            started = time.monotonic()
+            try:
+                result = self._direct_mailbox.execute(source, timeout_seconds=expression_timeout_seconds)
+            except AdapterError as exc:
+                self.last_duration = time.monotonic() - started
+                if exc.code == "resident_generation_missing":
+                    mailbox = self._direct_mailbox
+                    self._direct_mailbox = None
+                    self._direct_slot_pending = True
+                    if mailbox is not None:
+                        mailbox.close()
+                elif self._direct_mailbox is not None and self._direct_mailbox.tainted:
+                    self._tainted = True
+                raise
+            finally:
+                if self._direct_mailbox is not None:
+                    self.last_mailbox_profile = dict(self._direct_mailbox.last_profile)
+                    self.last_expression_duration = float(self.last_mailbox_profile.get("executionSeconds", 0.0) or 0.0)
+                    if self._direct_mailbox.tainted:
+                        self._tainted = True
+            self.last_duration = float(
+                self.last_mailbox_profile.get("roundTripSeconds", time.monotonic() - started) or 0.0
+            )
+            return result
         return self._call(
             "transport.execute",
             {
@@ -372,6 +690,15 @@ class Hades2LuaTransport:
     def acknowledge_result(self):
         # The resident owner has accepted the complete reply. This RPC cannot
         # execute game work and is deliberately absent from _RISKY_METHODS.
+        if self._direct_client is not None:
+            if self._direct_mailbox is not None:
+                try:
+                    self._direct_mailbox.acknowledge()
+                except AdapterError:
+                    if self._direct_mailbox.tainted:
+                        self._tainted = True
+                    raise
+            return
         self._call("transport.acknowledge_result", allow_start=False)
 
     def create_time_warp_controller(self, helper_path, image_names):
@@ -382,6 +709,10 @@ class Hades2LuaTransport:
         )
 
     def close(self):
+        if self._direct_client is not None:
+            self.detach()
+            self._worker.close()
+            return
         owns_cleanup = self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None
         if owns_cleanup and not self._worker.cleanup_available:
             raise self._cleanup_unavailable_error()
@@ -394,12 +725,149 @@ class Hades2LuaTransport:
 
 
 class RemoteProcessTimeWarpController:
-    """Process Time Warp facade executed inside the same LLDB sidecar."""
+    """Process Time Warp facade executed over direct rendezvous or the LLDB sidecar."""
 
     def __init__(self, transport, *, helper_path, image_names):
         self._transport = transport
         self._helper_path = str(Path(helper_path))
         self._image_names = list(image_names)
+        self._image_payload = "\n".join(self._image_names).encode("utf-8")
+        self._helper_uuid_cache = None
+
+    def _helper_uuid_bytes(self):
+        if self._helper_uuid_cache is None:
+            self._helper_uuid_cache = slice_uuid_bytes(Path(self._helper_path), architecture="arm64")
+        return self._helper_uuid_cache
+
+    def _direct_control(self, subop, speed=1.0, *, mutate=False):
+        client = self._transport._direct_client
+        if self._transport.tainted:
+            raise ProcessTimeWarpError(
+                "restart_required",
+                "host.timeWarp.error.restartRequired",
+                diagnostic="上次调用结果不明，请重启游戏后重试。",
+            )
+        if not self._transport.alive():
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic="游戏进程已退出或调试连接已断开。",
+            )
+        try:
+            helper_uuid = self._helper_uuid_bytes()
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            if not mutate:
+                return 1.0
+            raise ProcessTimeWarpError(
+                "time_warp_helper_missing",
+                "host.timeWarp.error.helperMissing",
+                arguments=(self._helper_path,),
+                diagnostic=f"Time Warp helper is missing: {self._helper_path}",
+            ) from exc
+        path_bytes = os.fsencode(self._helper_path)
+        payload = (
+            _TW_CONTROL_HEADER_STRUCT.pack(
+                float(speed),
+                helper_uuid,
+                len(path_bytes),
+                len(self._image_payload),
+            )
+            + path_bytes
+            + self._image_payload
+        )
+        try:
+            reply = client.control(subop, payload, main_thread=False)
+        except RendezvousMismatchError as exc:
+            raise ProcessTimeWarpError(
+                "time_warp_load_failed",
+                "host.timeWarp.error.loadFailed",
+                arguments=(str(exc),),
+                diagnostic=str(exc),
+            ) from exc
+        except (OSError, RendezvousProtocolError) as exc:
+            if mutate:
+                self._transport.tainted = True
+                raise AdapterError(
+                    "outcome_unknown",
+                    "hades2.error.outcomeUnknownGeneric",
+                    diagnostic=str(exc),
+                ) from exc
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic=str(exc),
+            ) from exc
+        if reply.tainted or reply.status == MGT_RDV_RESTART_REQUIRED:
+            self._transport.tainted = True
+        code = reply.u32_value
+        if code == _TW_RES_OK and reply.status == MGT_RDV_OK:
+            actual = float(reply.f64_value)
+            if mutate and (not math.isfinite(actual) or abs(actual - speed) > 0.000001):
+                raise ProcessTimeWarpError(
+                    "time_warp_verify_failed",
+                    "host.timeWarp.error.verifyFailed",
+                    arguments=(f"{speed:g}", f"{actual:g}"),
+                    diagnostic=f"Time Warp 设置校验失败（目标 {speed:g}，实际 {actual:g}）。",
+                )
+            return actual
+        if code == _TW_RES_ABI_MISMATCH:
+            abi = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "time_warp_abi_mismatch",
+                "host.timeWarp.error.abiMismatchVersion",
+                arguments=(ProcessTimeWarpController.ABI_VERSION, abi),
+                diagnostic=reply.diagnostic or f"Time Warp helper ABI mismatch ({abi})",
+            )
+        if code == _TW_RES_INSTALL_ERR:
+            raise ProcessTimeWarpController._install_error(int(round(reply.f64_value)))
+        if code == _TW_RES_STATE_UNKNOWN:
+            state = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "restart_required",
+                "host.timeWarp.error.installStateUnknown",
+                diagnostic=reply.diagnostic or f"Time Warp helper installation state is not usable ({state}).",
+            )
+        if code == _TW_RES_NO_CLOCK_BINDINGS:
+            raise ProcessTimeWarpError(
+                "time_warp_unsupported",
+                "host.timeWarp.error.noClockBindings",
+                diagnostic=reply.diagnostic or "目标镜像没有可用的 Time Warp 时钟绑定。",
+            )
+        if code == _TW_RES_SET_FAILED:
+            rc = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "time_warp_set_failed",
+                "host.timeWarp.error.setFailed",
+                arguments=(rc,),
+                diagnostic=reply.diagnostic or f"Time Warp 设置失败（{rc}）。",
+            )
+        if code == _TW_RES_HELPER_MISSING:
+            raise ProcessTimeWarpError(
+                "time_warp_helper_missing",
+                "host.timeWarp.error.helperMissing",
+                arguments=(self._helper_path,),
+                diagnostic=reply.diagnostic or f"Time Warp helper is missing: {self._helper_path}",
+            )
+        if code == _TW_RES_LOAD_FAILED:
+            raise ProcessTimeWarpError(
+                "time_warp_load_failed",
+                "host.timeWarp.error.loadFailed",
+                arguments=(reply.diagnostic,),
+                diagnostic=reply.diagnostic or "Time Warp helper load failed",
+            )
+        if code == _TW_RES_LOADED_SYMBOLS_MISSING:
+            raise ProcessTimeWarpError(
+                "time_warp_load_failed",
+                "host.timeWarp.error.loadedSymbolsMissing",
+                diagnostic=reply.diagnostic or "Time Warp helper loaded without required exports",
+            )
+        raise AdapterError(
+            "restart_required" if reply.status == MGT_RDV_RESTART_REQUIRED else "incompatible",
+            "hades2.error.restartRequired"
+            if reply.status == MGT_RDV_RESTART_REQUIRED
+            else "hades2.error.commandConnectionUnavailable",
+            diagnostic=reply.diagnostic,
+        )
 
     def _configure(self):
         # Configuration belongs to a worker process. Reassert it through the
@@ -418,14 +886,21 @@ class RemoteProcessTimeWarpController:
         return self._transport._call(method, params or {}, allow_start=False)
 
     def set_speed(self, value):
+        if self._transport._direct_client is not None:
+            speed = ProcessTimeWarpController._validate_speed(value)
+            return self._direct_control(_MGT_H2_TW_SET_SPEED, speed, mutate=True)
         return self._call("time_warp.set_speed", {"value": value})
 
     def current_speed(self):
         if self._transport.pid is None:
             return 1.0
+        if self._transport._direct_client is not None:
+            return self._direct_control(_MGT_H2_TW_CURRENT, 1.0, mutate=False)
         return self._call("time_warp.current_speed")
 
     def reset(self):
         if self._transport.pid is None:
             return 1.0
+        if self._transport._direct_client is not None:
+            return self._direct_control(_MGT_H2_TW_RESET, 1.0, mutate=True)
         return self._call("time_warp.reset")

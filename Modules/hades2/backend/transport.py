@@ -14,7 +14,7 @@ from debugger.lldb_python import import_sidecar_lldb
 from .config import DISPLAY_NAME, GAME_ARCHITECTURE, LUA_TRANSPORT_RESULT_LIMIT_BYTES, LUA_TRANSPORT_SOURCE_LIMIT_BYTES
 from .native_effect_query import prepare_native_query
 from .mailbox import Hades2CommandMailbox
-from .native_mailbox import prepare_command_mailbox, install_command_mailbox
+from .native_mailbox import bootstrap_command_mailbox, prepare_command_mailbox, install_command_mailbox
 from .operation_budgets import (
     LLDB_MODULE_PATH_TIMEOUT_SECONDS,
     LUA_BOUNDARY_TIMEOUT_SECONDS,
@@ -81,7 +81,7 @@ class Hades2LuaTransport:
         if value and getattr(self, '_mailbox', None) is not None:
             self._mailbox.poison()
 
-    def attach(self, pid):
+    def attach(self, pid, *, resume_process=True):
         if self.cleanup_pending:
             self.detach()
         if self.process:
@@ -192,24 +192,27 @@ class Hades2LuaTransport:
             )
             self._rollback_failed_attach(exc)
 
-        phase = time.monotonic()
-        try:
-            self.resume(time.monotonic() + LUA_CLEANUP_TIMEOUT_SECONDS)
-        except Exception as exc:
+        if resume_process:
+            phase = time.monotonic()
+            try:
+                self.resume(time.monotonic() + LUA_CLEANUP_TIMEOUT_SECONDS)
+            except Exception as exc:
+                profile['resume'] = time.monotonic() - phase
+                profile['total'] = time.monotonic() - started
+                logging.info(
+                    'LLDBAttachProfile outcome=%s total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
+                    getattr(exc, 'code', type(exc).__name__),
+                    profile['total'],
+                    profile.get('createTarget', 0.0),
+                    profile.get('attachProcess', 0.0),
+                    profile.get('identity', 0.0),
+                    profile.get('symbols', 0.0),
+                    profile.get('resume', 0.0),
+                )
+                self._rollback_failed_attach(exc)
             profile['resume'] = time.monotonic() - phase
-            profile['total'] = time.monotonic() - started
-            logging.info(
-                'LLDBAttachProfile outcome=%s total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
-                getattr(exc, 'code', type(exc).__name__),
-                profile['total'],
-                profile.get('createTarget', 0.0),
-                profile.get('attachProcess', 0.0),
-                profile.get('identity', 0.0),
-                profile.get('symbols', 0.0),
-                profile.get('resume', 0.0),
-            )
-            self._rollback_failed_attach(exc)
-        profile['resume'] = time.monotonic() - phase
+        else:
+            profile['resume'] = 0.0
         profile['total'] = time.monotonic() - started
         logging.info(
             'LLDBAttachProfile outcome=ok total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
@@ -220,6 +223,18 @@ class Hades2LuaTransport:
             profile.get('symbols', 0.0),
             profile.get('resume', 0.0),
         )
+
+    def bootstrap_mailbox(self, pid, socket_path):
+        self.attach(pid, resume_process=False)
+        try:
+            library = self.native_mailbox_library
+            if library is None:
+                raise TransportError('incompatible', 'hades2.error.commandConnectionUnavailable')
+            bootstrap_command_mailbox(self, lldb, library, socket_path, resume_after=False)
+        except Exception as exc:
+            self._rollback_failed_attach(exc)
+        self.detach()
+        return True
 
     def address(self, name):
         if name in self.addresses:
@@ -305,7 +320,10 @@ class Hades2LuaTransport:
         if self.process is None:
             raise TransportError('disconnected', 'hades2.error.processExited', diagnostic='游戏进程已结束。')
         last_observed_state = None
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             if self.process is None:
                 raise TransportError('disconnected', 'hades2.error.processExited', diagnostic='游戏进程已结束。')
             self.drain()
@@ -315,7 +333,10 @@ class Hades2LuaTransport:
                 return state
             if self._is_terminal_state(state):
                 raise TransportError('disconnected', 'hades2.error.processExited', diagnostic='游戏进程已结束。')
-            time.sleep(0.005)
+            if remaining >= 1.0 and hasattr(getattr(self, 'listener', None), 'WaitForEvent'):
+                self.listener.WaitForEvent(1, lldb.SBEvent())
+            else:
+                time.sleep(min(0.001, remaining))
         observation = {'phase': phase, 'expectedStates': list(states), 'lastObservedState': last_observed_state}
         if primary_error_code is not None:
             observation['primary_error_code'] = primary_error_code
@@ -369,13 +390,19 @@ class Hades2LuaTransport:
                 arguments=(str(error),),
                 diagnostic='无法恢复游戏运行：' + str(error),
             )
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             state = self._observe_live_state()
             if state == lldb.eStateRunning:
                 return
             if breakpoint_expected and state == lldb.eStateStopped and self.process.GetStopID() > previous_stop:
                 return
-            time.sleep(0.005)
+            if remaining >= 1.0 and hasattr(getattr(self, 'listener', None), 'WaitForEvent'):
+                self.listener.WaitForEvent(1, lldb.SBEvent())
+            else:
+                time.sleep(min(0.001, remaining))
         raise TransportError('resume_failed', 'hades2.error.resumeUnverified', diagnostic='游戏未能恢复运行。')
 
     def restore_focus(self):
@@ -407,7 +434,7 @@ class Hades2LuaTransport:
         self.focus_original = None
 
     @profiled("debugger.boundary")
-    def boundary(self, timeout=LUA_BOUNDARY_TIMEOUT_SECONDS, *, entry_address=None):
+    def boundary(self, timeout=LUA_BOUNDARY_TIMEOUT_SECONDS, *, entry_address=None, require_lua=True):
         self._boundary_initial_stop_pending = False
         if getattr(self, 'cleanup_pending', False):
             raise self._quarantined_error()
@@ -467,7 +494,10 @@ class Hades2LuaTransport:
         leased = False
         try:
             self.resume(deadline, breakpoint_expected=True)
-            while time.monotonic() < deadline:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
                 self.drain()
                 state = self.process.GetState()
                 if state in (lldb.eStateInvalid, lldb.eStateExited, lldb.eStateDetached):
@@ -475,7 +505,10 @@ class Hades2LuaTransport:
                         'disconnected', 'hades2.error.processExitedSecond', diagnostic='游戏进程已退出。'
                     )
                 if state != lldb.eStateStopped:
-                    time.sleep(0.005)
+                    if remaining >= 1.0 and hasattr(getattr(self, 'listener', None), 'WaitForEvent'):
+                        self.listener.WaitForEvent(1, lldb.SBEvent())
+                    else:
+                        time.sleep(min(0.001, remaining))
                     continue
                 matching = [
                     th
@@ -489,9 +522,14 @@ class Hades2LuaTransport:
                         diagnostic='游戏发生非预期停顿，已停止当前操作。',
                     )
                 th = matching[0]
-                err = lldb.SBError()
-                L = self.process.ReadPointerFromMemory(self.address('_ZN3sgg13ScriptManager12LuaInterfaceE'), err)
-                if th.GetName() == 'MainThread' and L and err.Success():
+                if require_lua:
+                    err = lldb.SBError()
+                    L = self.process.ReadPointerFromMemory(self.address('_ZN3sgg13ScriptManager12LuaInterfaceE'), err)
+                    lua_ready = bool(L and err.Success())
+                else:
+                    L = None
+                    lua_ready = True
+                if th.GetName() == 'MainThread' and lua_ready:
                     # Preserve the stop-reason breakpoint identity through LLDB
                     # expression evaluation. Disable it so the expression cannot
                     # hit the synchronization point; execute() deletes it after

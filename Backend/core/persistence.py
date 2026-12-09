@@ -214,6 +214,16 @@ class VersionedDocumentStore:
         self._quarantine_failed_error = quarantine_failed_error
         self.unsupported_schema_version = None
         self.write_blocked_error = None
+        self._verified_stat: tuple[int, int, int, int, int] | None = None
+
+    def _stat_signature(self) -> tuple[int, int, int, int, int] | None:
+        try:
+            stat = os.stat(self.path)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise self._read_error("io", exc) from exc
+        return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
     def _quarantine_or_block(self, reason: str, message: str, *, exc_info: bool = True):
         if not self._quarantine_corrupt:
@@ -226,20 +236,31 @@ class VersionedDocumentStore:
         if quarantined is None and self.path.exists() and self._quarantine_failed_error:
             self.write_blocked_error = self._quarantine_failed_error(reason)
 
-    def protect_future_overwrite(self):
+    def protect_future_overwrite(self, *, force: bool = False):
+        signature = self._stat_signature()
+        if signature is None:
+            self._verified_stat = None
+            return
+        if not force and signature == self._verified_stat:
+            return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             version = read_schema_version(raw)
         except (FileNotFoundError, ValueError):
+            self._verified_stat = None
             return
         except OSError as exc:
+            self._verified_stat = None
             raise self._read_error("io", exc) from exc
         if version > self.schema_version:
+            self._verified_stat = None
             raise self._newer_schema_error(version, self.schema_version)
+        self._verified_stat = signature
 
     def load(self):
         self.unsupported_schema_version = None
         self.write_blocked_error = None
+        self._verified_stat = None
         try:
             text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -319,12 +340,21 @@ class VersionedDocumentStore:
         document = self._build_document(value, self.schema_version)
         payload = self._serialize(document)
         try:
-            atomic_write_text(self.path, payload, before_replace=self.protect_future_overwrite)
+            atomic_write_text(
+                self.path,
+                payload,
+                before_replace=lambda: self.protect_future_overwrite(force=True),
+            )
         except Exception as exc:
+            self._verified_stat = None
             mapped = self._write_error(exc)
             if mapped is exc:
                 raise
             raise mapped from exc
+        try:
+            self._verified_stat = self._stat_signature()
+        except Exception:
+            self._verified_stat = None
 
 
 class ProfileStore:

@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from core.log_paths import trainer_data_directory
+from core.macho import macho_slice_uuid
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, bounded_run, locate_target
 
 from .config import (
@@ -154,22 +155,16 @@ def _require_stopped():
 
 
 def _uuid(exe):
-    result = run('/usr/bin/xcrun', 'dwarfdump', '--uuid', str(exe)).decode()
-    architecture = GAME_ARCHITECTURE
-    pattern = (
-        r'UUID: ([A-Fa-f0-9-]+) \(' + re.escape(architecture) + r'\)'
-        if architecture
-        else r'UUID: ([A-Fa-f0-9-]+) \([^)]*\)'
-    )
-    match = re.search(pattern, result)
-    if not match:
-        suffix = f'（{architecture}）' if architecture else ''
+    architecture = GAME_ARCHITECTURE or 'arm64'
+    try:
+        return macho_slice_uuid(exe, architecture=architecture, dashed=True)
+    except (OSError, ValueError) as error:
+        suffix = f'（{GAME_ARCHITECTURE}）' if GAME_ARCHITECTURE else ''
         raise Hades2RuntimeError(
             'hades2.error.uuidLookupFailed',
             '找不到匹配架构的 Mach-O UUID' + suffix + '。',
             (suffix,),
-        )
-    return match.group(1).upper()
+        ) from error
 
 
 def _file_signature(path: Path):

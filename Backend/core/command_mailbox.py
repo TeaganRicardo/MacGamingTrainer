@@ -22,6 +22,7 @@ import mmap
 import os
 from pathlib import Path
 import secrets
+import select
 import tempfile
 import time
 
@@ -123,6 +124,7 @@ class CommandMailbox:
         self.last_profile = {}
         self._mapping = None
         self._buffer = None
+        self._wake_socket = None
         self._temporary = tempfile.TemporaryDirectory(prefix=self.temporary_prefix)
         self.path = Path(self._temporary.name) / "commands"
         self.generation_hi, self.generation_lo = secrets.randbits(64), secrets.randbits(64)
@@ -203,6 +205,38 @@ class CommandMailbox:
         # survives a crash, and no frame callback performs filesystem I/O.
         self.path.unlink()
         self.installed = True
+
+    def attach_wake_socket(self, wake_socket):
+        """Attach the producer end of an event wakeup socketpair for sub-ms completion waits."""
+        self._close_wake_socket()
+        if wake_socket is not None:
+            wake_socket.setblocking(False)
+            self._wake_socket = wake_socket
+
+    def _close_wake_socket(self):
+        wake = self._wake_socket
+        if wake is not None:
+            self._wake_socket = None
+            try:
+                wake.close()
+            except OSError:
+                pass
+
+    def _drain_wake_socket(self):
+        wake = self._wake_socket
+        if wake is None:
+            return
+        while True:
+            try:
+                chunk = wake.recv(256)
+            except BlockingIOError:
+                return
+            except OSError:
+                self._close_wake_socket()
+                return
+            if not chunk:
+                self._close_wake_socket()
+                return
 
     def _call(self, name, *arguments):
         return getattr(self.library, name)(
@@ -344,6 +378,9 @@ class CommandMailbox:
         finished = False
         self.last_profile = {}
         try:
+            use_wake = self._wake_socket is not None and self._wait is time.sleep
+            if use_wake:
+                self._drain_wake_socket()
             result = self._call("MGTMailboxSubmit", sequence, ctypes.c_char_p(payload), len(payload))
             if result != OK:
                 if result == POISONED:
@@ -351,7 +388,7 @@ class CommandMailbox:
                 raise self._publication_rejected_error(result)
             published = True
             deadline = started + timeout_seconds
-            next_liveness_check = started
+            next_liveness_check = started + 0.05
             while True:
                 read = self._read(sequence, output)
                 if read is not None:
@@ -384,7 +421,14 @@ class CommandMailbox:
                         if target_lost
                         else "Mailbox execution exceeded its completion deadline"
                     )
-                self._wait(min(0.001, max(0.0, deadline - now)))
+                if use_wake and self._wake_socket is not None:
+                    wait_budget = min(0.05, max(0.0, next_liveness_check - now), max(0.0, deadline - now))
+                    if wait_budget > 0.0:
+                        readable, _, _ = select.select([self._wake_socket], [], [], wait_budget)
+                        if readable:
+                            self._drain_wake_socket()
+                else:
+                    self._wait(min(0.001, max(0.0, deadline - now)))
         except BaseException:
             if published and not finished and not self.tainted:
                 try:
@@ -404,6 +448,7 @@ class CommandMailbox:
             raise
 
     def _release(self):
+        self._close_wake_socket()
         self._buffer = None
         if self._mapping is not None:
             self._mapping.close()

@@ -32,6 +32,8 @@ final class BackendProcess {
     private let readQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-process")
     private let writeQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-write")
     private let payloadQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-payload")
+    private let replyOrderLock = NSLock()
+    private var pendingFileDecodes = 0
     private var fileSession: BackendFileSession?
     private var buffer = Data()
     private var stderrBuffer = Data()
@@ -106,6 +108,9 @@ final class BackendProcess {
             stdoutHandlerEnabled = true
             stderrHandlerEnabled = true
         }
+        replyOrderLock.lock()
+        pendingFileDecodes = 0
+        replyOrderLock.unlock()
 
         let task = Process()
         let session = try BackendFileSession(inlineBytes: min(65_536, maxStdoutBufferBytes))
@@ -555,21 +560,59 @@ final class BackendProcess {
                 }
                 let session = fileSession
                 let log = profileLog
-                payloadQueue.async {
-                    do {
-                        let object = try session?.decode(object) ?? object
-                        let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                        DispatchQueue.main.async {
-                            if BackendOperationProfile.enabled, let id = object["id"] as? String {
-                                BackendOperationProfile.emit("host.payload_decode", id: id,
-                                    seconds: decodedAt - decodeStarted, bytes: line.count + 1, log: log)
-                                BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
-                                    seconds: BackendOperationProfile.now() - decodedAt, log: log)
-                            }
-                            onMessage(object)
+                let isFilePayload = (object["type"] as? String) == "mgt.file"
+                replyOrderLock.lock()
+                if !isFilePayload && pendingFileDecodes == 0 {
+                    let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+                    DispatchQueue.main.async {
+                        if BackendOperationProfile.enabled, let id = object["id"] as? String {
+                            BackendOperationProfile.emit("host.payload_decode", id: id,
+                                seconds: decodedAt - decodeStarted, bytes: line.count + 1, log: log)
+                            BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
+                                seconds: BackendOperationProfile.now() - decodedAt, log: log)
                         }
-                    } catch {
-                        DispatchQueue.main.async { onProtocolError("后端私有消息无效：\(error.localizedDescription)") }
+                        onMessage(object)
+                    }
+                    replyOrderLock.unlock()
+                } else {
+                    pendingFileDecodes += 1
+                    replyOrderLock.unlock()
+                    payloadQueue.async { [weak self] in
+                        do {
+                            let decoded = try session?.decode(object) ?? object
+                            let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+                            let enqueue = {
+                                DispatchQueue.main.async {
+                                    if BackendOperationProfile.enabled, let id = decoded["id"] as? String {
+                                        BackendOperationProfile.emit("host.payload_decode", id: id,
+                                            seconds: decodedAt - decodeStarted, bytes: line.count + 1, log: log)
+                                        BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
+                                            seconds: BackendOperationProfile.now() - decodedAt, log: log)
+                                    }
+                                    onMessage(decoded)
+                                }
+                            }
+                            if let self {
+                                self.replyOrderLock.lock()
+                                self.pendingFileDecodes = max(0, self.pendingFileDecodes - 1)
+                                enqueue()
+                                self.replyOrderLock.unlock()
+                            } else {
+                                enqueue()
+                            }
+                        } catch {
+                            let enqueueError = {
+                                DispatchQueue.main.async { onProtocolError("后端私有消息无效：\(error.localizedDescription)") }
+                            }
+                            if let self {
+                                self.replyOrderLock.lock()
+                                self.pendingFileDecodes = max(0, self.pendingFileDecodes - 1)
+                                enqueueError()
+                                self.replyOrderLock.unlock()
+                            } else {
+                                enqueueError()
+                            }
+                        }
                     }
                 }
             } catch {
@@ -587,7 +630,14 @@ final class BackendProcess {
     }
 
     private func reportProtocolError(_ message: String, callback: @escaping (String) -> Void) {
-        payloadQueue.async { DispatchQueue.main.async { callback(message) } }
+        replyOrderLock.lock()
+        if pendingFileDecodes == 0 {
+            DispatchQueue.main.async { callback(message) }
+            replyOrderLock.unlock()
+        } else {
+            replyOrderLock.unlock()
+            payloadQueue.async { DispatchQueue.main.async { callback(message) } }
+        }
     }
 }
 
@@ -668,14 +718,6 @@ private final class BackendFileSession {
             var offset = 0
             while offset < raw.count {
                 guard !isCancelled, process.isRunning else { throw Self.failure("后端请求已取消。") }
-                var writable = pollfd(fd: input.fileDescriptor, events: Int16(POLLOUT), revents: 0)
-                let ready = poll(&writable, 1, 100)
-                if ready < 0 {
-                    if errno == EINTR { continue }
-                    throw Self.posixError()
-                }
-                if ready == 0 { continue }
-                guard !isCancelled, process.isRunning else { throw Self.failure("后端请求已取消。") }
                 #if canImport(Darwin)
                 let count = Darwin.write(input.fileDescriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
                 #else
@@ -684,11 +726,20 @@ private final class BackendFileSession {
                 if count > 0 {
                     wroteBytes = true
                     offset += count
-                } else if count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
                     continue
-                } else {
-                    throw Self.posixError()
                 }
+                if count < 0 && errno == EINTR {
+                    continue
+                }
+                if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    var writable = pollfd(fd: input.fileDescriptor, events: Int16(POLLOUT), revents: 0)
+                    let ready = poll(&writable, 1, 100)
+                    if ready < 0 && errno != EINTR {
+                        throw Self.posixError()
+                    }
+                    continue
+                }
+                throw Self.posixError()
             }
         }
     }

@@ -6,6 +6,7 @@ import ctypes
 import math
 import os
 import plistlib
+import struct
 import subprocess
 import sys
 import xml.parsers.expat
@@ -15,6 +16,38 @@ from typing import Any, Callable, Collection, Iterator, Mapping, NamedTuple, Opt
 from core.save_restore import SaveBusyError
 
 TARGET_QUERY_TIMEOUT_SECONDS = 2.0
+_ORIGINAL_SUBPROCESS_RUN = subprocess.run
+_PROC_PIDTBSDINFO = 3
+_PROC_BSDINFO_SIZE = 136
+_PROC_BSDINFO_TVSEC_OFFSET = 120
+_LIBPROC_LOADED = False
+_LIBPROC_FUNCTIONS: Any = None
+
+
+def _libproc():
+    global _LIBPROC_LOADED, _LIBPROC_FUNCTIONS
+    if _LIBPROC_LOADED:
+        return _LIBPROC_FUNCTIONS
+    _LIBPROC_LOADED = True
+    if sys.platform != 'darwin':
+        return None
+    try:
+        libproc = ctypes.CDLL('/usr/lib/libproc.dylib')
+        proc_pidpath = libproc.proc_pidpath
+        proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        proc_pidpath.restype = ctypes.c_int
+
+        proc_listallpids = libproc.proc_listallpids
+        proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        proc_listallpids.restype = ctypes.c_int
+
+        proc_pidinfo = libproc.proc_pidinfo
+        proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        proc_pidinfo.restype = ctypes.c_int
+        _LIBPROC_FUNCTIONS = (proc_pidpath, proc_listallpids, proc_pidinfo)
+    except (OSError, AttributeError):
+        _LIBPROC_FUNCTIONS = None
+    return _LIBPROC_FUNCTIONS
 
 
 class BoundedCommandTimeoutError(RuntimeError):
@@ -99,20 +132,29 @@ def bounded_run(
 
 def process_executable_path(pid: int) -> Optional[str]:
     """Return the kernel-reported executable path for a PID on macOS."""
-    if sys.platform != 'darwin':
+    funcs = _libproc()
+    if funcs is None:
         return None
-    try:
-        libproc = ctypes.CDLL('/usr/lib/libproc.dylib')
-        proc_pidpath = libproc.proc_pidpath
-        proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-        proc_pidpath.restype = ctypes.c_int
-        buffer = ctypes.create_string_buffer(4096)
-        length = proc_pidpath(pid, buffer, len(buffer))
-    except (OSError, AttributeError):
-        return None
+    proc_pidpath, _, _ = funcs
+    buffer = ctypes.create_string_buffer(4096)
+    length = proc_pidpath(pid, buffer, len(buffer))
     if length <= 0:
         return None
     return str(Path(os.fsdecode(buffer.value)).resolve())
+
+
+def process_start_unix_seconds(pid: int) -> Optional[int]:
+    """Return process start timestamp (UTC Unix seconds) via libproc on macOS."""
+    funcs = _libproc()
+    if funcs is None:
+        return None
+    _, _, proc_pidinfo = funcs
+    buffer = ctypes.create_string_buffer(_PROC_BSDINFO_SIZE)
+    length = proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, buffer, _PROC_BSDINFO_SIZE)
+    if length != _PROC_BSDINFO_SIZE:
+        return None
+    tv_sec = int(struct.unpack_from('<Q', buffer.raw, _PROC_BSDINFO_TVSEC_OFFSET)[0])
+    return tv_sec if tv_sec > 0 else None
 
 
 def enclosing_app_bundle(executable_path: Path) -> Optional[Path]:
@@ -154,6 +196,77 @@ def _bundle_executable_name(bundle_path: Optional[Path]) -> Optional[str]:
     return _bundle_info_string(bundle_path, 'CFBundleExecutable')
 
 
+def _match_located_target(
+    pid: int,
+    resolved: str,
+    *,
+    process_name: str,
+    bundle_identifier: str,
+    executable_path_suffix: str,
+) -> Optional[LocatedTarget]:
+    executable_path = Path(resolved).resolve()
+    executable_text = str(executable_path)
+    if executable_path_suffix and not executable_text.endswith('/' + executable_path_suffix):
+        return None
+
+    bundle_path = enclosing_app_bundle(executable_path)
+    actual_bundle_id = _bundle_identifier(bundle_path)
+    if bundle_identifier:
+        if actual_bundle_id is not None and actual_bundle_id != bundle_identifier:
+            return None
+        if not executable_path_suffix:
+            if actual_bundle_id != bundle_identifier:
+                return None
+            if process_name and executable_path.name != process_name:
+                if _bundle_executable_name(bundle_path) != process_name:
+                    return None
+    return LocatedTarget(pid=pid, executable_path=executable_path, bundle_path=bundle_path)
+
+
+def _locate_target_libproc(
+    process_name: str,
+    bundle_identifier: str,
+    executable_path_suffix: str,
+) -> Optional[list[LocatedTarget]]:
+    funcs = _libproc()
+    if funcs is None:
+        return None
+    proc_pidpath, proc_listallpids, _ = funcs
+    estimated = proc_listallpids(None, 0)
+    if estimated <= 0:
+        return None
+    pid_array = (ctypes.c_int * (estimated + 128))()
+    count = proc_listallpids(pid_array, ctypes.sizeof(pid_array))
+    if count <= 0:
+        return None
+    expected_name = Path(executable_path_suffix).name if executable_path_suffix else process_name
+    path_buffer = ctypes.create_string_buffer(4096)
+    matches: list[LocatedTarget] = []
+    for index in range(min(count, len(pid_array))):
+        pid = int(pid_array[index])
+        if pid <= 0:
+            continue
+        length = proc_pidpath(pid, path_buffer, len(path_buffer))
+        if length <= 0:
+            continue
+        raw_path = os.fsdecode(path_buffer.value)
+        if expected_name:
+            raw_name = raw_path.rsplit('/', 1)[-1]
+            suffix_match = bool(executable_path_suffix) and raw_path.endswith('/' + executable_path_suffix)
+            if raw_name != expected_name and not suffix_match:
+                continue
+        matched = _match_located_target(
+            pid,
+            raw_path,
+            process_name=process_name,
+            bundle_identifier=bundle_identifier,
+            executable_path_suffix=executable_path_suffix,
+        )
+        if matched is not None:
+            matches.append(matched)
+    return matches
+
+
 def locate_target(
     manifest: Any,
     *,
@@ -161,71 +274,69 @@ def locate_target(
     executable_probe: Optional[Callable[[int], Optional[str]]] = None,
 ) -> Optional[LocatedTarget]:
     """Locate a single running target matching `manifest` using Host identity rules."""
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError('locate_target requires a positive finite numeric budget.')
     process_name = (getattr(manifest, 'process_name', '') or '').strip()
     bundle_identifier = (getattr(manifest, 'bundle_identifier', '') or '').strip()
     executable_path_suffix = (getattr(manifest, 'executable_path_suffix', '') or '').strip().lstrip('/')
     if not bundle_identifier and not executable_path_suffix:
         raise ValueError('Target manifest requires bundle_identifier or executable_path_suffix.')
 
-    probe = process_executable_path if executable_probe is None else executable_probe
-    result = bounded_run(
-        ['/bin/ps', '-axo', 'pid=,comm='],
-        timeout,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=True,
-    )
-    expected_name = Path(executable_path_suffix).name if executable_path_suffix else process_name
-    matches: list[LocatedTarget] = []
-    for row in result.stdout.splitlines():
-        parts = row.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        try:
-            pid = int(parts[0])
-        except ValueError:
-            continue
-        command = parts[1].strip()
-        if expected_name:
-            command_name = Path(command).name
-            truncated_match = len(expected_name) >= 15 and command_name.startswith(expected_name[:15])
-            suffix_match = bool(executable_path_suffix) and command.endswith('/' + executable_path_suffix)
-            if command_name != expected_name and not truncated_match and not suffix_match:
+    matches: Optional[list[LocatedTarget]] = None
+    if sys.platform == 'darwin' and executable_probe is None and subprocess.run is _ORIGINAL_SUBPROCESS_RUN:
+        matches = _locate_target_libproc(process_name, bundle_identifier, executable_path_suffix)
+
+    if matches is None:
+        probe = process_executable_path if executable_probe is None else executable_probe
+        result = bounded_run(
+            ['/bin/ps', '-axo', 'pid=,comm='],
+            timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=True,
+        )
+        expected_name = Path(executable_path_suffix).name if executable_path_suffix else process_name
+        matches = []
+        for row in result.stdout.splitlines():
+            parts = row.strip().split(None, 1)
+            if len(parts) != 2:
                 continue
-
-        resolved = probe(pid)
-        # A relative ps comm path is relative to the target process working
-        # directory, which is unavailable here. Resolving it against the Host
-        # cwd can fabricate an executable path and misidentify the process.
-        if (
-            resolved is None
-            and command.startswith('/')
-            and executable_path_suffix
-            and command.endswith('/' + executable_path_suffix)
-        ):
-            resolved = str(Path(command).resolve())
-        if not resolved:
-            continue
-
-        executable_path = Path(resolved).resolve()
-        executable_text = str(executable_path)
-        if executable_path_suffix and not executable_text.endswith('/' + executable_path_suffix):
-            continue
-
-        bundle_path = enclosing_app_bundle(executable_path)
-        actual_bundle_id = _bundle_identifier(bundle_path)
-        if bundle_identifier:
-            if actual_bundle_id is not None and actual_bundle_id != bundle_identifier:
+            try:
+                pid = int(parts[0])
+            except ValueError:
                 continue
-            if not executable_path_suffix:
-                if actual_bundle_id != bundle_identifier:
+            command = parts[1].strip()
+            if expected_name:
+                command_name = Path(command).name
+                truncated_match = len(expected_name) >= 15 and command_name.startswith(expected_name[:15])
+                suffix_match = bool(executable_path_suffix) and command.endswith('/' + executable_path_suffix)
+                if command_name != expected_name and not truncated_match and not suffix_match:
                     continue
-                if process_name and executable_path.name != process_name:
-                    if _bundle_executable_name(bundle_path) != process_name:
-                        continue
 
-        matches.append(LocatedTarget(pid=pid, executable_path=executable_path, bundle_path=bundle_path))
+            resolved = probe(pid)
+            # A relative ps comm path is relative to the target process working
+            # directory, which is unavailable here. Resolving it against the Host
+            # cwd can fabricate an executable path and misidentify the process.
+            if (
+                resolved is None
+                and command.startswith('/')
+                and executable_path_suffix
+                and command.endswith('/' + executable_path_suffix)
+            ):
+                resolved = str(Path(command).resolve())
+            if not resolved:
+                continue
+
+            matched = _match_located_target(
+                pid,
+                resolved,
+                process_name=process_name,
+                bundle_identifier=bundle_identifier,
+                executable_path_suffix=executable_path_suffix,
+            )
+            if matched is not None:
+                matches.append(matched)
 
     if len(matches) > 1:
         label = process_name or bundle_identifier or executable_path_suffix

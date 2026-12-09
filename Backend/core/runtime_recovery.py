@@ -13,14 +13,19 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
+import time
 from typing import Any, Callable, Iterator, Literal, Protocol
 import uuid
 
+from core import target_probe
 from core.persistence import atomic_write_text, fsync_directory
 from core.target_probe import bounded_run
 
 _PROCESS_IDENTITY_PREFIX = 'ps-utc-v1:'
+_C_WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+_C_MONTHS = ('', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 RecoveryFailure = Literal['storage', 'lifetime', 'unknown', 'confirmed']
 RecoveryOutcome = Literal['unknown', 'confirmed']
 
@@ -40,6 +45,21 @@ def identified_start(value: object) -> str | None:
 
 
 def process_identity(pid: int, timeout: float, *, run: Callable[..., Any] = bounded_run) -> str | None:
+    if (
+        sys.platform == 'darwin'
+        and run is bounded_run
+        and target_probe.subprocess.run is target_probe._ORIGINAL_SUBPROCESS_RUN
+        and type(pid) is int
+        and pid > 0
+    ):
+        tv_sec = target_probe.process_start_unix_seconds(pid)
+        if tv_sec is not None:
+            tm = time.gmtime(tv_sec)
+            formatted = (
+                f'{_PROCESS_IDENTITY_PREFIX}{_C_WEEKDAYS[tm.tm_wday]} {_C_MONTHS[tm.tm_mon]} '
+                f'{tm.tm_mday} {tm.tm_hour:02d}:{tm.tm_min:02d}:{tm.tm_sec:02d} {tm.tm_year}'
+            )
+            return identified_start(formatted)
     try:
         result = run(
             ['/bin/ps', '-p', str(pid), '-o', 'lstart='],

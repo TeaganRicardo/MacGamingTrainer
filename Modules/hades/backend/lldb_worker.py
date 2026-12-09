@@ -610,6 +610,23 @@ class HadesLLDBWorker:
             return self._dispatch(method, params)
 
     def _dispatch(self, method, params):
+        if method == 'ping':
+            return {'ok': True}
+        if method == 'bootstrap_mailbox':
+            pid = params.get('pid')
+            executable = params.get('executable')
+            socket_path = params.get('socketPath')
+            if (
+                type(pid) is not int
+                or pid <= 0
+                or not isinstance(executable, str)
+                or not executable
+                or not isinstance(socket_path, str)
+                or not socket_path
+            ):
+                raise ValueError('bootstrap_mailbox requires pid, executable and socketPath')
+            self.transport.bootstrap_mailbox(pid, executable, socket_path)
+            return {'bootstrapped': True}
         if method == 'acknowledge_result':
             if self._has_pending_acknowledgement():
                 mailbox = getattr(self.transport, '_mailbox', None)

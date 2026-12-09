@@ -493,7 +493,11 @@ static int configure(uintptr_t targetHeaderBase, const char **stage) {
 #ifdef __APPLE__
     /* Loaded index zero can be a startup-inserted dylib on arm64. Only the
      * transport's independently UUID-verified game module authorizes offsets. */
-    return configureImage(targetHeaderBase, readSelf, NULL, stage);
+    static uintptr_t configuredBase = 0;
+    if (targetHeaderBase != 0 && targetHeaderBase == configuredBase) return 0;
+    int status = configureImage(targetHeaderBase, readSelf, NULL, stage);
+    if (status == 0) configuredBase = targetHeaderBase;
+    return status;
 #else
     (void)targetHeaderBase;
     return rejectedAt(stage, "unsupported_platform", INSTALL_TARGET_HEADER);

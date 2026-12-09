@@ -1,6 +1,5 @@
 """Public reply snapshots and change-aware mutation patches for Hades."""
 
-import copy
 import time
 
 from core.operation_profile import record
@@ -13,6 +12,19 @@ ACTION_RESULT_FIELDS = (
     "actionError",
     "lootObjectId",
 )
+
+
+def _copy_json_value(value):
+    """Deep-copy JSON-shaped state without copy.deepcopy memo overhead."""
+    if isinstance(value, dict):
+        copied = value.copy()
+        for key, item in value.items():
+            if isinstance(item, (dict, list)):
+                copied[key] = _copy_json_value(item)
+        return copied
+    if isinstance(value, list):
+        return [_copy_json_value(item) if isinstance(item, (dict, list)) else item for item in value]
+    return value
 
 
 class Hades2ReplyProjection:
@@ -43,7 +55,7 @@ class Hades2ReplyProjection:
                 # Keep our baseline independent of the Adapter's mutable state
                 # and of objects returned to in-process callers. Untouched
                 # domains reuse their already isolated baseline values.
-                retained[key] = copy.deepcopy(value)
+                retained[key] = _copy_json_value(value)
             else:
                 retained[key] = previous[key]
             # These are per-operation receipts, not retained state. A repeated

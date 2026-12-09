@@ -109,6 +109,7 @@ class Hades2LLDBWorker:
             return {
                 "protocolVersion": WORKER_PROTOCOL_VERSION,
                 "pythonVersion": ".".join(str(part) for part in sys.version_info[:3]),
+                "supportsBootstrap": True,
             }
         if method == "transport.alive":
             return bool(self.transport.alive())
@@ -118,6 +119,14 @@ class Hades2LLDBWorker:
                 raise ValueError("transport.attach requires a positive integer pid")
             self.transport.attach(pid)
             return True
+        if method == "transport.bootstrap_mailbox":
+            pid = params.get("pid")
+            socket_path = params.get("socketPath")
+            if type(pid) is not int or pid <= 0:
+                raise ValueError("transport.bootstrap_mailbox requires a positive integer pid")
+            if not isinstance(socket_path, str) or not socket_path:
+                raise ValueError("transport.bootstrap_mailbox requires a non-empty socketPath")
+            return bool(self.transport.bootstrap_mailbox(pid, socket_path))
         if method == "transport.detach":
             self.transport.detach()
             return True

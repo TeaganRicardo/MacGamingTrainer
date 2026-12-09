@@ -409,59 +409,69 @@ def localize_catalog(decoded, game_path=None):
     ]
     if not lookup and not facilities:
         return decoded
-    unique = set(lookup)
-    linked_ids = set(_LINKED_OFFICIAL_NAME_IDS.values())
-    linked_ids.update(base_id for base_id, _, _ in _LINKED_PROVISIONAL_RULES.values())
-    localization_ids = (
-        unique
-        | linked_ids
-        | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values())
-        | set(_NATIVE_CHOICE_TITLE_IDS.values())
-        | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values())
-        | set(_OFFICIAL_CATEGORY_TITLE_IDS.values())
-        | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
-    )
-    zh = localization.official_display_names(localization_ids, 'zh-CN', game_path=game_path)
-    en = localization.official_display_names(localization_ids, 'en', game_path=game_path)
-    description_ids = {_FACILITY_DESCRIPTION_IDS[row['id']] for row in facilities}
-    # ResourceData rows are real picker leaves too. Their displayId is the
-    # installed resource's native HelpText identity (or the stable resource ID).
-    for item in resources:
-        if not isinstance(item, dict):
-            continue
-        identifier = item.get('id')
-        if isinstance(identifier, str) and identifier:
-            description_ids.update(_official_description_ids(item, identifier))
-    for rows, mounted in ((entries, False), (current_run_traits, True)):
-        for item in rows:
+    with localization.signature_scope():
+        zh = {}
+        en = {}
+        description_ids = {_FACILITY_DESCRIPTION_IDS[row['id']] for row in facilities}
+        if entries or resources or current_run_traits:
+            unique = set(lookup)
+            linked_ids = set(_LINKED_OFFICIAL_NAME_IDS.values())
+            linked_ids.update(base_id for base_id, _, _ in _LINKED_PROVISIONAL_RULES.values())
+            localization_ids = (
+                unique
+                | linked_ids
+                | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values())
+                | set(_NATIVE_CHOICE_TITLE_IDS.values())
+                | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values())
+                | set(_OFFICIAL_CATEGORY_TITLE_IDS.values())
+                | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
+            )
+            zh = localization.official_display_names(localization_ids, 'zh-CN', game_path=game_path)
+            en = localization.official_display_names(localization_ids, 'en', game_path=game_path)
+            # ResourceData rows are real picker leaves too. Their displayId is the
+            # installed resource's native HelpText identity (or the stable resource ID).
+            for item in resources:
+                if not isinstance(item, dict):
+                    continue
+                identifier = item.get('id')
+                if isinstance(identifier, str) and identifier:
+                    description_ids.update(_official_description_ids(item, identifier))
+            for rows, mounted in ((entries, False), (current_run_traits, True)):
+                for item in rows:
+                    if not isinstance(item, dict):
+                        continue
+                    identifier = (
+                        item.get('name')
+                        if mounted
+                        else item.get('trait')
+                        if item.get('kind') == 'trait'
+                        else item.get('id')
+                    )
+                    if isinstance(identifier, str) and identifier:
+                        description_ids.update(_official_description_ids(item, identifier))
+        descriptions = (
+            {
+                language: localization.official_descriptions(description_ids, language, game_path=game_path)
+                for language in ('zh-CN', 'en')
+            }
+            if description_ids
+            else {}
+        )
+        for item in facilities:
+            _project_official_description(item, _FACILITY_DESCRIPTION_IDS[item['id']], descriptions)
+        if not entries and not resources and not current_run_traits:
+            return decoded
+        for item in resources:
             if not isinstance(item, dict):
                 continue
-            identifier = (
-                item.get('name') if mounted else item.get('trait') if item.get('kind') == 'trait' else item.get('id')
-            )
+            identifier = item.get('id')
             if isinstance(identifier, str) and identifier:
-                description_ids.update(_official_description_ids(item, identifier))
-    descriptions = (
-        {
-            language: localization.official_descriptions(description_ids, language, game_path=game_path)
-            for language in ('en', 'zh-CN')
+                _project_official_description(item, identifier, descriptions)
+        reference_terms = {
+            term.localization_id: term
+            for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
+            if term.localization_id
         }
-        if description_ids
-        else {}
-    )
-    for item in facilities:
-        _project_official_description(item, _FACILITY_DESCRIPTION_IDS[item['id']], descriptions)
-    for item in resources:
-        if not isinstance(item, dict):
-            continue
-        identifier = item.get('id')
-        if isinstance(identifier, str) and identifier:
-            _project_official_description(item, identifier, descriptions)
-    reference_terms = {
-        term.localization_id: term
-        for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
-        if term.localization_id
-    }
     fallback_special = []
     for item in entries:
         if not isinstance(item, dict):

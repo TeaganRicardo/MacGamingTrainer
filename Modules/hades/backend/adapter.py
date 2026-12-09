@@ -778,6 +778,10 @@ class HadesAdapter(GameAdapter):
         else:
             located, locate_error = self._locate_for_observation()
             self._project_offline(state, recovery, located, locate_error)
+            if located is not None and state['status'] == 'disconnected' and state['pid'] is not None:
+                prewarm = getattr(self.runtime, 'prewarm_bootstrap_async', None)
+                if callable(prewarm):
+                    prewarm(state['pid'])
         state['recovery'] = recovery
         self._last_observation = state.copy()
         return state

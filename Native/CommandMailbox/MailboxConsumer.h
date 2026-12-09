@@ -42,9 +42,31 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status);
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started);
 
 static MailboxLease active_lease;
+static int active_wake_fd = -1;
 static int in_pump;
 static int installing;
-static int process_tainted;
+static _Atomic int process_tainted = 0;
+
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]);
+static int mgtMailboxIsReady(void);
+static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
+                                           uint32_t producer_pid, char *output, size_t capacity);
+#if defined(MGT_MAILBOX_HAS_CONTROL)
+static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
+                                       uint32_t payload_len, uint32_t *u32_out, double *f64_out,
+                                       char *output, size_t capacity);
+#endif
+static _Atomic int mgt_rdv_pending;
+static void mgtRdvDrainMainThread(void);
+#endif
+
+static void mgtMailboxSignalWake(void) {
+    if (active_wake_fd < 0) return;
+    const uint8_t byte = 1;
+    ssize_t written = write(active_wake_fd, &byte, sizeof(byte));
+    (void)written;
+}
 
 static int failure(char *output, size_t capacity, int status, const char *message) {
     if (output != NULL && capacity != 0) {
@@ -79,7 +101,7 @@ __attribute__((unused)) static int prefixMatches(uintptr_t address, const char *
 
 /* Accept only the loaded 64-bit executable of the given CPU type whose
  * LC_UUID is the supported build, with every RVA up to highest_rva in range. */
-static int mgtMailboxVerifyImage(uintptr_t base, uint32_t cputype, uintptr_t highest_rva,
+__attribute__((unused)) static int mgtMailboxVerifyImage(uintptr_t base, uint32_t cputype, uintptr_t highest_rva,
                                  const uint8_t expected_uuid[16], const char *requirement,
                                  char *output, size_t capacity) {
     uint32_t header[8];
@@ -161,6 +183,7 @@ static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
         process_tainted = 1;
         mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
     }
+    mgtMailboxSignalWake();
 }
 
 /* Called once per game frame from the module's update hook. */
@@ -168,6 +191,11 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     /* A callback from any other engine thread may keep running its original
      * update, but it must never read/write the main-thread payload owner. */
     if (!pthread_main_np()) return;
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+    if (!in_pump && !installing && atomic_load_explicit(&mgt_rdv_pending, memory_order_acquire) != 0) {
+        mgtRdvDrainMainThread();
+    }
+#endif
     MailboxLease *lease = &active_lease;
     MGTMailboxSlot *slot = lease->slot;
     if (slot == NULL || in_pump || installing) return;
@@ -208,13 +236,10 @@ static int mgtMailboxBeginInstall(char *output, size_t capacity) {
     return canRetireLease(output, capacity);
 }
 
-/* Map the producer's slot file: a private regular file of exactly one slot,
- * initialized for this target and never used. */
-static int mgtMailboxMapSlot(const char *path, uint64_t hi, uint64_t lo, MGTMailboxSlot **mapped,
-                             char *output, size_t capacity) {
-    if (path == NULL || path[0] != '/' || strnlen(path, PATH_MAX) == PATH_MAX)
-        return failure(output, capacity, INSTALL_FAILURE, "Invalid mailbox mapping path");
-    int descriptor = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+/* Map the producer's slot file descriptor: a private regular file of exactly one
+ * slot, initialized for this target and never used. Always closes descriptor. */
+static int mgtMailboxMapSlotFd(int descriptor, uint64_t hi, uint64_t lo, uint32_t expected_producer_pid,
+                               MGTMailboxSlot **mapped, char *output, size_t capacity) {
     if (descriptor < 0) return failure(output, capacity, INSTALL_FAILURE, "Cannot open mailbox mapping");
     struct stat metadata;
     int valid_file = fstat(descriptor, &metadata) == 0 && S_ISREG(metadata.st_mode)
@@ -228,7 +253,9 @@ static int mgtMailboxMapSlot(const char *path, uint64_t hi, uint64_t lo, MGTMail
     close(descriptor);
     if (slot == MAP_FAILED) return failure(output, capacity, INSTALL_FAILURE, "Cannot map command storage");
     if (mgt_mailbox_validate(slot, hi, lo) != MGT_MAILBOX_OK || slot->target_pid != (uint32_t)getpid()
-        || slot->producer_pid == (uint32_t)getpid() || !producerAlive(slot->producer_pid)
+        || slot->producer_pid == (uint32_t)getpid()
+        || (expected_producer_pid != 0 && slot->producer_pid != expected_producer_pid)
+        || !producerAlive(slot->producer_pid)
         || mgt_mailbox_state(slot) != MGT_MAILBOX_IDLE || mgt_mailbox_flags(slot) != 0
         || atomic_load_explicit(&slot->highest_sequence, memory_order_acquire) != 0) {
         munmap(slot, sizeof(*slot));
@@ -238,19 +265,38 @@ static int mgtMailboxMapSlot(const char *path, uint64_t hi, uint64_t lo, MGTMail
     return 0;
 }
 
+/* Map the producer's slot file: a private regular file of exactly one slot,
+ * initialized for this target and never used. */
+__attribute__((unused)) static int mgtMailboxMapSlot(const char *path, uint64_t hi, uint64_t lo, MGTMailboxSlot **mapped,
+                             char *output, size_t capacity) {
+    if (path == NULL || path[0] != '/' || strnlen(path, PATH_MAX) == PATH_MAX)
+        return failure(output, capacity, INSTALL_FAILURE, "Invalid mailbox mapping path");
+    int descriptor = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    if (descriptor < 0) return failure(output, capacity, INSTALL_FAILURE, "Cannot open mailbox mapping");
+    return mgtMailboxMapSlotFd(descriptor, hi, lo, 0, mapped, output, capacity);
+}
+
 /* End an installation the module began with `installing = 1`: a failure
  * closes and unmaps the candidate; success makes it the active lease. */
-static int mgtMailboxFinishInstall(MailboxLease *candidate, int result) {
+static int mgtMailboxFinishInstallWithWake(MailboxLease *candidate, int wake_fd, int result) {
     if (result != 0) {
+        if (wake_fd >= 0) close(wake_fd);
         mgt_mailbox_close(candidate->slot, candidate->hi, candidate->lo);
         munmap(candidate->slot, sizeof(*candidate->slot));
     } else {
         MGTMailboxSlot *retired = active_lease.slot;
+        int previous_wake_fd = active_wake_fd;
+        active_wake_fd = wake_fd;
         active_lease = *candidate;
+        if (previous_wake_fd >= 0) close(previous_wake_fd);
         if (retired != NULL) munmap(retired, sizeof(*retired));
     }
     installing = 0;
     return result;
+}
+
+__attribute__((unused)) static int mgtMailboxFinishInstall(MailboxLease *candidate, int result) {
+    return mgtMailboxFinishInstallWithWake(candidate, -1, result);
 }
 #endif
 
