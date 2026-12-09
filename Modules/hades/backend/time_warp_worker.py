@@ -54,8 +54,11 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
                 # An uncertain reset still leaves the attachment available
                 # for same-process recovery. Only a proven unexecuted reset
                 # can return without an observation and continue detach.
-                reset = getattr(self.time_warp, 'reset_for_disconnect', self.time_warp.reset)
-                observed_speed = reset()
+                reset = getattr(self.time_warp, 'reset_for_disconnect', None)
+                if reset is None:
+                    observed_speed = self.time_warp.reset()
+                else:
+                    observed_speed = reset(params.get('processIdentity'))
             return dict(super().dispatch(method, params), gameSpeed=observed_speed)
         return super().dispatch(method, params)
 

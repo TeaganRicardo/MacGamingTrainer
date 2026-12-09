@@ -32,11 +32,12 @@ from core.mailbox_rendezvous import (  # noqa: E402
     pid_alive,
     slice_uuid_bytes,
 )
+from core.runtime_recovery import ProcessLifetime  # noqa: E402
 from games.hades.client import HadesRuntimeClient  # noqa: E402
-from games.hades.direct_mailbox import DirectHadesSidecar, _HadesRendezvousTimeWarp  # noqa: E402
 from games.hades.config import SUPPORTED_BUILD  # noqa: E402
+from games.hades.direct_mailbox import DirectHadesSidecar, _HadesRendezvousTimeWarp  # noqa: E402
 from games.hades.mailbox import HadesCommandMailbox  # noqa: E402
-from games.hades.recovery import HadesRecoveryJournal  # noqa: E402
+from games.hades.recovery import HadesRecoveryJournal, process_identity  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 _LUA_STUBS = [
@@ -77,6 +78,7 @@ _HOST_TEMPLATE = """
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/machine.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,9 +163,17 @@ int main(int argc, char **argv) {{
     fprintf(stdout, "%p %p %p\\n", (void *)app, (void *)(base + 0x2280ff4ULL), (void *)(base + 0x1b4ad04ULL));
     fflush(stdout);
 
+    struct pollfd observation = {{ .fd = STDIN_FILENO, .events = POLLIN }};
     for (;;) {{
         UpdateFn fn = *(UpdateFn volatile *)vslot_addr;
         fn(app, 0.016f);
+        if (poll(&observation, 1, 0) > 0 && (observation.revents & POLLIN)) {{
+            char request;
+            if (read(STDIN_FILENO, &request, 1) == 1 && request == 's') {{
+                printf("%a\\n", (double)((volatile MockHadesApp *)app)->time_scale);
+                fflush(stdout);
+            }}
+        }}
         usleep(1000);
     }}
 }}
@@ -182,37 +192,71 @@ class DirectHadesTransportProxy:
         return pid_alive(self.pid)
 
 
-def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox, *, locally):
+def _connected_runtime(directory, client, mailbox):
     def unexpected_legacy_attach():
         raise AssertionError("Disconnect attempted to open a legacy speed path")
 
     sidecar = DirectHadesSidecar(unexpected_legacy_attach)
     transport = sidecar._transport
-    runtime = HadesRuntimeClient(sidecar, recovery=HadesRecoveryJournal(directory / f"disconnect-{locally}.json"))
+    runtime = HadesRuntimeClient(sidecar, recovery=HadesRecoveryJournal(directory / "disconnect.json"))
     # The native fixture has already established this live direct session.
     # No Lua schedule is needed for the public speed or disconnect routes.
     runtime.pid = transport.pid = client.target_pid
-    runtime.process_identity = "fixture-birth"
+    runtime.process_identity = process_identity(client.target_pid)
+    assert runtime.process_identity
+    transport._lifetime = ProcessLifetime(client.target_pid, runtime.process_identity)
     runtime.connected = sidecar.started = True
     transport._client = client
     transport._mailbox = mailbox
+    return runtime
+
+
+def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox, observe_time_scale, *, locally):
+    runtime = _connected_runtime(directory, client, mailbox)
+    sidecar = runtime.sidecar
+    transport = sidecar._transport
     assert runtime.set_game_speed(3.0) == 3.0
+    assert observe_time_scale() == 3.0
     if locally:
         mailbox.close()
     else:
         # Retire the target's lease while retaining the local installed handle.
         assert mailbox._call("MGTMailboxClose") == OK
 
-    with patch.object(client, "control", wraps=client.control) as control:
+    with (
+        patch.object(client, "control", wraps=client.control) as control,
+        patch("games.hades.direct_mailbox.command_mailbox_library_path", return_value=mailbox.library_path),
+    ):
         result = runtime.disconnect()
-    assert not result["connected"] and result["gameSpeed"] is None
-    assert not runtime.connected and runtime.game_speed_actual is None
+    assert observe_time_scale() == 1.0
+    assert not result["connected"] and result["gameSpeed"] == 1.0
+    assert not runtime.connected and runtime.game_speed_actual == 1.0
     assert transport.pid is None and transport._client is None and transport._mailbox is None
     assert sidecar.terminal and not runtime.recovery.path.exists()
-    if locally:
-        control.assert_not_called()
-    else:
-        control.assert_called_once()
+    assert control.call_count == (1 if locally else 2)
+
+
+def test_disconnect_refuses_reset_lease_after_process_identity_changes(directory, client, mailbox, observe_time_scale):
+    runtime = _connected_runtime(directory, client, mailbox)
+    assert runtime.set_game_speed(3.0) == 3.0
+    mailbox.close()
+
+    with (
+        patch.object(client, "control", side_effect=AssertionError("reset reached a replacement process")),
+        patch.object(client, "install_slot", wraps=client.install_slot) as install,
+        patch("games.hades.direct_mailbox.command_mailbox_library_path", return_value=mailbox.library_path),
+        patch("games.hades.direct_mailbox.process_identity", side_effect=[runtime.process_identity, "new-lifetime"]),
+    ):
+        try:
+            runtime.disconnect()
+        except AdapterError as error:
+            assert error.code == "not_connected", error
+        else:
+            raise AssertionError("disconnect accepted a changed process lifetime")
+    install.assert_called_once()
+    assert runtime.sidecar._transport._mailbox is None
+    assert observe_time_scale() == 3.0
+    runtime.sidecar.close()
 
 
 if "--worker" not in sys.argv:
@@ -284,6 +328,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
     sock_path = rdv_dir / "ts.sock"
     proc = subprocess.Popen(
         ["arch", "-x86_64", str(host_bin), str(dylib_path), str(sock_path)],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -291,6 +336,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
     try:
         read_fixture_line(proc.stdout, deadline=time.monotonic() + 5.0, description="Hades TimeScale fixture readiness")
         assert sock_path.is_socket()
+
+        def observe_time_scale():
+            proc.stdin.write("s")
+            proc.stdin.flush()
+            observed = read_fixture_line(
+                proc.stdout,
+                deadline=time.monotonic() + 3.0,
+                description="Hades TimeScale fixture readback",
+            )
+            return float.fromhex(observed)
 
         dylib_uuid = slice_uuid_bytes(dylib_path, architecture="x86_64")
         client = MailboxRendezvousClient(
@@ -400,14 +455,26 @@ print(client.control(
             f"median={statistics.median(samples_ms):.3f} ms p95={samples_ms[94]:.3f} ms"
         )
         assert tw.reset() == 1.0
-        test_disconnect_after_native_mailbox_lease_closes(tmp, client, mailbox, locally=True)
+        test_disconnect_after_native_mailbox_lease_closes(tmp, client, mailbox, observe_time_scale, locally=True)
         assert set_native(hi, lo).status == MGT_RDV_UNAUTHORIZED, "control admitted after lease closure"
 
         replacement = HadesCommandMailbox(mailbox.library_path, proc.pid, alive=proxy.alive)
         try:
             status, diagnostic = client.install_slot(replacement)
             assert status == MGT_RDV_OK, diagnostic
-            test_disconnect_after_native_mailbox_lease_closes(tmp, client, replacement, locally=False)
+            test_disconnect_after_native_mailbox_lease_closes(
+                tmp, client, replacement, observe_time_scale, locally=False
+            )
+        finally:
+            replacement.close()
+
+        replacement = HadesCommandMailbox(mailbox.library_path, proc.pid, alive=proxy.alive)
+        try:
+            status, diagnostic = client.install_slot(replacement)
+            assert status == MGT_RDV_OK, diagnostic
+            test_disconnect_refuses_reset_lease_after_process_identity_changes(
+                tmp, client, replacement, observe_time_scale
+            )
         finally:
             replacement.close()
     finally:

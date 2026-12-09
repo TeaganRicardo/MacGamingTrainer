@@ -20,11 +20,14 @@ from core.mailbox_rendezvous import (
     rendezvous_socket_path,
     slice_uuid_bytes,
 )
+from core.runtime_recovery import ProcessLifetime
 from core.sidecar import SidecarStartError, SidecarTerminalError
+from core.target_probe import BoundedCommandTimeoutError
 from . import config
 from .mailbox import HadesCommandMailbox
 from .native_mailbox import command_mailbox_library_path
 from .operation_budgets import SIDECAR_CONNECT_TIMEOUT_SECONDS
+from .recovery import process_identity
 from .simulation_time_warp import HadesSimulationTimeWarp
 
 
@@ -39,6 +42,13 @@ _H1_TS_RES_VERIFY_FAILED = 3
 _H1_TS_RES_OUTCOME_UNKNOWN = 4
 _H1_TS_RES_INVALID_VALUE = 5
 _H1_TS_RES_TAINTED = 6
+
+
+def _observe_lifetime(pid):
+    try:
+        return ProcessLifetime(pid, process_identity(pid))
+    except BoundedCommandTimeoutError:
+        return ProcessLifetime(pid, None)
 
 
 class _RendezvousUnavailable(Exception):
@@ -65,6 +75,8 @@ class _DirectHadesMailbox:
         self._client = None
         self._mailbox = None
         self._tainted_pid = None
+        self._lifetime = None
+        self.speed_changed = False
         self.pid = None
         self.executable = None
         self.last_mailbox_profile = {}
@@ -142,6 +154,7 @@ class _DirectHadesMailbox:
             dylib_uuid_bytes=dylib_uuid,
             game_uuid_bytes=parse_uuid_bytes(config.SUPPORTED_BUILD['uuid']),
         )
+        lifetime = _observe_lifetime(pid)
         try:
             ping = client.ping()
             if ping is None:
@@ -158,6 +171,7 @@ class _DirectHadesMailbox:
             raise _failure('not_connected', 'notConnected', str(error)) from error
         self._client = client
         self._tainted_pid = None
+        self._lifetime = lifetime
         self.pid = pid
         self.executable = executable
 
@@ -206,11 +220,37 @@ class _DirectHadesMailbox:
                 self.tainted = True
                 raise
 
-    def detach(self):
+    def replace_inactive_lease_for_reset(self, process_identity):
+        expected = ProcessLifetime(self.pid, process_identity)
+        if (
+            self._lifetime is None
+            or not expected.same(self._lifetime)
+            or not expected.same(_observe_lifetime(self.pid))
+        ):
+            raise _failure('not_connected', 'notConnected', 'Cannot verify the original Hades process for speed reset')
+        self._close_mailbox()
+        try:
+            # This lease carries only the journaled disconnect reset. No Lua
+            # command or cold bootstrap is needed to acquire an empty slot.
+            self._install(self._client, self.pid)
+        except (RendezvousMismatchError, RendezvousProtocolError) as error:
+            raise _failure('incompatible', 'unsupportedBuild', str(error)) from error
+        except OSError as error:
+            raise _failure('not_connected', 'notConnected', str(error)) from error
+        if not expected.same(_observe_lifetime(self.pid)):
+            self._close_mailbox()
+            raise _failure('not_connected', 'notConnected', 'Hades process changed while installing the reset lease')
+
+    def _close_mailbox(self):
         if self._mailbox is not None:
             self._mailbox.close()
             self._mailbox = None
+
+    def detach(self):
+        self._close_mailbox()
         self._client = None
+        self._lifetime = None
+        self.speed_changed = False
         self.pid = None
         self.executable = None
 
@@ -297,15 +337,29 @@ class _HadesRendezvousTimeWarp:
                 'outcomeUnknown',
                 f'Hades App clock readback mismatch (expected {expected:g}, observed {actual:g})',
             )
+        self.transport.speed_changed = actual != 1.0
+        return actual
+
+    def _reset(self, *, allow_inactive_lease=False):
+        actual = self._control(_MGT_H1_TS_RESET, mutating=True, allow_inactive_lease=allow_inactive_lease)
+        if actual is not None:
+            if actual != 1.0:
+                self.transport.tainted = True
+                raise _failure('outcome_unknown', 'outcomeUnknown', 'Hades App clock did not verify the 1× reset')
+            self.transport.speed_changed = False
         return actual
 
     def reset(self):
-        return self._control(_MGT_H1_TS_RESET, mutating=True)
+        return self._reset()
 
-    def reset_for_disconnect(self):
-        # A lost generation does not authorize reacquiring a lease or opening
-        # an LLDB connection just to reset speed during detach.
-        return self._control(_MGT_H1_TS_RESET, mutating=True, allow_inactive_lease=True)
+    def reset_for_disconnect(self, process_identity):
+        actual = self._reset(allow_inactive_lease=True)
+        if actual is not None or not self.transport.speed_changed:
+            return actual
+        # Local closure or native UNAUTHORIZED proves the reset never ran.
+        # A fresh lease is safe only for the same verified game lifetime.
+        self.transport.replace_inactive_lease_for_reset(process_identity)
+        return self.reset()
 
 
 class DirectHadesSidecar:
