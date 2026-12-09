@@ -1,5 +1,6 @@
 """Verify Core locate_target identity rules and bounded_run timeout enforcement."""
 
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from core.runtime_recovery import process_identity  # noqa: E402
 from core.target_probe import (  # noqa: E402
     AmbiguousTargetError,
     BoundedCommandTimeoutError,
@@ -99,18 +101,52 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-locate-") as tmp:
         absolute_found = locate_target(absolute_manifest, executable_probe=lambda _pid: None)
     assert absolute_found == LocatedTarget(202, good_exe.resolve(), good_bundle.resolve()), absolute_found
 
+    # The second process has a trusted absolute ps row even though its kernel
+    # path cannot be read. It must count toward ambiguity, not disappear from
+    # the list of otherwise valid candidates.
+    with (
+        patch(
+            "core.target_probe.subprocess.run",
+            return_value=SimpleNamespace(
+                returncode=0, stdout=f"202 Sample Game\n203 {good_exe}\n", stderr=""
+            ),
+        ),
+        patch("core.target_probe.process_executable_path", side_effect={202: str(good_exe)}.get),
+    ):
+        try:
+            locate_target(absolute_manifest)
+        except AmbiguousTargetError:
+            pass
+        else:
+            raise AssertionError("an unreadable executable path hid a second trusted match")
+
     relative_manifest = SimpleNamespace(
         process_name="Sample Game",
         bundle_identifier="",
         executable_path_suffix="RelativeGame.app/Contents/MacOS/Sample Game",
     )
-    with patch(
-        "core.target_probe.subprocess.run",
-        return_value=SimpleNamespace(
-            returncode=0, stdout="./RelativeGame.app/Contents/MacOS/Sample Game\n", stderr=""
+    with (
+        patch(
+            "core.target_probe.subprocess.run",
+            return_value=SimpleNamespace(
+                returncode=0, stdout="203 ./RelativeGame.app/Contents/MacOS/Sample Game\n", stderr=""
+            ),
         ),
+        patch("core.target_probe.process_executable_path", return_value=None) as probe,
     ):
-        assert locate_target(relative_manifest, executable_probe=lambda _pid: None) is None
+        assert locate_target(relative_manifest) is None
+        probe.assert_called_once_with(203)
+
+    # A readable path alone cannot broaden the authoritative candidate filter.
+    with (
+        patch(
+            "core.target_probe.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout="203 DifferentExecutable\n", stderr=""),
+        ),
+        patch("core.target_probe.process_executable_path", return_value=str(good_exe)) as probe,
+    ):
+        assert locate_target(absolute_manifest) is None
+        probe.assert_not_called()
 
     both_manifest = SimpleNamespace(
         process_name="Sample Game",
@@ -152,5 +188,47 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-locate-") as tmp:
             pass
         else:
             raise AssertionError("multiple identical matches did not raise AmbiguousTargetError")
+
+# A failed or timed out process query is not an empty authoritative snapshot.
+with patch(
+    "core.target_probe.subprocess.run",
+    return_value=SimpleNamespace(returncode=1, stdout="", stderr=""),
+):
+    try:
+        locate_target(SAMPLE_MANIFEST)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("an unsuccessful process query was silently treated as no match")
+
+with patch(
+    "core.target_probe.subprocess.run",
+    side_effect=subprocess.TimeoutExpired(["/bin/ps"], 0.25),
+):
+    try:
+        locate_target(SAMPLE_MANIFEST, timeout=0.25)
+    except BoundedCommandTimeoutError as error:
+        assert error.budget == 0.25
+    else:
+        raise AssertionError("a timed out process query was silently treated as no match")
+
+# PID reuse must observe a fresh start identity. Unavailable metadata must not
+# reuse a previously verified value or invent a replacement identity.
+with patch(
+    "core.target_probe.subprocess.run",
+    side_effect=[
+        SimpleNamespace(returncode=0, stdout="Mon Jan  5 00:01:02 2026\n"),
+        SimpleNamespace(returncode=0, stdout="Mon Jan  5 00:01:03 2026\n"),
+        SimpleNamespace(returncode=0, stdout=""),
+    ],
+) as ps:
+    assert process_identity(321, 0.25) == "ps-utc-v1:Mon Jan 5 00:01:02 2026"
+    assert process_identity(321, 0.25) == "ps-utc-v1:Mon Jan 5 00:01:03 2026"
+    assert process_identity(321, 0.25) is None
+    assert ps.call_count == 3
+    assert all(
+        call.kwargs["env"]["TZ"] == "UTC" and call.kwargs["env"]["LC_ALL"] == "C"
+        for call in ps.call_args_list
+    )
 
 print("target_locator_and_budgets_ok")
