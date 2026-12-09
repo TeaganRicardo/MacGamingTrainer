@@ -270,6 +270,7 @@
     "hades.section.collapse": "Collapse",
     "hades.workbench.search": "Search functions…",
     "hades.workbench.searchEmpty": "No matching functions.",
+    "hades.workbench.unavailable": "This control is unavailable right now.",
     "hades.combat": "Combat",
     "hades.values": "Hero Values",
     "hades.resources": "Permanent Resources",

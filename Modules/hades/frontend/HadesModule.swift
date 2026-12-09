@@ -1006,9 +1006,12 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             warnIfRunOwned: true
         )
     }
-    /// Disable All needs this instance to own the game, connected or not.
-    /// Core refuses it otherwise, so the control is not offered.
-    var canDisableAll: Bool { hostActionsEnabled && session.hasTargetOwnership }
+    /// Use Core's live-session reason even while detached: only the owner
+    /// can reset durable settings for this target.
+    var disableAllUnavailableReason: TrainerTextToken? {
+        session.targetOwnershipIssue ?? (hostActionsEnabled ? nil : TrainerTextToken(key: "hades.workbench.unavailable"))
+    }
+    var canDisableAll: Bool { disableAllUnavailableReason == nil }
     func disableAll(completion: ((Bool) -> Void)? = nil) {
         guard canDisableAll else {
             completion?(false)
@@ -1147,9 +1150,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     /// Hades II's refusal feedback: a log line, a warning notice and the rejected sound.
-    private func rejectShortcut(_ actionID: String) {
-        logSink.append("shortcut.rejected action=\(actionID) reason=unavailable")
-        presentFeedback(TrainerTextToken(key: "hades.shortcut.unavailable"), tone: .warning)
+    private func rejectShortcut(_ actionID: String, reason: TrainerTextToken? = nil) {
+        logSink.append("shortcut.rejected action=\(actionID) reason=\(reason?.key ?? "unavailable")")
+        presentFeedback(reason ?? TrainerTextToken(key: "hades.shortcut.unavailable"), tone: .warning)
         playHotkeyFeedback(.rejected)
     }
 
@@ -1200,7 +1203,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             }
             return
         }
-        guard canPerformShortcut(action) else { rejectShortcut(rawValue); return }
+        guard canPerformShortcut(action) else {
+            rejectShortcut(rawValue, reason: action == .disableAll ? disableAllUnavailableReason : nil)
+            return
+        }
         if action == .applyWorldExit {
             if !toggleSelectedWorldExit(completion: makeDeferredShortcutResult()) { rejectShortcut(rawValue) }
             return
@@ -1598,12 +1604,15 @@ struct HadesGameModule: TrainerGameModule {
                     } else {
                         title = localization.string(entry.titleKey)
                     }
+                    let unavailableReason = entry.shortcut == .disableAll ? model.disableAllUnavailableReason : nil
                     return TrainerWorkbenchSearchCatalog.Result(
                         id: entry.id,
                         title: title,
                         detail: localization.string(entry.section.titleKey),
                         icon: entry.icon,
                         sectionID: entry.section.id,
+                        isAvailable: unavailableReason == nil,
+                        unavailableReason: unavailableReason.map { localization.string($0) },
                         onNavigate: {
                             if entry.requiresExpandedMetrics || entry.section == .values {
                                 model.numericControlsExpanded = true

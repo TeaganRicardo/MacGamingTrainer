@@ -814,13 +814,22 @@ func pump(_ seconds: TimeInterval = 0.05) {
             model.connectFromHost(reason: .manual)
             wait("reconnect after queued unknown-outcome burst") { model.connected && !model.busy && model.canSpawnReward }
 
-            // Another trainer instance owns the connected game: Disable All is
-            // not offered, and neither the button path nor its hotkey sends it.
-            check(model.canDisableAll, "the owner lost Disable All")
+            // Search and the management button must agree with command admission.
+            let ownershipLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            func disableAllSearch(for model: HadesTrainerModel) -> TrainerWorkbenchSearchCatalog.Result? {
+                HadesGameModule.workbenchSearch(model: model)?
+                    .search("disable", ownershipLocalization).first { $0.id == "shortcut.disableAll" }
+            }
+            func disableAllAction(for model: HadesTrainerModel) -> TrainerManagementAction? {
+                HadesManagementCatalog.make(model: model, localization: ownershipLocalization).disableAll
+            }
+            check(model.canDisableAll && disableAllAction(for: model)?.isEnabled == true
+                  && disableAllSearch(for: model)?.isAvailable == true,
+                  "the owner lost Disable All")
             var occupiedFeedback: [TrainerHotkeyFeedback] = []
             let occupiedSession = TrainerBackendSession(
                 client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
-                acquireTargetOwnership: { .occupied(ownerPID: nil) }
+                acquireTargetOwnership: { .occupied(ownerPID: 100) }
             )
             let occupied = makeFixtureModel(HadesGameModule.self, session: occupiedSession,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent("occupied.log")),
@@ -828,15 +837,35 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { occupiedFeedback.append($0) })
             }
             wait("non-owner backend idle") { occupied.backendAvailable && !occupied.busy && occupied.hostActionsEnabled }
-            check(!occupied.canDisableAll, "a non-owner offered Disable All")
             let disableAllSent = { commands().filter { $0["command"] as? String == "disable_all" }.count }
             let beforeOccupied = disableAllSent()
-            var occupiedResult: Bool?
-            occupied.disableAll { occupiedResult = $0 }
-            occupied.performShortcut(HadesShortcutAction.disableAll.rawValue)
-            pump(0.2)
-            check(occupiedResult == false && occupiedFeedback == [.rejected] && disableAllSent() == beforeOccupied,
-                  "a non-owner sent or claimed Disable All: \(String(describing: occupiedResult)) \(occupiedFeedback)")
+            let occupancy = TrainerTextToken(key: "host.liveSession.occupied")
+            // A positive observation from a different PID is not a lease.
+            // Clearing that observation must not grant offline reset either.
+            for connected in [true, false] {
+                occupied.applyBackendPayload(["connected": connected, "pid": 77, "heroReady": false])
+                check(occupied.connected == connected && occupied.pid == 77 && occupied.hostActionsEnabled,
+                      "the non-owner fixture did not reach idle for the synthetic observation")
+                let occupiedAction = disableAllAction(for: occupied)
+                check(!occupied.canDisableAll && occupiedAction?.isEnabled == false, "a non-owner offered Disable All")
+                for language in TrainerPresentationLanguage.allCases {
+                    ownershipLocalization.language = language
+                    let reason = ownershipLocalization.string(occupancy)
+                    let found = disableAllSearch(for: occupied)
+                    check(reason != occupancy.key && found?.isAvailable == false && found?.unavailableReason == reason,
+                          "Disable All search failed to explain the missing lease in \(language.rawValue)")
+                }
+                var occupiedResult: Bool?
+                occupiedFeedback.removeAll()
+                occupiedAction?.perform()
+                occupied.disableAll { occupiedResult = $0 }
+                occupied.performShortcut(HadesShortcutAction.disableAll.rawValue)
+                pump(0.2)
+                check(occupiedResult == false && occupiedFeedback == [.rejected] && disableAllSent() == beforeOccupied,
+                      "a non-owner sent or claimed Disable All: \(String(describing: occupiedResult)) \(occupiedFeedback)")
+                check(occupied.feedback?.text == occupancy && occupied.feedback?.tone == .warning,
+                      "the rejected Disable All shortcut did not explain target ownership")
+            }
             occupiedSession.stop()
             stopBackend()
             print("hades_runtime_interlock_journey_ok")
