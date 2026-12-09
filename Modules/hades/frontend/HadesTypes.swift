@@ -158,21 +158,8 @@ struct HadesWorldReward: Decodable, Identifiable {
     /// The section's native title where the game names it.
     let sectionNames: [String: String]?
     func name(language: TrainerPresentationLanguage) -> String {
-        names[language.rawValue] ?? names["en"] ?? id
-    }
-    /// Language-first label matching Hades II's exactItemLabel: English UI
-    /// shows English only, while Chinese UI pairs "中文 · English".
-    func label(for language: TrainerPresentationLanguage) -> String {
-        if language == .en {
-            return names["en"] ?? names["zh-CN"] ?? id
-        }
-        guard let primary = names["zh-CN"], !primary.isEmpty else {
-            return names["en"] ?? id
-        }
-        if let english = names["en"], !english.isEmpty, english != primary {
-            return "\(primary) · \(english)"
-        }
-        return primary
+        [names[language.rawValue], names["en"], names["zh-CN"]]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? id
     }
 }
 

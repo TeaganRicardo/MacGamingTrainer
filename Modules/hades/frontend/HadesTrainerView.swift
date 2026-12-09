@@ -483,6 +483,7 @@ struct HadesTrainerView: View {
                         model.intentUnavailableReason.map { localization.string($0) })
                 }
             }
+            .trainerShortcutBadgeLane(Self.economyMultipliers.map { model.shortcutText($0.2) })
             .trainerGroupedRows()
 
             let observedLocks = model.resourcesReady ? model.resourceLocks : [:]
@@ -499,11 +500,11 @@ struct HadesTrainerView: View {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)
                 },
-                itemLabel: resourceLabel,
+                itemLabel: { $0.name(language: localization.language.rawValue) },
                 popupItemLabel: { resource in
                     let countText = model.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
                     let lockText = observedLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
-                    return TrainerPopupLabel(primary: resourceLabel(resource), mutedSuffixes: [countText, lockText])
+                    return TrainerPopupLabel(primary: resource.name(language: localization.language.rawValue), mutedSuffixes: [countText, lockText])
                 },
                 itemDescription: { HadesDescription.tooltip($0.descriptions, using: localization) },
                 onEditingChanged: TrainerTextField.editingTracker(
@@ -522,15 +523,6 @@ struct HadesTrainerView: View {
             // Hades I's resource-gain action remains game-owned and visible.
             HadesGatheringPanel(model: model)
         }
-    }
-
-    /// The native catalog supplies both official terms, in the active language
-    /// first. Editing status lives in its Core number control, not the title.
-    private func resourceLabel(_ resource: HadesResourceDefinition) -> String {
-        let primary = resource.name(language: localization.language.rawValue)
-        let other: TrainerPresentationLanguage = localization.language == .en ? .zhCN : .en
-        let secondary = resource.names[other.rawValue] ?? ""
-        return secondary.isEmpty || secondary == primary ? primary : "\(primary) · \(secondary)"
     }
 
     private var managementSection: some View {
@@ -581,14 +573,6 @@ private struct HadesCatalogView: View {
     private var chaosCurses: [HadesCatalogEntry] {
         model.catalog.filter { $0.kind == "curse" }
     }
-    /// Resolve native names once for both exact and Chaos acquisition rows.
-    private func itemTitle(_ entry: HadesCatalogEntry) -> String {
-        let primary = entry.name(language: localization.language.rawValue)
-        guard localization.language == .zhCN,
-              let english = entry.names["en"], !english.isEmpty, english != primary else { return primary }
-        return "\(primary) · \(english)"
-    }
-
     private func text(_ key: String) -> String {
         localization.string(key)
     }
@@ -690,7 +674,7 @@ private struct HadesCatalogView: View {
         HadesDescriptionPopup(
             label: text(key), selection: selection,
             groups: [.init(options: entries.map {
-                .init(id: $0.id, title: itemTitle($0), description: HadesDescription.tooltip($0.descriptions, using: localization))
+                .init(id: $0.id, title: $0.name(language: localization.language.rawValue), description: HadesDescription.tooltip($0.descriptions, using: localization))
             })],
             placeholder: text(placeholder), width: .layoutAllocated, enabled: !entries.isEmpty
         )

@@ -187,7 +187,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         check(store.chord(.generateChaosGate) == defaultLayout[.generateChaosGate],
               "reset did not restore derived layout")
 
-        // 2. Active-language-first label resolution on HadesWorldReward (no "Zh · En" in English UI).
+        // 2. Only the active native language is displayed on a HadesWorldReward.
         let reward = HadesWorldReward(
             id: "ZeusUpgrade",
             kind: "boon",
@@ -197,8 +197,8 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
             section: "olympians",
             sectionNames: nil
         )
-        check(reward.label(for: .en) == "Zeus", "EN reward label leaked Chinese: \(reward.label(for: .en))")
-        check(reward.label(for: .zhCN) == "宙斯 · Zeus", "ZH reward label lost bilingual pairing: \(reward.label(for: .zhCN))")
+        check(reward.name(language: .en) == "Zeus", "EN reward label leaked Chinese: \(reward.name(language: .en))")
+        check(reward.name(language: .zhCN) == "宙斯", "ZH reward label leaked English: \(reward.name(language: .zhCN))")
         let sameNameReward = HadesWorldReward(
             id: "Same",
             kind: "special",
@@ -208,7 +208,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
             section: "special",
             sectionNames: nil
         )
-        check(sameNameReward.label(for: .zhCN) == "Chaos", "duplicate zh/en reward label repeated itself")
+        check(sameNameReward.name(language: .zhCN) == "Chaos", "duplicate zh/en reward label repeated itself")
 
         // 3. Real HadesTrainerModel room shortcut dispatch & hotkey audio feedback.
         var playedSounds: [TrainerHotkeyFeedback] = []
