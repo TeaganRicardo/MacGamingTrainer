@@ -411,6 +411,7 @@ for game_id in "${GAME_IDS[@]}"; do
     "$PYTHON" "$ROOT/Tools/build_module_native.py" "$module_manifest" \
         "$ROOT/$module_source_rel" "$GENERATED_DIR" \
         --output-dir "$MODULES/$game_id/native" \
+        --process-time-warp-helper "$BACKEND/core/native/libMGTTimeWarp.dylib" \
         --defer-signing \
         --clang "$CLANG" --sdk "$SDK" \
         --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}" \

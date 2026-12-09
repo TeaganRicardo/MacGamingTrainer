@@ -364,7 +364,7 @@ class ObservationSidecar:
     def request(self, method, params, **_options):
         self.calls.append(method)
         if method == 'disconnect':
-            return {'result': {'connected': False}}
+            return {'result': {'connected': False, 'gameSpeed': 1.0}}
         if method in ('configure', 'set_value'):
             return {
                 'error': {'code': 'outcome_unknown', 'presentation': 'hades.error.outcomeUnknown'},

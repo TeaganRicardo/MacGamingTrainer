@@ -55,6 +55,20 @@ static _Atomic int process_tainted = 0;
 static int mgtMailboxIsReady(void);
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                            uint32_t producer_pid, char *output, size_t capacity);
+#if defined(MGT_MAILBOX_HAS_CONTROL)
+/* Captured from the rendezvous peer, outside the producer-writable slot. */
+static uint32_t mgt_rdv_control_owner_pid;
+#if defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+static pthread_mutex_t mgt_mailbox_control_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void mgtMailboxUnlockControl(int *locked) {
+    if (*locked) pthread_mutex_unlock(&mgt_mailbox_control_lock);
+}
+#endif
+static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
+                                       uint32_t payload_len, uint32_t *u32_out, double *f64_out,
+                                       char *output, size_t capacity);
+#endif
 static _Atomic int mgt_rdv_pending;
 static void mgtRdvDrainMainThread(void);
 #endif
@@ -207,6 +221,14 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     mgt_mailbox_tick(slot, mgt_mailbox_monotonic_ns());
     /* Empty frames perform no payload access, allocation, I/O or process query. */
     if (mgt_mailbox_state(slot) != MGT_MAILBOX_POSTED) return;
+#if defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+    /* The listener may be suspended in a debugger attach. Never wait for it
+     * on the game thread. Once claimed, hold the lock through completion so a
+     * native unknown outcome is visible before another control can begin. */
+    int control_locked __attribute__((cleanup(mgtMailboxUnlockControl))) =
+        pthread_mutex_trylock(&mgt_mailbox_control_lock) == 0;
+    if (!control_locked || process_tainted || mgt_mailbox_flags(slot) != 0) return;
+#endif
     if (!producerAlive(slot->producer_pid)) {
         mgt_mailbox_close(slot, lease->hi, lease->lo);
         return;
@@ -237,6 +259,15 @@ static int mgtMailboxBeginInstall(char *output, size_t capacity) {
         return failure(output, capacity, INSTALL_FAILURE, "Mailbox installation requires an idle game main thread");
     return canRetireLease(output, capacity);
 }
+
+#if defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+static int mgtMailboxBeginInstallWithControlGuard(int *locked, char *output, size_t capacity) {
+    *locked = pthread_mutex_trylock(&mgt_mailbox_control_lock) == 0;
+    if (!*locked)
+        return failure(output, capacity, INSTALL_FAILURE, "Time Warp control owns the current mailbox lease");
+    return mgtMailboxBeginInstall(output, capacity);
+}
+#endif
 
 /* Map the producer's slot file descriptor: a private regular file of exactly one
  * slot, initialized for this target and never used. Always closes descriptor. */
@@ -290,12 +321,25 @@ static int mgtMailboxFinishInstallWithWake(MailboxLease *candidate, int wake_fd,
         int previous_wake_fd = active_wake_fd;
         active_wake_fd = wake_fd;
         active_lease = *candidate;
+#if defined(MGT_MAILBOX_HAS_CONTROL)
+        /* Only a successful rendezvous install grants control ownership. */
+        mgt_rdv_control_owner_pid = 0;
+#endif
         if (previous_wake_fd >= 0) close(previous_wake_fd);
         if (retired != NULL) munmap(retired, sizeof(*retired));
     }
     installing = 0;
     return result;
 }
+
+#if defined(MGT_MAILBOX_HAS_CONTROL)
+static int mgtMailboxFinishRendezvousInstall(MailboxLease *candidate, int wake_fd, int result,
+                                            uint32_t producer_pid) {
+    result = mgtMailboxFinishInstallWithWake(candidate, wake_fd, result);
+    if (result == 0) mgt_rdv_control_owner_pid = producer_pid;
+    return result;
+}
+#endif
 
 __attribute__((unused)) static int mgtMailboxFinishInstall(MailboxLease *candidate, int result) {
     return mgtMailboxFinishInstallWithWake(candidate, -1, result);

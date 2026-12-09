@@ -111,7 +111,7 @@ class HadesLuaTransport:
             lldb.eStateInvalid,
         )
 
-    def attach(self, pid, executable, *, resume_process=True, prepare_mailbox=True):
+    def attach(self, pid, executable, *, resume_process=True):
         if self.cleanup_pending:
             self.detach()
         if self.tainted and self._tainted_pid == pid:
@@ -148,9 +148,7 @@ class HadesLuaTransport:
                         raise failure('incompatible', 'unsupportedBuild', 'Function prefix mismatch: ' + name)
                 self.addresses[name] = address
             self.native_mailbox_library = (
-                prepare_command_mailbox(self, lldb)
-                if prepare_mailbox and getattr(self, 'mailbox_mode', 'lldb') == 'mailbox'
-                else None
+                prepare_command_mailbox(self, lldb) if getattr(self, 'mailbox_mode', 'lldb') == 'mailbox' else None
             )
             self.tainted = False
             if resume_process:
