@@ -87,7 +87,7 @@ precondition(HadesCommand.launch.timeout > 32.0)
 )
 
 # 5. Native tool paths, fixture preference isolation, and packaged worker import check.
-check_native_tool_paths({"Modules/hades/backend/transport.py": {"check_output": ["/usr/bin/xcrun"]}})
+check_native_tool_paths({"Modules/hades/backend/transport.py": {}})
 check_module_fixture_preference_isolation(
     "hades",
     model_file="test_hades_frontend.py",

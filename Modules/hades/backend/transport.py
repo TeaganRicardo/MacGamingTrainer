@@ -4,11 +4,12 @@ import json
 import os
 from pathlib import Path
 import signal
-import subprocess
 import sys
 import time
 
 from core.adapter import AdapterError
+from debugger.lldb_python import import_sidecar_lldb
+
 from . import config
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
@@ -19,13 +20,7 @@ from .operation_budgets import (
     PROCESS_CONTROL_TIMEOUT_SECONDS,
 )
 
-sys.path.insert(
-    0,
-    subprocess.check_output(
-        ['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=LLDB_MODULE_PATH_TIMEOUT_SECONDS
-    ).strip(),
-)
-import lldb
+lldb = import_sidecar_lldb(LLDB_MODULE_PATH_TIMEOUT_SECONDS)
 
 
 def failure(code, key, detail=None):
