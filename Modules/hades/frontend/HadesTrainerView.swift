@@ -483,6 +483,7 @@ struct HadesTrainerView: View {
                         model.intentUnavailableReason.map { localization.string($0) })
                 }
             }
+            .trainerShortcutBadgeLane(Self.economyMultipliers.map { model.shortcutText($0.2) })
             .trainerGroupedRows()
 
             let observedLocks = model.resourcesReady ? model.resourceLocks : [:]

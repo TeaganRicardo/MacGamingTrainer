@@ -222,6 +222,102 @@ func wait(_ reason: String, _ test: () -> Bool) {
             localization.language = .en
         }
 
+        func checkNativeShortcutLanes() {
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            NSApp.finishLaunching()
+            enableNativeAccessibility()
+            let groups = [
+                ("hades.spawn.olympianBoons", "Olympian", "olympian"),
+                ("hades.spawn.pickupRewards", "Pickup", "pickup"),
+                ("hades.spawn.characterRewards", "Special", "special"),
+            ]
+            model.applyBackendPayload([
+                "catalog": [], "resourceCatalog": [["id": "Gems", "names": ["en": "Gem", "zh-CN": "宝石"]]],
+                "worldRewards": groups.map { _, name, group in
+                    ["id": name, "kind": "consumable", "names": ["en": name, "zh-CN": name],
+                     "doorAllowed": true, "group": group, "section": group] as [String: Any]
+                },
+            ])
+            let viewportWidth = 760.0
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewportWidth, height: 3000),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+                .frame(width: viewportWidth).environmentObject(localization).trainerTheme(.standard))
+            window.contentView = host
+            defer { window.close() }
+            func allPopups(in view: NSView) -> [NSPopUpButton] {
+                (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap { allPopups(in: $0) }
+            }
+            func nativeFields(in view: NSView) -> [NSTextField] {
+                (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap { nativeFields(in: $0) }
+            }
+            func bounds(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+            let mods = HotkeyChord.controlModifier | HotkeyChord.optionModifier
+                | HotkeyChord.shiftModifier | HotkeyChord.commandModifier
+            let longReward = HotkeyChord(keyCode: 111, modifiers: mods, keyLabel: "F12")
+            let longMultiplier = HotkeyChord(keyCode: 103, modifiers: mods, keyLabel: "F11")
+            let longRarity = HotkeyChord(keyCode: 109, modifiers: mods, keyLabel: "F10")
+            // An empty in-memory chord represents the unbound layout only;
+            // this fixture never loads it back from persisted shortcuts.
+            let unboundReward = HotkeyChord(keyCode: 65500, modifiers: 0, keyLabel: "")
+            let unboundMultiplier = HotkeyChord(keyCode: 65501, modifiers: 0, keyLabel: "")
+            check(model.setShortcut(.spawnOlympian, chord: longReward) == .applied
+               && model.setShortcut(.spawnPickup, chord: unboundReward) == .applied
+               && model.setShortcut(.moneyMultiplierEnabled, chord: longMultiplier) == .applied
+               && model.setShortcut(.resourceMultiplierEnabled, chord: unboundMultiplier) == .applied
+               && model.setShortcut(.boonRarityEnabled, chord: longRarity) == .applied,
+                   "could not install long and unbound fixture shortcuts")
+            var problems: [String] = []
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                host.layoutSubtreeIfNeeded()
+                let labels = groups.map { localization.string($0.0) }
+                let featureTitles = [HadesFeature.moneyMultiplierEnabled, .resourceMultiplierEnabled]
+                    .map { $0.cheatDefinition.label.resolve(using: localization) }
+                wait("localized native Generate pickers and multiplier fields") {
+                    host.layoutSubtreeIfNeeded()
+                    return labels.allSatisfy { label in allPopups(in: host).contains { $0.accessibilityLabel() == label } }
+                        && featureTitles.allSatisfy { label in nativeFields(in: host).contains { $0.accessibilityLabel() == label } }
+                }
+                let pickers = labels.map { label in allPopups(in: host).first { $0.accessibilityLabel() == label }! }
+                let fields = featureTitles.map { label in nativeFields(in: host).first { $0.accessibilityLabel() == label }! }
+                let edges = pickers.map { bounds($0).maxX }
+                let numericEdges = fields.map { bounds($0).maxX }
+                if edges.max()! - edges.min()! > 1.5 || numericEdges.max()! - numericEdges.min()! > 1.5 {
+                    problems.append("\(language.rawValue) right edges: Generate \(edges), multipliers \(numericEdges)")
+                }
+                let rarityIDs = ["hades.feature.forceLegendary", "hades.feature.forceDuo"]
+                for id in rarityIDs {
+                    guard let item = nativeAccessibilityControls(host).first(where: { $0.identifier == id }),
+                          !item.frame.isEmpty else { fatalError("Rarity force option missing") }
+                    let available = window.convertToScreen(bounds(host)).insetBy(dx: -1, dy: -1)
+                    if item.frame.minX < available.minX || item.frame.maxX > available.maxX {
+                        problems.append("\(language.rawValue) rarity option clipped: \(id) \(item.frame) in \(available)")
+                    }
+                }
+            }
+            check(problems.isEmpty, problems.joined(separator: "\n"))
+            let rewardLabels = groups.map { localization.string($0.0) }
+            func rewardEdges() -> [CGFloat] {
+                rewardLabels.compactMap { label in
+                    allPopups(in: host).first { $0.accessibilityLabel() == label }.map { bounds($0).maxX }
+                }
+            }
+            let boundEdges = rewardEdges()
+            check(model.setShortcut(.spawnOlympian, chord: HotkeyChord(keyCode: 65502, modifiers: 0, keyLabel: "")) == .applied
+               && model.setShortcut(.spawnSpecial, chord: HotkeyChord(keyCode: 65503, modifiers: 0, keyLabel: "")) == .applied,
+                   "could not clear the remaining in-memory reward shortcuts")
+            wait("rows with no visible shortcut still reserve badge space") {
+                host.layoutSubtreeIfNeeded()
+                let unboundEdges = rewardEdges()
+                return unboundEdges.count == 3 && zip(unboundEdges, boundEdges).allSatisfy { $0 > $1 + 1.5 }
+                    && (unboundEdges.max()! - unboundEdges.min()! <= 1.5)
+            }
+            model.resetShortcuts()
+            localization.language = .en
+        }
+
         if occupied {
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
@@ -374,6 +470,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
             observe(roomAllowsActions: true)
             checkNativeReasons(occupied: false)
+            checkNativeShortcutLanes()
             check(result("shortcut.\(sell.rawValue)").isAvailable && result("shortcut.\(fish.rawValue)").isAvailable
                   && result("shortcut.\(chaos.rawValue)").isAvailable, "an eligible room lost actions")
             check(result("hades.setLevel").unavailableReason == localization.string("hades.emptyTraits"),
@@ -402,6 +499,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
     compile_swift_test(games=("hades",), harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+        ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
         source,
     ], output=binary, cwd=ROOT)
     failures = []

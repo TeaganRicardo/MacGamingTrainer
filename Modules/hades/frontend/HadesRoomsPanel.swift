@@ -598,6 +598,7 @@ struct HadesRoomsPanel: View {
                 spawnRow(.pickup, title: "hades.spawn.pickupRewards", icon: TrainerSemanticIcon.Section.inventory)
                 spawnRow(.special, title: "hades.spawn.characterRewards", icon: HadesWorkbenchIcon.characterReward)
             }
+            .trainerShortcutBadgeLane(HadesRewardGroup.allCases.map { model.shortcutText($0.shortcut) })
             .trainerGroupedRows()
         }
         .onChange(of: doors, initial: true) { _, _ in
