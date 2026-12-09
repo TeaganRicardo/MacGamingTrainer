@@ -15,6 +15,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var recoveryText: TrainerTextToken?
     private var recoveryTargetPID: Int?
     @Published private(set) var heroReady = false
+    @Published private(set) var runtimeOwnerGeneration: UInt64 = 0
     private var showsLastRuntimeObservation = false
     @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
@@ -328,7 +329,14 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         launchAttachGate.cancel()
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
-        send(.disconnect, operation: "host.disconnectGame")
+        let targetAtRequest = services.targetObservation
+        send(.disconnect, reply: { [weak self] reply in
+            // A native reset can retire this reply's owner observations,
+            // but an explicit verified detach still settles for the same process.
+            guard let self, self.connected, self.services.targetObservation == targetAtRequest,
+                  reply.success, let result = reply.result, result["connected"] as? Bool == false else { return }
+            self.applyBackendPayload(result)
+        }, operation: "host.disconnectGame")
     }
     func refreshFromHost() {
         send(readsWithoutRuntime ? .observeStatus() : .status, operation: "host.refreshStatus", announceSuccess: false)
@@ -389,6 +397,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             recordLaunchReadiness()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "main_menu"
             roomName = nil
@@ -398,6 +407,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "loading"
             roomName = nil
@@ -407,6 +417,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            withdrawRuntimeOwners()
             status = "waiting"
             scene = "loading"
         case .roomLoaded:
@@ -414,6 +425,16 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             guard connected else { return }
             scheduleRunLogSettleRefresh()
         }
+    }
+
+    /// A native reset or room load retires the observed Hero, room and loaded
+    /// save. Their controls wait until a status reply verifies them again.
+    private func withdrawRuntimeOwners() {
+        session.invalidateTargetObservation()
+        runtimeOwnerGeneration &+= 1
+        heroReady = false
+        resourcesReady = false
+        canOpenSellTraits = false
     }
 
     private func recordLaunchReadiness() {
@@ -607,6 +628,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// permanent resource edits apply to the loaded save. Invalid, unavailable
     /// or stale edits restore the observed value and emit one notice.
     func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
+                          runtimeOwnerGeneration capturedGeneration: UInt64? = nil,
                           onRejection: (String) -> Void) -> String {
         let current: Double?
         var range = 0.0...1_000_000_000.0
@@ -619,11 +641,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         case let .value(value):
             current = observed(value)
             if value == .health || value == .maxHealth { range = 1...1_000_000_000 }
-            available = canMutate
+            available = canMutate && capturedGeneration == runtimeOwnerGeneration
             apply = { self.setValue(value.rawValue, value: $0, target: captured) }
         case let .resource(id):
             current = resources[id]
-            available = canMutateResources
+            available = canMutateResources && capturedGeneration == runtimeOwnerGeneration
             heroOwned = false
             apply = { self.setResource(id, value: $0) }
         case let .feature(feature):
@@ -1271,7 +1293,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
     }
 
-    private func send(_ request: HadesRequest, extraParams: [String: Any] = [:], operation: String,
+    private func send(_ request: HadesRequest, extraParams: [String: Any] = [:],
+                      reply: ((BackendReply) -> Void)? = nil, operation: String,
                       announceSuccess: Bool = true, repeatableSpawn: Bool = false,
                       speedIntent: (requestID: UUID, value: Double)? = nil,
                       completion: ((Bool) -> Void)? = nil) {
@@ -1292,6 +1315,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                      requiresTrustedTarget: needsTrustedTarget,
                      requiresTargetOwnership: request.command == .launch
                          || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
+                     reply: reply,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
@@ -1428,6 +1452,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         releaseMetadataAdvisory = metadata.isEmpty ? nil
             : TrainerTextToken(key: "hades.status.releaseMetadataAdvisory", arguments: [metadata.joined(separator: ", ")])
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
+        if connected && !state.connected { runtimeOwnerGeneration &+= 1 }
         connected = state.connected
         heroReady = state.heroReady
         resourcesReady = state.connected && state.resourcesReady == true
@@ -1519,6 +1544,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func resetObservation() {
+        runtimeOwnerGeneration &+= 1
         releaseMetadataAdvisory = nil
         connected = false; heroReady = false; resourcesReady = false; invincible = false
         showsLastRuntimeObservation = false
