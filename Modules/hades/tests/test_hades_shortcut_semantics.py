@@ -22,7 +22,7 @@ if not SWIFTC or not PYTHON:
     raise SystemExit("swiftc/python3 required")
 
 WORKER = r'''
-import json, pathlib, sys
+import json, pathlib, sys, time
 log_path = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 state_path = pathlib.Path(__file__).with_suffix(".state.json")
 for raw in sys.stdin:
@@ -31,7 +31,11 @@ for raw in sys.stdin:
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(req, sort_keys=True) + "\n")
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    if cmd == "apply_world_exit":
+    if cmd == "list_profiles":
+        hold = log_path.parent / "hold-profiles-read"
+        while hold.exists():
+            time.sleep(0.01)
+    elif cmd == "apply_world_exit":
         params = req.get("params", {})
         lease = {
             "room": params["room"],
@@ -59,7 +63,12 @@ for raw in sys.stdin:
         feature = params.get("feature")
         features = state.setdefault("features", {})
         if feature == "gameSpeed":
-            features["gameSpeed"] = {"desired": params["value"], "actual": params["value"], "active": True}
+            # A test holds the reply for one requested speed until it removes the file.
+            hold = pathlib.Path(__file__).parent / ("hold-speed-" + str(params["value"]))
+            while hold.exists():
+                time.sleep(0.01)
+            actual = params["value"] if state["connected"] else None
+            features["gameSpeed"] = {"desired": params["value"], "actual": actual, "active": actual is not None}
         else:
             features[feature] = params.get("value")
         state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -75,7 +84,7 @@ for raw in sys.stdin:
         "moduleProtocolVersion": MODULE_VERSION,
         "gameID": "hades",
         "ok": True,
-        "result": {} if cmd == "catalog" else state,
+        "result": {"profiles": []} if cmd == "list_profiles" else {} if cmd == "catalog" else state,
     }
     print(json.dumps(reply), flush=True)
 '''
@@ -203,12 +212,16 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 
         // 3. Real HadesTrainerModel room shortcut dispatch & hotkey audio feedback.
         var playedSounds: [TrainerHotkeyFeedback] = []
+        let nativeLog = worker.deletingLastPathComponent().appendingPathComponent("Hades.log")
+        try Data("seed\n".utf8).write(to: nativeLog)
         let session = TrainerBackendSession(client: BackendClient(process:
             BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
         let model = makeFixtureModel(HadesGameModule.self, session: session,
             logSink: TrainerLogSink(url: worker.deletingLastPathComponent().appendingPathComponent("fixture.log")),
             backendScriptURL: worker) {
-            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { playedSounds.append($0) })
+            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                              runLogDirectoryURL: worker.deletingLastPathComponent(),
+                              hotkeyFeedback: { playedSounds.append($0) })
         }
         wait("model backend ready") { model.backendAvailable && model.connected && !model.busy }
         check(model.selectedChamberObject == "trove" && model.canSelectChamberObject,
@@ -347,6 +360,71 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         pump(0.03)
         check(playedSounds == [.rejected], "expected .rejected when speed clamped at 0.0, got \(playedSounds)")
 
+        // 4e2. A second speed press steps from the first press's speed, and the
+        // first reply never moves it back (#1206 RG-16).
+        try writeStateAndRefresh { state in
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0, "active": false]]
+        }
+        check(model.number(.gameSpeed) == 1.0, "speed fixture did not start at 1.0")
+        func speedRequests() -> [Double] {
+            sentCommands().compactMap { command in
+                guard command["command"] as? String == "set_feature",
+                      let params = command["params"] as? [String: Any],
+                      params["feature"] as? String == "gameSpeed" else { return nil }
+                return params["value"] as? Double
+            }
+        }
+        let speedRequestsBefore = speedRequests().count
+        let holdFirst = worker.deletingLastPathComponent().appendingPathComponent("hold-speed-1.1")
+        let holdSecond = worker.deletingLastPathComponent().appendingPathComponent("hold-speed-1.2")
+        try Data().write(to: holdFirst)
+        try Data().write(to: holdSecond)
+        playedSounds.removeAll()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2, "a second speed press did not step from the first press: \(model.number(.gameSpeed))")
+        wait("first speed request held by the worker") { speedRequests().count == speedRequestsBefore + 1 }
+        try FileManager.default.removeItem(at: holdFirst)
+        wait("first speed reply projected while the second is held") {
+            speedRequests().count == speedRequestsBefore + 2 && model.features["gameSpeed"]?.number == 1.1
+        }
+        check(model.number(.gameSpeed) == 1.2, "the first speed reply moved the requested speed back")
+        try FileManager.default.removeItem(at: holdSecond)
+        wait("second speed reply settled") {
+            !model.busy && playedSounds.count == 2 && model.features["gameSpeed"]?.number == 1.2
+        }
+        check(Array(speedRequests().suffix(2)) == [1.1, 1.2] && model.number(.gameSpeed) == 1.2
+              && playedSounds == [.completed, .completed],
+              "rapid speed presses sent \(speedRequests().suffix(2)), ended at \(model.number(.gameSpeed)), sounds \(playedSounds)")
+
+        // If the worker is slow enough to fill its queue, refusing the newest
+        // submission must not erase the latest speed already accepted.
+        try writeStateAndRefresh { state in
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0, "active": false]]
+        }
+        try Data().write(to: holdFirst)
+        try Data().write(to: holdSecond)
+        let beforeCapacity = speedRequests().count
+        playedSounds.removeAll()
+        for _ in 0..<65 {
+            model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        }
+        check(model.number(.gameSpeed) == 7.5 && playedSounds.isEmpty, "expected one active and 64 queued speed requests")
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.backendStatus.errorCode == "backend_queue_full" && playedSounds == [.rejected]
+              && model.number(.gameSpeed) == 7.5, "an unsent speed press displaced an accepted request")
+        wait("the first speed request filled the active slot") { speedRequests().count == beforeCapacity + 1 }
+        try FileManager.default.removeItem(at: holdFirst)
+        wait("one speed queue slot freed") { speedRequests().count == beforeCapacity + 2 }
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 7.6, "the new press did not step from the latest accepted request")
+        try FileManager.default.removeItem(at: holdSecond)
+        wait("speed backlog settled") { !model.busy && playedSounds.count == 67 }
+        let admitted = (11...76).map { Double($0) / 10 }
+        check(Array(speedRequests().dropFirst(beforeCapacity)) == admitted && model.number(.gameSpeed) == 7.6
+              && playedSounds.filter { $0 == .rejected }.count == 1,
+              "rejected speed was sent or an accepted speed was lost")
+
         // 4f. Disable All shortcut -> .disabled on success, and .deferred when disconnected toggle.
         playedSounds.removeAll()
         model.performShortcut(HadesShortcutAction.disableAll.rawValue)
@@ -364,6 +442,84 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         model.performShortcut(HadesShortcutAction.invincibility.rawValue)
         wait("offline toggle settled") { !model.busy && playedSounds.count == 1 }
         check(playedSounds == [.deferred], "expected .deferred for offline toggle ON, got \(playedSounds)")
+
+        // Hold an independent read so the previous target's speed commands
+        // are still queued when the target exits and the next press is detached.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1, processIdentifier: 42))
+        session.targetLifetimeChanged()
+        try writeStateAndRefresh { state in
+            state["connected"] = true
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0]]
+        }
+        let holdProfiles = worker.deletingLastPathComponent().appendingPathComponent("hold-profiles-read")
+        try Data().write(to: holdProfiles)
+        model.listProfiles()
+        wait("independent read held") { sentCommands().last?["command"] as? String == "list_profiles" && model.busy }
+        playedSounds.removeAll()
+        let beforeSpeedTargetExit = speedRequests().count
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2 && speedRequests().count == beforeSpeedTargetExit,
+              "the attached speed fixture did not queue behind the read")
+        var detachedState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+        detachedState["connected"] = false
+        detachedState["heroReady"] = false
+        detachedState["features"] = ["gameSpeed": ["desired": 1.0]]
+        try JSONSerialization.data(withJSONObject: detachedState).write(to: stateURL, options: .atomic)
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 1))
+        session.invalidateTargetObservation()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(!model.connected && model.number(.gameSpeed) == 1.1 && playedSounds.isEmpty,
+              "the detached press counted speed requests for the retired target")
+        // A later observation must not discard an admitted detached intent.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 2, processIdentifier: 77))
+        session.targetLifetimeChanged()
+        check(model.number(.gameSpeed) == 1.1, "target launch discarded queued detached speed")
+        try FileManager.default.removeItem(at: holdProfiles)
+        wait("new detached speed settled after stale requests were refused") {
+            !model.busy && playedSounds.count == 3
+        }
+        check(Array(speedRequests().dropFirst(beforeSpeedTargetExit)) == [1.1] && model.number(.gameSpeed) == 1.1
+              && model.features["gameSpeed"]?.actualNumber == nil && playedSounds == [.rejected, .rejected, .completed],
+              "an attached request was replayed or the detached command did not settle independently")
+
+        // #1226 can retire the trusted observation without a PID change or
+        // disconnect. A new press must not step from the canceled requests.
+        try writeStateAndRefresh { state in
+            state["connected"] = true
+            state["pid"] = 77
+            state["heroReady"] = true
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0]]
+        }
+        check(model.connected && model.pid == 77 && model.heroReady, "same-PID fixture did not reconnect")
+        try Data().write(to: holdProfiles)
+        model.listProfiles()
+        wait("profile read holds the worker during reset") {
+            sentCommands().last?["command"] as? String == "list_profiles" && model.busy
+        }
+        let beforeResetSpeed = speedRequests().count
+        playedSounds.removeAll()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2 && speedRequests().count == beforeResetSpeed,
+              "pre-reset speed requests were not both queued")
+        let oldOwnerGeneration = model.runtimeOwnerGeneration
+        let handle = try FileHandle(forWritingTo: nativeLog)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("App.cpp:1488 DBG| App.Reset Start\n".utf8))
+        try handle.close()
+        wait("native reset expires the old observation") {
+            model.runtimeOwnerGeneration != oldOwnerGeneration && model.status == "waiting"
+        }
+        check(model.connected && model.pid == 77 && !model.heroReady && playedSounds.isEmpty,
+              "the observation did not retire while staying attached and before the old callbacks")
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        try FileManager.default.removeItem(at: holdProfiles)
+        wait("post-reset speed settled") { !model.busy && playedSounds.count == 3 }
+        let postResetSpeeds = Array(speedRequests().dropFirst(beforeResetSpeed))
+        check(postResetSpeeds == [1.1] && model.number(.gameSpeed) == 1.1
+              && playedSounds == [.rejected, .rejected, .completed],
+              "one press after a same-PID reset sent \(postResetSpeeds), expected only [1.1]")
 
         session.stop(suppressTerminationError: true)
         print("hades_shortcut_semantics_ok")
