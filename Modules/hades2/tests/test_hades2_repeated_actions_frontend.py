@@ -401,7 +401,7 @@ struct Main {
 
         // Speed keys may arrive faster than replies. The first acknowledgement
         // cannot overwrite the newer desired value used by the next key press.
-        model.gameSpeed = 1.0
+        model.applyBackendPayload(["gameSpeed": 1.0])
         model.performShortcut(.increaseGameSpeed)
         model.performShortcut(.increaseGameSpeed)
         check(abs(model.gameSpeed - 1.2) < 0.0001, "speed shortcut burst did not accumulate")
