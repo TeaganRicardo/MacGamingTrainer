@@ -1464,9 +1464,8 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        gameSpeed = value
         let requestID = UUID()
-        pendingGameSpeedRequestID = requestID
+        var completed = false
         var rejectedObservedSpeed: Double?
         send(
             .setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value),
@@ -1479,12 +1478,18 @@ final class Hades2TrainerModel: TrainerHostModel {
                 }
             }
         ) { [weak self] success in
+            completed = true
             if let self, self.pendingGameSpeedRequestID == requestID {
                 self.pendingGameSpeedRequestID = nil
                 if !success, let observed = rejectedObservedSpeed { self.gameSpeed = observed }
             }
             completion?(success)
         }
+        // Admission failures complete synchronously. Keep the previous
+        // speed and its pending request when this key never entered the queue.
+        guard !completed else { return }
+        pendingGameSpeedRequestID = requestID
+        gameSpeed = value
     }
 
     static func displayBiomeTime(_ time: Double?) -> String {

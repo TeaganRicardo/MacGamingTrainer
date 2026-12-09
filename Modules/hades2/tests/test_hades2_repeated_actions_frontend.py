@@ -160,6 +160,15 @@ for line in sys.stdin:
         value = request["params"]["value"]
         observed["desiredFeatures"] = {feature: value}
         if feature == "gameSpeed":
+            held = log.with_suffix(".hold_speed")
+            if held.exists() and float(held.read_text(encoding="utf-8")) == value:
+                held.unlink()
+                release = log.with_suffix(".release_speed")
+                deadline = time.monotonic() + 5
+                while not release.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert release.exists(), "fixture did not release speed acknowledgement"
+                release.unlink()
             observed["gameSpeed"] = value
         if feature == "invincibility" and value:
             enable_count += 1
@@ -271,7 +280,8 @@ struct Main {
             argumentsPrefix: ["-u"],
             forceKillDelay: 0.10
         )
-        let session = TrainerBackendSession(client: BackendClient(process: process))
+        // Permit an ordinary burst but make saturation deterministic with four presses.
+        let session = TrainerBackendSession(client: BackendClient(process: process, maxQueueDepth: 2))
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(
                 url: workerURL.deletingLastPathComponent().appendingPathComponent("fixture.log")
@@ -396,12 +406,44 @@ struct Main {
         model.performShortcut(.decreaseGameSpeed)
         waitForIdle(model, logURL: logURL, phase: "one speed decrease")
         check(abs(model.gameSpeed - 1.1) < 0.0001, "speed decrease used stale input")
-        let speedValues = loggedCommands(at: logURL).filter {
-            ($0["params"] as? [String: Any])?["feature"] as? String == "gameSpeed"
-        }.compactMap { ($0["params"] as? [String: Any])?["value"] as? Double }
+        func loggedSpeedValues() -> [Double] {
+            loggedCommands(at: logURL).compactMap { row in
+                guard let params = row["params"] as? [String: Any],
+                      params["feature"] as? String == "gameSpeed" else { return nil }
+                return params["value"] as? Double
+            }
+        }
+        let speedValues = loggedSpeedValues()
         check(speedValues.count == 3 && abs(speedValues[0] - 1.1) < 0.0001
               && abs(speedValues[1] - 1.2) < 0.0001 && abs(speedValues[2] - 1.1) < 0.0001,
               "speed keys did not preserve the ordered desired values: \(speedValues)")
+
+        // A full queue must reject the latest key without dropping the prior
+        // admitted value or its protection from older acknowledgements.
+        let holdSpeed = logURL.deletingPathExtension().appendingPathExtension("hold_speed")
+        let releaseSpeed = logURL.deletingPathExtension().appendingPathExtension("release_speed")
+        try "1.3".write(to: holdSpeed, atomically: true, encoding: .utf8)
+        for _ in 0..<4 { model.performShortcut(.increaseGameSpeed) }
+        check(model.backendStatus.errorCode == "backend_queue_full", "speed key did not saturate the queue")
+        check(abs(model.gameSpeed - 1.4) < 0.0001,
+              "queue-full speed shortcut left \(model.gameSpeed) visible instead of 1.4")
+
+        // The first reply arrives and the second dispatch frees a queue slot.
+        // Hold that reply so the next key must use the newest queued value.
+        let speedDispatchDeadline = Date().addingTimeInterval(5)
+        while FileManager.default.fileExists(atPath: holdSpeed.path) && Date() < speedDispatchDeadline {
+            pump(0.01)
+        }
+        check(!FileManager.default.fileExists(atPath: holdSpeed.path), "second speed request did not start")
+        check(abs(model.gameSpeed - 1.4) < 0.0001,
+              "older speed reply overwrote the last admitted value after queue rejection")
+        model.performShortcut(.increaseGameSpeed)
+        check(abs(model.gameSpeed - 1.5) < 0.0001, "speed key after queue rejection did not start from 1.4")
+        try Data().write(to: releaseSpeed)
+        waitForIdle(model, logURL: logURL, phase: "speed keys after queue saturation")
+        let saturatedSpeedValues = loggedSpeedValues().dropFirst(speedValues.count)
+        check(Array(saturatedSpeedValues) == [1.2, 1.3, 1.4, 1.5],
+              "queue-full speed request dispatched or changed the next value: \(saturatedSpeedValues)")
 
         // Row 1 now owns one exact generated exit. Rapid shortcut repetition
         // must not create a second lease while the first Apply is in flight.
