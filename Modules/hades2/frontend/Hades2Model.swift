@@ -638,7 +638,16 @@ final class Hades2TrainerModel: TrainerHostModel {
     func disconnectFromHost() {
         guard connected, backendAvailable, hostActionsEnabled else { return }
         launchAttachGate.cancel()
-        sendBarrier(.disconnect, title: "host.disconnectGame")
+        invalidateTextEdits()
+        let targetAtRequest = services.targetObservation
+        send(.disconnect, title: "host.disconnectGame", onReply: { [weak self] reply in
+            // A verified detach still settles for this process after a Lua reset.
+            guard let self, self.connected, self.services.targetObservation == targetAtRequest,
+                  reply.success, let result = reply.result, result["connected"] as? Bool == false else { return }
+            if let detachedPID = result["pid"] as? Int,
+               let expectedPID = targetAtRequest.processIdentifier, detachedPID != Int(expectedPID) { return }
+            self.applyBackendPayload(result)
+        })
     }
 
     private func connectAutomatically(targetJustLaunched: Bool) {
@@ -720,6 +729,10 @@ final class Hades2TrainerModel: TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            if event == .runtimeReset {
+                // Lua can replace the live owner without replacing the process.
+                backendSession.invalidateTargetObservation()
+            }
             invalidateTextEdits()
             status = "waiting"
             scene = event == .mainMenu ? "main_menu" : "loading"

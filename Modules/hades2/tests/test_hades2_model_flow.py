@@ -30,17 +30,45 @@ p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.par
 log_path=pathlib.Path(__file__).with_suffix('.commands.jsonl')
 ready_path=pathlib.Path(__file__).with_suffix('.ready')
 ready_path.write_text('ready', encoding='utf-8')
+attached = True
 for raw in sys.stdin:
     req=json.loads(raw)
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\n')
     observation = pathlib.Path(__file__).with_suffix('.observation.json')
     result = json.loads(observation.read_text()) if observation.exists() else {'connected':True}
-    if req['command'] == 'hold':
-        release = pathlib.Path(__file__).with_suffix('.release_hold')
+    if req['command'] == 'status' and pathlib.Path(__file__).with_suffix('.hold_status').exists():
+        result['money'] = 999
+        release = pathlib.Path(__file__).with_suffix('.release_status')
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(0.005)
+    if req['command'] == 'runtime_reset':
+        release = pathlib.Path(__file__).with_suffix('.release_runtime_reset')
+        deadline = time.monotonic() + 5
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        if attached:
+            result.update(status='waiting', scene='loading', capabilities={'diagnostics': True})
+        else:
+            result = {'connected': False, 'status': 'disconnected'}
+    if req['command'] == 'set_resource':
+        assert req['params']['resource'] == 'Money'
+        amount = req['params']['amount']
+        if amount in (224, 777):
+            # Hold the active edit for the detach race. A stale edit that is
+            # dispatched incorrectly must not hide the stale status frame.
+            release = pathlib.Path(__file__).with_suffix('.release_resource')
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+        result['money'] = amount
+        observation.write_text(json.dumps(result))
+    if req['command'] == 'disconnect' and observation.exists():
+        attached = False
+        result = {'connected': False, 'status': 'disconnected', 'pid': result['pid']}
+    if req['command'] == 'connect':
+        attached = True
     if req['command'] == 'late-observation':
         release = pathlib.Path(__file__).with_suffix('.release')
         deadline = time.monotonic() + 5
@@ -596,10 +624,10 @@ struct Main {
         // The shipped model owns decoding and completion on this path. No
         // native view, field editor, window or foreground activation is used.
         let observation = worker.deletingPathExtension().appendingPathExtension("observation.json")
-        func writeObservation(speed: Double, pid: Int = 4141) throws {
+        func writeObservation(speed: Double, pid: Int = 4141, money: Int = 123) throws {
             let value: [String: Any] = ["connected": true, "status": "ready", "scene": "run",
-                "pid": pid,
-                "gameSpeed": speed, "capabilities": ["setFeature": true],
+                "pid": pid, "money": money, "damageMultiplier": 2.0,
+                "gameSpeed": speed, "capabilities": ["setFeature": true, "setResource": true],
                 "featureSupport": ["gameSpeed": true, "invincibility": true],
                 "desiredFeatures": ["invincibility": false], "activeFeatures": ["invincibility": false]]
             try JSONSerialization.data(withJSONObject: value).write(to: observation)
@@ -649,10 +677,20 @@ struct Main {
         pump(noPollingObservationWindow)
         check(commands(at: commandLog).count == idleBaseline,
               "idle connected model sent background requests: \(Array(commands(at: commandLog).dropFirst(idleBaseline)))")
-        let releaseHold = worker.deletingPathExtension().appendingPathExtension("release_hold")
-        var holdDone: Bool?
-        observedSession.send("hold", operation: "hold", announceSuccess: false, completion: { holdDone = $0 })
-        waitFor("held request did not start") { commands(at: commandLog).last?["command"] as? String == "hold" }
+        // Control: the same resource edit reaches the current owner before a reset.
+        observedModel.setResource("Money", amount: "124")
+        waitFor("pre-reset edit did not reach the current owner") {
+            observedModel.money == 124 && !observedModel.busy
+        }
+        let resetBaseline = commands(at: commandLog).count
+        let workerStem = worker.deletingPathExtension()
+        let holdStatus = workerStem.appendingPathExtension("hold_status")
+        let releaseStatus = workerStem.appendingPathExtension("release_status")
+        let releaseRuntimeReset = workerStem.appendingPathExtension("release_runtime_reset")
+        try Data().write(to: holdStatus)
+        observedModel.refreshFromHost()
+        waitFor("held status did not start") { commands(at: commandLog).count == resetBaseline + 1 }
+        observedModel.setResource("Money", amount: "777")
         let runLogHandle = try FileHandle(forWritingTo: runLog)
         try runLogHandle.seekToEnd()
         try runLogHandle.write(contentsOf: Data((
@@ -665,18 +703,59 @@ struct Main {
             let runtimeLog = session.appendingPathComponent("runtime.log")
             return ((try? String(contentsOf: runtimeLog, encoding: .utf8)) ?? "").contains("runtime event=runtime_ready")
         }
-        check(holdDone == nil && observedModel.busy, "the held request settled before the lifecycle event arrived")
-        try Data().write(to: releaseHold)
-        waitFor("deferred lifecycle refresh did not run once the session was idle") {
-            holdDone != nil && !observedModel.busy
-                && commands(at: commandLog).dropFirst(idleBaseline).contains { $0["command"] as? String == "status" }
+        check(observedModel.busy && observedModel.status == "waiting" && !observedModel.canEditRunGold,
+              "the reset did not immediately withdraw ownership while the old status was held")
+        try FileManager.default.removeItem(at: holdStatus)
+        try Data().write(to: releaseStatus)
+        waitFor("worker did not take the next request after the held status") {
+            commands(at: commandLog).count >= resetBaseline + 2
+        }
+        // The next reply is held. Check both the intermediate frame and the
+        // operation dispatched after the old status was released.
+        let resetCommands = commands(at: commandLog).dropFirst(resetBaseline).compactMap { $0["command"] as? String }
+        check(observedModel.status == "waiting" && !observedModel.canEditRunGold
+              && observedModel.money != 999 && resetCommands == ["status", "runtime_reset"],
+              "retired runtime reopened controls or dispatched an old edit: \(observedModel.status), "
+                + "editable=\(observedModel.canEditRunGold), money=\(String(describing: observedModel.money)), \(resetCommands)")
+        check(observedModel.damageMultiplier == 2.0, "native reset erased durable desired intent")
+        try writeObservation(speed: 1.0, money: 222)
+        try Data().write(to: releaseRuntimeReset)
+        waitFor("deferred lifecycle refresh did not verify the same PID's new owner") {
+            observedModel.connected && observedModel.pid == 4141 && observedModel.status == "ready"
+                && observedModel.canEditRunGold && observedModel.money == 222 && !observedModel.busy
         }
         pump(noPollingObservationWindow)
-        let lifecycleCommands = commands(at: commandLog).dropFirst(idleBaseline).compactMap { $0["command"] as? String }
-        check(lifecycleCommands == ["hold", "runtime_reset", "status"],
+        let lifecycleCommands = commands(at: commandLog).dropFirst(resetBaseline).compactMap { $0["command"] as? String }
+        check(lifecycleCommands == ["status", "runtime_reset", "status"],
               "one lifecycle event did not yield exactly one deferred refresh: \(lifecycleCommands)")
-        check(observedModel.connected && observedModel.status == "ready",
-              "the lifecycle refresh did not restore the observed runtime state")
+        observedModel.setResource("Money", amount: "223")
+        waitFor("new runtime owner rejected a fresh edit") { observedModel.money == 223 && !observedModel.busy }
+        // Manual detach belongs to the process, even if admitted before the
+        // next Lua reset. Its verified reply must settle before reset replies.
+        try FileManager.default.removeItem(at: releaseRuntimeReset)
+        let detachBaseline = commands(at: commandLog).count
+        observedModel.setResource("Money", amount: "224")
+        waitFor("held edit did not start") { commands(at: commandLog).count == detachBaseline + 1 }
+        check(observedModel.hostActionsEnabled, "manual detach could not be queued behind a live edit")
+        context.performConnectionAction()
+        let beforeDetachReset = observedModel.editGeneration
+        let secondRunLogHandle = try FileHandle(forWritingTo: runLog)
+        try secondRunLogHandle.seekToEnd()
+        try secondRunLogHandle.write(contentsOf: Data("App.Reset Start\n".utf8))
+        try secondRunLogHandle.close()
+        waitFor("reset did not reach the queued detach") { observedModel.editGeneration != beforeDetachReset }
+        try Data().write(to: workerStem.appendingPathExtension("release_resource"))
+        waitFor("worker did not start recording the second reset") {
+            commands(at: commandLog).last?["command"] as? String == "runtime_reset"
+        }
+        let detachCommands = commands(at: commandLog).dropFirst(detachBaseline).compactMap { $0["command"] as? String }
+        check(detachCommands == ["set_resource", "disconnect", "runtime_reset"]
+              && !observedModel.connected && observedModel.status == "disconnected",
+              "same-process detach did not settle across reset: \(detachCommands), \(observedModel.status)")
+        try Data().write(to: releaseRuntimeReset)
+        waitFor("manual detach did not remain disconnected") { !observedModel.connected && !observedModel.busy }
+        context.performConnectionAction()
+        waitFor("model could not reconnect after ordinary disconnect") { observedModel.connected && !observedModel.busy }
         let beforeCommit = commands(at: commandLog).count
         let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
         check(commit == "1.7", "explicit numeric commit was not normalized")
@@ -734,6 +813,10 @@ struct Main {
         var queuedObservationDone: Bool?
         observedSession.send("queued-observation", operation: "queued", announceSuccess: false,
             completion: { queuedObservationDone = $0 })
+        var queuedDisconnectDone: Bool?
+        let beforeReplacement = commands(at: commandLog).count
+        Hades2API(session: observedSession).request(.disconnect, operation: "queued-disconnect",
+            announceSuccess: false, completion: { queuedDisconnectDone = $0 })
         try writeObservation(speed: 2.1, pid: 5151)
         target = .init(isRunning: true, launchGeneration: 1, processIdentifier: 5151)
         monitor.refresh()
@@ -748,6 +831,9 @@ struct Main {
               "target invalidation did not cancel the previous target's queued request")
         check(!commands(at: commandLog).contains { $0["command"] as? String == "queued-observation" },
               "the previous target's queued request crossed the transport boundary")
+        check(queuedDisconnectDone == false
+              && !commands(at: commandLog).dropFirst(beforeReplacement).contains { $0["command"] as? String == "disconnect" },
+              "the previous process's queued detach crossed the target replacement")
         check(observedModel.health != 999, "a sparse reply adopted runtime state from the previous lifetime")
         notices.cancel()
 
