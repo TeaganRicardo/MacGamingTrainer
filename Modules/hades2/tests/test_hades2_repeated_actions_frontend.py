@@ -890,6 +890,31 @@ struct Main {
             check(acquireButtons.count == 2 && acquireButtons.allSatisfy { !$0.enabled },
                   "Acquire buttons stayed enabled without execution capability")
 
+            // A reward command disappearing must not turn a populated static picker
+            // into an unavailable control. Selection is local, including its native
+            // menu target, and must never admit the corresponding action.
+            let offlinePickup = makeReward("OfflinePickupPreview")
+            model.boons.append(offlinePickup)
+            pump(0.12)
+            func findPopup(_ view: NSView, named label: String) -> NSPopUpButton? {
+                if let popup = view as? NSPopUpButton, popup.accessibilityLabel() == label { return popup }
+                return view.subviews.lazy.compactMap { findPopup($0, named: label) }.first
+            }
+            guard let pickup = findPopup(host, named: localization.string("hades2.spawn.pickupRewards")),
+                  let menu = pickup.menu,
+                  let index = menu.items.firstIndex(where: { $0.representedObject as? String == offlinePickup.id }) else {
+                fail("missing offline pickup catalog selector or definition")
+            }
+            check(pickup.isEnabled && menu.items[index].isEnabled,
+                  "populated pickup catalog was disabled with its offline Generate action")
+            let beforeOfflineBrowse = loggedCommands(at: logURL).count
+            menu.performActionForItem(at: index)
+            check(model.selectedPickupReward == offlinePickup.id, "offline native selection did not reach the model")
+            model.performShortcut(.spawnPickup)
+            pump(0.08)
+            check(loggedCommands(at: logURL).count == beforeOfflineBrowse,
+                  "detached static selection or shortcut sent a mutation")
+
             // Restore online state; Force button renders for keepsake and disables when revoked first.
             model.selectedExactBoon = forceExact.id
             model.connected = true
@@ -1013,6 +1038,90 @@ struct Main {
             pump(0.08)
             check(model.acquisitionLevel == "4" && liveLevelField.accessibilityHelp() == nil,
                   "acquisitionLevel did not trim whitespace or clear validation help: '\(model.acquisitionLevel)'")
+
+            // Cold detach has no locally confirmed native definitions. Load a
+            // genuine-shaped accepted catalog, then detach via the same payload
+            // state reset used in production, rather than setting connected alone.
+            model.applyBackendPayload(["connected": false, "hasCurrentRuntimeObservations": false])
+            pump(0.10)
+            check(model.boons.isEmpty && model.exactBoonOptions.isEmpty
+                  && findPopup(host, named: localization.string("hades2.spawn.pickupRewards"))?.isEnabled == false,
+                  "cold detach fabricated a browse catalog")
+            let rows: [[String: Any]] = [
+                ["id": "DefinitionOne", "name": "DefinitionOne", "kind": "consumable", "group": "pickup"],
+                ["id": "DefinitionTwo", "name": "DefinitionTwo", "kind": "consumable", "group": "pickup"],
+                ["id": "StaticBoon", "name": "StaticBoon", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "ordinaryNative"],
+                ["id": "trait:ExtendedShopTrait", "name": "ExtendedShopTrait", "kind": "trait", "group": "pickup"],
+                ["id": "ArtemisDefinition", "name": "ArtemisDefinition", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "direct", "sourceId": "Artemis", "nativeChoice": true,
+                 "nativeChoiceTitle": "Artemis", "nativeChoiceEnglishTitle": "Artemis"],
+                ["id": "OldTalent", "name": "OldTalent", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "seleneTalent"],
+                ["id": "OldHammer", "name": "OldHammer", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "hammerNative"],
+                ["id": "OldEcho", "name": "OldEcho", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "echoLastRunExact"],
+                ["id": "OldMounted", "name": "OldMounted", "kind": "trait", "group": "exact",
+                 "acquisitionMode": "managedObserved"],
+            ]
+            let rewardCaps = ["spawnReward": true, "acquireExactReward": true, "specialChoice": true]
+            model.applyBackendPayload(["connected": true, "catalogGeneration": "fixture-catalog-a",
+                                       "capabilities": rewardCaps])
+            model.applyBackendPayload(["boons": [], "rewards": rows, "catalogGeneration": "fixture-catalog-a"])
+            check(model.boons.count == rows.count && model.exactBoonOptions.count == 6,
+                  "loaded live catalog did not expose current native offers")
+            model.selectedExactBoon = "OldTalent"
+            check(model.canAcquireSelectedExactBoon, "known live selection was disabled before reset")
+            model.applyBackendPayload(["connected": false, "hasCurrentRuntimeObservations": false])
+            pump(0.11)
+            check(model.boons.isEmpty && model.exactBoonOptions.map(\.id) == ["StaticBoon", "ArtemisDefinition"]
+                  && model.visibleExactBoon?.id != "OldTalent" && model.worldActionExits.isEmpty,
+                  "true detach lost static metadata or kept a stale live row")
+            guard let cachedPickup = findPopup(host, named: localization.string("hades2.spawn.pickupRewards")),
+                  cachedPickup.isEnabled, let cachedMenu = cachedPickup.menu,
+                  let cachedIndex = cachedMenu.items.firstIndex(where: { $0.representedObject as? String == "DefinitionTwo" })
+            else { fail("true detach disabled the verified static pickup definitions") }
+            check(cachedMenu.items.contains { $0.representedObject as? String == "trait:ExtendedShopTrait" && $0.isEnabled },
+                  "a static Well trait definition disappeared from the detached pickup catalog")
+            let beforeWarmBrowse = loggedCommands(at: logURL).count
+            check(model.specialRewardOptions.contains { $0.id == "native-choice:Artemis" }
+                  && !model.performSpecialReward("native-choice:Artemis", completion: nil),
+                  "a static choice source became a live offer or disappeared from browsing")
+            cachedMenu.performActionForItem(at: cachedIndex)
+            check(model.selectedPickupReward == "DefinitionTwo", "cached definition could not change local selection")
+            model.selectedExactBoon = "StaticBoon"
+            check(model.visibleExactBoon?.id == "StaticBoon"
+                  && !model.canAcquireSelectedExactBoon && !model.canSpawnBoon("DefinitionTwo"),
+                  "cached definition was either not browsable or acquired authority")
+            model.performShortcut(.spawnPickup)
+            check(!model.acquireExactBoon("StaticBoon"), "detached cached definition dispatched")
+            pump(0.08)
+            check(loggedCommands(at: logURL).count == beforeWarmBrowse, "warm detached browse dispatched a request")
+
+            // Ready capabilities arrive before the new generation's separate
+            // catalog. Cached choices remain visible but cannot arm one-shots.
+            model.applyBackendPayload(["connected": true, "catalogGeneration": "fixture-catalog-b",
+                                       "capabilities": rewardCaps])
+            model.applyBackendPayload(["boons": [], "rewards": rows, "catalogGeneration": "fixture-catalog-a"])
+            check(model.boons.isEmpty && model.visibleExactBoon?.id == "StaticBoon"
+                  && !model.canAcquireSelectedExactBoon && !model.canSpawnBoon("DefinitionTwo"),
+                  "retired catalog armed an action before the next live snapshot")
+            model.performShortcut(.spawnPickup)
+            check(!model.acquireExactBoon("StaticBoon")
+                    && !model.performSpecialReward("native-choice:Artemis", completion: nil),
+                  "ready capabilities let a cached definition dispatch")
+            model.applyBackendPayload(["boons": [], "rewards": Array(rows.prefix(5)),
+                                       "catalogGeneration": "fixture-catalog-b"])
+            check(model.canAcquireSelectedExactBoon && model.canSpawnBoon("DefinitionTwo"),
+                  "new live catalog did not restore one-shot availability")
+            model.applyBackendPayload(["connected": true, "catalogGeneration": "fixture-catalog-c",
+                                       "capabilities": rewardCaps])
+            check(model.boons.isEmpty && !model.canSpawnBoon("DefinitionTwo"), "same-target new generation reused live rows")
+            model.applyBackendPayload(["boons": [], "rewards": Array(rows.prefix(5)),
+                                       "catalogGeneration": "fixture-catalog-c"])
+            check(model.canSpawnBoon("DefinitionTwo"), "fresh current-generation catalog did not become actionable")
+            print("hades2_static_catalog_browse_ok")
 
         }
 
