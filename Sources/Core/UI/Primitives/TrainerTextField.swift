@@ -50,8 +50,11 @@ package struct TrainerTextField: NSViewRepresentable {
     package struct Completion {
         package let text: String
         package let changed: Bool
-        private final class Validation { var message: String? }
-        private let validation = Validation()
+        private final class Context {
+            var validationMessage: String?
+            var followsPairedAction = false
+        }
+        private let context = Context()
 
         init(text: String, changed: Bool) {
             self.text = text
@@ -62,11 +65,16 @@ package struct TrainerTextField: NSViewRepresentable {
         /// the display text preserves its recovery policy while this result
         /// gives the originating field an explicit, localized rejection.
         package func rejected(message: String, restoring text: String? = nil) -> String {
-            validation.message = message
+            context.validationMessage = message
             return text ?? self.text
         }
 
-        fileprivate var validationMessage: String? { validation.message }
+        var validationMessage: String? { context.validationMessage }
+
+        /// This completion was explicitly requested by the field's own action,
+        /// not Return, an ordinary click-away, or another control.
+        package var followsPairedAction: Bool { context.followsPairedAction }
+        func markPairedAction() { context.followsPairedAction = true }
     }
     @Environment(\.isEnabled) private var enabled
     @Environment(\.trainerUnavailableFieldHelp) private var unavailableHelp
@@ -133,6 +141,11 @@ package struct TrainerTextField: NSViewRepresentable {
         private var draftGeneration: UInt64?
         private static var pendingCancellations: [() -> Void] = []
         init(_ parent: TrainerTextField) { self.parent = parent }
+
+        var activeNativeEditID: UUID? {
+            guard case .live = nativeLifetime, let edit, edit.ownsNativeEditor else { return nil }
+            return edit.id
+        }
 
         var acceptsSourceObservation: Bool {
             guard case .live = nativeLifetime else { return false }
@@ -604,9 +617,10 @@ enum TrainerTextEditingDismissal {
         guard event.window === window, event.type == .leftMouseDown,
               let editor = window.firstResponder as? NSTextView,
               editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return event }
-        // Let a disclosure collapse retire its own editor without completing
-        // the draft. Ordinary outside clicks retain native commit-on-blur.
-        if TrainerDisclosureClickIntent.contains(event) { return event }
+        // A disclosure may retire its own draft; an opt-in paired button owns
+        // the current edit during its action. Other clicks still commit on blur.
+        if TrainerDisclosureClickIntent.contains(event)
+            || TrainerPairedTextActionIntent.contains(event, field: field) { return event }
         let point = field.convert(event.locationInWindow, from: nil)
         if !field.bounds.contains(point) { window.makeFirstResponder(nil) }
         return event

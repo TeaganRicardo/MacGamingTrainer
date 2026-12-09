@@ -10,6 +10,7 @@ struct HadesGatheringPanel: View {
     @State private var capturedTarget: HadesHeroTarget?
     @State private var fishingInput = ""
     @State private var fishingEditing = false
+    @State private var fishingEditOwner: HadesTrainerModel.OccurrenceActionOwner?
 
     private func text(_ key: String) -> String { localization.string(key) }
 
@@ -58,14 +59,18 @@ struct HadesGatheringPanel: View {
                 nativeLabel: text("hades.occurrence.native"),
                 resetLabel: text("hades.occurrence.resetToNative"),
                 probabilityHelp: unavailableHelp ?? text("hades.fishing.probabilityHelp"),
-                onEditingChanged: { fishingEditing = $0 },
+                onEditingChanged: { editing in
+                    fishingEditing = editing
+                    fishingEditOwner = editing ? model.occurrenceActionOwner : nil
+                },
                 onCommit: { completion in
                     model.completeTextEdit(
                         .fishingChance,
                         text: completion.text,
                         changed: completion.changed,
                         target: nil,
-                        profileDraftGeneration: profileGeneration
+                        profileDraftGeneration: profileGeneration,
+                        followsPairedAction: completion.followsPairedAction
                     ) { key in
                         _ = completion.rejected(message: text(key))
                     }
@@ -79,7 +84,8 @@ struct HadesGatheringPanel: View {
                 actionHelp: fishingReason.map { localization.string($0) } ?? text("hades.fishingHelp"),
                 actionEnabled: fishingReason == nil,
                 actionAccessibilityLabel: text("hades.generateFishing"),
-                onAction: { _ = model.generateFishing() }
+                onAction: { _ = model.generateFishing() },
+                actionEditIsCurrent: { fishingEditOwner != nil && fishingEditOwner == model.occurrenceActionOwner }
             )
             .environment(\.trainerDraftGeneration, profileGeneration)
             .onChange(of: profileGeneration) { _, _ in
@@ -108,6 +114,7 @@ struct HadesRoomsPanel: View {
     @Environment(\.trainerTheme) private var theme
     @State private var chaosGateInput = ""
     @State private var chaosGateEditing = false
+    @State private var chaosGateEditOwner: HadesTrainerModel.OccurrenceActionOwner?
 
     private static let worldActionGodIDs: Set<String> = [
         "ZeusUpgrade", "PoseidonUpgrade", "AthenaUpgrade", "AphroditeUpgrade", "AresUpgrade",
@@ -535,14 +542,18 @@ struct HadesRoomsPanel: View {
             nativeLabel: text("hades.occurrence.native"),
             resetLabel: text("hades.occurrence.resetToNative"),
             probabilityHelp: unavailableHelp ?? text("hades.chaosGate.probabilityHelp"),
-            onEditingChanged: { chaosGateEditing = $0 },
+            onEditingChanged: { editing in
+                chaosGateEditing = editing
+                chaosGateEditOwner = editing ? model.occurrenceActionOwner : nil
+            },
             onCommit: { completion in
                 model.completeTextEdit(
                     .chaosGateChance,
                     text: completion.text,
                     changed: completion.changed,
                     target: nil,
-                    profileDraftGeneration: profileGeneration
+                    profileDraftGeneration: profileGeneration,
+                    followsPairedAction: completion.followsPairedAction
                 ) { key in
                     _ = completion.rejected(message: text(key))
                 }
@@ -556,7 +567,8 @@ struct HadesRoomsPanel: View {
             actionHelp: reason.map { localization.string($0) } ?? text("hades.chaosGateHelp"),
             actionEnabled: reason == nil,
             actionAccessibilityLabel: text("hades.generateChaosGate"),
-            onAction: { _ = model.generateChaosGate() }
+            onAction: { _ = model.generateChaosGate() },
+            actionEditIsCurrent: { chaosGateEditOwner != nil && chaosGateEditOwner == model.occurrenceActionOwner }
         )
         .environment(\.trainerDraftGeneration, profileGeneration)
         .onChange(of: profileGeneration) { _, _ in
