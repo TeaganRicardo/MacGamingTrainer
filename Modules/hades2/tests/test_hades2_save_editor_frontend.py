@@ -2442,6 +2442,10 @@ struct Main {
         guard let keyField, let memberField, !keyField.isEnabled, !memberField.isEnabled else {
             fail("read-only membership inputs remained enabled in Hades2SaveAdvancedValueView")
         }
+        if keyField.accessibilityHelp() != "Fixture read-only table"
+            || memberField.accessibilityHelp() != "Fixture read-only table" {
+            fail("read-only membership inputs did not expose readOnlyReason via accessibilityHelp")
+        }
         if namedNativeControl(advancedHost, role: "AXStaticText", name: localization.string("hades2.saveEditor.advanced.keyType")) != nil {
             fail("keyType picker exposed redundant label in Hades2SaveAdvancedValueView")
         }

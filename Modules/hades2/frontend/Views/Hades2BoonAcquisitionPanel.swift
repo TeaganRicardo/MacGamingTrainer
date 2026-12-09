@@ -299,6 +299,15 @@ struct Hades2BoonAcquisitionPanel: View {
             model.selectedExactBoon = ids.first ?? ""
         }
     }
+    private var acquisitionRarityAdjustmentHelp: String {
+        guard model.acquisitionRarityAdjustment != .none else { return "" }
+        let key = model.acquisitionAllowsCallerRarity
+            ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
+        return model.acquisitionAllowsCallerRarity
+            ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
+            : text(key)
+    }
+
     /// Session-only settings for the currently active acquisition target.
     /// Neither the source nor the displayed rarity is the natural-offer policy.
     private var acquisitionSettingsRow: some View {
@@ -348,21 +357,7 @@ struct Hades2BoonAcquisitionPanel: View {
                 .labelsHidden()
                 .accessibilityIdentifier("hades2.acquisition.rarity")
                 .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-
-                if model.acquisitionRarityAdjustment != .none {
-                    let key = model.acquisitionAllowsCallerRarity
-                        ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
-                    Text(model.acquisitionAllowsCallerRarity
-                         ? text("hades2.acquisition.adjustedRarityCompact") + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                         : text("hades2.acquisition.gameControlledCompact"))
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .help(model.acquisitionAllowsCallerRarity
-                            ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                            : text(key))
-                        .accessibilityIdentifier("hades2.acquisition.adjustment")
-                }
+                .help(acquisitionRarityAdjustmentHelp)
             }
         }
     }

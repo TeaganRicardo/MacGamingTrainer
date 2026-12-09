@@ -293,6 +293,7 @@ struct TrainerSaveManagerView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !snapshot.valid)
+                .help(snapshot.valid ? "" : localization.localized("host.save.invalidBackup"))
 
                 TrainerOverflowMenu(enabled: !model.busy) {
                     if let managedBackupEditor {
@@ -407,21 +408,17 @@ private struct TrainerSaveRestoreConfirmationView: View {
     let onRestore: () -> Void
 
     var body: some View {
+        let restoreHelp = localization.localized("host.save.restoreExplanation")
         TrainerSheetScaffold(title: localization.localized("host.save.restoreTitle"), icon: TrainerSemanticIcon.Action.restore, width: 460) {
             EmptyView()
         } content: {
             TrainerSection(title: localization.localized("host.save.restoreOptions"), icon: TrainerSemanticIcon.Action.restore) {
                 VStack(spacing: 1) {
                     TrainerRow {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(snapshot.displayName(for: localization.language.rawValue))
-                                .font(.headline.weight(.semibold))
-                            Text(localization.localized("host.save.restoreExplanation"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        Text(snapshot.displayName(for: localization.language.rawValue))
+                            .font(.headline.weight(.semibold))
                     }
+                    .help(restoreHelp)
                     TrainerRow {
                         TrainerCheckboxControl(
                             title: localization.localized("host.save.preserveCurrent"),
@@ -438,6 +435,7 @@ private struct TrainerSaveRestoreConfirmationView: View {
                 Button(localization.localized("host.cancel"), action: onCancel)
                     .keyboardShortcut(.defaultAction)
                 TrainerPrimaryActionButton(title: localization.localized("host.restore"), widthRole: .sheet, action: onRestore)
+                    .help(restoreHelp)
             }
         }
         .trainerSheetDoneGestures(perform: onCancel)

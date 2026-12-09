@@ -127,11 +127,7 @@ struct TrainerConnectionStatusCard: View {
                         TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                         value: primaryButtonTitle
                     )
-                    if let primaryButtonHelp, !primaryButtonHelp.isEmpty {
-                        button.help(primaryButtonHelp)
-                    } else {
-                        button
-                    }
+                    button.help(primaryButtonHelp ?? "")
                 }
                 Spacer(minLength: 8)
                 Button(action: onRefresh) {
@@ -139,9 +135,9 @@ struct TrainerConnectionStatusCard: View {
                         .frame(width: theme.sidebarTrailingColumnWidth)
                         .contentShape(Rectangle())
                 }
+                .disabled(!backendAvailable || !refreshEnabled)
                 .help(localization.localized("host.refreshStatusHelp"))
                 .accessibilityLabel(localization.localized("host.refreshStatus"))
-                .disabled(!backendAvailable || !refreshEnabled)
             }
             if let unavailableReasonToken {
                 Text(localization.string(unavailableReasonToken))

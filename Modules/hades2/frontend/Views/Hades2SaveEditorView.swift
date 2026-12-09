@@ -396,12 +396,19 @@ struct Hades2SaveEditorView: View {
             .padding(.horizontal, theme.rowHorizontalPadding)
             .padding(.vertical, theme.sectionSpacing)
         } else {
+            let reasonHelp = !entry.editable
+                ? entry.discoveryReason.flatMap { reason -> String? in
+                    let resolved = discoveryReason(entry, fallback: reason)
+                    return resolved.isEmpty ? nil : resolved
+                }
+                : nil
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 HStack(spacing: theme.sectionSpacing) {
                     Text(fieldTitle(entry, in: entity))
                         .font(.callout)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
+                        .help(reasonHelp ?? "")
                     if entry.editable && !entry.mutationKinds.isEmpty {
                         editorControl(entry)
                     } else if entry.valueType != "table" {
@@ -409,6 +416,7 @@ struct Hades2SaveEditorView: View {
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                            .help(reasonHelp ?? "")
                     }
                 }
                 ForEach(Array(entry.content.enumerated()), id: \.offset) { _, line in
@@ -420,10 +428,8 @@ struct Hades2SaveEditorView: View {
                             .textSelection(.enabled)
                     }
                 }
-                if !entry.editable, let reason = entry.discoveryReason {
-                    Text(discoveryReason(entry, fallback: reason))
-                        .font(.caption)
-                        .foregroundStyle(theme.warning)
+                if let reasonHelp {
+                    Text(reasonHelp).font(.caption).foregroundStyle(theme.warning)
                 }
                 editFailure(entry)
             }
@@ -460,18 +466,20 @@ struct Hades2SaveEditorView: View {
 
     @ViewBuilder
     private func editorControl(
-        _ entry: Hades2SaveEditorEntry, identity: String? = nil
+        _ entry: Hades2SaveEditorEntry, identity: String? = nil, warningHelp: String? = nil
     ) -> some View {
         let workspaceID = model.workspaceID
         let draft = draftBinding(for: entry)
         if entry.domain == "advanced",
            let removed = model.pendingActions.first(where: { $0.entryID == entry.id }), !removed.afterPresent {
             Text(text("hades2.saveEditor.advanced.removed")).font(.caption).foregroundStyle(.secondary)
+                .help(warningHelp ?? "")
             if let before = removed.typedBefore, removed.beforePresent {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.advanced.restore"),
                     enabled: !model.busy,
-                    widthRole: .sheet
+                    widthRole: .sheet,
+                    helpText: warningHelp
                 ) {
                     model.stage(entryID: entry.id, operation: "set", value: before.object, baseline: entry.baselineGeneration)
                 }
@@ -481,7 +489,8 @@ struct Hades2SaveEditorView: View {
             TrainerSecondaryActionButton(
                 title: text("hades2.saveEditor.advanced.editValue"),
                 enabled: !model.busy,
-                widthRole: .sheet
+                widthRole: .sheet,
+                helpText: warningHelp
             ) {
                 advancedEditingEntry = entry
             }
@@ -490,7 +499,8 @@ struct Hades2SaveEditorView: View {
             TrainerSecondaryActionButton(
                 title: entry.displayName,
                 enabled: !model.busy,
-                widthRole: .sheet
+                widthRole: .sheet,
+                helpText: warningHelp
             ) {
                 model.stage(entryID: entry.id, operation: "set", value: false, baseline: entry.baselineGeneration)
             }
@@ -500,7 +510,7 @@ struct Hades2SaveEditorView: View {
                 title: entry.displayName,
                 isOn: stagedValue(for: entry)?.base as? Bool ?? false,
                 enabled: !model.busy,
-                helpText: entry.displayName,
+                helpText: warningHelp ?? entry.displayName,
                 onChange: { value in
                     guard !model.busy, model.workspaceID == workspaceID && entry.baselineGeneration == model.baselineGeneration else { return }
                     _ = model.completeTextEdit(entry, text: value ? "true" : "false")
@@ -522,6 +532,7 @@ struct Hades2SaveEditorView: View {
                 _ = model.completeTextEdit(entry, text: choice)
             }
             .trainerPicker(.rowValue, state: model.busy ? .unavailable : .interactive)
+            .help(warningHelp ?? "")
         } else if entry.valueType == "enum" && !entry.choices.isEmpty {
             Picker(
                 entry.displayName,
@@ -539,11 +550,13 @@ struct Hades2SaveEditorView: View {
             }
             .labelsHidden()
             .trainerPicker(.rowValue, state: model.busy ? .unavailable : .interactive)
+            .help(warningHelp ?? "")
         } else {
             TrainerTextField(
                 title: text("hades2.saveEditor.value"),
                 text: draft,
                 accessibilityLabel: entry.displayName,
+                helpText: warningHelp,
                 onCommit: { edit in
                     guard model.workspaceID == workspaceID && entry.baselineGeneration == model.baselineGeneration else { return edit.text }
                     return model.completeTextEdit(entry, text: edit.text, changed: edit.changed) { token in
@@ -557,11 +570,12 @@ struct Hades2SaveEditorView: View {
         }
     }
 
-    private func browseButton(for entry: Hades2SaveEditorEntry) -> some View {
+    private func browseButton(for entry: Hades2SaveEditorEntry, helpText: String? = nil) -> some View {
         TrainerSecondaryActionButton(
             title: text("hades2.saveEditor.workbench.browse"),
             enabled: !model.busy,
-            widthRole: .sheet
+            widthRole: .sheet,
+            helpText: helpText
         ) {
             if model.selectedDomain == .discover {
                 section = .advanced
@@ -574,35 +588,43 @@ struct Hades2SaveEditorView: View {
 
     @ViewBuilder
     private func advancedEntry(_ entry: Hades2SaveEditorEntry) -> some View {
+        let warningHelp = entry.warning.flatMap { $0.isEmpty ? nil : $0 }
+        let reasonHelp = !entry.editable ? entry.discoveryReason.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let ambiguousHelp = entry.pathAmbiguous ? text("hades2.saveEditor.ambiguousPath") : nil
+        let rowHelp = [warningHelp, reasonHelp, ambiguousHelp].compactMap { $0 }.joined(separator: "\n")
         VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
             Text(entry.displayName)
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
+                .help(rowHelp)
             if let count = entry.childCount {
                 Text(text("hades2.saveEditor.childCount", arguments: [String(count)]))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .help(rowHelp)
                 if !entry.pathAmbiguous {
-                    browseButton(for: entry)
+                    browseButton(for: entry, helpText: warningHelp)
                 }
             } else {
-                if entry.editable { editorControl(entry) }
+                if entry.editable { editorControl(entry, warningHelp: rowHelp.isEmpty ? nil : rowHelp) }
                 else {
                     Text(valueText(entry.value))
                         .font(.callout.monospaced())
                         .textSelection(.enabled)
+                        .help(rowHelp)
                 }
                 if model.selectedDomain == .discover && !entry.pathAmbiguous {
-                    browseButton(for: entry)
+                    browseButton(for: entry, helpText: warningHelp)
                 }
             }
             if entry.editable {
-                if entry.childCount != nil { editorControl(entry) }
+                if entry.childCount != nil { editorControl(entry, warningHelp: rowHelp.isEmpty ? nil : rowHelp) }
                 else if !["binary", "nil"].contains(entry.valueType) && entry.typedValue == nil {
                     TrainerSecondaryActionButton(
                         title: text("hades2.saveEditor.advanced.editValue"),
                         enabled: !model.busy,
-                        widthRole: .sheet
+                        widthRole: .sheet,
+                        helpText: rowHelp.isEmpty ? nil : rowHelp
                     ) {
                         advancedEditingEntry = entry
                     }
@@ -612,24 +634,23 @@ struct Hades2SaveEditorView: View {
                     TrainerSecondaryActionButton(
                         title: text("hades2.saveEditor.advanced.removeField"),
                         enabled: !model.busy,
-                        widthRole: .sheet
+                        widthRole: .sheet,
+                        helpText: rowHelp.isEmpty ? nil : rowHelp
                     ) {
                         model.stage(entryID: entry.id, operation: "unset", value: nil, baseline: entry.baselineGeneration)
                     }
                     .accessibilityIdentifier("hades2.saveEditor.unset." + entry.id)
                 }
             }
-            if let warning = entry.warning {
-                Text(warning).font(.caption).foregroundStyle(theme.warning)
+            if let warningHelp {
+                Text(warningHelp).font(.caption).foregroundStyle(theme.warning)
             }
-            if !entry.editable, let reason = entry.discoveryReason {
-                Text(reason).font(.caption).foregroundStyle(theme.warning)
+            if let reasonHelp {
+                Text(reasonHelp).font(.caption).foregroundStyle(theme.warning)
             }
             editFailure(entry)
-            if entry.pathAmbiguous {
-                Text(text("hades2.saveEditor.ambiguousPath"))
-                    .font(.caption)
-                    .foregroundStyle(theme.warning)
+            if let ambiguousHelp {
+                Text(ambiguousHelp).font(.caption).foregroundStyle(theme.warning)
             }
         }
     }

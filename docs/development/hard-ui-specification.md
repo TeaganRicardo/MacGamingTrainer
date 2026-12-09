@@ -27,7 +27,7 @@ Rules are tagged by how they are enforced:
 
 3. **Warn Instead of Refusing; Explain in Muted Text (`#763`, `#832`, `#834`, `#889`, `#901`)** `[Hard review rule]`
    - Prefer contextual warnings (`· ⚠︎ ...`, inline notices) while allowing legitimate requests to proceed over hard-blocking controls on guessed game-rule pre-conditions.
-   - Explanations, caveats, and hard target-state refusal reasons belong inline inside controls as muted secondary text ([§5.3](#5-native-macos-26-picker--hierarchical-popup-contract)) rather than full-contrast concatenations or repetitive modal alerts.
+   - Put supplemental control instructions in contextual help without replacing the control's existing status or validation help. Keep actionable warnings, hard refusal and recovery reasons, and observed outcomes available without hover. For dropdown choices, use the muted inline treatment in [§5.3](#5-native-macos-26-picker--hierarchical-popup-contract).
 
 4. **Reversible / Lease Actions Toggle Verb to Subdued Latched Cancel (`#721`, `#728`, `#1048`)** `[Hard review rule]`
    - Actions that arm a temporary game hook or queued lease (e.g., staged reward override, pending spawn/replacement) MUST toggle smoothly via [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L167-L232) from an action verb (`Apply` / `Queue`) to a cancel verb (`Cancel` / `Undo`) with `latched: true, subduedLatched: true`. This keeps active state unmistakable without competing visually with primary prominent controls.

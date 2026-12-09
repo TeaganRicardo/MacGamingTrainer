@@ -57,6 +57,7 @@ package struct TrainerTextField: NSViewRepresentable {
     @Binding var text: String
     var accessibilityLabel: String? = nil
     var accessibilityIdentifier: String? = nil
+    var helpText: String? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onCommit: (Completion) -> String = { $0.text }
     var onCancel: (() -> Void)?
@@ -65,11 +66,12 @@ package struct TrainerTextField: NSViewRepresentable {
     var alignment: NSTextAlignment = .left
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
 
-    package init(title: String, text: Binding<String>, accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
+    package init(title: String, text: Binding<String>, accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
         self.title = title
         self._text = text
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.helpText = helpText
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
         self.onCancel = onCancel
@@ -322,6 +324,7 @@ package struct TrainerTextField: NSViewRepresentable {
             }
         }
         private(set) var validationMessage: String?
+        var defaultHelpText: String?
         private(set) var presentation = Presentation.idle
         private var editing = false
         private var hovered = false
@@ -394,8 +397,9 @@ package struct TrainerTextField: NSViewRepresentable {
         func finishEditing(validationMessage: String?) {
             editing = false
             self.validationMessage = validationMessage
-            toolTip = validationMessage
-            setAccessibilityHelp(validationMessage)
+            let resolvedHelp = validationMessage ?? defaultHelpText
+            if toolTip != resolvedHelp { toolTip = resolvedHelp }
+            if accessibilityHelp() != resolvedHelp { setAccessibilityHelp(resolvedHelp) }
             updatePresentation()
         }
 
@@ -519,6 +523,10 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         if let field = field as? Field {
             field.reduceMotion = reduceMotion
+            field.defaultHelpText = helpText
+            let resolvedHelp = field.validationMessage ?? helpText
+            if field.toolTip != resolvedHelp { field.toolTip = resolvedHelp }
+            if field.accessibilityHelp() != resolvedHelp { field.setAccessibilityHelp(resolvedHelp) }
             field.updatePresentation()
         }
         // AppKit clears a bezel when isBordered is assigned, even false.

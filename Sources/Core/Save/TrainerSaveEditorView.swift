@@ -442,12 +442,14 @@ private struct TrainerSaveEditorFieldRow: View {
     private var editable: Bool { model.canEdit(row) }
 
     var body: some View {
+        let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 } ?? ""
         VStack(alignment: .leading, spacing: 4) {
             TrainerLabeledControlRow(
                 title: row.name,
                 icon: TrainerSemanticIcon.Action.rename,
                 tint: theme.accent,
-                emphasized: pending != nil
+                emphasized: pending != nil,
+                helpText: warningHelp
             ) {
                 controls
                 if editable && row.operations.contains("unset") {
@@ -484,11 +486,13 @@ private struct TrainerSaveEditorFieldRow: View {
 
     @ViewBuilder
     private var controls: some View {
+        let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 }
         if !row.editable {
             Text(displayValue)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .help(warningHelp ?? "")
         } else if !row.choices.isEmpty {
             Picker(
                 row.name,
@@ -513,13 +517,14 @@ private struct TrainerSaveEditorFieldRow: View {
             }
             .labelsHidden()
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
+            .help(warningHelp ?? "")
         } else if row.valueType == "boolean", isUnsetOrBool(effectiveValue) {
             let enabled: Bool = if case .some(.bool(let value)) = effectiveValue { value } else { false }
             TrainerToggleControl(
                 title: row.name,
                 isOn: enabled,
                 enabled: editable,
-                helpText: row.name
+                helpText: warningHelp ?? row.name
             ) { newValue in
                 model.stage(
                     row.id,
@@ -534,6 +539,7 @@ private struct TrainerSaveEditorFieldRow: View {
             TrainerTextField(
                 title: row.name,
                 text: Binding(get: { draft ?? scalar }, set: { draft = $0 }),
+                helpText: warningHelp,
                 onEditingChanged: { active in
                     focused = active
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: active)
@@ -557,10 +563,12 @@ private struct TrainerSaveEditorFieldRow: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .frame(maxWidth: 220, alignment: .trailing)
+                .help(warningHelp ?? "")
             TrainerSecondaryActionButton(
                 title: text("host.saveEditor.editJson"),
                 enabled: editable,
-                widthRole: .sheet
+                widthRole: .sheet,
+                helpText: warningHelp
             ) {
                 model.detail(row.id, baseline: row.baselineGeneration)
             }
@@ -572,6 +580,7 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
     let title: String
     @Binding var text: String
     @Binding var focused: Bool
+    var helpText: String? = nil
     var onCancel: (() -> Void)? = nil
     @Environment(\.isEnabled) private var enabled
 
@@ -579,11 +588,13 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
         title: String,
         text: Binding<String>,
         focused: Binding<Bool>,
+        helpText: String? = nil,
         onCancel: (() -> Void)? = nil
     ) {
         self.title = title
         self._text = text
         self._focused = focused
+        self.helpText = helpText
         self.onCancel = onCancel
     }
 
@@ -672,6 +683,10 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
         view.isEditable = enabled
         view.isSelectable = enabled
         view.setAccessibilityLabel(title)
+        if scroll.toolTip != helpText { scroll.toolTip = helpText }
+        if scroll.accessibilityHelp() != helpText { scroll.setAccessibilityHelp(helpText) }
+        if view.toolTip != helpText { view.toolTip = helpText }
+        if view.accessibilityHelp() != helpText { view.setAccessibilityHelp(helpText) }
         scroll.documentView = view
         return scroll
     }
@@ -684,6 +699,10 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
         view.isEditable = enabled
         view.isSelectable = enabled
         view.setAccessibilityLabel(title)
+        if scroll.toolTip != helpText { scroll.toolTip = helpText }
+        if scroll.accessibilityHelp() != helpText { scroll.setAccessibilityHelp(helpText) }
+        if view.toolTip != helpText { view.toolTip = helpText }
+        if view.accessibilityHelp() != helpText { view.setAccessibilityHelp(helpText) }
         if !enabled || !focused, view.window?.firstResponder === view {
             view.window?.makeFirstResponder(nil)
         }
@@ -723,6 +742,7 @@ private struct TrainerSaveJSONSheet: View {
                     .foregroundStyle(.secondary)
             }
         } content: {
+            let editorHelp = text("host.saveEditor.jsonHelp")
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 if let warning = row.warning, !warning.isEmpty {
                     Text(warning)
@@ -730,17 +750,21 @@ private struct TrainerSaveJSONSheet: View {
                         .foregroundStyle(theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(text("host.saveEditor.jsonHelp"))
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                TrainerSaveJSONEditorView(title: row.name, text: $json, focused: $editing, onCancel: finishSheet)
-                    .frame(minHeight: 280)
-                    .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
-                    .disabled(staging)
-                    .onChange(of: editing) { old, current in
-                        if old && !current && !discarding { commit() }
-                        model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
-                    }
+                TrainerSaveJSONEditorView(
+                    title: row.name,
+                    text: $json,
+                    focused: $editing,
+                    helpText: editorHelp,
+                    onCancel: finishSheet
+                )
+                .frame(minHeight: 280)
+                .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
+                .disabled(staging)
+                .help(editorHelp)
+                .onChange(of: editing) { old, current in
+                    if old && !current && !discarding { commit() }
+                    model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
+                }
                 if !valid {
                     TrainerInlineNotice(color: theme.warning) {
                         Text(text("host.saveEditor.invalidValue"))
