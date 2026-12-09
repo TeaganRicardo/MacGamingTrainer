@@ -15,7 +15,7 @@ from core.save_resolution import SaveProviderContext
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import AmbiguousTargetError, BoundedCommandTimeoutError, locate_target
 
-from . import localization, preparation, save_advanced
+from . import localization, preparation
 from .command_contract import Hades2CommandContract
 from .desired_reconciliation import Hades2DesiredStateReconciler
 from .error_presentation import Hades2PresentationError, Hades2RuntimeError, Hades2ValueError
@@ -34,7 +34,6 @@ from .resident_session import (
     ResidentSessionError,
 )
 from .runtime_error_presentation import feature_error_presentation
-from .save_workspace import Hades2SaveWorkspace
 from .schema import (
     MULTIPLIERS,
     TOGGLES,
@@ -252,14 +251,28 @@ class Hades2Adapter(GameAdapter):
         return dict(self.state)
 
     def _create_save_workspaces(self) -> SaveEditorWorkspaceRegistry:
+        # The codecs belong to editor requests, not the normal backend startup.
+        def inventory(service, snapshot_id):
+            from .save_workspace import Hades2SaveWorkspace
+
+            return Hades2SaveWorkspace.inventory(service, snapshot_id)
+
+        def open_workspace(service, **kwargs):
+            from .save_workspace import Hades2SaveWorkspace
+
+            return Hades2SaveWorkspace.open(service, game_path=self._workspace_game_path(), **kwargs)
+
+        def stale_baseline_error():
+            from .save_advanced import AdvancedMutationError
+
+            return AdvancedMutationError(
+                "Save Editor document baseline is stale; refresh before editing.", conflict=True
+            )
+
         return SaveEditorWorkspaceRegistry(
             lambda: self.save_service,
-            inventory=Hades2SaveWorkspace.inventory,
-            open_workspace=lambda service, **kwargs: Hades2SaveWorkspace.open(
-                service,
-                game_path=self._workspace_game_path(),
-                **kwargs,
-            ),
+            inventory=inventory,
+            open_workspace=open_workspace,
             unavailable_error=lambda: Hades2ValueError(
                 "hades2.saveEditor.error.unavailable",
                 "Save Editor save management is unavailable.",
@@ -268,10 +281,7 @@ class Hades2Adapter(GameAdapter):
                 "hades2.saveEditor.error.notOpen",
                 "Save Editor workspace is not open.",
             ),
-            stale_baseline_error=lambda: save_advanced.AdvancedMutationError(
-                "Save Editor document baseline is stale; refresh before editing.",
-                conflict=True,
-            ),
+            stale_baseline_error=stale_baseline_error,
         )
 
     @staticmethod
