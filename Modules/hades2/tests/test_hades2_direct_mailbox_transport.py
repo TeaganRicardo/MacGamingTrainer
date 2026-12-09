@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError
+from core.sidecar import SidecarTerminalError
 from core.mailbox_rendezvous import MGT_RDV_OK, RendezvousMismatchError, RendezvousPing, RendezvousProtocolError
 from games.hades2 import transport_client
 
@@ -39,6 +40,7 @@ for cold in (False, True):
         patch.object(transport, "_rendezvous_client", return_value=rendezvous),
         patch.object(transport, "_call", return_value=True) as rpc,
         patch.object(transport_client, "Hades2CommandMailbox", return_value=lease),
+        patch.object(transport_client, "process_identity", return_value="birth"),
     ):
         calls.attach_mock(rpc, "worker")
         transport.attach(pid)
@@ -48,7 +50,7 @@ for cold in (False, True):
         expected = ["rendezvous.ping", "rendezvous.install_slot"]
         if cold:
             expected.insert(1, "worker")
-            rpc.assert_called_once_with("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(path)})
+            rpc.assert_called_once_with("transport.bootstrap_mailbox", {"pid": pid, "processIdentity": "birth", "socketPath": str(path)})
         assert methods == expected, methods
         assert transport.execute("return 'receipt'") == "receipt"
         transport.acknowledge_result()
@@ -114,13 +116,26 @@ def test_fallback_is_limited_to_read_only_probe():
         patch.object(transport, "_rendezvous_client", return_value=socket_client),
         patch.object(transport, "_call", return_value=True) as rpc,
         patch.object(transport_client, "Hades2CommandMailbox") as mailbox,
+        patch.object(transport_client, "process_identity", return_value="birth"),
     ):
         assert_error(lambda: transport.attach(pid), "incompatible")
-        rpc.assert_called_once_with("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(path)})
+        rpc.assert_called_once_with("transport.bootstrap_mailbox", {"pid": pid, "processIdentity": "birth", "socketPath": str(path)})
         mailbox.return_value.close.assert_called_once_with()
+
+
+def test_bootstrap_requires_explicit_untainted_release():
+    released = {"pid": None, "cleanupPending": False, "pendingResumePid": None, "tainted": False}
+    for state in (None, {**released, "tainted": True}, {**released, "pendingResumePid": pid}):
+        sidecar = Mock(started=True, terminal=False)
+        sidecar.request.side_effect = [{"result": {"protocolVersion": 1}}, {"result": True, "state": state}]
+        sidecar.invalidate.side_effect = SidecarTerminalError("release not confirmed", outcome_unknown=True)
+        worker = transport_client._LLDBWorkerClient(sidecar=sidecar)
+        assert_error(lambda: worker.call("transport.bootstrap_mailbox"), "outcome_unknown")
+        assert worker.terminal
 
 
 test_pid_reuse_replaces_direct_mailbox()
 test_fallback_is_limited_to_read_only_probe()
+test_bootstrap_requires_explicit_untainted_release()
 
 print("hades2_direct_mailbox_transport_ok")

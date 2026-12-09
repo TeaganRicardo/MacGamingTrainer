@@ -133,6 +133,7 @@ class DurableRecoveryTests(unittest.TestCase):
                     return {'result': {'protocolVersion': 1}}
                 self.assertEqual(method, 'transport.bootstrap_mailbox')
                 self.assertEqual(params['pid'], pid)
+                self.assertEqual(params['processIdentity'], identity.return_value)
                 self.assertTrue(options['outcome_unknown_on_loss'])
                 pending = json.loads(journal.read_text())
                 self.assertEqual(pending['identity'], identity.return_value)
@@ -141,7 +142,7 @@ class DurableRecoveryTests(unittest.TestCase):
                 attempts.append(identity.return_value)
                 if lose_reply:
                     raise SidecarTerminalError('bootstrap reply lost', outcome_unknown=True)
-                return {'result': True, 'state': {'pid': None, 'cleanupPending': False, 'pendingResumePid': None}}
+                return {'result': True, 'state': {'pid': None, 'cleanupPending': False, 'pendingResumePid': None, 'tainted': False}}
 
             return Mock(started=True, terminal=False, request=Mock(side_effect=request))
 
@@ -157,6 +158,15 @@ class DurableRecoveryTests(unittest.TestCase):
         ):
             adapter = self.adapter(transport_client.Hades2LuaTransport(), identity=identity)
             connect = {'probeRuntime': False, 'recoverLostAttach': True}
+            # The target can change between adapter admission and the direct
+            # transport's birth-token probe. No request may cross that gap.
+            with patch.object(transport_client, 'process_identity', return_value='raced-birth'):
+                with self.assertRaises(AdapterError) as raced:
+                    adapter.dispatch('connect', connect, 'changed-before-bootstrap')
+            self.assertEqual(raced.exception.code, 'disconnected')
+            self.assertFalse(journal.exists())
+            failed.request.assert_not_called()
+
             with self.assertRaises(AdapterError) as lost:
                 adapter.dispatch('connect', connect, 'lost')
             self.assertEqual(lost.exception.code, 'outcome_unknown')

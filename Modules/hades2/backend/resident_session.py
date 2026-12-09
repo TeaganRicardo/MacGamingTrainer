@@ -13,6 +13,7 @@ import time
 import uuid
 from typing import Optional
 
+from core.runtime_recovery import ProcessLifetime
 from core.operation_profile import correlation, record
 from pathlib import Path
 
@@ -190,7 +191,14 @@ class Hades2ResidentSession:
         """
         return self._connection_error is None and self._generation_ready
 
-    def _guard_bootstrap(self, pid, operation):
+    def _guard_bootstrap(self, lifetime, operation):
+        pid = lifetime.pid
+        if self._recovery.lifetime is None:
+            self._recovery.bind(pid)
+        if not lifetime.same(ProcessLifetime(*self._recovery.lifetime)):
+            raise AdapterError(
+                "disconnected", "hades2.error.notAttached", diagnostic="Target process changed before bootstrap"
+            )
         pending = self._recovery.begin(pid, BOOTSTRAP_MAILBOX_METHOD)
         try:
             result = operation()

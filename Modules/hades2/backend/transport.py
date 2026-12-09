@@ -9,6 +9,8 @@ from pathlib import Path
 
 from core.adapter import AdapterError as TransportError
 from core.operation_profile import profiled
+from core.runtime_recovery import identified_start
+from core.target_probe import BoundedCommandTimeoutError
 from debugger.lldb_python import import_sidecar_lldb
 
 from .config import DISPLAY_NAME, GAME_ARCHITECTURE, LUA_TRANSPORT_RESULT_LIMIT_BYTES, LUA_TRANSPORT_SOURCE_LIMIT_BYTES
@@ -21,6 +23,8 @@ from .operation_budgets import (
     LUA_CLEANUP_TIMEOUT_SECONDS,
     LUA_EXPRESSION_TIMEOUT_SECONDS,
 )
+
+from .recovery import process_identity
 
 lldb = import_sidecar_lldb(LLDB_MODULE_PATH_TIMEOUT_SECONDS)
 
@@ -81,11 +85,11 @@ class Hades2LuaTransport:
         if value and getattr(self, '_mailbox', None) is not None:
             self._mailbox.poison()
 
-    def attach(self, pid, *, resume_process=True):
+    def attach(self, pid, *, resume_process=True, expected_identity=None):
         if self.cleanup_pending:
             self.detach()
         if self.process:
-            if self.pid == pid and self.alive():
+            if expected_identity is None and self.pid == pid and self.alive():
                 self.last_attach_profile = {'reused': True, 'total': 0.0}
                 return
             self.detach()
@@ -133,6 +137,17 @@ class Hades2LuaTransport:
         try:
             phase = time.monotonic()
             try:
+                if expected_identity is not None:
+                    try:
+                        observed_identity = identified_start(process_identity(pid))
+                    except BoundedCommandTimeoutError:
+                        observed_identity = None
+                    if observed_identity != expected_identity:
+                        raise TransportError(
+                            'disconnected',
+                            'hades2.error.notAttached',
+                            diagnostic='Target process changed before native bootstrap',
+                        )
                 self.runtime_uuid = self.target.GetModuleAtIndex(0).GetUUIDString()
                 triple = self.target.GetTriple() or ''
                 required_arch = GAME_ARCHITECTURE
@@ -224,8 +239,8 @@ class Hades2LuaTransport:
             profile.get('resume', 0.0),
         )
 
-    def bootstrap_mailbox(self, pid, socket_path):
-        self.attach(pid, resume_process=False)
+    def bootstrap_mailbox(self, pid, socket_path, identity):
+        self.attach(pid, resume_process=False, expected_identity=identity)
         try:
             library = self.native_mailbox_library
             if library is None:

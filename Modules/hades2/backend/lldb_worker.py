@@ -139,11 +139,14 @@ class Hades2LLDBWorker:
         if method == "transport.bootstrap_mailbox":
             pid = params.get("pid")
             socket_path = params.get("socketPath")
+            identity = params.get("processIdentity")
             if type(pid) is not int or pid <= 0:
                 raise ValueError("transport.bootstrap_mailbox requires a positive integer pid")
             if not isinstance(socket_path, str) or not socket_path:
                 raise ValueError("transport.bootstrap_mailbox requires a non-empty socketPath")
-            return self.transport.bootstrap_mailbox(pid, socket_path)
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("transport.bootstrap_mailbox requires a processIdentity")
+            return self.transport.bootstrap_mailbox(pid, socket_path, identity)
         if method == "transport.detach":
             self.transport.detach()
             return True

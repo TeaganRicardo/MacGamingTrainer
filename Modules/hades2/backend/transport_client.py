@@ -264,7 +264,7 @@ class _LLDBWorkerClient:
         if (
             method == "transport.bootstrap_mailbox"
             and error is None
-            and (response.get("result") is not True or not released)
+            and (response.get("result") is not True or not released or state.get("tainted") is not False)
         ):
             self._protocol_failure(method, "Mailbox bootstrap did not confirm debugger release")
         if released and isinstance(self._sidecar, JsonLineSidecarClient):
@@ -452,8 +452,11 @@ class Hades2LuaTransport:
         except AdapterError:
             return False
 
-    def _bootstrap_mailbox(self, pid, socket_path):
-        bootstrapped = self._call("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(socket_path)})
+    def _bootstrap_mailbox(self, lifetime, socket_path):
+        bootstrapped = self._call(
+            "transport.bootstrap_mailbox",
+            {"pid": lifetime.pid, "processIdentity": lifetime.identity, "socketPath": str(socket_path)},
+        )
         if (
             bootstrapped is not True
             or self.pid is not None
@@ -512,9 +515,9 @@ class Hades2LuaTransport:
             return
         if ping is None:
             if self._bootstrap_guard is None:
-                self._bootstrap_mailbox(pid, client.socket_path)
+                self._bootstrap_mailbox(lifetime, client.socket_path)
             else:
-                self._bootstrap_guard(pid, lambda: self._bootstrap_mailbox(pid, client.socket_path))
+                self._bootstrap_guard(lifetime, lambda: self._bootstrap_mailbox(lifetime, client.socket_path))
         elif ping.tainted:
             self._tainted = True
             raise AdapterError("restart_required", "hades2.error.restartRequired")
