@@ -164,6 +164,7 @@ package final class TrainerBackendSession {
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
         requiresTrustedTarget: Bool = true,
+        requiresCurrentTargetObservationForDispatch: Bool = true,
         requiresTargetOwnership: Bool = false,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
@@ -204,9 +205,10 @@ package final class TrainerBackendSession {
             timeout: timeout,
             canDispatch: { [weak self] in
                 guard requiresTrustedTarget else { return true }
-                guard let self else { return false }
-                return admittedTargetObservationID == self.targetObservationID
-                    && self.untrustedTargetLifetimeID != self.targetLifetimeID
+                guard let self, admittedTargetLifetimeID == self.targetLifetimeID,
+                      self.untrustedTargetLifetimeID != self.targetLifetimeID else { return false }
+                return !requiresCurrentTargetObservationForDispatch
+                    || admittedTargetObservationID == self.targetObservationID
             },
             started: { [weak self] in
                 self?.activeRequestTargetLifetimeID = admittedTargetLifetimeID
