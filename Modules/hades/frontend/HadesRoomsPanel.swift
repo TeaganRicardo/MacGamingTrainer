@@ -31,7 +31,8 @@ struct HadesGatheringPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 1) {
+        let profileGeneration = model.profileDraftGeneration
+        return VStack(spacing: 1) {
             TrainerLabeledControlRow(title: text("hades.gainResource"), icon: TrainerSemanticIcon.Action.acquire, tint: model.canMutate ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction) {
                 let moneyDescription = HadesDescription.tooltip(model.worldDescriptions["Money"], using: localization)
                 HadesDescriptionPopup(
@@ -69,7 +70,8 @@ struct HadesGatheringPanel: View {
                         .fishingChance,
                         text: completion.text,
                         changed: completion.changed,
-                        target: nil
+                        target: nil,
+                        profileDraftGeneration: profileGeneration
                     ) { key in
                         _ = completion.rejected(message: text(key))
                     }
@@ -85,6 +87,11 @@ struct HadesGatheringPanel: View {
                 actionAccessibilityLabel: text("hades.generateFishing"),
                 onAction: { _ = model.generateFishing() }
             )
+            .environment(\.trainerDraftGeneration, profileGeneration)
+            .onChange(of: profileGeneration) { _, _ in
+                fishingEditing = false
+                fishingInput = model.fishingChance.map(HadesTrainerModel.displayText) ?? ""
+            }
             .onChange(of: model.fishingChance, initial: true) { _, value in
                 if !fishingEditing {
                     fishingInput = value.map(HadesTrainerModel.displayText) ?? ""
@@ -526,7 +533,8 @@ struct HadesRoomsPanel: View {
     }
 
     private var chaosGateRow: some View {
-        TrainerPercentageSettingRow(
+        let profileGeneration = model.profileDraftGeneration
+        return TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
             icon: HadesWorkbenchIcon.portal,
             input: $chaosGateInput,
@@ -542,7 +550,8 @@ struct HadesRoomsPanel: View {
                     .chaosGateChance,
                     text: completion.text,
                     changed: completion.changed,
-                    target: nil
+                    target: nil,
+                    profileDraftGeneration: profileGeneration
                 ) { key in
                     _ = completion.rejected(message: text(key))
                 }
@@ -558,6 +567,11 @@ struct HadesRoomsPanel: View {
             actionAccessibilityLabel: text("hades.generateChaosGate"),
             onAction: { _ = model.generateChaosGate() }
         )
+        .environment(\.trainerDraftGeneration, profileGeneration)
+        .onChange(of: profileGeneration) { _, _ in
+            chaosGateEditing = false
+            chaosGateInput = model.chaosGateChance.map(HadesTrainerModel.displayText) ?? ""
+        }
         .onChange(of: model.chaosGateChance, initial: true) { _, value in
             if !chaosGateEditing {
                 chaosGateInput = value.map(HadesTrainerModel.displayText) ?? ""

@@ -16,6 +16,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     private var recoveryTargetPID: Int?
     @Published private(set) var heroReady = false
     @Published private(set) var runtimeOwnerGeneration: UInt64 = 0
+    @Published private(set) var profileDraftGeneration: UInt64 = 0
+    @Published private var speedTargetDraftGeneration: UInt64 = 0
     private var showsLastRuntimeObservation = false
     @Published private(set) var resourcesReady = false
     @Published private(set) var invincible = false
@@ -151,6 +153,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         backendAvailable && backendStatus.protocolCompatible &&
             (!requiresExplicitReconnect || (!connected && backendStatus.requiresTargetRestart))
     }
+    /// Speed belongs to the attached process, independently of the Hero and room.
+    var gameSpeedDraftGeneration: UInt64 { profileDraftGeneration &+ speedTargetDraftGeneration }
     var canMutate: Bool { canEditIntent && connected && heroReady }
     /// Permanent resources follow the loaded save, not the Hero.
     var canMutateResources: Bool { canEditIntent && connected && resourcesReady }
@@ -352,6 +356,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        speedTargetDraftGeneration &+= 1
         // Core invalidates the previous observation even when a launch
         // notification follows discovery of the same PID. Only detached
         // intents survive that boundary.
@@ -630,10 +635,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     /// Validation and game meaning stay with Hades; Core only owns completion.
     /// Hero-owned value edits apply to the Hero captured when editing began;
-    /// permanent resource edits apply to the loaded save. Invalid, unavailable
-    /// or stale edits restore the observed value and emit one notice.
+    /// permanent resource edits apply to the loaded save. Invalid or unavailable
+    /// edits emit one notice. A profile transition discards an earlier draft silently.
     func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
                           runtimeOwnerGeneration capturedGeneration: UInt64? = nil,
+                          profileDraftGeneration capturedProfileGeneration: UInt64? = nil,
                           onRejection: (String) -> Void) -> String {
         let current: Double?
         var range = 0.0...1_000_000_000.0
@@ -685,6 +691,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
         let restored = current.map(Self.displayText) ?? ""
         guard changed else { return restored }
+        if let capturedProfileGeneration, capturedProfileGeneration != profileDraftGeneration { return restored }
         if heroOwned && captured != target {
             onRejection("hades.error.staleHero")
             presentFeedback(TrainerTextToken(key: "hades.error.staleHero"), tone: .warning)
@@ -1037,6 +1044,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             completion?(false)
             return
         }
+        profileDraftGeneration &+= 1
         send(.disableAll, operation: "host.disableAll", completion: completion)
     }
     func makeSaveEditorModel(snapshotID: String? = nil) -> HadesSaveEditorModel {
@@ -1049,6 +1057,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func clearProfileShortcutWarning() { profileShortcutWarning = nil }
     func loadProfile(_ name: String) {
         profileShortcutWarning = nil
+        profileDraftGeneration &+= 1
         send(.loadProfile(name: name), operation: "hades.profile.load")
     }
     func deleteProfile(_ name: String) { send(.deleteProfile(name: name), operation: "host.delete") }
@@ -1465,7 +1474,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             recoveryText = nil
             recoveryTargetPID = nil
         }
-        if payload.keys.contains("pid") { pid = state.pid }
+        let reportsPID = payload.keys.contains("pid")
+        if connected != state.connected || (reportsPID && pid != state.pid) {
+            speedTargetDraftGeneration &+= 1
+        }
+        if reportsPID { pid = state.pid }
         if payload.keys.contains("version") { version = state.version ?? "" }
         let metadata = state.releaseMetadataWarnings ?? []
         releaseMetadataAdvisory = metadata.isEmpty ? nil
@@ -1564,6 +1577,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     private func resetObservation() {
         runtimeOwnerGeneration &+= 1
+        speedTargetDraftGeneration &+= 1
         releaseMetadataAdvisory = nil
         connected = false; heroReady = false; resourcesReady = false; invincible = false
         showsLastRuntimeObservation = false
