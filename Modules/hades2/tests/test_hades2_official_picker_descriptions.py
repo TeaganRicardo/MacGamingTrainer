@@ -2,6 +2,7 @@
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -134,9 +135,19 @@ with tempfile.TemporaryDirectory() as directory:
     assert spell["officialDescription"]["en"]["text"] == "Receive a Hex."
     assert set(variant["officialDescription"]) == {"en"}
     assert "officialDescription" not in unresolved
-    facilities = catalog.localize_catalog({"facilityChoices": [{"id": "well"}, {"id": "gift"}]}, game)
-    assert facilities["facilityChoices"][0]["officialDescription"]["en"]["text"] == "Purchase official stock."
-    assert "officialDescription" not in facilities["facilityChoices"][1]
+    with patch.object(
+        catalog, "load_hades2_terminology", side_effect=AssertionError("facility replies do not use catalog groups")
+    ), patch.object(localization, "official_text", wraps=localization.official_text) as official:
+        facilities = catalog.localize_catalog(
+            {"facilityChoices": [{"id": "well"}, {"id": "gift"}], "facilityOptions": [{"id": "well"}]}, game
+        )
+    well, gift = facilities["facilityChoices"]
+    assert facilities["facilityOptions"][0]["officialDescription"] == well["officialDescription"]
+    assert well["officialDescription"]["en"]["text"] == "Purchase official stock."
+    assert well["officialDescription"]["zh-CN"]["text"] == "购买官方库存。"
+    assert "officialDescription" not in gift
+    assert len(official.call_args_list) == 2
+    assert all(not call.args[0] for call in official.call_args_list), "facility replies requested catalog names"
 
     write(game, "en", '{ Id = "CardExample" DisplayName = "The Example" Description = "Updated official text." }')
     assert localization.official_descriptions({"CardExample"}, "en", game)["CardExample"]["text"] == "Updated official text."
