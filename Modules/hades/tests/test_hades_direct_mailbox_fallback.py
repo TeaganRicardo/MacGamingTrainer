@@ -83,12 +83,15 @@ with tempfile.TemporaryDirectory(prefix='hades-direct-fallback-') as temp:
         assert_error('restart_required', client_for(calls, journal).connect, 42, '/fixture/Hades')
         assert calls == ['bootstrap_mailbox'], calls
 
-
-
-def test_native_control_socket_timeout_never_replays(directory):
-    for method, arguments in (('set_game_speed', (2.0,)), ('disconnect', ())):
+def test_native_control_socket_timeout_and_shutdown_never_replay(directory):
+    timeout = TimeoutError('native control reply timed out')
+    for method, arguments, loss in (
+        ('set_game_speed', (2.0,), timeout),
+        ('disconnect', (), timeout),
+        ('disconnect', (), KeyboardInterrupt()),
+    ):
         calls = []
-        journal = HadesRecoveryJournal(directory / f'timed-out-{method}.json')
+        journal = HadesRecoveryJournal(directory / f'lost-{method}-{type(loss).__name__}.json')
         client = client_for(calls, journal)
         client.pid = 42
         client.process_identity = '42'
@@ -106,18 +109,26 @@ def test_native_control_socket_timeout_never_replays(directory):
         # the read deadline. The consumer may already own RUNNING work.
         sock = Mock()
         sock.getsockopt.return_value = 42
-        sock.recv.side_effect = TimeoutError('native control reply timed out')
+        sock.recv.side_effect = loss
         with (
             patch.object(direct_mailbox, 'pid_alive', return_value=True),
             patch('core.mailbox_rendezvous.socket.socket', return_value=sock),
         ):
-            assert_error('outcome_unknown', getattr(client, method), *arguments)
+            if isinstance(loss, KeyboardInterrupt):
+                try:
+                    client.disconnect()
+                except KeyboardInterrupt:
+                    pass
+                else:
+                    raise AssertionError('disconnect swallowed the server shutdown interrupt')
+            else:
+                assert_error('outcome_unknown', getattr(client, method), *arguments)
             assert transport.tainted
             lease.poison.assert_called_once_with()
             assert_error('restart_required', client.set_game_speed, 2.0)
             assert_error('restart_required', client.disconnect)
             assert_error('restart_required', client_for(calls, journal).connect, 42, '/fixture/Hades')
-            sidecar.close()
+            assert_error('restart_required', client.close)
             sock.sendall.assert_called_once()
             sock.recv.assert_called_once()
             sock.close.assert_called_once_with()
@@ -125,7 +136,7 @@ def test_native_control_socket_timeout_never_replays(directory):
 
 
 with tempfile.TemporaryDirectory(prefix='hades-direct-timeout-') as temp:
-    test_native_control_socket_timeout_never_replays(Path(temp))
+    test_native_control_socket_timeout_and_shutdown_never_replay(Path(temp))
 
 
 print('hades_direct_mailbox_fallback_ok')

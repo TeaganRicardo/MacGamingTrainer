@@ -234,6 +234,12 @@ class _HadesRendezvousTimeWarp:
             raise _failure('runtime_not_ready', 'runtimeNotReady')
         try:
             reply = client.control(subop, payload, hi=mailbox.generation_hi, lo=mailbox.generation_lo)
+        except (KeyboardInterrupt, SystemExit):
+            if mutating:
+                # Shutdown can interrupt the wait after the native write.
+                # Poison before the normal EOF cleanup can attempt a reset.
+                self.transport.tainted = True
+            raise
         except (RendezvousMismatchError, RendezvousProtocolError) as exc:
             if mutating:
                 self.transport.tainted = True
