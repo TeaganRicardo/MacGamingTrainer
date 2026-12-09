@@ -1184,8 +1184,9 @@ struct Main {
 
         }
 
-        // Preserve the supported idle success path as well as rejecting
-        // Disable All during a burst.
+        // The browse fixture above can leave a catalog reply in flight.
+        // Verify Disable All from an actually idle state, not after a fixed pump.
+        waitForIdle(model, logURL: logURL, phase: "catalog browse before idle Disable All")
         check(model.canAcceptRuntimeAction, "idle Disable All should be admissible")
         model.performShortcut(.disableAll)
         waitForIdle(model, logURL: logURL, phase: "idle Disable All")
