@@ -678,9 +678,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
 
         if journey == "edit_transition" {
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
-            let preferences = InMemoryDefaults()
-            preferences.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
-            let localization = TrainerLocalizationStore(defaults: preferences)
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            localization.language = .en
             localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
                 HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
