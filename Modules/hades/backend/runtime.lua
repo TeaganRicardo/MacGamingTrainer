@@ -3047,17 +3047,28 @@ world = (function()
     requireHero()
     assert(finite(params.amount) and params.amount >= 1 and params.amount <= 1000000
       and params.amount == math.floor(params.amount), "hades.error.invalidValue")
+    local function count()
+      if params.resource == "Money" then return CurrentRun.Money or 0 end
+      return GameState.Resources[params.resource] or 0
+    end
+    local before
     if params.resource == "Money" then
       beginWorldMutation()
+      before = count()
       AddMoney(params.amount, trainerFlag)
     else
       local allowed = false
       for _, name in ipairs(resourceNames) do if name == params.resource then allowed = true end end
       assert(allowed, "hades.error.invalidValue")
       beginWorldMutation()
+      before = count()
       AddResource(params.resource, params.amount, trainerFlag)
     end
-    return runtime.status()
+    -- The game's own effects (BlockMoney) and the trainer's locks can keep the
+    -- count unchanged. Report what the game added, not what was asked for.
+    local result = runtime.status()
+    result.gained = count() - before
+    return result
   end
   function runtime.spawn_reward(params)
     local unit = requireHero()

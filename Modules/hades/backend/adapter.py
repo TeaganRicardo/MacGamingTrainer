@@ -439,6 +439,19 @@ class HadesAdapter(GameAdapter):
             values['requestId'] = request_id
             previous = {**self.features, 'resourceLocks': dict(self.features.get('resourceLocks') or {})}
             state = self.runtime.command(command, values)
+            gained = state.pop('gained', None)
+            unchanged = isinstance(gained, (int, float)) and not isinstance(gained, bool) and gained <= 0
+            if command == 'gain_resource' and unchanged:
+                # The native gain ran and the game kept the count: a lock of
+                # ours, or the game's own effect (such as BlockMoney) for Obol.
+                resource = values.get('resource')
+                locked = (
+                    state.get('moneyLocked') is True
+                    if resource == 'Money'
+                    else resource in (state.get('resourceLocks') or {})
+                )
+                self._observe(state)
+                raise AdapterError('gain_unchanged', 'hades.error.gainLocked' if locked else 'hades.error.gainBlocked')
             if command == 'set_resource':
                 res_name = values.get('resource')
                 if res_name in previous.get('resourceLocks', {}):

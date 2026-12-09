@@ -17,6 +17,7 @@ class Runtime:
         self.events = []
         self.speed = 1.0
         self.speed_error = None
+        self.block_money = False
         self.state = {'connected': True, 'pid': 42, 'heroReady': True,
                       'heroId': 'generation:run:hero', 'target': {'heroId': 'generation:run:hero'},
                       'features': dict(DEFAULT_FEATURES), 'health': 50, 'maxHealth': 100,
@@ -139,6 +140,20 @@ class Runtime:
             self.state['rerollsLocked'] = False
             self.state['rerollsLock'] = None
             self.state['resourceLocks'] = {}
+        if name == 'gain_resource':
+            resource = params['resource']
+            if resource == 'Money':
+                blocked = self.block_money or self.state['moneyLocked']
+                before = self.state['money']
+                self.state['money'] = before + (0 if blocked else params['amount'])
+                gained = self.state['money'] - before
+            else:
+                resources = self.state.setdefault('resources', {})
+                before = resources.get(resource, 0)
+                if resource not in (self.state.get('resourceLocks') or {}):
+                    resources[resource] = before + params['amount']
+                gained = resources.get(resource, 0) - before
+            return {**self.status(), 'gained': gained}
         return self.status()
 
     def disconnect(self):
@@ -641,6 +656,34 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     assert runtime.events[-1] == ('open_sell_traits', {'target': params['target'], 'requestId': 'open-sell-traits'})
     assert sell_state['canOpenSellTraits'] is True
     runtime.state['canOpenSellTraits'] = False
+    # A gain reports what the game added (#1206 F02): the game's own BlockMoney
+    # effect or a trainer lock leaves the count unchanged, which is not success.
+    runtime.state['money'] = 25
+    gain = {'resource': 'Money', 'amount': 5, 'target': params['target']}
+    gained = adapter.dispatch('gain_resource', gain, 'gain-obol')
+    assert gained['money'] == 30 and 'gained' not in gained
+    gained = adapter.dispatch('gain_resource', {'resource': 'Gems', 'amount': 4, 'target': params['target']}, 'gain-gems')
+    assert gained['resources']['Gems'] == 127 and 'gained' not in gained
+    unchanged_cases = (
+        ('block', gain, 'hades.error.gainBlocked'),
+        ('money-lock', gain, 'hades.error.gainLocked'),
+        ('gems-lock', {'resource': 'Gems', 'amount': 4, 'target': params['target']}, 'hades.error.gainLocked'),
+    )
+    for case, request, presentation in unchanged_cases:
+        runtime.block_money = case == 'block'
+        runtime.state['moneyLocked'] = case == 'money-lock'
+        runtime.state['resourceLocks'] = {'Gems': 127} if case == 'gems-lock' else {}
+        try:
+            adapter.dispatch('gain_resource', request, 'gain-' + case)
+        except AdapterError as error:
+            assert error.code == 'gain_unchanged' and error.presentation == presentation, (case, error.presentation)
+        else:
+            raise AssertionError(case + ': an unchanged gain reported success')
+        assert runtime.events[-1][0] == 'gain_resource', case
+    assert runtime.state['money'] == 30 and runtime.state['resources']['Gems'] == 127
+    runtime.block_money = False
+    runtime.state['moneyLocked'] = False
+    runtime.state['resourceLocks'] = {}
     adapter.dispatch('disable_all', {}, 'disable')
     assert store.load() == DEFAULT_PREFERENCES and runtime.speed == 1.0
     adapter.dispatch('set_feature', {'feature': 'gameSpeed', 'value': 4.0}, 'speed-before-detach')

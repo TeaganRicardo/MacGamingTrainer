@@ -213,6 +213,8 @@
     "hades.route.thanatos": "塔纳托斯遭遇",
     "hades.thanatosPending": "进入所选出口时安排塔纳托斯遭遇；保留原生资格要求。",
     "hades.error.staleRoom": "房间已变化，请刷新后重新选择操作。",
+    "hades.error.gainLocked": "未获得任何数量：该资源已锁定。请先关闭锁定，再重新获取。",
+    "hades.error.gainBlocked": "游戏没有增加任何数量：当前生效的游戏效果阻止了此次获取。",
     "hades.error.staleDoor": "出口已变化，请刷新后重新选择。",
     "hades.error.worldUnavailable": "当前原生条件不满足，请在符合条件的房间或出口中重试。",
     "hades.error.chamberObjectExists": "当前房间已经有该设施。",
