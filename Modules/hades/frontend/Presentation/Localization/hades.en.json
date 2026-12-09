@@ -213,6 +213,8 @@
     "hades.route.thanatos": "Thanatos Encounter",
     "hades.thanatosPending": "Schedules a Thanatos encounter through this exit while preserving native eligibility.",
     "hades.error.staleRoom": "The room changed. Refresh and select the action again.",
+    "hades.error.gainLocked": "Nothing was gained: this resource is locked. Turn its lock off, then gain again.",
+    "hades.error.gainBlocked": "The game added nothing: an active game effect blocks this gain.",
     "hades.error.staleDoor": "The exit changed. Refresh and select it again.",
     "hades.error.worldUnavailable": "The native requirements are not met. Choose an eligible room or exit.",
     "hades.error.chamberObjectExists": "This chamber already has that facility.",
