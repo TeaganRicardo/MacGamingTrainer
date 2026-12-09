@@ -415,6 +415,8 @@ static int mgtRdvSubmitMainThread(const MGTMailboxRdvRequest *request, uint32_t 
             return MGT_RDV_WAITING;
         }
     }
+    /* Only QUEUED work can time out here. The main thread owns this storage
+     * through DONE, even if the client's socket deadline has expired. */
     while (mgt_rdv_work.state == MGT_RDV_WORK_RUNNING)
         pthread_cond_wait(&mgt_rdv_work_done, &mgt_rdv_work_lock);
 

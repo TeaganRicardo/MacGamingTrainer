@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 MGT_PLATFORM = "macos"
 
@@ -30,9 +31,11 @@ from core.mailbox_rendezvous import (  # noqa: E402
     pid_alive,
     slice_uuid_bytes,
 )
-from games.hades.direct_mailbox import _HadesRendezvousTimeWarp  # noqa: E402
+from games.hades.client import HadesRuntimeClient  # noqa: E402
+from games.hades.direct_mailbox import DirectHadesSidecar, _HadesRendezvousTimeWarp  # noqa: E402
 from games.hades.config import SUPPORTED_BUILD  # noqa: E402
 from games.hades.mailbox import HadesCommandMailbox  # noqa: E402
+from games.hades.recovery import HadesRecoveryJournal  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 _LUA_STUBS = [
@@ -176,6 +179,32 @@ class DirectHadesTransportProxy:
 
     def alive(self):
         return pid_alive(self.pid)
+
+
+def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox):
+    def unexpected_legacy_attach():
+        raise AssertionError("Disconnect attempted to open a legacy speed path")
+
+    sidecar = DirectHadesSidecar(unexpected_legacy_attach)
+    transport = sidecar._transport
+    runtime = HadesRuntimeClient(sidecar, recovery=HadesRecoveryJournal(directory / "disconnect.json"))
+    # The native fixture has already established this live direct session.
+    # No Lua schedule is needed for the public speed or disconnect routes.
+    runtime.pid = transport.pid = client.target_pid
+    runtime.process_identity = "fixture-birth"
+    runtime.connected = sidecar.started = True
+    transport._client = client
+    transport._mailbox = mailbox
+    assert runtime.set_game_speed(3.0) == 3.0
+    mailbox.close()
+
+    with patch.object(client, "control", wraps=client.control) as control:
+        result = runtime.disconnect()
+    assert not result["connected"] and result["gameSpeed"] is None
+    assert not runtime.connected and runtime.game_speed_actual is None
+    assert transport.pid is None and transport._client is None and transport._mailbox is None
+    assert sidecar.terminal and not runtime.recovery.path.exists()
+    control.assert_called_once()
 
 
 if "--worker" not in sys.argv:
@@ -363,7 +392,7 @@ print(client.control(
             f"median={statistics.median(samples_ms):.3f} ms p95={samples_ms[94]:.3f} ms"
         )
         assert tw.reset() == 1.0
-        mailbox.close()
+        test_disconnect_after_native_mailbox_lease_closes(tmp, client, mailbox)
         assert set_native(hi, lo).status == MGT_RDV_UNAUTHORIZED, "control admitted after lease closure"
     finally:
         proc.terminate()

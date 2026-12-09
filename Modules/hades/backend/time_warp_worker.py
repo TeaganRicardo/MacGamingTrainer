@@ -44,15 +44,19 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
                 reset = type(value) in (int, float) and value == 1
                 speed = self.time_warp.reset() if reset else self.time_warp.set_speed(value)
             return {'connected': True, 'pid': self.transport.pid, 'gameSpeed': speed}
-        if (
-            method == 'disconnect'
-            and self.transport.alive()
-            and not getattr(self.transport, 'cleanup_pending', False)
-            and not getattr(self.transport, 'vm_interrupted', False)
-        ):
-            # Never detach after an uncertain native reset: the attachment is
-            # the sole same-process recovery opportunity.
-            self.time_warp.reset()
+        if method == 'disconnect':
+            observed_speed = None
+            if (
+                self.transport.alive()
+                and not getattr(self.transport, 'cleanup_pending', False)
+                and not getattr(self.transport, 'vm_interrupted', False)
+            ):
+                # An uncertain reset still leaves the attachment available
+                # for same-process recovery. Only a proven unexecuted reset
+                # can return without an observation and continue detach.
+                reset = getattr(self.time_warp, 'reset_for_disconnect', self.time_warp.reset)
+                observed_speed = reset()
+            return dict(super().dispatch(method, params), gameSpeed=observed_speed)
         return super().dispatch(method, params)
 
     def close(self):

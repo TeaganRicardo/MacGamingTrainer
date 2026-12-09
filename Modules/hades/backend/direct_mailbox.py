@@ -8,6 +8,7 @@ from core.adapter import AdapterError, HostPresentationError
 from core.mailbox_rendezvous import (
     MGT_RDV_OK,
     MGT_RDV_RESTART_REQUIRED,
+    MGT_RDV_UNAUTHORIZED,
     MGT_RDV_WAITING,
     MailboxRendezvousClient,
     RendezvousMismatchError,
@@ -220,7 +221,7 @@ class _HadesRendezvousTimeWarp:
     def __init__(self, transport):
         self.transport = transport
 
-    def _control(self, subop, payload=b'', *, mutating=False):
+    def _control(self, subop, payload=b'', *, mutating=False, allow_inactive_lease=False):
         if self.transport.tainted:
             raise _failure('restart_required', 'restartRequired')
         client = self.transport._client
@@ -228,6 +229,8 @@ class _HadesRendezvousTimeWarp:
             raise _failure('not_connected', 'notConnected')
         mailbox = self.transport._mailbox
         if mailbox is None or not mailbox.installed:
+            if allow_inactive_lease:
+                return None
             raise _failure('runtime_not_ready', 'runtimeNotReady')
         try:
             reply = client.control(subop, payload, hi=mailbox.generation_hi, lo=mailbox.generation_lo)
@@ -243,15 +246,18 @@ class _HadesRendezvousTimeWarp:
             raise _failure('outcome_unknown', 'outcomeUnknown', str(exc)) from exc
 
         code = reply.u32_value
-        if code == _H1_TS_RES_OK and reply.status == MGT_RDV_OK:
-            value = float(reply.f64_value)
-            return 0.0 if value == 0.0 else value
         if code == _H1_TS_RES_OUTCOME_UNKNOWN:
             self.transport.tainted = True
             raise _failure('outcome_unknown', 'outcomeUnknown', reply.diagnostic)
-        if code == _H1_TS_RES_TAINTED or reply.status == MGT_RDV_RESTART_REQUIRED:
+        if reply.tainted or code == _H1_TS_RES_TAINTED or reply.status == MGT_RDV_RESTART_REQUIRED:
             self.transport.tainted = True
             raise _failure('restart_required', 'restartRequired', reply.diagnostic)
+        if code == _H1_TS_RES_OK and reply.status == MGT_RDV_OK:
+            value = float(reply.f64_value)
+            return 0.0 if value == 0.0 else value
+        if allow_inactive_lease and reply.status == MGT_RDV_UNAUTHORIZED:
+            # Native authorization refused before the speed handler ran.
+            return None
         if code == _H1_TS_RES_INVALID_VALUE:
             raise _failure('invalid_value', 'invalidValue', reply.diagnostic)
         if code == _H1_TS_RES_RUNTIME_NOT_READY or reply.status == MGT_RDV_WAITING:
@@ -284,6 +290,11 @@ class _HadesRendezvousTimeWarp:
     def reset(self):
         return self._control(_MGT_H1_TS_RESET, mutating=True)
 
+    def reset_for_disconnect(self):
+        # A lost generation does not authorize reacquiring a lease or opening
+        # an LLDB connection just to reset speed during detach.
+        return self._control(_MGT_H1_TS_RESET, mutating=True, allow_inactive_lease=True)
+
     def close(self):
         # A dropped receipt poisons the lease. EOF cannot dispatch another write.
         transport = self.transport
@@ -293,7 +304,7 @@ class _HadesRendezvousTimeWarp:
             and transport._mailbox is not None
             and transport.pending_acknowledgement_sequence is None
         ):
-            self.reset()
+            self.reset_for_disconnect()
 
 
 class DirectHadesSidecar:
