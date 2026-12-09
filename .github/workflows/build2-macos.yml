@@ -150,7 +150,7 @@ jobs:
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
     env:
