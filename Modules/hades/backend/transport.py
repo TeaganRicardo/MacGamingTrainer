@@ -39,6 +39,8 @@ class HadesLuaTransport:
         for setting, value in (
             ('symbols.enable-external-lookup', 'false'),
             ('target.preload-symbols', 'false'),
+            # Rosetta's shared-cache fallback needs fewer remote reads with 4 KiB lines.
+            ('target.process.memory-cache-line-size', '4096'),
             ('target.load-script-from-symbol-file', 'false'),
             ('symbols.load-on-demand', 'true'),
         ):
