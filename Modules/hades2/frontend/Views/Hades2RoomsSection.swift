@@ -173,7 +173,7 @@ struct Hades2RoomsSection: View {
     }
 
     /// `Exit 1 · Combat · Zeus`: what the door holds now, as the game reports it.
-    private func worldExitLabel(_ exit: Hades2WorldExit) -> String {
+    private func worldExitLabel(_ exit: Hades2WorldExit) -> TrainerPopupLabel {
         if exit.exitKind == "shipWheel" {
             let wheelTitle: String
             switch exit.wheelSide {
@@ -185,7 +185,7 @@ struct Hades2RoomsSection: View {
             let rewardText = exit.reward.isEmpty
                 ? text("hades2.worldActions.noReward")
                 : worldActionRewardLabel(exit.reward)
-            return "\(wheelTitle) · \(rewardText)"
+            return TrainerPopupLabel(primary: wheelTitle, mutedSuffixes: [" · " + rewardText])
         }
         let prefix: String
         if exit.exitKind == "cageReward", let slot = exit.slotIndex {
@@ -199,16 +199,15 @@ struct Hades2RoomsSection: View {
                 arguments: [String(exit.doorOrdinal ?? exit.ordinal)]
             )
         }
-        var parts = [prefix]
-        parts.append(worldActionRoomLabel(exit.roomName, kind: exit.roomKind))
+        var metadata = [worldActionRoomLabel(exit.roomName, kind: exit.roomKind)]
         if exit.reward.isEmpty {
-            parts.append(text("hades2.worldActions.noReward"))
+            metadata.append(text("hades2.worldActions.noReward"))
         } else if exit.reward != "Empty",
                   !(exit.reward == "Story" && exit.roomKind == "story"),
                   !(exit.reward == "Shop" && exit.roomKind == "shop") {
-            parts.append(worldActionRewardLabel(exit.reward))
+            metadata.append(worldActionRewardLabel(exit.reward))
         }
-        return parts.joined(separator: " · ")
+        return TrainerPopupLabel(primary: prefix, mutedSuffixes: metadata.map { " · " + $0 })
     }
 
     private func worldExitChoiceLabel(_ choice: Hades2WorldExitChoice, in exit: Hades2WorldExit) -> TrainerPopupLabel {
@@ -342,26 +341,20 @@ struct Hades2RoomsSection: View {
             tint: model.canSelectWorldExit ? theme.accent : theme.inactive,
             emphasized: model.selectedWorldExitLease != nil
         ) {
-            Picker(
-                text("hades2.worldActions.exit"),
-                selection: Binding(
-                    get: { model.selectedWorldExitToken },
-                    set: {
-                        model.selectedWorldExitToken = $0
-                        model.repairWorldActionSelection()
-                    }
-                )
-            ) {
-                if model.worldActionExits.isEmpty {
-                    Text(text("hades2.worldActions.noExit")).tag("")
-                }
-                ForEach(model.worldActionExits) { row in
-                    Text(worldExitLabel(row)).tag(row.doorToken)
-                }
+            TrainerNestedPopupButton(
+                title: exit.map(worldExitLabel)
+                    ?? TrainerPopupLabel(primary: text("hades2.worldActions.noExit")),
+                entries: model.worldActionExits.map { row in
+                    .item(id: row.doorToken, label: worldExitLabel(row), enabled: true,
+                          selected: row.doorToken == model.selectedWorldExitToken)
+                },
+                accessibilityLabel: text("hades2.worldActions.exit"),
+                accessibilityIdentifier: "hades2.worldActions.currentExit"
+            ) { selectedID in
+                model.selectedWorldExitToken = selectedID
+                model.repairWorldActionSelection()
             }
-            .labelsHidden()
             .trainerPicker(.layoutAllocated, state: model.canSelectWorldExit ? .interactive : .unavailable)
-            .accessibilityIdentifier("hades2.worldActions.currentExit")
         } secondPicker: {
             worldExitTargetMenu(exit)
                 .trainerPicker(.layoutAllocated, state: model.canSelectWorldExitTarget ? .interactive : .unavailable)
