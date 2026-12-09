@@ -260,6 +260,7 @@
     "hades.error.detachFailed": "尚未断开调试连接，请重试断开。",
     "hades.error.sellDataUnavailable": "当前游戏状态无法打开净化之池。",
     "hades.error.sellScreenBusy": "已有游戏界面打开，请先关闭当前界面后再打开净化之池。",
+    "hades.error.sellScreenNotOpened": "游戏没有打开净化之池。",
     "hades.section.runData": "数值调整",
     "hades.section.common": "常用功能",
     "hades.section.boonsAndEffects": "祝福与本局效果",

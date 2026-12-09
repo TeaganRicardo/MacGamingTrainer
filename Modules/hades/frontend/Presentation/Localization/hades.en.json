@@ -260,6 +260,7 @@
     "hades.error.detachFailed": "The debugger is still attached. Retry disconnecting.",
     "hades.error.sellDataUnavailable": "Native Pool of Purging data is unavailable in the current state.",
     "hades.error.sellScreenBusy": "Close the currently open game screen before opening Pool of Purging.",
+    "hades.error.sellScreenNotOpened": "The game did not open Pool of Purging.",
     "hades.section.runData": "Values",
     "hades.section.common": "Common Controls",
     "hades.section.boonsAndEffects": "Boons & Active Effects",
