@@ -41,6 +41,20 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// until they settle in case the backend refuses a later submission.
     @Published private var pendingGameSpeedIntents: [PendingGameSpeed] = []
     @Published private var pendingBoonRarityIntent: PendingBoonRarityIntent?
+    struct OccurrenceActionOwner: Equatable {
+        let launch: TrainerTargetObservation
+        let hero: HadesHeroTarget
+        let roomID: String
+        let observationGeneration: UInt64
+        let profileGeneration: UInt64
+    }
+    private struct PendingOccurrenceEdit {
+        let id: UUID
+        let action: HadesShortcutAction
+        let owner: OccurrenceActionOwner
+        var followup: ((Bool) -> Void)?
+    }
+    private var pendingOccurrenceEdit: PendingOccurrenceEdit?
     @Published private var pendingBlockingRequests = 0
     @Published private var pendingRepeatableSpawns = 0
     @Published private(set) var boonRarityTarget = "Heroic"
@@ -614,26 +628,51 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
     }
     func setFishingChance(_ chance: Double?, completion: ((Bool) -> Void)? = nil) {
-        guard canEditIntent, chance.map({ $0.isFinite && (0...100).contains($0) }) ?? true else {
-            completion?(false)
-            return
-        }
-        guard pendingBlockingRequests > 0 || chance != fishingChance else {
-            completion?(true)
-            return
-        }
-        send(.setFishingChance(chance), operation: "hades.fishing.probability", completion: completion)
+        setOccurrenceChance(chance, for: .generateFishing, completion: completion)
     }
+
     func setChaosGateChance(_ chance: Double?, completion: ((Bool) -> Void)? = nil) {
+        setOccurrenceChance(chance, for: .generateChaosGate, completion: completion)
+    }
+
+    var occurrenceActionOwner: OccurrenceActionOwner? {
+        guard canMutate, let target, let roomID = world?.roomId else { return nil }
+        return OccurrenceActionOwner(launch: services.targetObservation, hero: target, roomID: roomID,
+                                     observationGeneration: runtimeOwnerGeneration, profileGeneration: profileDraftGeneration)
+    }
+
+    private func canFollowOccurrenceEdit(_ action: HadesShortcutAction) -> Bool {
+        guard !backendStatus.requiresTargetRestart, pendingBlockingRequests == 1,
+              let edit = pendingOccurrenceEdit, edit.action == action, edit.followup == nil else { return false }
+        return edit.owner == occurrenceActionOwner
+    }
+
+    private func setOccurrenceChance(_ chance: Double?, for action: HadesShortcutAction,
+                                     fromPairedAction: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard canEditIntent, chance.map({ $0.isFinite && (0...100).contains($0) }) ?? true else {
             completion?(false)
             return
         }
-        guard pendingBlockingRequests > 0 || chance != chaosGateChance else {
+        let fishing = action == .generateFishing
+        let current = fishing ? fishingChance : chaosGateChance
+        guard pendingBlockingRequests > 0 || chance != current else {
             completion?(true)
             return
         }
-        send(.setChaosGateChance(chance), operation: "hades.chaosGate.probability", completion: completion)
+        let id = UUID()
+        // An explicit Generate may finish the field in its own button
+        // action. Only that row may follow the acknowledged edit.
+        if fromPairedAction, shortcutUnavailableReason(action) == nil, let owner = occurrenceActionOwner {
+            pendingOccurrenceEdit = PendingOccurrenceEdit(id: id, action: action, owner: owner)
+        }
+        send(fishing ? .setFishingChance(chance) : .setChaosGateChance(chance),
+             operation: fishing ? "hades.fishing.probability" : "hades.chaosGate.probability") { [weak self] ok in
+            if let self, let edit = self.pendingOccurrenceEdit, edit.id == id {
+                self.pendingOccurrenceEdit = nil
+                edit.followup?(ok && edit.owner == self.occurrenceActionOwner)
+            }
+            completion?(ok)
+        }
     }
     func setFeature(_ feature: HadesFeature, value: Any, completion: ((Bool) -> Void)? = nil) {
         guard canEditIntent else {
@@ -668,6 +707,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
                           runtimeOwnerGeneration capturedGeneration: UInt64? = nil,
                           profileDraftGeneration capturedProfileGeneration: UInt64? = nil,
+                          followsPairedAction: Bool = false,
                           onRejection: (String) -> Void) -> String {
         let current: Double?
         var range = 0.0...1_000_000_000.0
@@ -707,7 +747,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             optionalCurrent = true
             available = canEditIntent
             heroOwned = false
-            apply = { self.setFishingChance($0) }
+            apply = { self.setOccurrenceChance($0, for: .generateFishing, fromPairedAction: followsPairedAction) }
         case .chaosGateChance:
             current = chaosGateChance
             range = 0...100
@@ -715,7 +755,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             optionalCurrent = true
             available = canEditIntent
             heroOwned = false
-            apply = { self.setChaosGateChance($0) }
+            apply = { self.setOccurrenceChance($0, for: .generateChaosGate, fromPairedAction: followsPairedAction) }
         }
         let restored = current.map(Self.displayText) ?? ""
         guard changed else { return restored }
@@ -881,13 +921,26 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
 
     @discardableResult
     func generateFishing(completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard shortcutUnavailableReason(.generateFishing) == nil else { return false }
-        return worldAction(.generateFishing, roomID: world?.roomId, operation: "hades.generateFishing", completion: completion)
+        generateOccurrence(.generateFishing, completion: completion)
     }
+
     @discardableResult
     func generateChaosGate(completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard shortcutUnavailableReason(.generateChaosGate) == nil else { return false }
-        return worldAction(.generateChaosGate, roomID: world?.roomId, operation: "hades.generateChaosGate", completion: completion)
+        generateOccurrence(.generateChaosGate, completion: completion)
+    }
+
+    private func generateOccurrence(_ action: HadesShortcutAction, completion: ((Bool) -> Void)?) -> Bool {
+        if canFollowOccurrenceEdit(action) {
+            pendingOccurrenceEdit?.followup = { [weak self] success in
+                guard success, self?.generateOccurrence(action, completion: completion) == true
+                else { completion?(false); return }
+            }
+            return true
+        }
+        guard shortcutUnavailableReason(action) == nil else { return false }
+        let fishing = action == .generateFishing
+        return worldAction(fishing ? .generateFishing : .generateChaosGate, roomID: world?.roomId,
+                           operation: fishing ? "hades.generateFishing" : "hades.generateChaosGate", completion: completion)
     }
     /// A Generate row acts for a ready Hero in an observed run room, the House or the Courtyard.
     var canSpawnReward: Bool {

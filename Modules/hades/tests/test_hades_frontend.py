@@ -367,6 +367,17 @@ for line in sys.stdin:
             if time.monotonic() > deadline:
                 raise AssertionError("fixture did not release the captured reply")
             time.sleep(0.01)
+    if command == "set_fishing_chance" and state.get("refuseFishingChance"):
+        emit({
+            "type": "result",
+            "id": request["id"],
+            "protocolVersion": HOST_PROTOCOL_VERSION,
+            "moduleProtocolVersion": MODULE_VERSION,
+            "gameID": args.game,
+            "ok": False,
+            "error": {"code": "fixture_refused_probability", "presentation": "hades.input.invalid"},
+        })
+        continue
     if command == "connect" and state.get("fixtureSparseRecoveryError"):
         reply = json.loads((folder / "sparse-recovery-error.json").read_text())
         emit({**reply, "id": request["id"]})
@@ -560,7 +571,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter"].contains(journey) else {
+        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -629,7 +640,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
         let model: HadesTrainerModel
-        if ["model_controls", "edit_transition", "speed_transition", "selection_filter"].contains(journey) {
+        if ["model_controls", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -674,6 +685,353 @@ func pump(_ seconds: TimeInterval = 0.05) {
 
         func tail(_ offset: Int) -> [String] {
             commands().dropFirst(offset).compactMap { $0["command"] as? String }
+        }
+
+
+        if journey == "probability_generate" {
+            let app = NSApplication.shared
+            _ = app.setActivationPolicy(.prohibited)
+            app.finishLaunching()
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            localization.language = .en
+            localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
+                HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
+            }
+            let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 1050, height: 210), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesGatheringPanel(model: model)
+                .environmentObject(localization).trainerTheme(.standard).trainerDismissTextEditingOnClickAway())
+            window.contentView = host
+            // Route paired NSEvents only through this synthetic window, never
+            // post device input or activate another app.
+            window.orderBack(nil)
+            window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+            enableNativeAccessibility()
+            func fields(_ view: NSView) -> [NSTextField] {
+                ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+            }
+            let label = localization.string("hades.fishing.title") + " " + localization.string("hades.fishing.probability")
+            func generateButton() -> NativeAccessibilityControl? {
+                host.layoutSubtreeIfNeeded()
+                return namedNativeControl(host, role: "AXButton", name: localization.string("hades.generateFishing"))
+            }
+            wait("fish probability and Generate are native controls") {
+                generateButton()?.enabled == true && fields(host).contains { $0.accessibilityLabel() == label && $0.isEnabled }
+            }
+            let input = fields(host).first { $0.accessibilityLabel() == label }!
+            var eventNumber = 0
+            func gesture(at point: NSPoint, releaseAt: NSPoint? = nil, beforeRelease: () -> Void = {}) {
+                eventNumber += 1
+                let now = ProcessInfo.processInfo.systemUptime
+                func event(_ type: NSEvent.EventType, at location: NSPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: now,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1, pressure: 1)!
+                }
+                app.sendEvent(event(.leftMouseDown, at: point))
+                beforeRelease()
+                if let releaseAt { app.sendEvent(event(.leftMouseDragged, at: releaseAt)) }
+                app.sendEvent(event(.leftMouseUp, at: releaseAt ?? point))
+                pump()
+            }
+            func click(_ candidate: NativeAccessibilityControl?, releaseAt: NSPoint? = nil, beforeRelease: () -> Void = {}) {
+                guard let control = candidate, control.enabled, !control.frame.isEmpty
+                else { fatalError("native Generate unavailable before the click") }
+                let point = window.convertPoint(fromScreen: NSPoint(x: control.frame.midX, y: control.frame.midY))
+                gesture(at: point, releaseAt: releaseAt, beforeRelease: beforeRelease)
+            }
+            func clickGenerate() { click(generateButton()) }
+            func typeProbability(_ draft: String, in field: NSTextField? = nil) {
+                let field = field ?? input
+                if field.currentEditor() == nil {
+                    check(window.makeFirstResponder(field), "fixture could not focus native probability input")
+                }
+                guard let editor = field.currentEditor() as? NSTextView else { fatalError("probability editor unavailable") }
+                editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                check(editor.string == draft, "probability editor did not receive draft")
+                pump()
+            }
+            func probabilityWire(_ offset: Int) -> [String] {
+                tail(offset).filter { $0 == "set_fishing_chance" || $0 == "generate_fishing" }
+            }
+
+            // Establish that the real AppKit mouse event reaches the production
+            // SwiftUI button in this isolated fixture.
+            let controlOffset = commands().count
+            clickGenerate()
+            wait("ordinary native Generate click reaches the synthetic worker") {
+                probabilityWire(controlOffset) == ["generate_fishing"] && !model.busy
+            }
+
+            let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
+            let release = folder.appendingPathComponent("release-pre-reset-receipt")
+            func holdProbabilityReply(refuse: Bool = false) throws {
+                for signal in [captured, release] where FileManager.default.fileExists(atPath: signal.path) {
+                    try FileManager.default.removeItem(at: signal)
+                }
+                try modifyState {
+                    $0["holdRuntimeReply"] = "set_fishing_chance"
+                    $0["refuseFishingChance"] = refuse
+                }
+            }
+            func releaseProbabilityReply() throws {
+                try Data().write(to: release)
+            }
+
+            try holdProbabilityReply()
+            let editedOffset = commands().count
+            typeProbability("37")
+            clickGenerate()
+            wait("changed probability reached the synthetic worker") {
+                FileManager.default.fileExists(atPath: captured.path)
+            }
+            check(probabilityWire(editedOffset) == ["set_fishing_chance"],
+                  "Generate crossed the boundary before the new probability was acknowledged")
+            check(!model.generateChaosGate() && !model.generateFishing(),
+                  "a different or duplicate one-shot bypassed the one-followup boundary")
+            try releaseProbabilityReply()
+            wait("single native click sends the probability edit and then Generate") {
+                probabilityWire(editedOffset) == ["set_fishing_chance", "generate_fishing"] && !model.busy
+            }
+            let written = commands().dropFirst(editedOffset).first { $0["command"] as? String == "set_fishing_chance" }
+            check((written?["params"] as? [String: Any])?["chance"] as? Double == 37,
+                  "Generate used the wrong completed probability")
+
+            for invalidDraft in ["101", ""] {
+                let invalidOffset = commands().count
+                typeProbability(invalidDraft)
+                clickGenerate()
+                pump(0.2)
+                check(probabilityWire(invalidOffset).isEmpty, "invalid probability reached the worker or still generated")
+                check(input.accessibilityHelp() == localization.string("hades.input.invalid"),
+                      "invalid probability did not retain its native validation help")
+            }
+
+            let cancelledOffset = commands().count
+            typeProbability("39")
+            click(generateButton(), releaseAt: NSPoint(x: 5, y: 5))
+            check(probabilityWire(cancelledOffset).isEmpty && input.currentEditor()?.string == "39",
+                  "a cancelled pointer press committed or generated")
+            guard let editor = input.currentEditor() as? NSTextView else { fatalError("cancelled click lost the editor") }
+            editor.setMarkedText("40", selectedRange: NSRange(location: 2, length: 0),
+                                 replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            check(editor.hasMarkedText(), "fixture failed to create marked input")
+            clickGenerate()
+            check(probabilityWire(cancelledOffset).isEmpty && editor.hasMarkedText(),
+                  "Generate committed unfinished marked input")
+            // Finish this independent IME setup explicitly after proving the
+            // Generate click itself did not finish it or write anything.
+            editor.unmarkText()
+            check(window.makeFirstResponder(nil), "fixture could not leave the completed IME edit")
+            wait("IME cleanup settled before the separate owner-turnover case") { !model.busy }
+
+            // A real profile load retires the field (not just its owner)
+            // while this pointer press is down. Re-enabled Generate belongs to
+            // the new profile, and must not inherit that press.
+            try modifyState { $0["editTransitionFixture"] = true }
+            let profileOffset = commands().count
+            let priorProfile = model.profileDraftGeneration
+            typeProbability("44")
+            click(generateButton()) {
+                model.loadProfile("Fixture")
+                wait("profile settled and revoked the pressed field before release") {
+                    model.profileDraftGeneration != priorProfile && !model.busy && input.currentEditor() == nil
+                        && model.fishingChance == 30 && generateButton()?.enabled == true
+                }
+                check(tail(profileOffset) == ["load_profile"], "the old draft crossed the profile change before release")
+            }
+            check(tail(profileOffset) == ["load_profile"],
+                  "old Generate pointer release produced work after the profile retired its field")
+
+            let refocusOffset = commands().count
+            let beforeRefocusProfile = model.profileDraftGeneration
+            typeProbability("42")
+            click(generateButton()) {
+                model.loadProfile("Fixture")
+                wait("profile settled and revoked original edit before re-focusing") {
+                    model.profileDraftGeneration != beforeRefocusProfile && !model.busy && input.currentEditor() == nil
+                        && model.fishingChance == 30 && generateButton()?.enabled == true
+                }
+                // Actual AppKit field-editor activation in the new profile, as on keyboard
+                // or accessibility focus navigation while the earlier mouse press is held.
+                typeProbability("48")
+                check(input.currentEditor()?.string == "48" && tail(refocusOffset) == ["load_profile"],
+                      "replacement editor not active before the old release")
+            }
+            wait("replacement profile case has settled") { !model.busy }
+            pump(0.2)
+            check(tail(refocusOffset) == ["load_profile"] && input.currentEditor()?.string == "48",
+                  "old mouse release accepted or changed a replacement edit session: " + tail(refocusOffset).joined(separator: ","))
+            (input.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            pump()
+
+            // No release is delivered to our app for the first down. Send the
+            // next complete native click after that old draft is retired.
+            let missedUpOffset = commands().count
+            typeProbability("49")
+            guard let original = generateButton() else { fatalError("missing original down target") }
+            let originalPoint = window.convertPoint(fromScreen: NSPoint(x: original.frame.midX, y: original.frame.midY))
+            eventNumber += 1
+            app.sendEvent(NSEvent.mouseEvent(with: .leftMouseDown, location: originalPoint, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: eventNumber, clickCount: 1, pressure: 1)!)
+            check(input.currentEditor()?.string == "49", "original pointer-down did not defer active editor")
+            let missedUpProfile = model.profileDraftGeneration
+            model.loadProfile("Fixture")
+            wait("profile retires edit after mouse-down with no delivered mouse-up") {
+                model.profileDraftGeneration != missedUpProfile && !model.busy && input.currentEditor() == nil
+                   && model.fishingChance == 30 && generateButton()?.enabled == true
+            }
+            clickGenerate()
+            wait("a later independent pointer click is not mistaken for the missing release") {
+                tail(missedUpOffset) == ["load_profile", "generate_fishing"] && !model.busy
+            }
+
+            let ownerChangeOffset = commands().count
+            let oldOwnerSnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            var newOwnerSnapshot = oldOwnerSnapshot
+            newOwnerSnapshot["target"] = ["heroId": "run:replacement-before-release"]
+            typeProbability("41")
+            click(generateButton()) {
+                model.applyBackendPayload(newOwnerSnapshot)
+                pump()
+            }
+            check(model.target?.heroId == "run:replacement-before-release" && probabilityWire(ownerChangeOffset).isEmpty,
+                  "pointer release completed for a different Hero than the focused input")
+            // Cancel the retired draft explicitly before the next independent
+            // accessibility action; do not let refocusing it imply a blur.
+            (input.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            pump()
+            check(input.currentEditor() == nil && probabilityWire(ownerChangeOffset).isEmpty,
+                  "explicitly cancelling the old draft sent work or retained focus")
+            model.applyBackendPayload(oldOwnerSnapshot)
+            pump()
+
+            let accessibilityOffset = commands().count
+            typeProbability("43")
+            check(generateButton()?.press() == true, "native accessibility activation could not press Generate")
+            wait("native accessibility activation flushes its own field before Generate") {
+                probabilityWire(accessibilityOffset) == ["set_fishing_chance", "generate_fishing"] && !model.busy
+            }
+
+            try holdProbabilityReply()
+            let outsideOffset = commands().count
+            typeProbability("45")
+            gesture(at: NSPoint(x: 5, y: 5))
+            wait("ordinary click-away sent the standalone edit") { FileManager.default.fileExists(atPath: captured.path) }
+            check(!model.generateFishing(), "ordinary click-away incorrectly allowed a concurrent one-shot")
+            model.performShortcut(HadesShortcutAction.generateFishing.rawValue)
+            try releaseProbabilityReply()
+            wait("unrelated mouse click still completes input without Generate") {
+                probabilityWire(outsideOffset) == ["set_fishing_chance"] && !model.busy
+            }
+
+            // The probe owns only a button capable of performing its action.
+            // Clicking an unavailable Generate is still normal click-away for
+            // the durable probability, which remains editable.
+            try modifyState { snapshot in
+                var world = snapshot["world"] as! [String: Any]
+                world["canFish"] = false
+                snapshot["world"] = world
+            }
+            model.refreshFromHost()
+            wait("unsupported room disables Generate but keeps probability editable") {
+                !model.busy && generateButton()?.enabled == false && input.isEnabled
+            }
+            let disabledOffset = commands().count
+            typeProbability("46")
+            guard let unavailable = generateButton(), !unavailable.enabled, !unavailable.frame.isEmpty
+            else { fatalError("disabled Generate control could not be located") }
+            gesture(at: window.convertPoint(fromScreen: NSPoint(x: unavailable.frame.midX, y: unavailable.frame.midY)))
+            wait("clicking a disabled Generate only completes the durable probability") {
+                probabilityWire(disabledOffset) == ["set_fishing_chance"] && !model.busy
+            }
+            try modifyState { snapshot in
+                var world = snapshot["world"] as! [String: Any]
+                world["canFish"] = true
+                snapshot["world"] = world
+            }
+            model.refreshFromHost()
+            wait("supported room restores Generate") { !model.busy && generateButton()?.enabled == true }
+
+            try holdProbabilityReply(refuse: true)
+            let refusedOffset = commands().count
+            typeProbability("47")
+            click(generateButton()) {
+                // A clean refusal may settle before a slowly released mouse
+                // click; the bound write must not even start before activation.
+                pump(0.12)
+                check(probabilityWire(refusedOffset).isEmpty && input.currentEditor()?.string == "47",
+                      "the paired pointer down prematurely finished the edit")
+            }
+            wait("worker holds the edit that it will refuse") { FileManager.default.fileExists(atPath: captured.path) }
+            try releaseProbabilityReply()
+            wait("probability refusal settled") { !model.busy && model.backendStatus.errorCode == "fixture_refused_probability" }
+            check(probabilityWire(refusedOffset) == ["set_fishing_chance"] && model.fishingChance == 46,
+                  "rejected probability still generated or replaced the acknowledged probability")
+
+            try holdProbabilityReply()
+            let replacedOffset = commands().count
+            typeProbability("57")
+            clickGenerate()
+            wait("old target's probability reply is held") { FileManager.default.fileExists(atPath: captured.path) }
+            fixtureTarget = .init(isRunning: false, launchGeneration: 0)
+            context!.targetMonitor.refresh()
+            wait("the old target retired while the click was outstanding") { !model.connected && model.pid == nil }
+            try releaseProbabilityReply()
+            wait("the old probability request finished") { !model.busy }
+            try modifyState {
+                $0.removeValue(forKey: "holdRuntimeReply")
+                $0["pid"] = 43
+                $0["target"] = ["heroId": "run:replacement"]
+                $0["world"] = ["roomId": "run:replacement:room", "doors": [], "canFish": true, "canChaos": true, "objects": []]
+            }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 43)
+            context!.targetMonitor.refresh()
+            wait("target monitor switched to the replacement PID") { model.pid == 43 }
+            model.connectFromHost(reason: .manual)
+            wait("the replacement Hero and room are ready") {
+                !model.busy && model.connected && model.target?.heroId == "run:replacement"
+                    && generateButton()?.enabled == true
+            }
+            check(probabilityWire(replacedOffset) == ["set_fishing_chance"],
+                  "an old Generate crossed into the replacement")
+            let replacementOffset = commands().count
+            clickGenerate()
+            wait("fresh Generate still works on the replacement") {
+                probabilityWire(replacementOffset) == ["generate_fishing"] && !model.busy
+            }
+            let replacement = commands().last?["params"] as? [String: Any]
+            check(replacement?["roomId"] as? String == "run:replacement:room"
+                      && (replacement?["target"] as? [String: String])?["heroId"] == "run:replacement",
+                  "fresh Generate did not carry the replacement's exact Hero and room")
+
+            // The Chaos row owns a distinct command and capability, but uses
+            // the same acknowledged-edit continuation, not the fishing one.
+            let rooms = NSHostingView(rootView: HadesRoomsPanel(model: model)
+                .environmentObject(localization).trainerTheme(.standard).trainerDismissTextEditingOnClickAway())
+            window.contentView = rooms
+            window.setContentSize(NSSize(width: 1050, height: 620))
+            let chaosLabel = localization.string("hades.chaosGate.title") + " " + localization.string("hades.chaosGate.probability")
+            func chaosButton() -> NativeAccessibilityControl? {
+                rooms.layoutSubtreeIfNeeded()
+                return namedNativeControl(rooms, role: "AXButton", name: localization.string("hades.generateChaosGate"))
+            }
+            wait("Chaos probability and Generate are mounted") {
+                chaosButton()?.enabled == true
+                    && fields(rooms).contains { $0.accessibilityLabel() == chaosLabel && $0.isEnabled }
+            }
+            let chaosInput = fields(rooms).first { $0.accessibilityLabel() == chaosLabel }!
+            let chaosStart = commands().count
+            typeProbability("26", in: chaosInput)
+            click(chaosButton())
+            wait("one native Chaos click settles its own edit and generation") {
+                tail(chaosStart) == ["set_chaos_gate_chance", "generate_chaos_gate"] && !model.busy
+            }
+            window.close()
+            stopBackend()
+            print("hades_probability_generate_click_ok")
+            return
         }
 
         if journey == "edit_transition" || journey == "selection_filter" {
@@ -2350,6 +2708,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "model_controls": "hades.model_controls",
         "edit_transition": "hades.edit_transition",
         "selection_filter": "hades.selection_filter",
+        "probability_generate": "hades.probability_generate",
         "speed_transition": "hades.speed_transition",
         "save_editor": "hades.save_editor",
     }
@@ -2358,6 +2717,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("model_controls", "hades_model_controls_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
         ("selection_filter", "hades_exact_selection_filter_ok"),
+        ("probability_generate", "hades_probability_generate_click_ok"),
         ("speed_transition", "hades_speed_drag_transition_ok"),
         ("save_editor", "hades_save_editor_native_control_journeys_ok"),
     ):
