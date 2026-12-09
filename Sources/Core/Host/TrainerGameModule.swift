@@ -139,6 +139,8 @@ package struct TrainerWorkbenchSearchCatalog {
         package let icon: String
         package let sectionID: String
         package let isAvailable: Bool
+        /// A disabled action can still have a section the user can reveal.
+        package let canNavigate: Bool
         package let unavailableReason: String?
         package let onNavigate: @MainActor () -> Void
 
@@ -149,6 +151,7 @@ package struct TrainerWorkbenchSearchCatalog {
             icon: String,
             sectionID: String,
             isAvailable: Bool = true,
+            canNavigate: Bool? = nil,
             unavailableReason: String? = nil,
             onNavigate: @escaping @MainActor () -> Void
         ) {
@@ -158,6 +161,7 @@ package struct TrainerWorkbenchSearchCatalog {
             self.icon = icon
             self.sectionID = sectionID
             self.isAvailable = isAvailable
+            self.canNavigate = canNavigate ?? isAvailable
             self.unavailableReason = unavailableReason
             self.onNavigate = onNavigate
         }

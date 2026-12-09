@@ -108,6 +108,7 @@ package struct TrainerHostWorkbenchSearch: View {
             detail: { $0.detail },
             icon: { $0.icon },
             isAvailable: { $0.isAvailable },
+            canNavigate: { $0.canNavigate },
             unavailableReason: { $0.unavailableReason },
             onNavigate: { result in
                 result.onNavigate()

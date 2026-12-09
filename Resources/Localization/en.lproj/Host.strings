@@ -26,6 +26,7 @@
 "host.unlockValue" = "Unlock {0}";
 "host.resource.searchPlaceholder" = "Search name or resource ID";
 "host.search.clear" = "Clear search";
+"host.search.revealInWorkbench" = "Show in workbench: {0}";
 "host.resource.noMatches" = "No matching items";
 "host.backend.operation.recover" = "Recover Backend";
 "host.backend.error.startFailed" = "Unable to start the backend. Check the log.";
