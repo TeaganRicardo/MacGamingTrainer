@@ -138,8 +138,15 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var noticeToken: TrainerTextToken? {
         didSet { if let noticeToken { presentFeedback(noticeToken, tone: .success) } }
     }
+    @ObservationIgnored private var transientFailureReceiptID: String?
     private var errorToken: TrainerTextToken? {
-        didSet { if let errorToken { presentFeedback(errorToken, tone: .warning) } }
+        didSet {
+            if let errorToken {
+                presentFeedback(errorToken, tone: .warning)
+            } else {
+                transientFailureReceiptID = nil
+            }
+        }
     }
     /// Host-owned feedback and diagnostics state forwarded from `TrainerModuleServices`.
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
@@ -1270,6 +1277,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         case .opened:
             noticeToken = presentation("hades2.receipt.opened", arguments: [title.key])
         case .failed:
+            transientFailureReceiptID = receipt.requestID
             noticeToken = nil
             if command == .generateGathering, let error = receipt.error, error.hasPrefix("hades2.gathering.unavailable.") {
                 errorToken = presentation(error)
@@ -1281,6 +1289,7 @@ final class Hades2TrainerModel: TrainerHostModel {
                 errorToken = presentation(error)
             }
         case .outcomeUnknown:
+            transientFailureReceiptID = nil
             noticeToken = nil
             errorToken = presentation("hades2.receipt.outcomeUnknown", arguments: [title.key])
         case .completed:
@@ -1353,6 +1362,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         let identity = UUID()
+        var previousFailureReceiptID: String?
         if !allowsFollowingAction { pendingBlockingRequests += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         api.request(
@@ -1363,13 +1373,20 @@ final class Hades2TrainerModel: TrainerHostModel {
             announceSuccess: announceSuccess,
             started: { [weak self] in
                 self?.activeEditRequest = allowsFollowingAction ? identity : nil
+                previousFailureReceiptID = self?.transientFailureReceiptID
             },
             // Session has now applied the payload and any generic envelope.
             // Even a receipt with no generic publication ends its suppression
             // here, so a later transport/recovery failure is a new event.
             reply: { [weak self] reply in
-                self?.receiptPresentedDuringReply = false
-                self?.services.feedback.clearStatusSuppression()
+                if let self {
+                    if reply.success, let previousFailureReceiptID,
+                       self.transientFailureReceiptID == previousFailureReceiptID {
+                        self.errorToken = nil
+                    }
+                    self.receiptPresentedDuringReply = false
+                    self.services.feedback.clearStatusSuppression()
+                }
                 onReply?(reply)
             },
             completion: { [weak self] success in
