@@ -75,6 +75,79 @@ assert cleanup_client.terminal and not cleanup_client.started
 assert lost_cleanup_process.stdin.closed and lost_cleanup_process.stdout.closed
 assert not lost_cleanup_process.terminated and not lost_cleanup_process.killed
 
+
+class StalledCleanupProcess(FakeProcess):
+    def __init__(self, replies=b""):
+        super().__init__(replies)
+        self.exited = False
+        self.wait_timeouts = []
+
+    def poll(self):
+        if self.exited:
+            return 0
+        return -9 if self.killed else None
+
+    def terminate(self):
+        assert self.stdin.closed, "worker must receive EOF before termination"
+        super().terminate()
+
+    def wait(self, timeout=None):
+        self.wait_timeouts.append(timeout)
+        if self.poll() is None:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return self.poll()
+
+
+def tracked_cleanup_client(process):
+    return JsonLineSidecarClient(
+        ["fake"],
+        reply_timeout_seconds=1,
+        process_factory=factory_for(process),
+        child_owns_cleanup=True,
+        child_cleanup_pending=False,
+    )
+
+
+def test_cleanup_quarantines_lost_attachment_until_worker_exits():
+    process = StalledCleanupProcess()
+    client = tracked_cleanup_client(process)
+    client.start()
+    client.protect_child_cleanup()
+    with patch.object(client, "_readline", side_effect=TimeoutError("lost attachment reply")):
+        try:
+            client.request("attach", outcome_unknown_on_loss=True, allow_start=False)
+        except SidecarTerminalError as error:
+            assert error.outcome_unknown
+        else:
+            raise AssertionError("lost attachment reply was accepted")
+    assert client.terminal and not client.started and client.cleanup_quarantined
+    assert process.stdin.closed and process.stdout.closed
+    assert not process.terminated and not process.killed and process.wait_timeouts == []
+    # Polling the retired child observes exit without ever signalling it.
+    process.exited = True
+    assert not client.cleanup_quarantined
+    client.close()
+    assert not process.terminated and not process.killed
+
+
+def test_cleanup_reaps_only_never_attached_or_confirmed_detached_worker():
+    for attached in (False, True):
+        process = StalledCleanupProcess(b'{"id":"1","result":true}\n')
+        client = tracked_cleanup_client(process)
+        client.start()
+        if attached:
+            client.protect_child_cleanup()
+            assert client.request("detach", allow_start=False)["result"] is True
+            client.confirm_child_cleanup()
+        client.close()
+        assert not client.started and not client.cleanup_quarantined
+        assert process.terminated and process.killed and process.stdout.closed
+        assert process.wait_timeouts == [1.0, 1.0]
+
+
+test_cleanup_quarantines_lost_attachment_until_worker_exits()
+test_cleanup_reaps_only_never_attached_or_confirmed_detached_worker()
+
 with tempfile.TemporaryDirectory(prefix='sidecar-child-cleanup-') as directory:
     completed = Path(directory) / 'completed'
     children = []

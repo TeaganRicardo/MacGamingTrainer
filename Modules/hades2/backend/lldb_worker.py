@@ -103,6 +103,27 @@ class Hades2LLDBWorker:
             raise ValueError("time_warp is not configured")
         return self.time_warp
 
+    def _run_attached_time_warp(self, params):
+        # The main backend owns the resident mailbox. This worker borrows a
+        # stopped debugger attachment solely for the existing speed operation.
+        pid = params.get("pid")
+        identity = params.get("processIdentity")
+        action = params.get("method")
+        if type(pid) is not int or pid <= 0:
+            raise ValueError("time_warp.attached requires a positive integer pid")
+        if action not in ("time_warp.current_speed", "time_warp.reset", "time_warp.set_speed"):
+            raise ValueError("time_warp.attached requires a supported Time Warp method")
+        if not isinstance(identity, str) or not identity:
+            raise ValueError("time_warp.attached requires a processIdentity")
+        self.transport.attach(pid, resume_process=False, expected_identity=identity)
+        try:
+            self._configure_time_warp(params)
+            speed = self.dispatch(action, params)
+        except Exception as exc:
+            self.transport._rollback_failed_attach(exc)
+        self.transport.detach()
+        return speed
+
     def dispatch(self, method, params):
         params = self._require_params(params)
         if method == "hello":
@@ -118,6 +139,17 @@ class Hades2LLDBWorker:
                 raise ValueError("transport.attach requires a positive integer pid")
             self.transport.attach(pid)
             return True
+        if method == "transport.bootstrap_mailbox":
+            pid = params.get("pid")
+            socket_path = params.get("socketPath")
+            identity = params.get("processIdentity")
+            if type(pid) is not int or pid <= 0:
+                raise ValueError("transport.bootstrap_mailbox requires a positive integer pid")
+            if not isinstance(socket_path, str) or not socket_path:
+                raise ValueError("transport.bootstrap_mailbox requires a non-empty socketPath")
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("transport.bootstrap_mailbox requires a processIdentity")
+            return self.transport.bootstrap_mailbox(pid, socket_path, identity)
         if method == "transport.detach":
             self.transport.detach()
             return True
@@ -144,6 +176,8 @@ class Hades2LLDBWorker:
         if method == "transport.acknowledge_result":
             self.transport.acknowledge_result()
             return True
+        if method == "time_warp.attached":
+            return self._run_attached_time_warp(params)
         if method == "time_warp.configure":
             return self._configure_time_warp(params)
         if method == "time_warp.set_speed":

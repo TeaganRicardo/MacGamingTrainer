@@ -28,12 +28,15 @@ import json, os, signal, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from debugserver_owner import DarwinProcesses
+from macos_fixture_policy import read_fixture_line
 executable = Path(os.environ['LLDB_DEBUGSERVER_PATH']).resolve()
 child = subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          text=True, start_new_session=True)
 try:
-    if child.stdout.readline().strip() != 'ready':
+    line = read_fixture_line(child.stdout, deadline=time.monotonic() + 1.5,
+                             description='native cleanup fixture readiness')
+    if line.strip() != 'ready':
         raise RuntimeError('native cleanup fixture exited before readiness: ' + str(child.poll()))
     tokens = [token for token in DarwinProcesses().matching(executable) if token[5] == child.pid]
     if len(tokens) != 1:

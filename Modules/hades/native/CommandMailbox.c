@@ -11,6 +11,10 @@
 #include "SupportedBuildIdentity.h"
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST))
+#if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#include <dlfcn.h>
+#define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#endif
 typedef struct lua_State lua_State;
 typedef int (*LuaCFunction)(lua_State *);
 
@@ -60,7 +64,7 @@ static MailboxLease *installing_lease;
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 typedef void (*HadesAppUpdateFn)(void *self, float delta_time);
 static HadesAppUpdateFn original_hades_app_update;
-static int hook_installed;
+static _Atomic int hook_installed;
 #endif
 static char registry_key;
 
@@ -96,7 +100,7 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
     uintptr_t current_vslot = 0;
     if (!readSelf(base + HADES_APP_UPDATE_VSLOT_RVA, &current_vslot, sizeof(current_vslot)))
         return failure(output, capacity, INSTALL_FAILURE, "Cannot read HadesApp::Update vtable slot");
-    if (hook_installed) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         if (base != image_base || current_vslot != (uintptr_t)mgtHadesAppUpdateHook)
             return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Existing mailbox hook has changed");
     } else if (current_vslot != base + HADES_APP_UPDATE_RVA) {
@@ -110,7 +114,7 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
 /* Installation runs only at a verified main-thread debugger boundary with all
  * other threads stopped. Updates only the writable __DATA vtable slot. */
 static int installHook(uintptr_t base, char *output, size_t capacity) {
-    if (hook_installed) return 0;
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) return 0;
     uintptr_t vslot = base + HADES_APP_UPDATE_VSLOT_RVA;
     if ((vslot % sizeof(uintptr_t)) != 0)
         return failure(output, capacity, INSTALL_FAILURE, "Unaligned HadesApp::Update vtable slot");
@@ -148,7 +152,7 @@ static int installHook(uintptr_t base, char *output, size_t capacity) {
         }
     }
     image_base = base;
-    hook_installed = 1;
+    atomic_store_explicit(&hook_installed, 1, memory_order_release);
     return 0;
 }
 #endif
@@ -251,6 +255,45 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
+static int mgtMailboxIsReady(void) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire) == 0 || image_base == 0) return 0;
+    lua_State *current = NULL;
+    return readSelf(image_base + LUA_INTERFACE_RVA, &current, sizeof(current)) && current != NULL;
+}
+
+static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
+                                           uint32_t producer_pid, char *output, size_t capacity) {
+    int result = mgtMailboxBeginInstall(output, capacity);
+    if (result != 0) goto close_fds;
+    uintptr_t base = image_base;
+    result = verifyImage(base, output, capacity);
+    if (result != 0) goto close_fds;
+    lua_State *current = NULL;
+    if (!readSelf(base + LUA_INTERFACE_RVA, &current, sizeof(current)) || current == NULL) {
+        result = failure(output, capacity, -3, "LuaInterface is not yet initialized");
+        goto close_fds;
+    }
+    MGTMailboxSlot *slot = NULL;
+    result = mgtMailboxMapSlotFd(slot_fd, hi, lo, producer_pid, &slot, output, capacity);
+    slot_fd = -1;
+    if (result != 0) goto close_fds;
+    MailboxLease candidate = { slot, current, hi, lo };
+    installing = 1;
+    result = bindGeneration(&candidate);
+    if (result == 0) {
+        if (mgt_mailbox_monotonic_ns() == 0)
+            result = failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
+    } else result = failure(output, capacity, INSTALL_FAILURE, "Cannot bind mailbox Lua registry generation");
+    return mgtMailboxFinishInstallWithWake(&candidate, wake_fd, result);
+
+close_fds:
+    if (slot_fd >= 0) close(slot_fd);
+    if (wake_fd >= 0) close(wake_fd);
+    return result;
+}
+
+#include "MailboxRendezvous.h"
+
 EXPORT int MGTCommandMailboxInstall(void *state_pointer, uintptr_t base, const char *path,
                                     uint64_t hi, uint64_t lo, volatile unsigned char *phase,
                                     char *output, size_t capacity) {
@@ -277,5 +320,23 @@ EXPORT int MGTCommandMailboxInstall(void *state_pointer, uintptr_t base, const c
     } else result = failure(output, capacity, INSTALL_FAILURE, "Cannot bind mailbox Lua registry generation");
     return mgtMailboxFinishInstall(&candidate, result);
 }
+
+EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, char *output, size_t capacity) {
+    int result = mgtMailboxBeginInstall(output, capacity);
+    if (result != 0) return result;
+    result = verifyImage(base, output, capacity);
+    if (result != 0) return result;
+    if (mgt_mailbox_monotonic_ns() == 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
+    result = installHook(base, output, capacity);
+    if (result != 0) return result;
+    if (socket_path != NULL && socket_path[0] != 0) {
+        int started = mgtRdvStart(socket_path, output, capacity);
+        // The hook is installed; only the optional channel is unavailable.
+        return started == 0 ? 0 : -3;
+    }
+    return 0;
+}
+
 #endif
 #endif
