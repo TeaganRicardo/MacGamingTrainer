@@ -1052,6 +1052,11 @@ final class Hades2SaveEditorModel: ObservableObject {
         return value.json
     }
 
+    func discardTypedDraft(_ entry: Hades2SaveEditorEntry) {
+        guard owns(entry.baselineGeneration), typedDrafts.removeValue(forKey: entry.id) != nil else { return }
+        editFailures.removeValue(forKey: entry.id)
+    }
+
     func retainMembershipDraft(_ draft: Hades2SaveAdvancedMembershipDraft, for entryID: String, baseline: String) {
         guard owns(baseline) else { return }
         membershipDrafts[entryID] = draft

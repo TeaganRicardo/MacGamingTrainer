@@ -85,6 +85,41 @@ struct Main {
               "worker retirement retained live locks or discarded durable targets")
         model.applyBackendPayload(["desiredLocks": [:]])
 
+        // Resident status uses explicit null to retire a value, even when
+        // the process and transport stay live. Real zero remains readable.
+        let metricModel = makeFixtureModel(Hades2GameModule.self, session: TrainerBackendSession(),
+            logSink: TrainerLogSink(url: URL(fileURLWithPath: "/dev/null"))) {
+            Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
+        }
+        metricModel.applyBackendPayload([
+            "connected": true, "pid": 4242, "health": 77, "maxHealth": 90,
+            "mana": 12, "maxMana": 50, "armor": 2, "spellCharge": 5, "spellChargeCost": 20,
+            "rerolls": 3, "money": 24, "desiredLocks": ["vitals": ["health": ["current": 35, "max": 90]]],
+        ])
+        metricModel.applyBackendPayload(["connected": true, "pid": 4242])
+        check(metricModel.health == 77 && metricModel.spellCharge == 5,
+              "omitted metrics erased existing observations")
+        metricModel.applyBackendPayload([
+            "connected": true, "pid": 4242, "health": NSNull(), "maxHealth": NSNull(),
+            "mana": NSNull(), "maxMana": NSNull(), "armor": NSNull(),
+            "spellCharge": NSNull(), "spellChargeCost": NSNull(),
+        ])
+        check(metricModel.health == nil && metricModel.maxHealth == nil && metricModel.mana == nil &&
+              metricModel.maxMana == nil && metricModel.armor == nil && metricModel.spellCharge == nil &&
+              metricModel.spellChargeCost == nil && metricModel.rerolls == 3 && metricModel.money == 24 &&
+              metricModel.desiredLocks.vitals["health"]?["current"] == 35,
+              "owner retirement retained unavailable values or lost independent observations/intent")
+        metricModel.applyStaleBackendPayload(["health": 77])
+        check(metricModel.health == nil, "foreign observation restored retired health")
+        metricModel.applyBackendPayload([
+            "connected": true, "pid": 4242, "health": 0, "mana": 0, "armor": 0,
+            "spellCharge": 0, "rerolls": 0, "money": 0, "capabilities": ["setHealth": false],
+        ])
+        check(metricModel.health == 0 && metricModel.mana == 0 && metricModel.armor == 0 &&
+              metricModel.spellCharge == 0 && metricModel.rerolls == 0 && metricModel.money == 0 &&
+              !metricModel.canEditVital("health", field: "current"),
+              "native zero disappeared or display evidence granted edit authority")
+
         // Pending resources resolve the catalog name in the current language.
         // An unloaded catalog retains the resource's identity.
         model.applyBackendPayload([

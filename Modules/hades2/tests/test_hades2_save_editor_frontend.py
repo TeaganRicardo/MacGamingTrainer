@@ -964,6 +964,31 @@ struct Main {
             fail("Hades2 saveScopePicker did not use TrainerNestedPopupButton with enabled items")
         }
 
+        func scopeControl() -> NSPopUpButton {
+            guard let popup = popupButton(in: window.contentView!, identifier: "hades2.saveEditor.scope")
+            else { fail("Save scope control missing") }
+            return popup
+        }
+        func chooseScope(_ id: String) {
+            let popup = scopeControl()
+            guard popup.isEnabled,
+                  let item = popup.menu?.items.first(where: { $0.representedObject as? String == id }),
+                  item.isEnabled, let action = item.action,
+                  NSApp.sendAction(action, to: item.target, from: item) else {
+                fail("Save scope menu did not dispatch \(id)")
+            }
+        }
+        func assertScope(_ id: String) {
+            let popup = scopeControl()
+            let selected = popup.menu?.items.filter { $0.state == .on }
+                .compactMap { $0.representedObject as? String }
+            let expected = localization.string("hades2.saveEditor.workbench.section." + id)
+            let shown = (popup.cell as? NSPopUpButtonCell)?.menuItem?.title
+            if shown != expected || selected != [id] {
+                fail("Save scope popup shows \(shown ?? "<none>") rather than \(expected); selected \(selected ?? [])")
+            }
+        }
+
         // Primary Save editing must be possible directly from the first result.
         // No category expansion, entity selection or inspector activation is needed.
         func inlineField(_ value: String) -> NSTextField? {
@@ -993,6 +1018,18 @@ struct Main {
         }
         if params["offset"] as? Int != 0 || params["limit"] as? Int != 100 {
             fail("query page contract drifted")
+        }
+
+        recordPhase("choose Resources through the real scope menu")
+        let beforeSelectResources = commands(at: commandLog).count
+        chooseScope("resources")
+        pumpUntil(nativeEvents: true) {
+            !model.querying && model.selectedScope == "resources"
+                && commands(at: commandLog).count == beforeSelectResources + 1
+        }
+        assertScope("resources")
+        if (commands(at: commandLog).last?["params"] as? [String: Any])?["scope"] as? String != "resources" {
+            fail("Selecting Resources did not query that scope")
         }
 
         recordPhase("draft validation and stage")
@@ -1058,7 +1095,7 @@ struct Main {
 
         let stagedCommands = commands(at: commandLog)
         if stagedCommands.map({ $0["command"] as? String }) != [
-            "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_stage"
+            "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_query", "save_editor_stage"
         ] {
             fail("unexpected stage command sequence: \(stagedCommands)")
         }
@@ -1459,6 +1496,31 @@ struct Main {
             "save_editor_apply", "save_editor_query"
         ] {
             fail("Apply did not verify by re-querying the installed workspace: \(appliedCommands)")
+        }
+
+        recordPhase("scoped Apply preserves scope and restores All as a read")
+        assertScope("resources")
+        guard let reappliedQuery = appliedCommands.last?["params"] as? [String: Any],
+              reappliedQuery["domain"] as? String == "entities",
+              reappliedQuery["scope"] as? String == "resources",
+              reappliedQuery["path"] as? [String] == [],
+              reappliedQuery["offset"] as? Int == 0,
+              model.selectedScope == "resources" else {
+            fail("Scoped Apply did not re-query the chosen entity scope")
+        }
+        let beforeReturnToAll = commands(at: commandLog).count
+        chooseScope("all")
+        pumpUntil(nativeEvents: true) {
+            !model.querying && model.selectedScope == "all"
+                && commands(at: commandLog).count > beforeReturnToAll
+        }
+        assertScope("all")
+        let returnToAll = Array(commands(at: commandLog).dropFirst(beforeReturnToAll))
+        guard returnToAll.count == 1, returnToAll[0]["command"] as? String == "save_editor_query",
+              let allQuery = returnToAll[0]["params"] as? [String: Any],
+              allQuery["domain"] as? String == "entities", allQuery["scope"] as? String == "all",
+              allQuery["path"] as? [String] == [], allQuery["offset"] as? Int == 0 else {
+            fail("Returning to All Content sent more than one read or used the wrong scope")
         }
 
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 550, baseline: model.baselineGeneration!)
@@ -2039,8 +2101,13 @@ struct Main {
         pumpUntil { !model.querying }
 
         recordPhase("advanced navigation and evidence warnings")
-        model.selectDomain(.advanced)
-        pumpUntil(nativeEvents: true) { !model.querying }
+        chooseScope("advanced")
+        pumpUntil(nativeEvents: true) { !model.querying && model.selectedDomain == .advanced }
+        assertScope("advanced")
+        let upTitle = localization.string("hades2.saveEditor.up")
+        if namedNativeControl(window.contentView!, role: "AXButton", name: upTitle) != nil {
+            fail("Advanced root offered Up with an empty path")
+        }
         if model.advancedPath != [] || model.items.first?.rawID != "GameState"
             || model.items.first?.editable != false || model.items.first?.childCount != 2 {
             fail("Advanced root did not load as a lazy read-only page")
@@ -2077,7 +2144,22 @@ struct Main {
             fail("A boolean query offset was accepted as a numeric offset")
         }
 
-        model.selectDomain(.entities)
+        guard let up = namedNativeControl(window.contentView!, role: "AXButton", name: upTitle),
+              up.press() else { fail("Nested Advanced path lost its native Up action") }
+        pumpUntil(nativeEvents: true) { !model.querying && model.advancedPath == [.string("GameState"), .string("Resources")] }
+        assertScope("advanced")
+        let upParams = commands(at: commandLog).last?["params"] as? [String: Any]
+        if upParams?["domain"] as? String != "advanced"
+            || upParams?["path"] as? [String] != ["GameState", "Resources"] {
+            fail("Advanced Up did not query the parent path")
+        }
+
+        chooseScope("all")
+        pumpUntil(nativeEvents: true) { !model.querying && model.selectedDomain == .entities }
+        assertScope("all")
+        if !model.advancedPath.isEmpty || namedNativeControl(window.contentView!, role: "AXButton", name: upTitle) != nil {
+            fail("All Content retained Advanced path or Up")
+        }
         model.search = "missing-evidence-fixture"
         model.submitSearch()
         pumpUntil { !model.querying }

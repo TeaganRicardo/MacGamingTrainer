@@ -130,6 +130,7 @@ AttemptPanelReroll(screen, screen.Components.RerollButton)
 ASYNC = r'''
 local pending
 thread = function(fn) pending = fn end
+HandleScreenInput = function() end
 AreScreensActive = function() return false end
 ShowRerollUI = function() end
 for _, name in ipairs({ 'AltAspectRatioFramesHide', 'OnScreenCloseStarted', 'SetAnimation',
@@ -138,6 +139,18 @@ for _, name in ipairs({ 'AltAspectRatioFramesHide', 'OnScreenCloseStarted', 'Set
 ScreenData.SellTraits = { ComponentData = { ActionBar = { Children = {
   CloseButton = { Data = {} } } } } }
 local committed = false
+local function registeredSellScreen()
+  local screen = DeepCopyTable(ScreenData.SellTraits)
+  screen.Name, screen.KeepOpen = 'SellTraits', true
+  ActiveScreens.SellTraits = screen
+  return screen
+end
+local function registeredChoiceScreen(source)
+  local screen = { Name = 'UpgradeChoice', Source = source, KeepOpen = true }
+  ScreenAnchors.ChoiceScreen = screen
+  ActiveScreens.UpgradeChoice = screen
+  return screen
+end
 '''
 for command, params, native in (
     ("open_sell_traits", "{}", "OpenSellTraitMenu"),
@@ -178,6 +191,162 @@ assert(observed.lastAction.outcome == 'failed', 'pre-native owner refusal was no
 assert(not observed.runtimeOutcomeUnknown)
 '''
     )
+
+# A clean function return does not prove that the requested screen opened.
+for command, params, native in (
+    ("open_sell_traits", "{}", "OpenSellTraitMenu"),
+    ("open_special_choice", "{ source = 'Arachne' }", "OpenUpgradeChoiceMenu"),
+):
+    cases[command + "_no_screen"] = (
+        BASE
+        + ASYNC
+        + f'''
+local nativeCalls = 0
+HandleScreenInput = function() error('no screen should reach input') end
+{native} = function() nativeCalls = nativeCalls + 1 end
+local params = {params}; params.requestId = 'no-screen'
+assert(M.dispatch('{command}', params).actionOutcome == 'accepted')
+assert(nativeCalls == 0)
+pending()
+local observed = M.dispatch('status', {{ includeCatalogs = false }})
+assert(observed.lastAction.outcome == 'failed',
+  'native return without observed screen was incorrectly reported opened')
+assert(not observed.runtimeOutcomeUnknown, 'clean no-open return quarantined unrelated mutations')
+local duplicate = M.dispatch('{command}', params)
+assert(duplicate.duplicate and duplicate.actionOutcome == 'failed' and nativeCalls == 1,
+  'duplicate request reopened a known no-op menu')
+'''
+    )
+
+# Model game-thread yields before readiness and during the menu input loop.
+# Use the production resident dispatch, including duplicate and owner gates;
+# neither entering the native opener nor unrelated screen input is a receipt.
+for command, params, native, register_screen, wrong_source, restore_source, clear_screen in (
+    ("open_sell_traits", "{}", "OpenSellTraitMenu", "registeredSellScreen()",
+     "screen.MacGamingTrainerOpenRequestId = 'foreign-open'",
+     "screen.MacGamingTrainerOpenRequestId = 'watch'", "ActiveScreens.SellTraits = nil"),
+    ("open_special_choice", "{ source = 'Arachne' }", "OpenUpgradeChoiceMenu", "registeredChoiceScreen(source)",
+     "screen.Source = copy(source)", "screen.Source = source",
+     "ScreenAnchors.ChoiceScreen, ActiveScreens.UpgradeChoice = nil, nil"),
+):
+    for terminal in ("close", "fault", "reset", "same_table_reset"):
+        after_open = (
+            "error('native close fault after observed open')" if terminal == "fault" else clear_screen
+        )
+        reset_owner = {
+            "reset": "CurrentRun = copy(CurrentRun)",
+            "same_table_reset": "CurrentRun.Hero.ObjectId = nil",
+        }.get(terminal, "")
+        expected = "opened" if terminal == "close" else "outcome_unknown"
+        cases[command + "_observed_" + terminal] = (
+            BASE
+            + ASYNC
+            + f'''
+local nativeCalls, inputCalls = 0, 0
+local originalInput = function()
+  inputCalls = inputCalls + 1
+  if inputCalls == 3 then coroutine.yield('in input') end
+end
+HandleScreenInput = originalInput
+AreScreensActive = function() return next(ActiveScreens) ~= nil end
+{native} = function(source)
+  nativeCalls = nativeCalls + 1
+  coroutine.yield('before preparation')
+  local screen = {register_screen}
+  -- A live screen is not this request when another game thread handles it.
+  assert(coroutine.resume(coroutine.create(function() HandleScreenInput(screen) end)))
+  {wrong_source}
+  HandleScreenInput(screen)
+  coroutine.yield('ready, before own input')
+  {restore_source}
+  HandleScreenInput(screen)
+  {after_open}
+end
+local params = {params}; params.requestId = 'watch'
+local function observed()
+  return M.dispatch('status', {{ includeCatalogs = false }}).lastAction.outcome
+end
+local function advance(wanted)
+  local ok, value = coroutine.resume(running)
+  assert(ok and wanted == value, tostring(value))
+end
+assert(M.dispatch('{command}', params).actionOutcome == 'accepted')
+running = coroutine.create(pending)
+advance('before preparation')
+assert(observed() == 'accepted')
+advance('ready, before own input')
+assert(observed() == 'accepted', 'unrelated coroutine or source matched owned screen')
+advance('in input')
+assert(observed() == 'opened', 'observed open was delayed until the menu closed')
+assert(M.requests.watch.nativeModalRunning, 'opened action lost its still-live native owner')
+local result = M.dispatch('{command}', params)
+assert(result.duplicate and result.actionOutcome == 'opened' and nativeCalls == 1,
+  'a matching duplicate entered the native modal twice')
+{reset_owner}
+local retiredReceipt
+if '{terminal}' == 'close' then
+  local observingInput = HandleScreenInput
+  CurrentRun.CurrentRoom = copy(CurrentRun.CurrentRoom)
+  assert(observed() == 'opened' and M.requests.watch.nativeModalRunning
+    and HandleScreenInput == observingInput, 'unrelated room change retired the current modal owner')
+elseif '{terminal}' == 'reset' or '{terminal}' == 'same_table_reset' then
+  assert(observed() == 'outcome_unknown', 'lost modal owner was still trusted')
+  assert(HandleScreenInput == originalInput, 'owner replacement retained the receipt hook')
+  retiredReceipt = M.lastActionReceipt
+end
+advance(nil)
+assert(observed() == '{expected}', 'native modal terminal evidence lost')
+if retiredReceipt then assert(M.lastActionReceipt == retiredReceipt, 'late return republished terminal receipt') end
+assert(not M.requests.watch.nativeModalRunning, 'finished modal retained its native owner')
+assert(HandleScreenInput == originalInput, 'native input hook not restored')
+assert(inputCalls == 3 and nativeCalls == 1)
+'''
+            + (ASSERT_UNKNOWN if terminal != "close" else "")
+        )
+
+# The receipt observer and forced Nemesis reroll both consume native screen
+# input. A modal must not replace that already-owned handler or remove it on
+# terminal cleanup.
+NEMESIS = fixture_literal("test_hades2_force_enable_rerolls_nemesis.py", "NEMESIS_CASES")
+NEMESIS = NEMESIS[: NEMESIS.index("local enabled =")]
+cases["modal_observation_preserves_nemesis_input"] = (
+    BASE
+    + ASYNC
+    + NEMESIS
+    + r'''
+ScreenData.SellTraits = nil
+local nativeInput, choiceInput = HandleScreenInput, 0
+local function gameInput(screen, ...)
+  if screen.Name == 'UpgradeChoice' then
+    choiceInput = choiceInput + 1
+    return
+  end
+  return nativeInput(screen, ...)
+end
+HandleScreenInput = gameInput
+OpenUpgradeChoiceMenu = function(choiceSource)
+  HandleScreenInput(registeredChoiceScreen(choiceSource))
+  ScreenAnchors.ChoiceScreen, ActiveScreens.UpgradeChoice = nil, nil
+end
+local settings = { feature = 'forceEnableRerolls', value = true, includeCatalogs = false }
+assert(M.dispatch('set_feature', settings).activeFeatures.forceEnableRerolls)
+local rerollInput = HandleScreenInput
+assert(rerollInput ~= gameInput, 'fixture did not mount the Nemesis input handler')
+local params = { source = 'Arachne', requestId = 'alongside-nemesis' }
+assert(M.dispatch('open_special_choice', params).actionOutcome == 'accepted')
+pending()
+local observed = M.dispatch('status', { includeCatalogs = false })
+assert(observed.lastAction.outcome == 'opened' and choiceInput == 1)
+assert(HandleScreenInput == rerollInput and observed.activeFeatures.forceEnableRerolls,
+  'modal displaced the Nemesis input hook')
+NemesisTradeChoice(source, PresetEventArgs.NemesisBuyItemChoices, dialogue, 'sentinel', nil, 'tail', nil)
+assert(tradeOpenCount == 2 and CurrentRun.NumRerolls == 4,
+  'Nemesis input no longer rerolls its native trade after an observed modal')
+settings.value = false
+M.dispatch('set_feature', settings)
+assert(HandleScreenInput == gameInput, 'modal observer kept a released Nemesis hook installed')
+'''
+)
 
 cases["sell_pre_native_refusal"] = (
     BASE
@@ -243,6 +412,8 @@ OpenSellTraitMenu = function()
   entered = true
   seenScreen = ScreenData.SellTraits
   closeName = seenScreen.ComponentData.ActionBar.Children.CloseButton.Data.OnPressedFunctionName
+  HandleScreenInput(registeredSellScreen())
+  ActiveScreens.SellTraits = nil
 end
 assert(M.dispatch('open_sell_traits', { requestId = 'sell' }).actionOutcome == 'accepted')
 assert(not entered, 'native sell screen opened inside the debugger dispatch')
@@ -255,7 +426,7 @@ assert(ScreenData.SellTraits == original, 'shared sell screen definition was not
 assert(original.ComponentData.ActionBar.Children.CloseButton.Data.OnPressedFunctionName == nil,
   'shared sell screen close button was rewritten')
 local observed = M.dispatch('status', { includeCatalogs = false })
-assert(observed.lastAction.outcome ~= 'outcome_unknown' and observed.lastAction.outcome ~= 'failed')
+assert(observed.lastAction.outcome == 'opened')
 assert(not observed.runtimeOutcomeUnknown)
 
 -- Outside a store the Trainer close tears the screen down itself and never
@@ -362,6 +533,8 @@ OpenUpgradeChoiceMenu = function(source)
   menus = menus + 1
   assert(#source.UpgradeOptions == 3)
   rewards = rewards + 1
+  HandleScreenInput(registeredChoiceScreen(source))
+  ScreenAnchors.ChoiceScreen, ActiveScreens.UpgradeChoice = nil, nil
 end
 SetupCostume = function() costumes = costumes + 1 end
 M.specialChoiceRun = CurrentRun

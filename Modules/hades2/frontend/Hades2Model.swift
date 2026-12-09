@@ -2300,7 +2300,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     @discardableResult
-    private func performSpecialReward(_ reward: String, completion: ((Bool) -> Void)?) -> Bool {
+    func performSpecialReward(_ reward: String, completion: ((Bool) -> Void)?) -> Bool {
         guard let option = specialRewardOptions.first(where: { $0.id == reward }) else { return false }
         if option.kind == "native_choice" {
             // Native modal presentation remains exclusive, unlike repeatable drops.
@@ -2312,7 +2312,12 @@ final class Hades2TrainerModel: TrainerHostModel {
                     ? "hades2.spawn.rewardChoice"
                     : option.nativeChoiceTitle],
                 announceSuccess: false,
-                completion: completion
+                // Match Sell Boons: typed receipts own the eventual outcome.
+                // Transport acceptance may reject immediately, but it cannot
+                // play the same completed sound as a confirmed drop.
+                completion: completion.map { report in { accepted in
+                    if !accepted { report(false) }
+                } }
             )
             return true
         }
