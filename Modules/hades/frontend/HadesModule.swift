@@ -355,7 +355,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         // Core invalidates the previous observation even when a launch
         // notification follows discovery of the same PID. Only detached
         // intents survive that boundary.
-        pendingGameSpeedIntents.removeAll(where: \.requiresTrustedTarget)
+        retireTargetBoundSpeedIntents()
         // The definitive launch notification can follow discovery of this PID.
         if observation.isRunning, let pid = observation.processIdentifier, pid == runLogTargetPID { return }
         runLogTargetPID = observation.processIdentifier
@@ -431,10 +431,15 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// save. Their controls wait until a status reply verifies them again.
     private func withdrawRuntimeOwners() {
         session.invalidateTargetObservation()
+        retireTargetBoundSpeedIntents()
         runtimeOwnerGeneration &+= 1
         heroReady = false
         resourcesReady = false
         canOpenSellTraits = false
+    }
+
+    private func retireTargetBoundSpeedIntents() {
+        pendingGameSpeedIntents.removeAll(where: \.requiresTrustedTarget)
     }
 
     private func recordLaunchReadiness() {

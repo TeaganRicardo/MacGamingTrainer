@@ -212,6 +212,8 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 
         // 3. Real HadesTrainerModel room shortcut dispatch & hotkey audio feedback.
         var playedSounds: [TrainerHotkeyFeedback] = []
+        let nativeLog = worker.deletingLastPathComponent().appendingPathComponent("Hades.log")
+        try Data("seed\n".utf8).write(to: nativeLog)
         let session = TrainerBackendSession(client: BackendClient(process:
             BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
         let model = makeFixtureModel(HadesGameModule.self, session: session,
@@ -480,6 +482,44 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         check(Array(speedRequests().dropFirst(beforeSpeedTargetExit)) == [1.1] && model.number(.gameSpeed) == 1.1
               && model.features["gameSpeed"]?.actualNumber == nil && playedSounds == [.rejected, .rejected, .completed],
               "an attached request was replayed or the detached command did not settle independently")
+
+        // #1226 can retire the trusted observation without a PID change or
+        // disconnect. A new press must not step from the canceled requests.
+        try writeStateAndRefresh { state in
+            state["connected"] = true
+            state["pid"] = 77
+            state["heroReady"] = true
+            state["features"] = ["gameSpeed": ["desired": 1.0, "actual": 1.0]]
+        }
+        check(model.connected && model.pid == 77 && model.heroReady, "same-PID fixture did not reconnect")
+        try Data().write(to: holdProfiles)
+        model.listProfiles()
+        wait("profile read holds the worker during reset") {
+            sentCommands().last?["command"] as? String == "list_profiles" && model.busy
+        }
+        let beforeResetSpeed = speedRequests().count
+        playedSounds.removeAll()
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        check(model.number(.gameSpeed) == 1.2 && speedRequests().count == beforeResetSpeed,
+              "pre-reset speed requests were not both queued")
+        let oldOwnerGeneration = model.runtimeOwnerGeneration
+        let handle = try FileHandle(forWritingTo: nativeLog)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("App.cpp:1488 DBG| App.Reset Start\n".utf8))
+        try handle.close()
+        wait("native reset expires the old observation") {
+            model.runtimeOwnerGeneration != oldOwnerGeneration && model.status == "waiting"
+        }
+        check(model.connected && model.pid == 77 && !model.heroReady && playedSounds.isEmpty,
+              "the observation did not retire while staying attached and before the old callbacks")
+        model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+        try FileManager.default.removeItem(at: holdProfiles)
+        wait("post-reset speed settled") { !model.busy && playedSounds.count == 3 }
+        let postResetSpeeds = Array(speedRequests().dropFirst(beforeResetSpeed))
+        check(postResetSpeeds == [1.1] && model.number(.gameSpeed) == 1.1
+              && playedSounds == [.rejected, .rejected, .completed],
+              "one press after a same-PID reset sent \(postResetSpeeds), expected only [1.1]")
 
         session.stop(suppressTerminationError: true)
         print("hades_shortcut_semantics_ok")
