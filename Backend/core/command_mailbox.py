@@ -468,4 +468,5 @@ class CommandMailbox:
                 # lease unverified and its mapping needed for a safe retry.
                 raise self._close_failed_error(status)
         self._release()
+        self.installed = False
         self._closed = True

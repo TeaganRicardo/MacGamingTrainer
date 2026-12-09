@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from build_module_native import build_libraries  # noqa: E402
 from core.adapter import AdapterError  # noqa: E402
+from core.command_mailbox import OK  # noqa: E402
 from core.mailbox_rendezvous import (  # noqa: E402
     MGT_RDV_OK,
     MGT_RDV_UNAUTHORIZED,
@@ -181,13 +182,13 @@ class DirectHadesTransportProxy:
         return pid_alive(self.pid)
 
 
-def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox):
+def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox, *, locally):
     def unexpected_legacy_attach():
         raise AssertionError("Disconnect attempted to open a legacy speed path")
 
     sidecar = DirectHadesSidecar(unexpected_legacy_attach)
     transport = sidecar._transport
-    runtime = HadesRuntimeClient(sidecar, recovery=HadesRecoveryJournal(directory / "disconnect.json"))
+    runtime = HadesRuntimeClient(sidecar, recovery=HadesRecoveryJournal(directory / f"disconnect-{locally}.json"))
     # The native fixture has already established this live direct session.
     # No Lua schedule is needed for the public speed or disconnect routes.
     runtime.pid = transport.pid = client.target_pid
@@ -196,7 +197,11 @@ def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox
     transport._client = client
     transport._mailbox = mailbox
     assert runtime.set_game_speed(3.0) == 3.0
-    mailbox.close()
+    if locally:
+        mailbox.close()
+    else:
+        # Retire the target's lease while retaining the local installed handle.
+        assert mailbox._call("MGTMailboxClose") == OK
 
     with patch.object(client, "control", wraps=client.control) as control:
         result = runtime.disconnect()
@@ -204,7 +209,10 @@ def test_disconnect_after_native_mailbox_lease_closes(directory, client, mailbox
     assert not runtime.connected and runtime.game_speed_actual is None
     assert transport.pid is None and transport._client is None and transport._mailbox is None
     assert sidecar.terminal and not runtime.recovery.path.exists()
-    control.assert_called_once()
+    if locally:
+        control.assert_not_called()
+    else:
+        control.assert_called_once()
 
 
 if "--worker" not in sys.argv:
@@ -392,8 +400,16 @@ print(client.control(
             f"median={statistics.median(samples_ms):.3f} ms p95={samples_ms[94]:.3f} ms"
         )
         assert tw.reset() == 1.0
-        test_disconnect_after_native_mailbox_lease_closes(tmp, client, mailbox)
+        test_disconnect_after_native_mailbox_lease_closes(tmp, client, mailbox, locally=True)
         assert set_native(hi, lo).status == MGT_RDV_UNAUTHORIZED, "control admitted after lease closure"
+
+        replacement = HadesCommandMailbox(mailbox.library_path, proc.pid, alive=proxy.alive)
+        try:
+            status, diagnostic = client.install_slot(replacement)
+            assert status == MGT_RDV_OK, diagnostic
+            test_disconnect_after_native_mailbox_lease_closes(tmp, client, replacement, locally=False)
+        finally:
+            replacement.close()
     finally:
         proc.terminate()
         try:
