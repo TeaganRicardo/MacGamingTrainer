@@ -137,18 +137,16 @@ private extension Hades2WorkbenchEntry {
                 return unavailable(model.canSelectWorldOccurrenceTarget || model.occurrenceActionAvailable,
                     reason: "hades2.error.worldActionUnavailable")
             case .spawnOlympian, .spawnPickup:
-                let group = shortcut == .spawnOlympian ? "olympian" : "pickup"
-                return unavailable(model.canSpawnReward && model.boons.contains { $0.group == group })
+                let selection = shortcut == .spawnOlympian ? model.selectedOlympianReward : model.selectedPickupReward
+                return unavailable(model.canSpawnBoon(selection))
             case .spawnSpecial:
                 return unavailable(model.canPerformSelectedSpecialReward,
                     reason: model.specialRewardOptions.isEmpty ? "hades2.spawn.noItems" : nil)
             case .acquireExactBoon:
-                return unavailable(model.canAcquireExactReward && model.visibleExactBoon != nil,
+                return unavailable(model.canAcquireSelectedExactBoon,
                     reason: model.visibleExactBoon == nil ? "hades2.acquisition.chooseReward" : nil)
             case .acquireChaosPair:
-                return unavailable(model.canAcquireChaosPair
-                    && model.exactBoonOptions.contains { $0.id == model.selectedChaosBlessing && $0.acquisitionMode == "chaosBlessing" }
-                    && model.exactBoonOptions.contains { $0.id == model.selectedChaosCurse && $0.acquisitionMode == "chaosCurse" },
+                return unavailable(model.canAcquireSelectedChaosPair,
                     reason: "hades2.error.chaosExactUnavailable")
             case .openSellTraits:
                 return unavailable(model.canOpenSellTraits, reason: "hades2.error.sellNeedsTraitOwner")

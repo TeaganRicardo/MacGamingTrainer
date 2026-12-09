@@ -459,8 +459,8 @@ struct Hades2RoomsSection: View {
 
     private var rewardChoices: RewardChoices {
         RewardChoices(
-            olympian: model.boons.filter { $0.group == "olympian" }.catalogOrdered(),
-            pickups: model.boons.filter { $0.group == "pickup" }.catalogOrdered(),
+            olympian: model.browsableBoons.filter { $0.group == "olympian" }.catalogOrdered(),
+            pickups: model.browsableBoons.filter { $0.group == "pickup" }.catalogOrdered(),
             special: model.specialRewardOptions.catalogOrdered()
         )
     }
@@ -481,17 +481,14 @@ struct Hades2RoomsSection: View {
         let rewards = choices.special
         let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
         return VStack(spacing: 1) {
-            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: TrainerSemanticIcon.Section.effects, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, enabled: model.canSpawnReward, onAction: model.spawnBoon)
-            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: TrainerSemanticIcon.Section.inventory, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, enabled: model.canSpawnReward, onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: TrainerSemanticIcon.Section.effects, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: TrainerSemanticIcon.Section.inventory, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward), onAction: model.spawnBoon)
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
                 icon: Hades2WorkbenchIcon.specialReward,
                 options: rewards,
                 selection: $model.selectedSpecialReward,
                 shortcut: .spawnSpecial,
-                // The row stays interactive while either character-reward action
-                // family is available; the button reflects the selected option.
-                enabled: model.canSpawnReward || model.canOpenSpecialChoice,
                 actionEnabled: model.canPerformSelectedSpecialReward,
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
                 onAction: model.performSpecialReward
@@ -532,8 +529,7 @@ struct Hades2RoomsSection: View {
         options: [BoonOption],
         selection: Binding<String>,
         shortcut: ShortcutAction,
-        enabled: Bool,
-        actionEnabled: Bool? = nil,
+        actionEnabled: Bool,
         actionTitleKey: String = "hades2.spawn.generate",
         onAction: @escaping (String) -> Void
     ) -> some View {
@@ -543,7 +539,7 @@ struct Hades2RoomsSection: View {
             pickerLabel: title ?? text("hades2.spawn.characterRewards"),
             selection: selection,
             sections: boonGroups(options),
-            enabled: enabled,
+            enabled: true,
             actionEnabled: actionEnabled,
             inline: true,
             emptyLabel: text("hades2.spawn.noItems"),

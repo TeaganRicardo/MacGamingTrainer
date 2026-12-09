@@ -52,9 +52,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .chaos
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireChaosPair
-                            && chaosBlessingOptions.contains(where: { $0.id == blessing })
-                            && chaosCurseOptions.contains(where: { $0.id == curse }),
+                        enabled: model.canAcquireSelectedChaosPair,
                         widthRole: .compactRow
                     ) {
                         _ = model.acquireChaosPair(
@@ -99,7 +97,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireExactReward && exactOption != nil,
+                        enabled: model.canAcquireSelectedExactBoon,
                         widthRole: .compactRow
                     ) {
                         guard let exactOption else { return }
@@ -112,7 +110,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         Spacer()
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
-                            enabled: model.canAcquireExactReward,
+                            enabled: model.canAcquireSelectedExactBoon,
                             widthRole: .automatic
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,

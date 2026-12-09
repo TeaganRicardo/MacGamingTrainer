@@ -682,6 +682,14 @@ struct Main {
         waitFor("pre-reset edit did not reach the current owner") {
             observedModel.money == 124 && !observedModel.busy
         }
+        let catalogRows: [[String: Any]] = [
+            ["id": "BrowseStatic", "name": "Browse Static", "kind": "loot", "group": "pickup"],
+            ["id": "RetiredTalent", "name": "Retired Talent", "kind": "trait", "group": "exact",
+             "acquisitionMode": "seleneTalent"],
+        ]
+        observedModel.applyBackendPayload(["boons": catalogRows])
+        check(observedModel.browsableBoons.map(\.id) == ["BrowseStatic", "RetiredTalent"],
+              "the connected fixture did not expose its live-only catalog row")
         let resetBaseline = commands(at: commandLog).count
         let workerStem = worker.deletingPathExtension()
         let holdStatus = workerStem.appendingPathExtension("hold_status")
@@ -705,6 +713,8 @@ struct Main {
         }
         check(observedModel.busy && observedModel.status == "waiting" && !observedModel.canEditRunGold,
               "the reset did not immediately withdraw ownership while the old status was held")
+        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+              "same-PID reset left a retired native offer browsable while status was held")
         try FileManager.default.removeItem(at: holdStatus)
         try Data().write(to: releaseStatus)
         waitFor("worker did not take the next request after the held status") {
@@ -717,6 +727,8 @@ struct Main {
               && observedModel.money != 999 && resetCommands == ["status", "runtime_reset"],
               "retired runtime reopened controls or dispatched an old edit: \(observedModel.status), "
                 + "editable=\(observedModel.canEditRunGold), money=\(String(describing: observedModel.money)), \(resetCommands)")
+        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+              "old reply repopulated browsable native offers before the reset acknowledgement")
         check(observedModel.damageMultiplier == 2.0, "native reset erased durable desired intent")
         try writeObservation(speed: 1.0, money: 222)
         try Data().write(to: releaseRuntimeReset)
@@ -756,6 +768,22 @@ struct Main {
         waitFor("manual detach did not remain disconnected") { !observedModel.connected && !observedModel.busy }
         context.performConnectionAction()
         waitFor("model could not reconnect after ordinary disconnect") { observedModel.connected && !observedModel.busy }
+        observedModel.applyBackendPayload(["boons": catalogRows])
+        check(observedModel.browsableBoons.map(\.id) == ["BrowseStatic", "RetiredTalent"],
+              "reconnect did not permit a newly observed native offer")
+        let menuHandle = try FileHandle(forWritingTo: runLog)
+        try menuHandle.seekToEnd()
+        try menuHandle.write(contentsOf: Data("Loading package: MainMenu.pkg\n".utf8))
+        try menuHandle.close()
+        waitFor("native main-menu event was not observed") {
+            observedModel.connected && observedModel.scene == "main_menu"
+        }
+        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+              "main menu retired the runtime controls but not the runtime-only catalog")
+        observedModel.refreshFromHost()
+        waitFor("model could not observe a ready owner after main menu") {
+            observedModel.connected && observedModel.status == "ready" && !observedModel.busy
+        }
         let beforeCommit = commands(at: commandLog).count
         let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
         check(commit == "1.7", "explicit numeric commit was not normalized")
