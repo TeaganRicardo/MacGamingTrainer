@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <libkern/OSCacheControl.h>
+#include "ProcessTimeWarpIdentity.h"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_MAILBOX_CONTROL_ON_LISTENER 1
@@ -374,6 +375,8 @@ typedef struct {
 
 _Static_assert(sizeof(MGTH2TimeWarpControlHeader) == 24, "Hades II TimeWarp control payload mismatch");
 
+static const uint8_t time_warp_helper_uuid[16] = { MGT_PROCESS_TIME_WARP_UUID_BYTES };
+
 static struct {
     void *handle;
     uint32_t (*abi)(void);
@@ -382,7 +385,6 @@ static struct {
     double (*get_speed)(void);
     int (*set_speed)(double);
     int (*install)(const char *, size_t, double);
-    uint8_t uuid[16];
 } tw_ctrl;
 
 static int mgtRdvReadFileUuid(const char *path, uint32_t cputype, uint32_t filetype, uint8_t out_uuid[16]);
@@ -400,7 +402,7 @@ static int timeWarpHelperPath(char path[PATH_MAX]) {
     return length > 0 && length < PATH_MAX;
 }
 
-static int bindTimeWarpExports(void *handle, const uint8_t expected_uuid[16]) {
+static int bindTimeWarpExports(void *handle) {
     tw_ctrl.abi = (uint32_t (*)(void))dlsym(handle, "MGTTimeWarpABI");
     tw_ctrl.hook_mask = (uint32_t (*)(void))dlsym(handle, "MGTTimeWarpHookMask");
     tw_ctrl.install_state = (int (*)(const char *, size_t))dlsym(handle, "MGTTimeWarpInstallState");
@@ -414,7 +416,7 @@ static int bindTimeWarpExports(void *handle, const uint8_t expected_uuid[16]) {
     uint8_t loaded_uuid[16];
     if (!dladdr((const void *)tw_ctrl.abi, &loaded_info) || loaded_info.dli_fbase == NULL
         || !mgtRdvReadImageUuid((uintptr_t)loaded_info.dli_fbase, loaded_uuid)
-        || memcmp(loaded_uuid, expected_uuid, 16) != 0)
+        || memcmp(loaded_uuid, time_warp_helper_uuid, sizeof(loaded_uuid)) != 0)
         return -2;
     return 0;
 }
@@ -431,6 +433,10 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         return failure(output, capacity, INSTALL_FAILURE, "Invalid Time Warp control payload");
     MGTH2TimeWarpControlHeader request;
     memcpy(&request, payload, sizeof(request));
+    if (memcmp(request.helper_uuid, time_warp_helper_uuid, sizeof(request.helper_uuid)) != 0) {
+        *u32_out = TW_RES_LOAD_FAILED;
+        return failure(output, capacity, INSTALL_FAILURE, "Time Warp request UUID does not match this build");
+    }
 
     if (tw_ctrl.handle == NULL) {
         char helper_path[PATH_MAX];
@@ -442,7 +448,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         }
         uint8_t disk_uuid[16];
         if (!mgtRdvReadFileUuid(helper_path, CPU_TYPE_ARM64, 6u, disk_uuid)
-            || memcmp(disk_uuid, request.helper_uuid, sizeof(disk_uuid)) != 0) {
+            || memcmp(disk_uuid, time_warp_helper_uuid, sizeof(disk_uuid)) != 0) {
             *u32_out = TW_RES_LOAD_FAILED;
             return failure(output, capacity, INSTALL_FAILURE,
                            "Packaged Time Warp helper UUID does not match expected image");
@@ -461,7 +467,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
                                detail != NULL ? detail : "Cannot load packaged Time Warp helper");
             }
         }
-        int bound = bindTimeWarpExports(helper, request.helper_uuid);
+        int bound = bindTimeWarpExports(helper);
         if (bound != 0) {
             dlclose(helper);
             *u32_out = bound == -2 ? TW_RES_LOAD_FAILED : TW_RES_LOADED_SYMBOLS_MISSING;
@@ -470,11 +476,6 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
                                        : "Loaded Time Warp helper lacks required exports");
         }
         tw_ctrl.handle = helper;
-        memcpy(tw_ctrl.uuid, request.helper_uuid, sizeof(tw_ctrl.uuid));
-    } else if (memcmp(tw_ctrl.uuid, request.helper_uuid, sizeof(tw_ctrl.uuid)) != 0) {
-        *u32_out = TW_RES_LOAD_FAILED;
-        return failure(output, capacity, INSTALL_FAILURE,
-                       "Loaded Time Warp helper UUID does not match expected image");
     }
 
     uint32_t abi = tw_ctrl.abi();

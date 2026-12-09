@@ -192,14 +192,25 @@ def build_standins(tmp):
     assert bind < source.index('#include "MailboxRendezvous.h"', installer)
     source = source[:bind] + source[bind:].replace("result = bindGeneration(&candidate);", "result = 0;", 1)
     consumer.write_text(source, encoding="utf-8")
-    build_libraries(manifest, fixture_module, staging, architectures=["arm64"], **build_args)
 
     helper = resources / "Backend/core/native/libMGTTimeWarp.dylib"
     build_process_time_warp(manifest, ROOT / "Native/ProcessTimeWarp", staging, output_dir=helper.parent, **build_args)
+    build_libraries(
+        manifest, fixture_module, staging, architectures=["arm64"], process_time_warp_helper=helper, **build_args,
+    )
+
+    partial_resources = tmp / "partial/Resources"
+    partial_native = partial_resources / "Modules/hades2/native"
+    partial_helper = partial_resources / "Backend/core/native/libMGTTimeWarp.dylib"
+    partial_helper.parent.mkdir(parents=True)
     partial_source = tmp / "partial.c"
-    partial = tmp / "libMGTTimeWarp-partial.dylib"
     partial_source.write_text(_PARTIAL_HELPER, encoding="utf-8")
-    subprocess.run([*compile_args, "-dynamiclib", str(partial_source), "-o", str(partial)], check=True, timeout=15)
+    subprocess.run([*compile_args, "-dynamiclib", str(partial_source), "-o", str(partial_helper)],
+                   check=True, timeout=15)
+    build_libraries(
+        manifest, fixture_module, staging, architectures=["arm64"], output_dir=partial_native,
+        process_time_warp_helper=partial_helper, **build_args,
+    )
 
     game_uuid = parse_uuid_bytes(SUPPORTED_BUILD["uuid"])
     stub_writes = "\n".join(
@@ -220,7 +231,7 @@ def build_standins(tmp):
         encoding="utf-8",
     )
     subprocess.run([*compile_args, str(target_source), "-o", str(target)], check=True, timeout=15)
-    return target, native, helper, partial, game_uuid
+    return target, native, helper, partial_native, partial_helper, game_uuid
 
 
 @contextmanager
@@ -347,6 +358,20 @@ def check_installed_helper(client, mailbox_path, helper_path, helper_uuid):
     return samples_ms
 
 
+def check_substituted_helper(client, mailbox_path, expected_uuid, substituted_uuid):
+    lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
+    token = (lease.generation_hi, lease.generation_lo)
+    try:
+        status, diagnostic = client.install_slot(lease)
+        assert status == MGT_RDV_OK, diagnostic
+        for helper_uuid in (expected_uuid, substituted_uuid):
+            reply = control(client, token, helper_uuid, _SET, 2.0)
+            assert reply.status != MGT_RDV_OK and reply.u32_value == _LOAD_FAILED, reply
+            assert not reply.tainted
+    finally:
+        lease.close()
+
+
 def check_partial_install(client, mailbox_path, helper_uuid):
     lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
     token = (lease.generation_hi, lease.generation_lo)
@@ -369,16 +394,19 @@ def exercise():
         tempfile.TemporaryDirectory(prefix="mgt-h2-rdv-", dir="/tmp") as socket_dir,
     ):
         tmp, socket_dir = Path(workspace), Path(socket_dir)
-        target, native, helper, partial, game_uuid = build_standins(tmp)
+        target, native, helper, partial_native, partial_helper, game_uuid = build_standins(tmp)
         original_uuid = slice_uuid_bytes(helper, architecture="arm64")
+        partial_uuid = slice_uuid_bytes(partial_helper, architecture="arm64")
+        assert original_uuid != partial_uuid
         with standin(target, native, socket_dir / "regular.sock", game_uuid) as (client, mailbox):
             samples = check_installed_helper(client, mailbox, helper, original_uuid)
-        # A signed dylib can retain its vnode's validation state after the
-        # first target exits. Give the replacement a fresh inode.
-        partial.replace(helper)
-        partial_uuid = slice_uuid_bytes(helper, architecture="arm64")
-        assert original_uuid != partial_uuid
-        with standin(target, native, socket_dir / "partial.sock", game_uuid) as (client, mailbox):
+        # Replace the signed file with a fresh inode. Even a client that
+        # presents the replacement's UUID cannot authorize this helper.
+        replacement = Path(shutil.copy2(partial_helper, helper.with_suffix(".replacement")))
+        replacement.replace(helper)
+        with standin(target, native, socket_dir / "substituted.sock", game_uuid) as (client, mailbox):
+            check_substituted_helper(client, mailbox, original_uuid, partial_uuid)
+        with standin(target, partial_native, socket_dir / "partial.sock", game_uuid) as (client, mailbox):
             check_partial_install(client, mailbox, partial_uuid)
         print(
             f"hades2 stand-in native speed set n={len(samples)} median={statistics.median(samples):.3f}ms "
