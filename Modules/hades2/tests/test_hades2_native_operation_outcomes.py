@@ -229,11 +229,14 @@ for command, params, native, register_screen, wrong_source, restore_source, clea
      "screen.Source = copy(source)", "screen.Source = source",
      "ScreenAnchors.ChoiceScreen, ActiveScreens.UpgradeChoice = nil, nil"),
 ):
-    for terminal in ("close", "fault", "reset"):
+    for terminal in ("close", "fault", "reset", "same_table_reset"):
         after_open = (
             "error('native close fault after observed open')" if terminal == "fault" else clear_screen
         )
-        reset_owner = "CurrentRun = copy(CurrentRun)" if terminal == "reset" else ""
+        reset_owner = {
+            "reset": "CurrentRun = copy(CurrentRun)",
+            "same_table_reset": "CurrentRun.Hero.ObjectId = nil",
+        }.get(terminal, "")
         expected = "opened" if terminal == "close" else "outcome_unknown"
         cases[command + "_observed_" + terminal] = (
             BASE
@@ -280,12 +283,20 @@ local result = M.dispatch('{command}', params)
 assert(result.duplicate and result.actionOutcome == 'opened' and nativeCalls == 1,
   'a matching duplicate entered the native modal twice')
 {reset_owner}
-if '{terminal}' == 'reset' then
+local retiredReceipt
+if '{terminal}' == 'close' then
+  local observingInput = HandleScreenInput
+  CurrentRun.CurrentRoom = copy(CurrentRun.CurrentRoom)
+  assert(observed() == 'opened' and M.requests.watch.nativeModalRunning
+    and HandleScreenInput == observingInput, 'unrelated room change retired the current modal owner')
+elseif '{terminal}' == 'reset' or '{terminal}' == 'same_table_reset' then
   assert(observed() == 'outcome_unknown', 'lost modal owner was still trusted')
   assert(HandleScreenInput == originalInput, 'owner replacement retained the receipt hook')
+  retiredReceipt = M.lastActionReceipt
 end
 advance(nil)
 assert(observed() == '{expected}', 'native modal terminal evidence lost')
+if retiredReceipt then assert(M.lastActionReceipt == retiredReceipt, 'late return republished terminal receipt') end
 assert(not M.requests.watch.nativeModalRunning, 'finished modal retained its native owner')
 assert(HandleScreenInput == originalInput, 'native input hook not restored')
 assert(inputCalls == 3 and nativeCalls == 1)

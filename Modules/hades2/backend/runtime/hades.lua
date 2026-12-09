@@ -2565,7 +2565,9 @@ if __MacGamingTrainerV1 == nil then
         observer.record.nativeModalRunning = nil
         reconcileInputHook()
         finish(observer.record, "outcome_unknown", "Native modal owner changed after commit")
+        return true
       end
+      return false
     end
 
     local function run(record, work)
@@ -2641,11 +2643,10 @@ if __MacGamingTrainerV1 == nil then
     return runtimeState.protectMutation(function()
       -- Keep already owned hooks on their captured owner. An uncertain native
       -- coroutine must never adopt a new owner or reinstall a replaced hook.
-      if M.terminalActionUnknown then return end
+      -- Native ownership can retire in-place before either Lua table changes.
+      if M.terminalActionUnknown or runtimeState.modalReceipts.retireLostOwner() then return end
       local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
-        runtimeState.modalReceipts.retireLostOwner()
-        if M.terminalActionUnknown then return end
         deactivateRuntime()
         if M.session ~= SessionState or M.run ~= CurrentRun then
           -- A one-time edit belongs to its run. Saved locks follow the next owner.
