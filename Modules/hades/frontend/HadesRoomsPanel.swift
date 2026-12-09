@@ -390,7 +390,7 @@ struct HadesRoomsPanel: View {
             emptyLabel: text("hades.spawn.noItems"),
             actionTitle: text("hades.generate"),
             shortcutText: model.shortcutText(group.shortcut),
-            itemLabel: { $0.label(for: localization.language) },
+            itemLabel: { $0.name(language: localization.language) },
             itemDescription: { worldDescription($0.id) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )

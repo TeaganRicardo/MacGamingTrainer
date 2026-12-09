@@ -172,6 +172,56 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
         }
 
+        func checkNativeCatalogNames() {
+            model.applyBackendPayload([
+                "catalog": [["id": "fixture:trait", "kind": "boon", "names": ["en": "Fixture Trait", "zh-CN": "测试祝福"],
+                             "descriptions": ["en": "Fixture English description", "zh-CN": "测试说明"],
+                             "rarities": ["Common"], "supportsLevel": true, "acquirable": true]],
+                "resourceCatalog": [["id": "Gems", "names": ["en": "Fixture Gem", "zh-CN": "测试宝石"]]],
+                "worldRewards": [["id": "FixtureReward", "kind": "boon",
+                                  "names": ["en": "Fixture Reward", "zh-CN": "测试奖励"],
+                                  "doorAllowed": true, "group": "olympian", "section": "olympians"]],
+            ])
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            window.contentView = host
+            defer { window.close() }
+            func nativeItems(in view: NSView, id: String) -> [NSMenuItem] {
+                let items = ((view as? NSPopUpButton)?.menu?.items ?? [])
+                    .filter { $0.representedObject as? String == id }
+                return items + view.subviews.flatMap { nativeItems(in: $0, id: id) }
+            }
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                host.layoutSubtreeIfNeeded()
+                for (id, current, alternate) in [
+                    ("Gems", "Fixture Gem", "测试宝石"),
+                    ("fixture:trait", "Fixture Trait", "测试祝福"),
+                    ("FixtureReward", "Fixture Reward", "测试奖励"),
+                ] {
+                    let (expected, other) = language == .en ? (current, alternate) : (alternate, current)
+                    wait("native catalog did not display \(expected)") {
+                        host.layoutSubtreeIfNeeded()
+                        return nativeItems(in: host, id: id).contains { $0.title.contains(expected) }
+                    }
+                    let titles = nativeItems(in: host, id: id).map(\.title)
+                    check(titles.allSatisfy { !$0.contains(other) },
+                          "\(language.rawValue) catalog leaked second-language text for \(id): \(titles)")
+                }
+                let opposite = language == .en ? "测试宝石" : "Fixture Gem"
+                check(search.search(opposite, localization).contains { $0.id == "resource.Gems" },
+                      "opposite-language resource search stopped finding the resource")
+                let oppositeTrait = language == .en ? "测试祝福" : "Fixture Trait"
+                check(model.catalog.first?.matches(oppositeTrait) == true,
+                      "opposite-language boon search stopped matching")
+            }
+            localization.language = .en
+        }
+
         if occupied {
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
@@ -333,6 +383,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             ])
             check(!result("hades.health").isAvailable && result("hades.resources").isAvailable,
                   "save-owned balances became unavailable when only the Hero retired")
+            checkNativeCatalogNames()
         }
         print("hades_workbench_availability_ok")
     }
