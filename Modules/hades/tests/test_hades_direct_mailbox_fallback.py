@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
@@ -81,6 +81,32 @@ with tempfile.TemporaryDirectory(prefix='hades-direct-fallback-') as temp:
         assert_error('outcome_unknown', client.connect, 42, '/fixture/Hades')
         assert_error('restart_required', client_for(calls, journal).connect, 42, '/fixture/Hades')
         assert calls == ['bootstrap_mailbox'], calls
+
+
+    # A native request can mutate before its rendezvous reply is lost.
+    # Its owning Backend refuses another mutation, including on EOF, and
+    # another Backend cannot reopen the lifetime from the journal.
+    calls = []
+    journal = HadesRecoveryJournal(Path(temp) / 'lost-native-speed.json')
+    client = client_for(calls, journal)
+    client.pid = 42
+    client.process_identity = '42'
+    client.connected = True
+    sidecar = client.sidecar
+    sidecar.started = True
+    transport = sidecar._transport
+    transport.pid = 42
+    transport._mailbox = Mock(installed=True, generation_hi=1, generation_lo=2, tainted=False, _pending_sequence=None)
+    transport._client = Mock()
+    native_control = transport._client.control
+    native_control.side_effect = OSError('native reply lost')
+    with patch.object(direct_mailbox, 'pid_alive', return_value=True):
+        assert_error('outcome_unknown', client.set_game_speed, 2.0)
+        assert_error('restart_required', client.set_game_speed, 2.0)
+        assert_error('restart_required', client_for(calls, journal).connect, 42, '/fixture/Hades')
+        sidecar.close()
+        native_control.assert_called_once()
+        assert calls == [], calls
 
 
 print('hades_direct_mailbox_fallback_ok')

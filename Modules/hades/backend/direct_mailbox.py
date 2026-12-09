@@ -1,8 +1,10 @@
 """Backend-owned Hades mailbox session with a short LLDB bootstrap."""
 
 import json
+import math
+import struct
 
-from core.adapter import AdapterError
+from core.adapter import AdapterError, HostPresentationError
 from core.mailbox_rendezvous import (
     MGT_RDV_OK,
     MGT_RDV_RESTART_REQUIRED,
@@ -19,7 +21,21 @@ from core.sidecar import SidecarStartError, SidecarTerminalError
 from . import config
 from .mailbox import HadesCommandMailbox
 from .native_mailbox import command_mailbox_library_path
-from .operation_budgets import SIDECAR_CONNECT_TIMEOUT_SECONDS, SIDECAR_DEFAULT_TIMEOUT_SECONDS
+from .operation_budgets import SIDECAR_CONNECT_TIMEOUT_SECONDS
+from .simulation_time_warp import HadesSimulationTimeWarp
+
+
+_MGT_H1_TS_CURRENT = 1
+_MGT_H1_TS_SET = 2
+_MGT_H1_TS_RESET = 3
+
+_H1_TS_RES_OK = 0
+_H1_TS_RES_INCOMPATIBLE = 1
+_H1_TS_RES_RUNTIME_NOT_READY = 2
+_H1_TS_RES_VERIFY_FAILED = 3
+_H1_TS_RES_OUTCOME_UNKNOWN = 4
+_H1_TS_RES_INVALID_VALUE = 5
+_H1_TS_RES_TAINTED = 6
 
 
 class _RendezvousUnavailable(Exception):
@@ -198,83 +214,86 @@ class _DirectHadesMailbox:
     close = detach
 
 
-class _SidecarTimeWarp:
-    """Keep the legacy speed controller in the LLDB sidecar."""
+class _HadesRendezvousTimeWarp:
+    """Direct MainThread Hades I TimeScale controller over AF_UNIX rendezvous."""
 
-    def __init__(self, transport, legacy_factory):
+    def __init__(self, transport):
         self.transport = transport
-        self._legacy = legacy_factory()
-        self._target = None
-        self._pending_receipt = None
-        self._sequence = 0
 
-    def _request(self, method, params=None, *, allow_start=False):
-        self._legacy.reply_timeout_seconds = SIDECAR_DEFAULT_TIMEOUT_SECONDS
-        response = self._legacy.request(
-            method,
-            params,
-            allow_start=allow_start,
-            outcome_unknown_on_loss=True,
-        )
-        if 'error' in response:
-            raise _worker_error(response['error'])
-        return response.get('result')
+    def _control(self, subop, payload=b'', *, mutating=False):
+        if self.transport.tainted:
+            raise _failure('restart_required', 'restartRequired')
+        client = self.transport._client
+        if not self.transport.alive() or client is None:
+            raise _failure('not_connected', 'notConnected')
+        mailbox = self.transport._mailbox
+        if mailbox is None or not mailbox.installed:
+            raise _failure('runtime_not_ready', 'runtimeNotReady')
+        try:
+            reply = client.control(subop, payload, hi=mailbox.generation_hi, lo=mailbox.generation_lo)
+        except (RendezvousMismatchError, RendezvousProtocolError) as exc:
+            if mutating:
+                self.transport.tainted = True
+                raise _failure('outcome_unknown', 'outcomeUnknown', str(exc)) from exc
+            raise _failure('incompatible', 'unsupportedBuild', str(exc)) from exc
+        except OSError as exc:
+            if not mutating:
+                raise _failure('not_connected', 'notConnected', str(exc)) from exc
+            self.transport.tainted = True
+            raise _failure('outcome_unknown', 'outcomeUnknown', str(exc)) from exc
 
-    def _speed(self, method, params=None):
-        target = (self.transport.pid, self.transport.executable)
-        if self._target is not None and not self._legacy.started:
-            raise SidecarTerminalError('Hades Time Warp worker exited', outcome_unknown=True)
-        if self._target != target:
-            pid, executable = target
-            self._request('attach_time_warp', {'pid': pid, 'executable': executable}, allow_start=True)
-            self._target = target
-        result = self._request(method, params)
-        if method == 'time_warp.set_speed':
-            speed = result.get('gameSpeed') if isinstance(result, dict) else None
-            receipt = result.get('speedReceipt') if isinstance(result, dict) else None
-            if (
-                type(speed) not in (int, float)
-                or not 0.0 <= speed <= 10.0
-                or not isinstance(receipt, str)
-                or not receipt
-                or result.get('connected') is not True
-                or type(result.get('pid')) is not int
-                or result['pid'] != target[0]
-            ):
-                raise SidecarTerminalError('Invalid Hades Time Warp receipt', outcome_unknown=True)
-            self._sequence += 1
-            self._pending_receipt = receipt
-        return result['gameSpeed']
-
-    def pending_ack(self, method):
-        if self._pending_receipt is None:
-            return None
-        return {'sequence': self._sequence, 'ackId': self._pending_receipt, 'method': method}
-
-    def acknowledge(self):
-        # The caller has durably confirmed the completed mutation. Until this
-        # message reaches the child, EOF must not trigger another clock write.
-        acknowledged = self._request('time_warp.acknowledge_speed', {'receipt': self._pending_receipt})
-        if not isinstance(acknowledged, dict) or acknowledged.get('acknowledged') is not True:
-            raise SidecarTerminalError('Invalid Hades Time Warp acknowledgement', outcome_unknown=True)
-        self._pending_receipt = None
-        return acknowledged
+        code = reply.u32_value
+        if code == _H1_TS_RES_OK and reply.status == MGT_RDV_OK:
+            value = float(reply.f64_value)
+            return 0.0 if value == 0.0 else value
+        if code == _H1_TS_RES_OUTCOME_UNKNOWN:
+            self.transport.tainted = True
+            raise _failure('outcome_unknown', 'outcomeUnknown', reply.diagnostic)
+        if code == _H1_TS_RES_TAINTED or reply.status == MGT_RDV_RESTART_REQUIRED:
+            self.transport.tainted = True
+            raise _failure('restart_required', 'restartRequired', reply.diagnostic)
+        if code == _H1_TS_RES_INVALID_VALUE:
+            raise _failure('invalid_value', 'invalidValue', reply.diagnostic)
+        if code == _H1_TS_RES_RUNTIME_NOT_READY or reply.status == MGT_RDV_WAITING:
+            raise _failure('runtime_not_ready', 'runtimeNotReady', reply.diagnostic)
+        if code == _H1_TS_RES_VERIFY_FAILED:
+            raise HostPresentationError(
+                'time_warp_verify_failed',
+                'host.timeWarp.error.verifyFailed',
+                diagnostic=reply.diagnostic or 'Hades App::TimeScale verification failed',
+            )
+        raise _failure('incompatible', 'unsupportedBuild', reply.diagnostic)
 
     def current_speed(self):
-        return self._speed('time_warp.current_speed')
+        return self._control(_MGT_H1_TS_CURRENT, mutating=False)
 
     def set_speed(self, value):
-        return self._speed('time_warp.set_speed', {'value': value})
+        speed = HadesSimulationTimeWarp._validate_speed(value)
+        packed = struct.pack('<f', speed)
+        expected = struct.unpack('<f', packed)[0]
+        actual = self._control(_MGT_H1_TS_SET, packed, mutating=True)
+        if not math.isfinite(actual) or abs(actual - expected) > 1e-6:
+            self.transport.tainted = True
+            raise _failure(
+                'outcome_unknown',
+                'outcomeUnknown',
+                f'Hades App clock readback mismatch (expected {expected:g}, observed {actual:g})',
+            )
+        return actual
 
     def reset(self):
-        if self._target is None:
-            return 1.0
-        return self._speed('time_warp.set_speed', {'value': 1.0})
-
-    reset_for_close = reset
+        return self._control(_MGT_H1_TS_RESET, mutating=True)
 
     def close(self):
-        self._legacy.close()
+        # A dropped receipt poisons the lease. EOF cannot dispatch another write.
+        transport = self.transport
+        if (
+            transport.alive()
+            and not transport.tainted
+            and transport._mailbox is not None
+            and transport.pending_acknowledgement_sequence is None
+        ):
+            self.reset()
 
 
 class DirectHadesSidecar:
@@ -288,12 +307,11 @@ class DirectHadesSidecar:
         self._transport = _DirectHadesMailbox(legacy_factory)
         self._worker = HadesTimeWarpWorker(
             transport=self._transport,
-            time_warp_factory=lambda transport: _SidecarTimeWarp(transport, legacy_factory),
+            time_warp_factory=_HadesRendezvousTimeWarp,
         )
         self.started = False
         self.terminal = False
         self.reply_timeout_seconds = SIDECAR_CONNECT_TIMEOUT_SECONDS
-        self._speed_ack = None
 
     def _request_fallback(self, method, params, *, allow_start, outcome_unknown_on_loss):
         self._fallback.reply_timeout_seconds = self.reply_timeout_seconds
@@ -322,14 +340,7 @@ class DirectHadesSidecar:
             )
         self.started = True
         try:
-            if self._speed_ack is not None:
-                if method != 'acknowledge_result' or params != self._speed_ack:
-                    raise _failure('restart_required', 'commandResultConnectionLost')
-                result = self._worker.time_warp.acknowledge()
-                self._speed_ack = None
-            else:
-                result = self._worker.dispatch(method, params or {})
-                self._speed_ack = self._worker.time_warp.pending_ack(method)
+            result = self._worker.dispatch(method, params or {})
         except _RendezvousUnavailable:
             if method != 'connect':
                 raise
@@ -349,15 +360,7 @@ class DirectHadesSidecar:
             raise
         except Exception as error:
             return {'error': error_payload(error), 'state': self._worker.state()}
-        state = self._worker.state()
-        if self._speed_ack is not None:
-            state.update(
-                ackPending=True,
-                ackSequence=self._speed_ack['sequence'],
-                ackId=self._speed_ack['ackId'],
-                ackMethod=self._speed_ack['method'],
-            )
-        return {'result': result, 'state': state}
+        return {'result': result, 'state': self._worker.state()}
 
     def close(self):
         if self.terminal:
@@ -367,8 +370,8 @@ class DirectHadesSidecar:
         if self._fallback is not None:
             self._fallback.close()
         try:
-            # EOF lets the child clean up its own confirmed clock state.
-            # It must not issue another write over an unacknowledged result.
+            # The normal disconnect verified the reset. Closing the speed
+            # sidecar must not issue another command after a lost reply.
             self._worker.time_warp.close()
         finally:
             self._transport.close()
