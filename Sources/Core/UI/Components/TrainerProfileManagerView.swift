@@ -121,7 +121,7 @@ package struct TrainerProfileManagerView: View {
                 Text(warning).font(.caption).foregroundStyle(theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: theme.compactControlSpacing) {
                 TrainerTextField(title: labels.name, text: $selection.draftName)
                     .frame(maxWidth: .infinity)
                 TrainerPrimaryActionButton(title: labels.save,
@@ -142,7 +142,7 @@ package struct TrainerProfileManagerView: View {
                         ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
                     }
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
-                    HStack {
+                    HStack(spacing: theme.compactControlSpacing) {
                         TrainerPrimaryActionButton(title: labels.load,
                             enabled: canUseSelection && loadEnabled && selectedEntry?.isNewer == false,
                             widthRole: .sheet) {
@@ -160,7 +160,7 @@ package struct TrainerProfileManagerView: View {
                         Spacer()
                     }
                     if let entry = selectedEntry, entry.isNewer, let manage = actions.manageNewer {
-                        HStack {
+                        HStack(spacing: theme.compactControlSpacing) {
                             Button(localization.localized("host.profile.exportOriginal")) {
                                 guard lifetime.accepts(presentationID), canAct else { return }
                                 exportError = false

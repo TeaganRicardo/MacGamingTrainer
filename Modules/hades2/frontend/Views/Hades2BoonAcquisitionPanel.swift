@@ -27,7 +27,7 @@ struct Hades2BoonAcquisitionPanel: View {
         ) {
             acquisitionSettingsRow
         } rows: {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 if review != nil {
                     TrainerInlineNotice(color: theme.warning) {
                         Text(text("hades2.acquisition.reviewChanged")).font(.caption)
@@ -302,63 +302,67 @@ struct Hades2BoonAcquisitionPanel: View {
     /// Session-only settings for the currently active acquisition target.
     /// Neither the source nor the displayed rarity is the natural-offer policy.
     private var acquisitionSettingsRow: some View {
-        HStack(spacing: 6) {
-            Text(text("hades2.acquisition.level"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            TrainerNumberField(
-                text: Binding(
-                    get: { model.acquisitionSupportsLevel ? model.acquisitionLevel : "" },
-                    set: { model.acquisitionLevel = $0 }
-                ),
-                placeholder: "—",
-                accessibilityLabel: text("hades2.acquisition.level"),
-                accessibilityIdentifier: "hades2.acquisition.level",
-                width: theme.inlineFieldWidth,
-                enabled: model.acquisitionSupportsLevel,
-                onCommit: { value in
-                    guard value.changed else { return value.text }
-                    guard let level = Int(value.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                          (1...999_999).contains(level) else {
-                        return value.rejected(message: text("hades2.acquisition.invalidLevel"))
-                    }
-                    return String(level)
-                }
-            )
-            .modifier(Hades2DraftGeneration(model: model))
-            .id(model.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
-
-            Text(text("hades2.acquisition.rarity"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            Picker(text("hades2.acquisition.rarity"), selection: Binding(
-                get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
-                set: { model.selectAcquisitionRarity($0) }
-            )) {
-                if !model.acquisitionAllowsCallerRarity {
-                    Text(text("hades2.acquisition.gameControlled")).tag("")
-                }
-                ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
-                    Text(Hades2Presentation.traitRarity(rarity, using: localization)).tag(rarity)
-                }
-            }
-            .labelsHidden()
-            .accessibilityIdentifier("hades2.acquisition.rarity")
-            .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-
-            if model.acquisitionRarityAdjustment != .none {
-                let key = model.acquisitionAllowsCallerRarity
-                    ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
-                Text(model.acquisitionAllowsCallerRarity
-                     ? text("hades2.acquisition.adjustedRarityCompact") + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                     : text("hades2.acquisition.gameControlledCompact"))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack(spacing: TrainerTheme.inlineGroupSpacing) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                Text(text("hades2.acquisition.level"))
+                    .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
-                    .help(model.acquisitionAllowsCallerRarity
-                        ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
-                        : text(key))
-                    .accessibilityIdentifier("hades2.acquisition.adjustment")
+                TrainerNumberField(
+                    text: Binding(
+                        get: { model.acquisitionSupportsLevel ? model.acquisitionLevel : "" },
+                        set: { model.acquisitionLevel = $0 }
+                    ),
+                    placeholder: "—",
+                    accessibilityLabel: text("hades2.acquisition.level"),
+                    accessibilityIdentifier: "hades2.acquisition.level",
+                    width: theme.inlineFieldWidth,
+                    enabled: model.acquisitionSupportsLevel,
+                    onCommit: { value in
+                        guard value.changed else { return value.text }
+                        guard let level = Int(value.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                              (1...999_999).contains(level) else {
+                            return value.rejected(message: text("hades2.acquisition.invalidLevel"))
+                        }
+                        return String(level)
+                    }
+                )
+                .modifier(Hades2DraftGeneration(model: model))
+                .id(model.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
+            }
+
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                Text(text("hades2.acquisition.rarity"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                Picker(text("hades2.acquisition.rarity"), selection: Binding(
+                    get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
+                    set: { model.selectAcquisitionRarity($0) }
+                )) {
+                    if !model.acquisitionAllowsCallerRarity {
+                        Text(text("hades2.acquisition.gameControlled")).tag("")
+                    }
+                    ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
+                        Text(Hades2Presentation.traitRarity(rarity, using: localization)).tag(rarity)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityIdentifier("hades2.acquisition.rarity")
+                .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
+
+                if model.acquisitionRarityAdjustment != .none {
+                    let key = model.acquisitionAllowsCallerRarity
+                        ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
+                    Text(model.acquisitionAllowsCallerRarity
+                         ? text("hades2.acquisition.adjustedRarityCompact") + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
+                         : text("hades2.acquisition.gameControlledCompact"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(model.acquisitionAllowsCallerRarity
+                            ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
+                            : text(key))
+                        .accessibilityIdentifier("hades2.acquisition.adjustment")
+                }
             }
         }
     }
