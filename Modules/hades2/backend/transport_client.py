@@ -88,6 +88,7 @@ class _LLDBWorkerClient:
             cwd=backend_root,
             env=environment,
             reply_timeout_seconds=LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS,
+            child_owns_cleanup=True,
         )
 
     @property
