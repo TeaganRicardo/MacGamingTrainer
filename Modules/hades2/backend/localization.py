@@ -372,17 +372,29 @@ def _load_official_display_names(language, game):
     return names
 
 
+def official_text(name_ids, description_ids, language='zh-CN', game_path=None):
+    """Resolve names and descriptions from the same verified text index."""
+    language = str(language)
+    game = _resolve_game_app(game_path)
+    names = _load_official_display_names(language, game)
+    selected_names = {identifier: names[identifier] for identifier in name_ids if identifier in names}
+    cache_key = (str(game), language)
+    if not description_ids or cache_key not in _OFFICIAL_TEXT_CACHE:
+        return selected_names, {}
+    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    if index is None:
+        return selected_names, {}
+    selected_descriptions = {
+        identifier: value for identifier in description_ids if (value := index.get(identifier)) is not None
+    }
+    return selected_names, selected_descriptions
+
+
 def official_display_names(identifiers, language='zh-CN', game_path=None):
-    mapping = _load_official_display_names(str(language), _resolve_game_app(game_path))
-    return {identifier: mapping[identifier] for identifier in identifiers if identifier in mapping}
+    names, _ = official_text(identifiers, (), language, game_path)
+    return names
 
 
 def official_descriptions(identifiers, language='zh-CN', game_path=None):
-    language = str(language)
-    game = _resolve_game_app(game_path)
-    cache_key = (str(game), language)
-    _load_official_display_names(language, game)
-    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
-    if index is None or cache_key not in _OFFICIAL_TEXT_CACHE:
-        return {}
-    return {identifier: value for identifier in identifiers if (value := index.get(identifier)) is not None}
+    _, descriptions = official_text((), identifiers, language, game_path)
+    return descriptions

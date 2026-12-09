@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from games.hades2 import localization  # noqa: E402
+from games.hades2 import catalog, localization  # noqa: E402
 
 
 def test_localization_cache_and_layouts() -> None:
@@ -76,6 +76,58 @@ def test_localization_cache_and_layouts() -> None:
         localization._OFFICIAL_TEXT_CACHE.clear()
 
 
+def test_catalog_validates_text_once_per_language() -> None:
+    try:
+        with tempfile.TemporaryDirectory(prefix="mgt-catalog-text-") as directory:
+            game = Path(directory) / "Fixture.app"
+            text_root = game / "Contents/Resources/Content/Game/Text"
+            files = {language: text_root / language / "HelpText.sjson" for language in ("en", "zh-CN")}
+
+            def write_text(language: str, name: str, description: str) -> None:
+                path = files[language]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                replacement = path.with_suffix(".next")
+                replacement.write_text(
+                    f'{{ Id = "Fixture" DisplayName = "{name}" Description = "{description}" }}',
+                    encoding="utf-8",
+                )
+                replacement.replace(path)
+
+            def classify() -> dict:
+                return catalog.localize_catalog({"resources": [{"id": "Fixture"}]}, game)["resources"][0]
+
+            write_text("en", "Root", "A resource.")
+            write_text("zh-CN", "树根", "一种资源。")
+            original = classify()
+            actual_stat = Path.stat
+            calls = {file: 0 for file in files.values()}
+
+            def counted_stat(path, *args, **kwargs):
+                if path in calls:
+                    calls[path] += 1
+                return actual_stat(path, *args, **kwargs)
+
+            with patch.object(Path, "stat", counted_stat):
+                assert classify() == original
+            assert calls == dict.fromkeys(files.values(), 1), calls
+            assert original["englishName"] == "Root"
+            assert original["name"] == "树根"
+            assert original["officialDescription"]["en"]["text"] == "A resource."
+            assert original["officialDescription"]["zh-CN"]["text"] == "一种资源。"
+
+            # Replacing one source between requests refreshes both projections
+            # together, without disturbing the other language's cached text.
+            write_text("en", "New root", "A newly localized resource.")
+            changed = classify()
+            assert changed["englishName"] == "New root"
+            assert changed["officialDescription"]["en"]["text"] == "A newly localized resource."
+            assert changed["name"] == original["name"]
+            assert changed["officialDescription"]["zh-CN"] == original["officialDescription"]["zh-CN"]
+    finally:
+        localization.invalidate_display_names()
+
+
 if __name__ == "__main__":
     test_localization_cache_and_layouts()
+    test_catalog_validates_text_once_per_language()
     print("hades2_localization_cache_ok")
