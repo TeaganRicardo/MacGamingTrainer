@@ -618,6 +618,7 @@ private struct HadesCatalogView: View {
                     width: theme.inlineFieldWidth,
                     enabled: model.acquisitionSupportsLevel,
                     onCommit: { completion in
+                        guard completion.changed else { return completion.text }
                         guard let level = Int(completion.text), (1...100).contains(level) else {
                             return completion.rejected(message: text("hades.error.invalidValue"))
                         }
@@ -725,6 +726,7 @@ private struct HadesCatalogView: View {
                         width: theme.inlineFieldWidth,
                         enabled: true,
                         onCommit: { completion in
+                            guard completion.changed else { return completion.text }
                             guard let count = Int(completion.text), (1...100).contains(count) else {
                                 return completion.rejected(message: text("hades.error.invalidValue"))
                             }
