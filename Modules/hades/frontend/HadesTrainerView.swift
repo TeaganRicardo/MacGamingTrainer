@@ -145,6 +145,7 @@ struct HadesTrainerView: View {
                 expandTitle: text("hades.section.expand"), collapseTitle: text("hades.section.collapse"))
                 .accessibilityIdentifier("hades.numericDisclosure")
         } content: {
+            let observesHero = model.connected && model.heroReady
             VStack(spacing: 0) {
                 TrainerMetricGrid {
                     TrainerVitalMetricCard(
@@ -154,13 +155,13 @@ struct HadesTrainerView: View {
                         onCurrentCommit: completing(.value(.health)),
                         onMaximumCommit: completing(.value(.maxHealth)),
                         maximumField: .value(.maxHealth),
-                        locked: model.healthLocked, editable: model.canMutate,
+                        locked: observesHero && model.healthLocked, editable: model.canMutate,
                         onLock: { model.lockHealth(!model.healthLocked) }
                     )
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: TrainerSemanticIcon.Concept.currency, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
-                        locked: model.moneyLocked, editable: model.canMutate,
+                        locked: observesHero && model.moneyLocked, editable: model.canMutate,
                         lockEnabled: !model.isEnabled(.infiniteMoney),
                         onLock: { model.lockMoney(!model.moneyLocked) },
                         onCommit: completing(.value(.money))
@@ -168,7 +169,7 @@ struct HadesTrainerView: View {
                     TrainerAmountMetricCard(
                         title: text("hades.rerolls"), icon: TrainerSemanticIcon.Concept.randomize, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
-                        locked: model.rerollsLocked, editable: model.canMutate,
+                        locked: observesHero && model.rerollsLocked, editable: model.canMutate,
                         lockEnabled: !model.isEnabled(.infiniteRerolls),
                         onLock: { model.lockRerolls(!model.rerollsLocked) },
                         onCommit: completing(.value(.rerolls))
@@ -484,7 +485,8 @@ struct HadesTrainerView: View {
             }
             .trainerGroupedRows()
 
-            let selectedLocked = model.resourceLocks[selectedResource] != nil
+            let observedLocks = model.resourcesReady ? model.resourceLocks : [:]
+            let selectedLocked = observedLocks[selectedResource] != nil
             TrainerResourceEditor(
                 title: text("hades.resources"),
                 icon: TrainerSemanticIcon.Concept.item,
@@ -500,7 +502,7 @@ struct HadesTrainerView: View {
                 itemLabel: resourceLabel,
                 popupItemLabel: { resource in
                     let countText = model.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
-                    let lockText = model.resourceLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
+                    let lockText = observedLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
                     return TrainerPopupLabel(primary: resourceLabel(resource), mutedSuffixes: [countText, lockText])
                 },
                 itemDescription: { HadesDescription.tooltip($0.descriptions, using: localization) },
