@@ -4,10 +4,12 @@ import json
 import logging
 import os
 import signal
-import subprocess
-import sys
 import time
 from pathlib import Path
+
+from core.adapter import AdapterError as TransportError
+from core.operation_profile import profiled
+from debugger.lldb_python import import_sidecar_lldb
 
 from .config import DISPLAY_NAME, GAME_ARCHITECTURE, LUA_TRANSPORT_RESULT_LIMIT_BYTES, LUA_TRANSPORT_SOURCE_LIMIT_BYTES
 from .native_effect_query import prepare_native_query
@@ -20,15 +22,7 @@ from .operation_budgets import (
     LUA_EXPRESSION_TIMEOUT_SECONDS,
 )
 
-sys.path.insert(
-    0,
-    subprocess.check_output(
-        ['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=LLDB_MODULE_PATH_TIMEOUT_SECONDS
-    ).strip(),
-)
-import lldb
-from core.operation_profile import profiled
-from core.adapter import AdapterError as TransportError
+lldb = import_sidecar_lldb(LLDB_MODULE_PATH_TIMEOUT_SECONDS)
 
 
 class Hades2LuaTransport:

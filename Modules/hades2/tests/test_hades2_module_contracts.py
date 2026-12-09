@@ -302,7 +302,7 @@ precondition(rarityReq.params["multiplier"] == nil)
 check_native_tool_paths(
     {
         "Modules/hades2/backend/command_contract.py": {"run": ["/usr/bin/open"]},
-        "Modules/hades2/backend/transport.py": {"check_output": ["/usr/bin/xcrun"]},
+        "Modules/hades2/backend/transport.py": {},
     }
 )
 check_module_fixture_preference_isolation(
