@@ -301,17 +301,6 @@ class _HadesRendezvousTimeWarp:
         # an LLDB connection just to reset speed during detach.
         return self._control(_MGT_H1_TS_RESET, mutating=True, allow_inactive_lease=True)
 
-    def close(self):
-        # A dropped receipt poisons the lease. EOF cannot dispatch another write.
-        transport = self.transport
-        if (
-            transport.alive()
-            and not transport.tainted
-            and transport._mailbox is not None
-            and transport.pending_acknowledgement_sequence is None
-        ):
-            self.reset_for_disconnect()
-
 
 class DirectHadesSidecar:
     """Apply the normal worker protocol in-process for an installed direct lease."""
@@ -361,7 +350,6 @@ class DirectHadesSidecar:
         except _RendezvousUnavailable:
             if method != 'connect':
                 raise
-            self._worker.time_warp.close()
             self._fallback = self._legacy_factory()
             return self._request_fallback(
                 method,
@@ -386,9 +374,5 @@ class DirectHadesSidecar:
         self.terminal = True
         if self._fallback is not None:
             self._fallback.close()
-        try:
-            # The normal disconnect verified the reset. Closing the speed
-            # sidecar must not issue another command after a lost reply.
-            self._worker.time_warp.close()
-        finally:
-            self._transport.close()
+        # Only HadesRuntimeClient.disconnect can journal a native reset.
+        self._transport.close()

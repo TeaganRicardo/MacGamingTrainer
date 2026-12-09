@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError
-from core.mailbox_rendezvous import MailboxRendezvousClient
+from core.mailbox_rendezvous import MGT_RDV_WAITING, MailboxRendezvousClient, RendezvousControlReply
 from core.sidecar import SidecarTerminalError
 from games.hades import direct_mailbox
 from games.hades.client import HadesRuntimeClient
@@ -137,6 +137,35 @@ def test_native_control_socket_timeout_and_shutdown_never_replay(directory):
 
 with tempfile.TemporaryDirectory(prefix='hades-direct-timeout-') as temp:
     test_native_control_socket_timeout_and_shutdown_never_replay(Path(temp))
+
+
+def test_close_does_not_retry_a_reset_refused_before_execution(directory):
+    calls = []
+    journal = HadesRecoveryJournal(directory / 'refused-reset.json')
+    client = client_for(calls, journal)
+    client.pid = 42
+    client.process_identity = '42'
+    client.connected = True
+    client.sidecar.started = True
+    transport = client.sidecar._transport
+    transport.pid = 42
+    transport._mailbox = Mock(installed=True, generation_hi=1, generation_lo=2, tainted=False, _pending_sequence=None)
+    native = transport._client = Mock()
+    native.control.side_effect = [
+        RendezvousControlReply(MGT_RDV_WAITING, 0, 0.0, True, False, 'not started'),
+        AssertionError('shutdown retried reset outside the recovery journal'),
+    ]
+
+    with patch.object(direct_mailbox, 'pid_alive', return_value=True):
+        assert_error('runtime_not_ready', client.close)
+    native.control.assert_called_once()
+    assert transport.pid is None
+    assert not journal.path.exists()
+    assert calls == [], calls
+
+
+with tempfile.TemporaryDirectory(prefix='hades-direct-reset-refused-') as temp:
+    test_close_does_not_retry_a_reset_refused_before_execution(Path(temp))
 
 
 print('hades_direct_mailbox_fallback_ok')
