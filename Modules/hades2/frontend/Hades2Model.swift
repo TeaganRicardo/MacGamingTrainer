@@ -271,6 +271,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var facilityReason: String?
     var selectedFacilityID = ""
     var boons: [BoonOption] = []
+    private var cachedBoonDefinitions: [BoonOption] = []
     @ObservationIgnored private var observedCatalogGeneration: String?
     @ObservationIgnored private var loadedCatalogGeneration: String?
     @ObservationIgnored private var requestedCatalogGeneration: String?
@@ -448,8 +449,43 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canOpenSpecialChoice: Bool {
         connected && capabilities["specialChoice"] == true && canAcceptRuntimeAction && !exiting
     }
+    // A validated snapshot also supplies build definitions for navigation
+    // when the runtime owner goes away. All execution uses the live catalog.
+    var browsableBoons: [BoonOption] {
+        if boons.isEmpty { return cachedBoonDefinitions }
+        return connected ? boons : boons.filter(\.browsableWithoutRuntime)
+    }
+
     var exactBoonOptions: [BoonOption] {
-        boons.filter { $0.group == "exact" }
+        browsableBoons.filter { $0.group == "exact" }
+    }
+
+    func canSpawnBoon(_ id: String) -> Bool {
+        canSpawnReward && boons.contains { $0.id == id }
+    }
+
+    var canAcquireSelectedExactBoon: Bool {
+        canAcquireExactReward && liveExactBoon != nil
+    }
+
+    var canAcquireSelectedChaosPair: Bool {
+        canAcquireChaosPair && liveChaosPair != nil
+    }
+
+    private var liveExactBoon: BoonOption? {
+        boons.first { $0.id == selectedExactBoon && $0.group == "exact"
+            && Self.isGenericExactBoon($0) && matchesExactBoonSearch($0) }
+    }
+
+    private var liveChaosPair: (blessing: BoonOption, curse: BoonOption)? {
+        guard let blessing = boons.first(where: {
+            $0.id == selectedChaosBlessing && $0.group == "exact"
+                && $0.acquisitionMode == "chaosBlessing" && !$0.targetID.isEmpty
+        }), let curse = boons.first(where: {
+            $0.id == selectedChaosCurse && $0.group == "exact"
+                && $0.acquisitionMode == "chaosCurse" && !$0.targetID.isEmpty
+        }) else { return nil }
+        return (blessing, curse)
     }
 
     var genericExactBoonOptions: [BoonOption] {
@@ -461,7 +497,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     var visibleExactBoon: BoonOption? {
-        boons.first {
+        browsableBoons.first {
             $0.id == selectedExactBoon && $0.group == "exact"
                 && Self.isGenericExactBoon($0) && matchesExactBoonSearch($0)
         }
@@ -481,6 +517,10 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     var specialRewardOptions: [BoonOption] {
+        Self.specialRewards(in: browsableBoons)
+    }
+
+    private static func specialRewards(in boons: [BoonOption]) -> [BoonOption] {
         let specials = boons.filter { $0.group == "special" }
         var seenSources = Set<String>()
         var nativeActions: [BoonOption] = []
@@ -519,7 +559,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         return specials + nativeActions
     }
     private var selectedSpecialBoon: BoonOption? {
-        specialRewardOptions.first { $0.id == selectedSpecialReward }
+        Self.specialRewards(in: boons).first { $0.id == selectedSpecialReward }
     }
     var canPerformSelectedSpecialReward: Bool {
         guard let option = selectedSpecialBoon else { return false }
@@ -740,6 +780,9 @@ final class Hades2TrainerModel: TrainerHostModel {
                 // Lua can replace the live owner without replacing the process.
                 backendSession.invalidateTargetObservation()
             }
+            // The native event, not the reset acknowledgement, ends this
+            // catalog's live owner. Static definitions remain browseable.
+            retireLiveBoonCatalog()
             invalidateTextEdits()
             status = "waiting"
             scene = event == .mainMenu ? "main_menu" : "loading"
@@ -946,7 +989,11 @@ final class Hades2TrainerModel: TrainerHostModel {
         runCount = nil
         elements = ElementCount.inDisplayOrder([])
         resources = []
-        boons = []
+        retireLiveBoonCatalog()
+    }
+
+    private func retireLiveBoonCatalog() {
+        if !boons.isEmpty { boons = [] }
         observedCatalogGeneration = nil
         loadedCatalogGeneration = nil
         requestedCatalogGeneration = nil
@@ -1014,13 +1061,21 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.pid.isPresent, oldPID != patch.pid.value { invalidateTextEdits() }
         if let value = patch.connected { connected = value }
         if patch.pid.isPresent { pid = patch.pid.value }
-        if !connected || (patch.pid.isPresent && oldPID != pid) {
+        let targetChanged = patch.pid.isPresent && oldPID != pid
+        if patch.connected == false || targetChanged {
+            retireLiveBoonCatalog()
+        } else if !connected {
             observedCatalogGeneration = nil
             loadedCatalogGeneration = nil
         }
         if isCatalog {
             loadedCatalogGeneration = generation
         } else if payload.keys.contains("catalogGeneration") {
+            if observedCatalogGeneration != generation {
+                // A ready status can precede its separately requested catalog.
+                // Its new capabilities do not verify the previous reward rows.
+                retireLiveBoonCatalog()
+            }
             observedCatalogGeneration = connected ? generation : nil
             if let generation = observedCatalogGeneration { requestCatalog(generation) }
         }
@@ -1104,7 +1159,8 @@ final class Hades2TrainerModel: TrainerHostModel {
             }
         }
         if let receipt = patch.lastAction { presentActionReceipt(receipt) }
-        if let value = patch.boons {
+        if let value = patch.boons, connected {
+            cachedBoonDefinitions = value.filter(\.browsableWithoutRuntime)
             let oldAcquisitionCapabilities = boons.map {
                 [$0.id, $0.acquisitionMode, $0.rarities.joined(separator: ","), String($0.supportsLevel)]
             }
@@ -1975,7 +2031,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     @discardableResult
     private func spawnBoon(_ loot: String, completion: ((Bool) -> Void)?) -> Bool {
-        guard canSpawnReward, boons.contains(where: { $0.id == loot }) else { return false }
+        guard canSpawnBoon(loot) else { return false }
         send(.spawnReward(loot), title: "hades2.op.spawnReward",
              repeatableSpawn: true, completion: completion)
         return true
@@ -2158,7 +2214,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         _ reward: String, force: Bool, invocation: AcquisitionInvocation, completion: ((Bool) -> Void)?
     ) -> AcquisitionSubmitOutcome {
         guard canAcquireExactReward,
-              let option = visibleExactBoon, option.id == reward,
+              let option = liveExactBoon, option.id == reward,
               !force || option.supportsForceAcquisition
             else { return .rejected }
         switch reviewedAcquisition(
@@ -2206,13 +2262,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         completion: ((Bool) -> Void)?
     ) -> AcquisitionSubmitOutcome {
         guard canAcquireChaosPair, blessingReward == selectedChaosBlessing, curseReward == selectedChaosCurse,
-              let blessing = exactBoonOptions.first(where: {
-                  $0.id == blessingReward && $0.acquisitionMode == "chaosBlessing"
-              }),
-              let curse = exactBoonOptions.first(where: {
-                  $0.id == curseReward && $0.acquisitionMode == "chaosCurse"
-              }),
-              !blessing.targetID.isEmpty, !curse.targetID.isEmpty else { return .rejected }
+              let (blessing, curse) = liveChaosPair else { return .rejected }
         switch reviewedAcquisition(for: blessing, action: .chaos, invocation: invocation) {
         case .ready(let acquisition):
             send(
@@ -2318,7 +2368,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     @discardableResult
     func performSpecialReward(_ reward: String, completion: ((Bool) -> Void)?) -> Bool {
-        guard let option = specialRewardOptions.first(where: { $0.id == reward }) else { return false }
+        guard let option = Self.specialRewards(in: boons).first(where: { $0.id == reward }) else { return false }
         if option.kind == "native_choice" {
             // Native modal presentation remains exclusive, unlike repeatable drops.
             guard canOpenSpecialChoice, !option.sourceId.isEmpty else { return false }

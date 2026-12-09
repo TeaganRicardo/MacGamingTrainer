@@ -65,6 +65,25 @@ struct BoonOption: Identifiable, Equatable {
     /// Language-neutral resident strategy identity for exact acquisition.
     /// Empty for ordinary reward rows and synthetic native-choice actions.
     let acquisitionMode: String
+    /// Catalog definitions from build data, not the current inventory, offers or
+    /// equipped weapon. Keep unfamiliar acquisition modes runtime-scoped.
+    var browsableWithoutRuntime: Bool {
+        switch (group, acquisitionMode) {
+        case ("pickup", ""):
+            // The Well's curated trait rows are definitions, not rolled offers.
+            return kind == "loot" || kind == "consumable" || kind == "trait"
+        case ("olympian", ""), ("special", ""):
+            return kind == "loot" || kind == "consumable"
+        case ("exact", "ordinaryNative"), ("exact", "chaosBlessing"), ("exact", "chaosCurse"),
+             ("exact", "seleneSpell"), ("exact", "direct"), ("exact", "costume"),
+             ("exact", "keepsake"), ("exact", "storeTrait"), ("exact", "standaloneEffect"),
+             ("exact", "weaponBase"), ("exact", "weaponAspect"), ("exact", "arcana"),
+             ("exact", "familiar"), ("exact", "biomeState"):
+            return true
+        default:
+            return false
+        }
+    }
     var supportsForceAcquisition: Bool { ["keepsake", "weaponAspect", "arcana"].contains(acquisitionMode) }
     /// The rarities an exact acquisition of this target accepts, in native
     /// order: one entry is a fixed rarity, none means it takes no rarity.

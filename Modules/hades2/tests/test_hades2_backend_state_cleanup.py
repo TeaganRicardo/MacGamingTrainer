@@ -162,6 +162,9 @@ struct Main {
             model.applyBackendPayload(payload)
             return changes.changed
         }
+        // A full resident snapshot belongs to a connected runtime. Detached
+        // catalog metadata is not stored in the live collection.
+        model.applyBackendPayload(["connected": true, "pid": 9701])
         let fullSnapshot: [String: Any] = [
             "resources": [["id": "MetaCurrency", "name": "Synthetic Resource", "count": 41]],
             "currentRunTraits": [[
@@ -618,11 +621,14 @@ struct Main {
             "boons": [["id": "OriginalCatalog", "name": "Original"]]])
         check(model.connected && model.boons.map(\.id) == ["OriginalCatalog"],
               "separate catalog did not update after connection")
+        model.applyBackendPayload(["connected": true, "pid": 9701, "health": 51])
+        check(model.boons.map(\.id) == ["OriginalCatalog"],
+              "sparse same-generation status cleared the live catalog")
         model.applyBackendPayload(["connected": true, "pid": 9701, "catalogGeneration": "two", "health": 43])
         model.applyBackendPayload(["pid": 9701, "catalogGeneration": "one",
             "boons": [["id": "LateCatalog", "name": "Late"]]])
-        check(model.connected && model.boons.map(\.id) == ["OriginalCatalog"],
-              "sparse status cleared the catalog or a stale generation replaced it")
+        check(model.connected && model.boons.isEmpty && model.browsableBoons.map(\.id) == ["OriginalCatalog"],
+              "generation change lost static browse data or let the old snapshot remain actionable")
         model.applyBackendPayload(["pid": 9701, "catalogGeneration": "two",
             "boons": [["id": "NewCatalog", "name": "New"]]])
         check(model.connected && model.boons.map(\.id) == ["NewCatalog"] && model.health == 43,
