@@ -984,6 +984,10 @@ struct Main {
                 .compactMap { $0.representedObject as? String }
             let expected = localization.string("hades2.saveEditor.workbench.section." + id)
             let shown = (popup.cell as? NSPopUpButtonCell)?.menuItem?.title
+            let expectedName = localization.language == .en ? "Scope" : "范围"
+            if popup.accessibilityLabel() != expectedName || popup.accessibilityValue() as? String != expected {
+                fail("Save scope AX name/value was \(String(describing: popup.accessibilityLabel())) / \(String(describing: popup.accessibilityValue())), expected \(expectedName) / \(expected)")
+            }
             if shown != expected || selected != [id] {
                 fail("Save scope popup shows \(shown ?? "<none>") rather than \(expected); selected \(selected ?? [])")
             }
@@ -1084,6 +1088,11 @@ struct Main {
             fail("staging mutated the loaded source row before Apply")
         }
         window.contentView?.layoutSubtreeIfNeeded();pump(0.3)
+        guard let remove = nativeAccessibilityControls(window.contentView!).first(where: {
+            $0.identifier == "hades2.saveEditor.remove." + action.entryID
+        }), remove.label == "Remove change for Ashes" else {
+            fail("Review Remove did not name the staged Ashes field")
+        }
         let applyTitle = localization.string("hades2.saveEditor.apply")
         guard let applyControl = namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle) else {
             fail("revealed review drawer has no native Apply control")
@@ -1993,6 +2002,7 @@ struct Main {
                     && (pageQueries().last?["params"] as? [String: Any])?["language"] as? String == language.rawValue
             }
             pump(0.10)
+            assertScope(model.selectedScope)
             let previousName = localization.string("hades2.saveEditor.previousPage")
             let nextName = localization.string("hades2.saveEditor.nextPage")
             guard let next = namedNativeControl(content, role: "AXButton", name: nextName),

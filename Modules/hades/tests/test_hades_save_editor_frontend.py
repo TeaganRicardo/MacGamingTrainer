@@ -477,7 +477,7 @@ func commands(at url: URL) -> [[String: Any]] {
         app.sendEvent(outsideEvent)
         wait("parent-window click used Revise Done and closed sheet") { window.attachedSheet == nil }
 
-        guard let editTypedBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.editTyped")),
+        guard let editTypedBtn = namedNativeControl(root, role: "AXButton", name: "Edit Typed Value for Container Row"),
               editTypedBtn.enabled, editTypedBtn.press() else {
             fail("Edit Typed Value button missing on complex container row")
         }
@@ -525,7 +525,7 @@ func commands(at url: URL) -> [[String: Any]] {
         }
 
         // Reopen typed editor: Esc is Done and must commit valid edits without leaked activeEdits.
-        guard let editTypedAgain = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.editTyped")),
+        guard let editTypedAgain = namedNativeControl(root, role: "AXButton", name: "Edit Typed Value for Container Row"),
               editTypedAgain.enabled, editTypedAgain.press() else {
             fail("Edit Typed Value button missing on reopen")
         }
@@ -595,7 +595,7 @@ func commands(at url: URL) -> [[String: Any]] {
         wait("restaged switch before trash check") { !editor.busy && editor.review.count == 1 }
 
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.remove.row:bool" && $0.label == text("hades.saveEditor.basket.remove")
+            $0.identifier == "saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
         }), removeBtn.enabled, removeBtn.press() else {
             fail("saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
         }

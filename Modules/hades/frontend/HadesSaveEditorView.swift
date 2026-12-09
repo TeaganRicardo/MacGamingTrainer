@@ -381,6 +381,9 @@ struct HadesSaveEditorView: View {
                 VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                     ForEach(model.review.actions) { action in
                         let inlineRow = action.inlineRow(baseline: baseline)
+                        let owner = action.owner.flatMap { $0.isEmpty || $0 == action.name ? nil : $0 }
+                        let target = owner.map { $0 + " · " + action.name } ?? action.name
+                        let removeLabel = text("hades.saveEditor.basket.remove", arguments: [target])
                         TrainerListCard {
                             VStack(alignment: .leading, spacing: theme.compactControlSpacing / 2) {
                                 HStack(alignment: .firstTextBaseline, spacing: theme.compactControlSpacing) {
@@ -420,8 +423,8 @@ struct HadesSaveEditorView: View {
                                         Image(systemName: TrainerSemanticIcon.Action.remove)
                                     }
                                     .buttonStyle(.borderless)
-                                    .help(text("hades.saveEditor.basket.remove"))
-                                    .accessibilityLabel(text("hades.saveEditor.basket.remove"))
+                                    .help(removeLabel)
+                                    .accessibilityLabel(removeLabel)
                                     .accessibilityIdentifier("saveEditor.remove." + action.id)
                                     .disabled(model.busy || !model.canEditRows)
                                 }
@@ -594,6 +597,7 @@ private struct HadesSaveEditorControlRow: View {
             ) {
                 model.detail(row.id, baseline: row.baselineGeneration)
             }
+            .accessibilityLabel(localization.string("hades.saveEditor.editTypedNamed", arguments: [row.name]))
         }
     }
 }
@@ -633,7 +637,7 @@ private struct HadesSaveEditorField: View {
                     ) {
                         model.detail(row.id, typed: true, baseline: row.baselineGeneration)
                     }
-                    .accessibilityLabel(text("hades.saveEditor.editTyped") + " " + row.name)
+                    .accessibilityLabel(localization.string("hades.saveEditor.editTypedNamed", arguments: [row.name]))
                 }
                 if row.hasChildren {
                     Button {

@@ -295,7 +295,7 @@ struct Hades2SaveEditorView: View {
                     selected: selectedSection == item
                 )
             },
-            accessibilityLabel: text("hades2.saveEditor.workbench.section.all"),
+            accessibilityLabel: text("hades2.saveEditor.workbench.scope"),
             accessibilityIdentifier: "hades2.saveEditor.scope"
         ) { rawValue in
             guard let item = Hades2SaveWorkbenchSection(rawValue: rawValue), selectedSection != item else { return }
@@ -499,6 +499,7 @@ struct Hades2SaveEditorView: View {
             ) {
                 advancedEditingEntry = entry
             }
+            .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
             .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
         } else if entry.id.hasPrefix("dialogueReset:") {
             TrainerSecondaryActionButton(
@@ -632,6 +633,7 @@ struct Hades2SaveEditorView: View {
                     ) {
                         advancedEditingEntry = entry
                     }
+                    .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
                     .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
                 }
                 if entry.mutationKinds.contains("unset") {
@@ -643,6 +645,7 @@ struct Hades2SaveEditorView: View {
                     ) {
                         model.stage(entryID: entry.id, operation: "unset", value: nil, baseline: entry.baselineGeneration)
                     }
+                    .accessibilityLabel(text("hades2.saveEditor.advanced.removeFieldNamed", arguments: [entry.displayName]))
                     .accessibilityIdentifier("hades2.saveEditor.unset." + entry.id)
                 }
             }
@@ -720,6 +723,9 @@ struct Hades2SaveEditorView: View {
 
     @ViewBuilder
     private func stagedAction(_ action: Hades2SaveEditorAction) -> some View {
+        let target = action.entityName.isEmpty || action.entityName == action.name
+            ? action.name : action.entityName + " · " + action.name
+        let removeLabel = text("hades2.saveEditor.basket.remove", arguments: [target])
         TrainerListCard {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 HStack(spacing: theme.compactControlSpacing) {
@@ -745,8 +751,8 @@ struct Hades2SaveEditorView: View {
                         Image(systemName: TrainerSemanticIcon.Action.remove)
                     }
                     .buttonStyle(.borderless)
-                    .help(text("hades2.saveEditor.basket.remove"))
-                    .accessibilityLabel(text("hades2.saveEditor.basket.remove"))
+                    .help(removeLabel)
+                    .accessibilityLabel(removeLabel)
                     .accessibilityIdentifier("hades2.saveEditor.remove." + action.entryID)
                     .disabled(model.busy)
                 }
