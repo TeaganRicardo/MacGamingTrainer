@@ -19,7 +19,7 @@ from core.command_contract import (
     save_editor_command_specs,
 )
 
-from . import preparation, save_advanced, save_container
+from . import preparation
 from .diagnostics import build_diagnostics
 from .error_presentation import Hades2ValueError
 from .operation_budgets import (
@@ -43,12 +43,6 @@ from .operation_budgets import (
     STATUS_COMMAND_BUDGET_SECONDS,
 )
 from .runtime_error_presentation import present_runtime_error
-from .save_workspace import (
-    SAVE_EDITOR_DOMAINS,
-    SAVE_EDITOR_SCOPES,
-    SAVE_EDITOR_MUTATION_KINDS,
-    SAVE_EDITOR_STATE_FILTERS,
-)
 from .schema import (
     BOON_RARITY_TARGETS,
     MAX_AMOUNT,
@@ -476,6 +470,9 @@ def _save_editor_target(raw):
 
 
 def _save_editor_query(raw):
+    from . import save_advanced, save_container
+    from .save_workspace import SAVE_EDITOR_DOMAINS, SAVE_EDITOR_SCOPES, SAVE_EDITOR_STATE_FILTERS
+
     params = _params(raw)
     domain = params.get("domain")
     search = params.get("search", "")
@@ -555,6 +552,8 @@ def _save_editor_apply(raw):
 
 
 def _save_editor_stage(raw):
+    from .save_workspace import SAVE_EDITOR_MUTATION_KINDS
+
     params = _params(raw)
     entry_id = params.get("entryId")
     operation = params.get("operation")
