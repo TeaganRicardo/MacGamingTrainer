@@ -6,7 +6,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 
 from games.hades2 import catalog, localization
 
-original = localization.official_display_names
+original = localization.official_text
 
 def fake_names(ids, language='zh-CN', game_path=None):
     if language == 'zh-CN':
@@ -79,7 +79,12 @@ def fake_names(ids, language='zh-CN', game_path=None):
         }
     return {}
 
-localization.official_display_names = fake_names
+
+def fake_text(identifiers, description_ids, language='zh-CN', game_path=None):
+    return fake_names(identifiers, language, game_path), {}
+
+
+localization.official_text = fake_text
 try:
     payload = {
         'rewards': [
@@ -129,7 +134,7 @@ try:
     }
     result = catalog.localize_catalog(payload)
 finally:
-    localization.official_display_names = original
+    localization.official_text = original
 
 rows = {row.get('trait') or row.get('id'): row for row in result['rewards']}
 assert {'OfficialTrait','EnglishTrait','InternalOnlyTrait','OfficialReward','EnglishReward'} <= set(rows)
@@ -215,15 +220,15 @@ assert game_name == 'Hades II' and int(missing_count) > 0
 def localized(payload, zh, en):
     tables = {'zh-CN': zh, 'en': en}
 
-    def names(identifiers, language='zh-CN', game_path=None):
+    def text(identifiers, description_ids, language='zh-CN', game_path=None):
         table = tables.get(language, {})
-        return {key: table[key] for key in identifiers if key in table}
+        return {key: table[key] for key in identifiers if key in table}, {}
 
-    localization.official_display_names = names
+    localization.official_text = text
     try:
         catalog.localize_catalog(payload)
     finally:
-        localization.official_display_names = original
+        localization.official_text = original
     return payload
 
 
