@@ -1465,6 +1465,77 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let resourceField = draftField("Gems") {
                 $0.placeholderString == localization.string("host.amount") && $0.stringValue == "12"
             }
+            try FileManager.default.removeItem(at: statusCaptured)
+            try FileManager.default.removeItem(at: releaseStatus)
+            typeDraft("345", in: resourceField)
+            let beforeResourceRefresh = commands().count
+            try modifyState {
+                $0["holdRuntimeReply"] = "status"
+                var resources = $0["resources"] as! [String: Any]
+                resources["Gems"] = 13
+                $0["resources"] = resources
+            }
+            model.refreshFromHost()
+            wait("read captured with an active Gems draft") {
+                FileManager.default.fileExists(atPath: statusCaptured.path) && model.busy
+            }
+            draftHost.layoutSubtreeIfNeeded()
+            let blockedDuringRefresh = !resourceField.isEnabled
+            try modifyState { $0["holdRuntimeReply"] = nil }
+            try Data().write(to: releaseStatus)
+            wait("read settled after holding the Gems draft") {
+                !model.busy && resourceField.isEnabled && model.resources["Gems"] == 13
+            }
+            let restoredResourceDraft = resourceField.currentEditor()?.string ?? resourceField.stringValue
+            check(blockedDuringRefresh && restoredResourceDraft == "345",
+                  "The resource draft did not survive a read: enabled while busy=\(!blockedDuringRefresh), text=\(restoredResourceDraft)")
+            check(commands().dropFirst(beforeResourceRefresh).compactMap { $0["command"] as? String } == ["status"],
+                  "Refresh committed a resource edit")
+            check(draftWindow.makeFirstResponder(resourceField), "Could not refocus the preserved Gems draft")
+            check(resourceField.currentEditor()?.string == "345", "Reopened Gems editor lost the paused text")
+            check(draftWindow.makeFirstResponder(nil), "Could not complete the preserved Gems edit")
+            wait("Preserved Gems draft committed once after the read") {
+                !model.busy && model.resources["Gems"] == 345
+            }
+            check(commands().dropFirst(beforeResourceRefresh).compactMap { $0["command"] as? String }
+                    == ["status", "set_resource"], "Preserved Gems edit changed dispatch order")
+            try FileManager.default.removeItem(at: statusCaptured)
+            try FileManager.default.removeItem(at: releaseStatus)
+            typeDraft("555", in: resourceField)
+            let beforeResourceMutation = commands().count
+            try modifyState {
+                $0["holdRuntimeReply"] = "set_feature"
+                var resources = $0["resources"] as! [String: Any]
+                resources["Gems"] = 14
+                $0["resources"] = resources
+            }
+            model.performShortcut("resourceMultiplierEnabled")
+            wait("resource mutation shortcut dispatched") {
+                draftHost.layoutSubtreeIfNeeded()
+                return model.busy && !resourceField.isEnabled
+                    && FileManager.default.fileExists(atPath: statusCaptured.path)
+            }
+            try Data().write(to: releaseStatus)
+            wait("resource mutation returned a new observation") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !model.busy && resourceField.isEnabled && model.resources["Gems"] == 14
+            }
+            check(draftWindow.makeFirstResponder(resourceField) && draftWindow.makeFirstResponder(nil),
+                  "Could not focus and leave the resource field after mutation")
+            check(resourceField.stringValue == "14"
+                  && commands().dropFirst(beforeResourceMutation).compactMap { $0["command"] as? String } == ["set_feature"],
+                  "Mutating shortcut retained or wrote the stale resource draft")
+
+            try modifyState {
+                $0["holdRuntimeReply"] = nil
+                var resources = $0["resources"] as! [String: Any]
+                resources["Gems"] = 12
+                $0["resources"] = resources
+            }
+            model.refreshFromHost()
+            wait("Restore observed Gems for owner-retirement control") {
+                !model.busy && model.resources["Gems"] == 12
+            }
             let multiplier = HadesTrainerModel.displayText(model.number(.damageMultiplier))
             let durableField = draftField("Damage Multiplier") {
                 $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier

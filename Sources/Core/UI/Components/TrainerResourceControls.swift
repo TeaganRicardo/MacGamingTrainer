@@ -33,6 +33,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     @Binding var amount: String
     let sections: [TrainerPickerSection<Item>]
     let enabled: Bool
+    let preserveDisabledDraft: Bool
     /// Nil when the game offers no lock for these items: no lock affordance.
     let lock: TrainerResourceLock?
     let searchPlaceholder: String
@@ -51,6 +52,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         amount: Binding<String>,
         sections: [TrainerPickerSection<Item>],
         enabled: Bool,
+        preserveDisabledDraft: Bool = false,
         lock: TrainerResourceLock?,
         searchPlaceholder: String = "host.resource.searchPlaceholder",
         emptyLabel: String = "host.resource.noMatches",
@@ -67,6 +69,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self._amount = amount
         self.sections = sections
         self.enabled = enabled
+        self.preserveDisabledDraft = preserveDisabledDraft
         self.lock = lock
         self.searchPlaceholder = searchPlaceholder
         self.emptyLabel = emptyLabel
@@ -146,6 +149,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     onEditingChanged: onEditingChanged,
                     onCommit: onCommit
                 )
+                .environment(\.trainerPreserveDisabledDraft, preserveDisabledDraft)
                 .id(selection)
 
                 if let lock {

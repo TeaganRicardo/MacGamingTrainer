@@ -168,6 +168,16 @@ for raw in sys.stdin:
                    'hasCurrentRuntimeObservations': False, 'recovery': {'outcome': 'unknown'}}
     elif cmd == 'status':
         status_count += 1
+        hold_material = pathlib.Path(__file__).with_suffix('.hold_material_refresh')
+        if hold_material.exists():
+            release = pathlib.Path(__file__).with_suffix('.release_material_refresh')
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert release.exists()
+            count = int(hold_material.read_text())
+            state['resources'][0]['count'] = count
+            payload['resources'][0]['count'] = count
         if status_count == 1 and not issues_path.exists() and 'status_error' in pathlib.Path(__file__).name:
             reply['ok'] = False
             reply['error'] = {'code': 'unrelated_failure', 'presentation': 'hades2.error.exactNotEligible'}
@@ -203,6 +213,14 @@ for raw in sys.stdin:
         }
         payload = json.loads(json.dumps(state))
     elif cmd == 'set_desired':
+        hold_material = pathlib.Path(__file__).with_suffix('.hold_material_mutation')
+        if params['feature'] == 'resourceMultiplierEnabled' and hold_material.exists():
+            release = pathlib.Path(__file__).with_suffix('.release_material_mutation')
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert release.exists()
+            state['resources'][0]['count'] = int(hold_material.read_text())
         state[params['feature']] = params['value']
         payload = json.loads(json.dumps(state))
     elif cmd == 'set_gathering_desired':
@@ -222,8 +240,10 @@ for raw in sys.stdin:
 '''
 
 harness = r'''
+import AppKit
 import Combine
 import Foundation
+import SwiftUI
 
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
@@ -1164,6 +1184,108 @@ struct Main {
             commands(at: commandLog).filter { $0["command"] as? String == command }
         }
         waitEdit("edit model ready") { model.canSetResource && !model.busy }
+
+        let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 450),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        draftWindow.isReleasedWhenClosed = false
+        let draftHost = NSHostingView(rootView: Hades2ResourcesSection(model: model)
+            .environmentObject(localization).trainerTheme(.standard))
+        draftWindow.contentView = draftHost
+        func materialField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.placeholderString == localization.string("host.amount") {
+                return field
+            }
+            return view.subviews.lazy.compactMap { materialField(in: $0) }.first
+        }
+        waitEdit("native Hades II material field ready") {
+            draftHost.layoutSubtreeIfNeeded()
+            return materialField(in: draftHost)?.stringValue == "17"
+        }
+        let field = materialField(in: draftHost)!
+        field.selectText(nil)
+        guard let nativeEditor = field.currentEditor() as? NSTextView else { fail("material editor did not acquire focus") }
+        nativeEditor.insertText("345", replacementRange: NSRange(location: 0, length: nativeEditor.string.count))
+        let holdMaterial = worker.deletingPathExtension().appendingPathExtension("hold_material_refresh")
+        let releaseMaterial = worker.deletingPathExtension().appendingPathExtension("release_material_refresh")
+        let beforeStatus = sent("status").count
+        let beforeMaterialWrites = sent("set_resource").count
+        try Data("18".utf8).write(to: holdMaterial)
+        model.refreshFromHost()
+        waitEdit("material status held") { model.busy && sent("status").count == beforeStatus + 1 }
+        draftHost.layoutSubtreeIfNeeded()
+        let blockedDuringMaterialRefresh = !field.isEnabled
+        let beforeMaterialLocks = sent("lock_resource").count
+        model.lockResource("MetaCurrency", locked: true)
+        try Data().write(to: releaseMaterial)
+        waitEdit("material status changed its observation") {
+            !model.busy && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 18
+        }
+        try FileManager.default.removeItem(at: holdMaterial)
+        try FileManager.default.removeItem(at: releaseMaterial)
+        draftHost.layoutSubtreeIfNeeded()
+        let materialDraft = field.currentEditor()?.string ?? field.stringValue
+        check(blockedDuringMaterialRefresh && field.isEnabled && materialDraft == "345",
+              "material refresh UI did not match admission or retain 345: blocked=\(blockedDuringMaterialRefresh), draft=\(materialDraft)")
+        check(sent("set_resource").count == beforeMaterialWrites && sent("lock_resource").count == beforeMaterialLocks,
+              "a material mutation escaped the held status request")
+        check(draftWindow.makeFirstResponder(field), "could not refocus the retained material draft")
+        check(field.currentEditor()?.string == "345" && draftWindow.makeFirstResponder(nil),
+              "could not complete the retained Hades II material draft")
+        waitEdit("retained Hades II material draft committed once") {
+            !model.busy && sent("set_resource").count == beforeMaterialWrites + 1
+                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 345
+        }
+        check(draftWindow.makeFirstResponder(field), "replacement control could not focus the material field")
+        guard let retiredEditor = field.currentEditor() as? NSTextView else { fail("missing replacement-control editor") }
+        retiredEditor.insertText("456", replacementRange: NSRange(location: 0, length: retiredEditor.string.count))
+        let beforeSecondStatus = sent("status").count
+        try Data("19".utf8).write(to: holdMaterial)
+        model.refreshFromHost()
+        waitEdit("replacement control status held") {
+            draftHost.layoutSubtreeIfNeeded()
+            return model.busy && !field.isEnabled && field.currentEditor() == nil
+                && sent("status").count == beforeSecondStatus + 1
+        }
+        try Data().write(to: releaseMaterial)
+        waitEdit("replacement control still had a paused draft") {
+            draftHost.layoutSubtreeIfNeeded()
+            return !model.busy && field.isEnabled && field.currentEditor() == nil && field.stringValue == "456"
+                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
+        }
+        try FileManager.default.removeItem(at: holdMaterial)
+        try FileManager.default.removeItem(at: releaseMaterial)
+        model.applyBackendPayload(["connected": true, "pid": 6100])
+        waitEdit("replacement retired the paused material draft") {
+            draftHost.layoutSubtreeIfNeeded()
+            return field.currentEditor() == nil && field.stringValue == "19"
+        }
+        check(draftWindow.makeFirstResponder(field) && draftWindow.makeFirstResponder(nil),
+              "could not focus and leave the fresh material observation")
+        check(sent("set_resource").count == beforeMaterialWrites + 1,
+              "retired material draft wrote to its replacement")
+        check(draftWindow.makeFirstResponder(field), "mutation control could not focus the material field")
+        guard let mutationEditor = field.currentEditor() as? NSTextView else { fail("missing mutation-control editor") }
+        mutationEditor.insertText("555", replacementRange: NSRange(location: 0, length: mutationEditor.string.count))
+        let holdMutation = worker.deletingPathExtension().appendingPathExtension("hold_material_mutation")
+        let releaseMutation = worker.deletingPathExtension().appendingPathExtension("release_material_mutation")
+        let beforeMutation = sent("set_desired").count
+        try Data("20".utf8).write(to: holdMutation)
+        model.performShortcut(.resourceMultiplierEnabled)
+        waitEdit("material mutation shortcut dispatched") {
+            draftHost.layoutSubtreeIfNeeded()
+            return model.busy && !field.isEnabled && sent("set_desired").count == beforeMutation + 1
+        }
+        try Data().write(to: releaseMutation)
+        waitEdit("material mutation returned a new observation") {
+            draftHost.layoutSubtreeIfNeeded()
+            return !model.busy && field.isEnabled
+                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 20
+        }
+        check(draftWindow.makeFirstResponder(field) && draftWindow.makeFirstResponder(nil),
+              "could not focus and leave the material field after mutation")
+        check(field.stringValue == "20" && sent("set_resource").count == beforeMaterialWrites + 1,
+              "mutating shortcut retained or wrote the stale material draft")
+        draftWindow.close()
 
         // Capability-scoped workbenchSearch availability.
         guard let searchCatalog = Hades2GameModule.workbenchSearch(model: model) else {
