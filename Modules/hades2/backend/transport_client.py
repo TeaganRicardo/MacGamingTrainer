@@ -26,7 +26,9 @@ from core.mailbox_rendezvous import (
     rendezvous_socket_path,
     slice_uuid_bytes,
 )
+from core.runtime_recovery import ProcessLifetime, identified_start
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
+from core.target_probe import BoundedCommandTimeoutError
 
 from .config import (
     BACKEND_ROOT,
@@ -37,6 +39,7 @@ from .config import (
 )
 from .mailbox import Hades2CommandMailbox
 from .operation_budgets import LUA_EXPRESSION_TIMEOUT_SECONDS
+from .recovery import process_identity
 
 
 _WORKER_PROTOCOL_VERSION = 1
@@ -55,6 +58,19 @@ _TERMINAL_CLEANUP_METHODS = frozenset(
         "transport.close",
     }
 )
+
+_ATTACHING_METHODS = frozenset({"transport.attach", "transport.bootstrap_mailbox", "time_warp.attached"})
+
+
+def _worker_released_target(state):
+    return (
+        isinstance(state, dict)
+        and "pid" in state
+        and state["pid"] is None
+        and state.get("cleanupPending") is False
+        and "pendingResumePid" in state
+        and state["pendingResumePid"] is None
+    )
 
 
 class _LLDBWorkerClient:
@@ -89,6 +105,7 @@ class _LLDBWorkerClient:
             env=environment,
             reply_timeout_seconds=LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS,
             child_owns_cleanup=True,
+            child_cleanup_pending=False,
         )
 
     @property
@@ -144,6 +161,8 @@ class _LLDBWorkerClient:
         raise raised from error
 
     def _request(self, method, params=None):
+        if method in _ATTACHING_METHODS and isinstance(self._sidecar, JsonLineSidecarClient):
+            self._sidecar.protect_child_cleanup()
         try:
             return self._sidecar.request(
                 method,
@@ -153,7 +172,7 @@ class _LLDBWorkerClient:
             )
         except (SidecarStartError, SidecarTerminalError) as error:
             if method == "transport.attach" and isinstance(error, SidecarTerminalError) and not error.outcome_unknown:
-                # The worker was terminated without acknowledging a pre-session
+                # The worker exited or lost its IPC without acknowledging a pre-session
                 # attach. No Lua or Time Warp mutation crossed this IPC seam.
                 # Only a *later explicit attach* may create a fresh worker.
                 self._initial_attach_reply_lost = True
@@ -240,10 +259,20 @@ class _LLDBWorkerClient:
         error = response.get("error")
         if error is not None and not isinstance(error, dict):
             self._protocol_failure(method, f"Malformed worker error: {error!r}")
+        state = response.get("state")
+        released = _worker_released_target(state)
+        if (
+            method == "transport.bootstrap_mailbox"
+            and error is None
+            and (response.get("result") is not True or not released)
+        ):
+            self._protocol_failure(method, "Mailbox bootstrap did not confirm debugger release")
+        if released and isinstance(self._sidecar, JsonLineSidecarClient):
+            self._sidecar.confirm_child_cleanup()
         # A method can fail after changing the attachment. Adopt the worker's
         # authoritative observation before propagating either result or error.
         if self._on_state is not None:
-            self._on_state(response.get("state"))
+            self._on_state(state)
         if error is not None:
             raised = AdapterError(
                 str(error.get("code") or "debugger_error"),
@@ -259,7 +288,7 @@ class _LLDBWorkerClient:
             raise raised
         if method == "transport.attach":
             self._initial_attach_reply_lost = False
-        return response.get("result"), response.get("state")
+        return response.get("result"), state
 
     def reopen_after_initial_attach_loss(self):
         """Discard a dead pre-session worker on the next explicit attach only."""
@@ -267,9 +296,11 @@ class _LLDBWorkerClient:
             not self._initial_attach_reply_lost
             or self._terminal_error is None
             or self._terminal_error.code != "restart_required"
+            or isinstance(self._sidecar, JsonLineSidecarClient)
+            and self._sidecar.cleanup_quarantined
         ):
             return False
-        # Generic sidecar loss already terminated the old worker. A fresh
+        # The old worker is gone or its debugger release was confirmed. A fresh
         # attach must independently pass the native debugger's ownership and
         # permission checks; we do not assume that a prior attach completed.
         self._sidecar.close()
@@ -320,6 +351,11 @@ class Hades2LuaTransport:
         self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
         self._direct_client = None
         self._direct_mailbox = None
+        self._direct_lifetime = None
+        self._bootstrap_guard = None
+
+    def set_bootstrap_guard(self, guard):
+        self._bootstrap_guard = guard
 
     def _adopt_state(self, state):
         if not isinstance(state, dict):
@@ -416,13 +452,40 @@ class Hades2LuaTransport:
         except AdapterError:
             return False
 
+    def _bootstrap_mailbox(self, pid, socket_path):
+        bootstrapped = self._call("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(socket_path)})
+        if (
+            bootstrapped is not True
+            or self.pid is not None
+            or self.cleanup_pending
+            or self.pending_resume_pid is not None
+        ):
+            raise AdapterError(
+                "outcome_unknown",
+                "hades2.error.outcomeUnknownGeneric",
+                diagnostic="Mailbox bootstrap did not confirm debugger release",
+            )
+
+    def _process_lifetime(self, pid):
+        try:
+            return ProcessLifetime(pid, identified_start(process_identity(pid)))
+        except BoundedCommandTimeoutError:
+            return ProcessLifetime(pid, None)
+
     def attach(self, pid, *, recover_lost_attach=False):
+        lifetime = None
         if self._direct_client is not None:
             if self.pid == pid and self.alive():
-                if self.tainted:
-                    raise AdapterError("restart_required", "hades2.error.restartRequired")
-                self.last_attach_profile = {"reused": True, "warmRendezvous": True, "total": 0.0}
-                return
+                lifetime = self._process_lifetime(pid)
+                if lifetime.identity is None:
+                    raise AdapterError(
+                        "disconnected", "hades2.error.notAttached", diagnostic="Cannot verify target process start"
+                    )
+                if self._direct_lifetime is not None and lifetime.same(self._direct_lifetime):
+                    if self.tainted:
+                        raise AdapterError("restart_required", "hades2.error.restartRequired")
+                    self.last_attach_profile = {"reused": True, "warmRendezvous": True, "total": 0.0}
+                    return
             self.detach()
         if recover_lost_attach and self.pid is None and not self._tainted:
             # Only a deliberate user connection can replace the terminal worker.
@@ -432,27 +495,32 @@ class Hades2LuaTransport:
         if client is None:
             self._call("transport.attach", {"pid": pid})
             return
+        lifetime = lifetime or self._process_lifetime(pid)
+        if lifetime.identity is None:
+            self._call("transport.attach", {"pid": pid})
+            return
         try:
             ping = client.ping()
-        except (RendezvousMismatchError, RendezvousProtocolError) as exc:
+        except RendezvousMismatchError as exc:
             raise AdapterError(
                 "incompatible", "hades2.error.commandConnectionUnavailable", diagnostic=str(exc)
             ) from exc
+        except (OSError, RendezvousProtocolError):
+            # PING is read-only. The debugger path still verifies the game image
+            # before acting. Failures after bootstrap or slot transfer do not fall back.
+            self._call("transport.attach", {"pid": pid})
+            return
         if ping is None:
-            bootstrapped = self._call(
-                "transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(client.socket_path)}
-            )
-            if bootstrapped is not True or self.pid is not None or self.cleanup_pending:
-                raise AdapterError(
-                    "restart_required",
-                    "hades2.error.restartRequired",
-                    diagnostic="Mailbox bootstrap did not confirm debugger release",
-                )
+            if self._bootstrap_guard is None:
+                self._bootstrap_mailbox(pid, client.socket_path)
+            else:
+                self._bootstrap_guard(pid, lambda: self._bootstrap_mailbox(pid, client.socket_path))
         elif ping.tainted:
             self._tainted = True
             raise AdapterError("restart_required", "hades2.error.restartRequired")
         self._install_direct_slot(pid, client)
         self._direct_client = client
+        self._direct_lifetime = lifetime
         self.pid = pid
         self.last_attach_profile = {
             **(self.last_attach_profile if ping is None else {}),
@@ -482,6 +550,7 @@ class Hades2LuaTransport:
                 self._direct_mailbox.close()
                 self._direct_mailbox = None
             self._direct_client = None
+            self._direct_lifetime = None
             self.pid = None
             self._tainted = False
             return

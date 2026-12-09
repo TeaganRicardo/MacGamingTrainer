@@ -28,6 +28,7 @@ from .operation_budgets import (
     REPLAY_EXPRESSION_TIMEOUT_SECONDS,
     TRAIT_TRAY_HANDOFF_TIMEOUT_SECONDS,
 )
+from .recovery import BOOTSTRAP_MAILBOX_METHOD
 
 
 TransportError = AdapterError
@@ -132,6 +133,9 @@ class Hades2ResidentSession:
     def __init__(self, transport, bootstrap=None, game_path=None, recovery=None):
         self._transport = transport
         self._recovery = recovery
+        set_bootstrap_guard = getattr(transport, "set_bootstrap_guard", None)
+        if recovery is not None and set_bootstrap_guard is not None:
+            set_bootstrap_guard(self._guard_bootstrap)
         if bootstrap is None:
             bootstrap = (Path(__file__).with_name("runtime") / "hades.lua").read_text()
         self._bootstrap = resident_source(bootstrap)
@@ -185,6 +189,27 @@ class Hades2ResidentSession:
         This exposes the semantic capability, not bootstrap/catalog bookkeeping.
         """
         return self._connection_error is None and self._generation_ready
+
+    def _guard_bootstrap(self, pid, operation):
+        pending = self._recovery.begin(pid, BOOTSTRAP_MAILBOX_METHOD)
+        try:
+            result = operation()
+        except AdapterError as error:
+            if (
+                error.code not in ('outcome_unknown', 'restart_required', 'restore_failed', 'recovery_failed')
+                and not self.transport_tainted
+                and not self.cleanup_pending
+                and self.pending_resume_pid is None
+            ):
+                self._recovery.require_current(pending, pid)
+                self._recovery.complete(pending)
+            raise
+        # The worker has explicitly acknowledged debugger release. Confirm
+        # before retirement so a disk failure cannot relabel a known receipt.
+        self._recovery.require_current(pending, pid)
+        self._recovery.confirm(pending, {'actionOutcome': 'completed'})
+        self._recovery.complete(pending)
+        return result
 
     def attach(self, pid, *, recover_lost_attach=False):
         if recover_lost_attach:

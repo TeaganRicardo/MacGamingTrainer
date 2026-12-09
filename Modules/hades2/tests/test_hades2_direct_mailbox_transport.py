@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError
-from core.mailbox_rendezvous import MGT_RDV_OK, RendezvousMismatchError, RendezvousPing
+from core.mailbox_rendezvous import MGT_RDV_OK, RendezvousMismatchError, RendezvousPing, RendezvousProtocolError
 from games.hades2 import transport_client
 
 pid = os.getpid()
@@ -68,5 +68,59 @@ with patch.object(mismatch, "_rendezvous_client", return_value=forged), patch.ob
     assert_error(lambda: mismatch.attach(pid), "incompatible")
     forged.install_slot.assert_not_called()
     rpc.assert_not_called()
+
+def test_pid_reuse_replaces_direct_mailbox():
+    transport = transport_client.Hades2LuaTransport()
+    old_lease, new_lease = Mock(tainted=False), Mock(tainted=False)
+    socket_client = Mock(socket_path=path)
+    socket_client.ping.return_value = RendezvousPing(pid, ready=True, tainted=False)
+    socket_client.install_slot.return_value = (MGT_RDV_OK, "")
+    with (
+        patch.object(transport, "_rendezvous_client", return_value=socket_client),
+        patch.object(transport_client, "process_identity", side_effect=["old", "old", None, "new"]),
+        patch.object(transport_client, "Hades2CommandMailbox", side_effect=[old_lease, new_lease]),
+    ):
+        transport.attach(pid)
+        transport.attach(pid)
+        assert transport.last_attach_profile["reused"]
+        socket_client.install_slot.assert_called_once_with(old_lease)
+        assert_error(lambda: transport.attach(pid), "disconnected")
+        old_lease.close.assert_not_called()
+        transport.attach(pid)
+        old_lease.close.assert_called_once_with()
+        assert socket_client.install_slot.call_count == 2
+        socket_client.install_slot.assert_called_with(new_lease)
+        transport.detach()
+
+
+def test_fallback_is_limited_to_read_only_probe():
+    for error in (TimeoutError("ping timed out"), RendezvousProtocolError("protocol not established")):
+        transport = transport_client.Hades2LuaTransport()
+        socket_client = Mock()
+        socket_client.ping.side_effect = error
+        with (
+            patch.object(transport, "_rendezvous_client", return_value=socket_client),
+            patch.object(transport, "_call") as rpc,
+        ):
+            transport.attach(pid)
+            rpc.assert_called_once_with("transport.attach", {"pid": pid})
+            socket_client.install_slot.assert_not_called()
+
+    transport = transport_client.Hades2LuaTransport()
+    socket_client = Mock(socket_path=path)
+    socket_client.ping.return_value = None
+    socket_client.install_slot.side_effect = RendezvousProtocolError("slot reply lost")
+    with (
+        patch.object(transport, "_rendezvous_client", return_value=socket_client),
+        patch.object(transport, "_call", return_value=True) as rpc,
+        patch.object(transport_client, "Hades2CommandMailbox") as mailbox,
+    ):
+        assert_error(lambda: transport.attach(pid), "incompatible")
+        rpc.assert_called_once_with("transport.bootstrap_mailbox", {"pid": pid, "socketPath": str(path)})
+        mailbox.return_value.close.assert_called_once_with()
+
+
+test_pid_reuse_replaces_direct_mailbox()
+test_fallback_is_limited_to_read_only_probe()
 
 print("hades2_direct_mailbox_transport_ok")

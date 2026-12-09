@@ -188,11 +188,13 @@ class MailboxRendezvousClient:
             magic, version, status, resp_flags, u32_value, diag_len, _reserved, resp_dylib, resp_game = (
                 _RESPONSE_STRUCT.unpack(raw_resp)
             )
-            if magic != MGT_RDV_MAGIC or version != MGT_RDV_VERSION or diag_len > _MAX_DIAG_BYTES:
+            if magic != MGT_RDV_MAGIC or version != MGT_RDV_VERSION:
                 raise RendezvousProtocolError("Malformed rendezvous response header")
-            diagnostic = _recv_exact(sock, diag_len).decode("utf-8", errors="replace") if diag_len else ""
             if status == MGT_RDV_MISMATCH or resp_dylib != self.dylib_uuid_bytes or resp_game != self.game_uuid_bytes:
-                raise RendezvousMismatchError(diagnostic or "Target rendezvous identity mismatch")
+                raise RendezvousMismatchError("Target rendezvous identity mismatch")
+            if diag_len > _MAX_DIAG_BYTES:
+                raise RendezvousProtocolError("Malformed rendezvous diagnostic length")
+            diagnostic = _recv_exact(sock, diag_len).decode("utf-8", errors="replace") if diag_len else ""
             return status, resp_flags, u32_value, diagnostic
         finally:
             sock.close()
@@ -201,10 +203,12 @@ class MailboxRendezvousClient:
         """Probe the target rendezvous socket. Returns None if absent or refused."""
         try:
             status, flags, pid, diagnostic = self._roundtrip(opcode=MGT_RDV_PING, timeout=timeout)
-        except OSError:
+        except (FileNotFoundError, ConnectionRefusedError):
             return None
-        if status != MGT_RDV_OK or pid != self.target_pid:
-            raise RendezvousProtocolError(diagnostic or f"Unexpected rendezvous ping pid={pid}")
+        if status != MGT_RDV_OK:
+            raise RendezvousProtocolError(diagnostic or f"Unexpected rendezvous ping status={status}")
+        if pid != self.target_pid:
+            raise RendezvousMismatchError(f"Unexpected rendezvous ping pid={pid}")
         return RendezvousPing(
             pid=pid,
             ready=bool(flags & MGT_RDV_RESP_READY),

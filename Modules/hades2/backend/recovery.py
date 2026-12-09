@@ -15,6 +15,9 @@ from core.target_probe import bounded_run
 from .operation_budgets import PROCESS_QUERY_TIMEOUT_SECONDS
 
 
+BOOTSTRAP_MAILBOX_METHOD = 'transport.bootstrap_mailbox'
+
+
 def process_identity(pid):
     return identify_process(pid, PROCESS_QUERY_TIMEOUT_SECONDS, run=bounded_run)
 
@@ -95,13 +98,21 @@ class Hades2RecoveryJournal:
 
     def bind(self, pid):
         identity = identified_start(self.identity_provider(pid))
-        self._journal.prepare(ProcessLifetime(pid, identity), allow_confirmed=True)
+        lifetime = ProcessLifetime(pid, identity)
+        try:
+            self._journal.prepare(lifetime, allow_confirmed=True)
+        except AdapterError as error:
+            if error.code == 'outcome_unknown':
+                pending = self._journal.describe(lifetime)
+                if pending is not None and pending['method'] == BOOTSTRAP_MAILBOX_METHOD:
+                    raise _recovery_error('lifetime') from error
+            raise
         self.lifetime = (pid, identity)
         self.ready = False
         self.superseded = False
 
     def _allows_confirmed(self, method):
-        return method == 'status' or self.ready
+        return method in ('status', BOOTSTRAP_MAILBOX_METHOD) or self.ready
 
     def guard(self, pid, method):
         if self.superseded or type(pid) is not int or pid <= 0:
