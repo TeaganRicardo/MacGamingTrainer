@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
@@ -28,6 +29,7 @@ from core.mailbox_rendezvous import (  # noqa: E402
     MGT_RDV_UNAUTHORIZED,
     MailboxRendezvousClient,
     RendezvousMismatchError,
+    RendezvousNotSentError,
     parse_uuid_bytes,
     pid_alive,
     slice_uuid_bytes,
@@ -259,6 +261,141 @@ def test_disconnect_refuses_reset_lease_after_process_identity_changes(directory
     runtime.sidecar.close()
 
 
+def owner_process(directory, socket_path, target_pid, library, mode):
+    client = MailboxRendezvousClient(
+        socket_path, target_pid,
+        dylib_uuid_bytes=slice_uuid_bytes(library, architecture="x86_64"),
+        game_uuid_bytes=parse_uuid_bytes(SUPPORTED_BUILD["uuid"]),
+    )
+    mailbox = HadesCommandMailbox(library, target_pid, alive=lambda: pid_alive(target_pid))
+    assert client.install_slot(mailbox) == (MGT_RDV_OK, "")
+    runtime = _connected_runtime(directory, client, mailbox)
+
+    def stop_before_durable_receipt(*_args):
+        assert runtime.recovery.path.exists()
+        print("owner ready", flush=True)
+        sys.stdin.read()
+        raise AssertionError("owner must be stopped before durable acknowledgement")
+
+    if mode == "unacknowledged":
+        with patch.object(runtime.recovery, "confirm", side_effect=stop_before_durable_receipt):
+            runtime.set_game_speed(3.0)
+    else:
+        speed = 4.0 if mode == "replacement" else 3.0
+        assert runtime.set_game_speed(speed) == speed
+        assert not runtime.recovery.path.exists()
+        if mode == "not_sent":
+            with patch.object(client, "control", side_effect=RendezvousNotSentError("not published")):
+                try:
+                    runtime.set_game_speed(4.0)
+                except AdapterError as error:
+                    assert error.code == "not_connected", error.code
+                else:
+                    raise AssertionError("unreachable request was reported as applied")
+            assert not runtime.recovery.path.exists()
+            assert not runtime.sidecar._transport.tainted
+        elif mode == "lost":
+            original_control = client.control
+
+            def lose_reply(*args, **kwargs):
+                reply = original_control(*args, **kwargs)
+                assert reply.f64_value == 4.0
+                raise TimeoutError("discarded received native result")
+
+            with patch.object(client, "control", side_effect=lose_reply):
+                try:
+                    runtime.set_game_speed(4.0)
+                except AdapterError as error:
+                    assert error.code == "outcome_unknown", error.code
+                else:
+                    raise AssertionError("lost result was reported as applied")
+            assert runtime.recovery.path.exists()
+            assert runtime.sidecar._transport.tainted
+        print("owner ready", flush=True)
+        if mode == "retire":
+            assert sys.stdin.readline() == "retire\n"
+            mailbox.close()  # Release the lease but keep the old process alive.
+            print("lease retired", flush=True)
+        sys.stdin.read()
+
+
+def test_clock_owner_exit(host_bin, library, directory, mode, before_exit, after_exit):
+    directory.mkdir()
+    # A short socket path is required even under a long CI scratch root.
+    with tempfile.TemporaryDirectory(prefix="mgt-h1-eof-", dir="/tmp") as short_dir:
+        socket_path = Path(short_dir) / "ts.sock"
+        target = subprocess.Popen(
+            ["arch", "-x86_64", str(host_bin), str(library), str(socket_path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        owners = []
+
+        def start_owner(owner_dir, owner_mode):
+            owner_dir.mkdir()
+            owner = subprocess.Popen(
+                [sys.executable, __file__, "--speed-owner", str(owner_dir), str(socket_path),
+                 str(target.pid), str(library), owner_mode],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                env={**os.environ, "TMPDIR": str(owner_dir)},
+            )
+            owners.append(owner)
+            assert read_fixture_line(
+                owner.stdout, deadline=time.monotonic() + 5.0, description=owner_mode + " owner ready"
+            ) == "owner ready"
+            return owner
+
+        try:
+            read_fixture_line(target.stdout, deadline=time.monotonic() + 5.0, description="EOF target ready")
+            owner = start_owner(directory / "original", "retire" if mode == "replaced" else mode)
+
+            def observed():
+                target.stdin.write("s")
+                target.stdin.flush()
+                return float.fromhex(read_fixture_line(
+                    target.stdout, deadline=time.monotonic() + 2.0, description=mode + " clock readback"
+                ))
+
+            assert observed() == before_exit, mode
+            if mode == "replaced":
+                owner.stdin.write("retire\n")
+                owner.stdin.flush()
+                assert read_fixture_line(
+                    owner.stdout, deadline=time.monotonic() + 2.0, description="old lease retirement"
+                ) == "lease retired"
+                replacement = start_owner(directory / "replacement", "replacement")
+                assert observed() == after_exit and replacement.poll() is None
+            owner.kill()  # Never invoke voluntary disconnect or Python close.
+            owner.wait(timeout=3.0)
+            if after_exit == 1.0:
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and observed() != 1.0:
+                    time.sleep(0.01)
+                assert observed() == 1.0, mode
+            else:
+                # Observe across multiple native 50 ms owner-exit checks.
+                deadline = time.monotonic() + 0.25
+                while time.monotonic() < deadline:
+                    assert observed() == after_exit, mode
+                    time.sleep(0.01)
+        finally:
+            for owner in owners:
+                if owner.poll() is None:
+                    owner.kill()
+                    owner.wait(timeout=3.0)
+            target.terminate()
+            try:
+                target.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                target.kill()
+                target.wait(timeout=2.0)
+
+
+if "--speed-owner" in sys.argv:
+    directory, socket_path, target, library, mode = sys.argv[2:]
+    owner_process(Path(directory), Path(socket_path), int(target), Path(library), mode)
+    raise SystemExit(0)
+
+
 if "--worker" not in sys.argv:
     launch_fixture(
         [sys.executable, str(Path(__file__).resolve()), "--worker"],
@@ -485,5 +622,14 @@ print(client.control(
             proc.kill()
             proc.wait(timeout=2.0)
         shutil.rmtree(rdv_dir, ignore_errors=True)
+
+    for mode, before_exit, after_exit in (
+        ("confirmed", 3.0, 1.0),
+        ("not_sent", 3.0, 1.0),
+        ("replaced", 3.0, 4.0),
+        ("unacknowledged", 3.0, 3.0),
+        ("lost", 4.0, 4.0),
+    ):
+        test_clock_owner_exit(host_bin, dylib_path, tmp / mode, mode, before_exit, after_exit)
 
 print("hades_rendezvous_time_scale_macos_ok")

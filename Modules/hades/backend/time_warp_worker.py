@@ -43,6 +43,12 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
                 value = params.get('value')
                 reset = type(value) in (int, float) and value == 1
                 speed = self.time_warp.reset() if reset else self.time_warp.set_speed(value)
+                receipt = getattr(self.transport, 'pending_speed_sequence', None)
+                if receipt is not None:
+                    # Core-style acknowledgment occurs only after the caller
+                    # has durably recorded this exact native receipt.
+                    self._pending_ack_id = f'native-speed-{receipt}'
+                    self._pending_ack_method = method
             return {'connected': True, 'pid': self.transport.pid, 'gameSpeed': speed}
         if method == 'disconnect':
             observed_speed = None

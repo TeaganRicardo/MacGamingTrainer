@@ -34,8 +34,8 @@ from .simulation_time_warp import HadesSimulationTimeWarp
 _MGT_H1_TS_CURRENT = 1
 _MGT_H1_TS_SET = 2
 _MGT_H1_TS_RESET = 3
+_MGT_H1_TS_ACK_SPEED = 4
 
-_H1_TS_RES_OK = 0
 _H1_TS_RES_INCOMPATIBLE = 1
 _H1_TS_RES_RUNTIME_NOT_READY = 2
 _H1_TS_RES_VERIFY_FAILED = 3
@@ -77,6 +77,7 @@ class _DirectHadesMailbox:
         self._tainted_pid = None
         self._lifetime = None
         self.speed_changed = False
+        self.pending_speed_sequence = None
         self.pid = None
         self.executable = None
         self.last_mailbox_profile = {}
@@ -93,7 +94,11 @@ class _DirectHadesMailbox:
 
     @property
     def pending_acknowledgement_sequence(self):
-        return getattr(self._mailbox, '_pending_sequence', None)
+        return self.pending_speed_sequence or getattr(self._mailbox, '_pending_sequence', None)
+
+    @property
+    def has_pending_acknowledgement(self):
+        return self.pending_acknowledgement_sequence is not None
 
     def alive(self):
         return self.pid is not None and pid_alive(self.pid)
@@ -213,6 +218,23 @@ class _DirectHadesMailbox:
         return result
 
     def acknowledge_result(self):
+        receipt = self.pending_speed_sequence
+        if receipt is not None:
+            try:
+                mailbox = self._mailbox
+                reply = self._client.control(
+                    _MGT_H1_TS_ACK_SPEED,
+                    struct.pack('<I', receipt),
+                    hi=mailbox.generation_hi,
+                    lo=mailbox.generation_lo,
+                )
+                if reply.status != MGT_RDV_OK or reply.tainted:
+                    raise _failure('restart_required', 'commandResultConnectionLost', reply.diagnostic)
+            except BaseException:
+                self.tainted = True
+                raise
+            self.pending_speed_sequence = None
+            return
         if self._mailbox is not None:
             try:
                 self._mailbox.acknowledge()
@@ -251,6 +273,7 @@ class _DirectHadesMailbox:
         self._client = None
         self._lifetime = None
         self.speed_changed = False
+        self.pending_speed_sequence = None
         self.pid = None
         self.executable = None
 
@@ -298,15 +321,20 @@ class _HadesRendezvousTimeWarp:
             raise _failure('outcome_unknown', 'outcomeUnknown', str(exc)) from exc
 
         code = reply.u32_value
+        if reply.status == MGT_RDV_OK and not reply.tainted:
+            value = float(reply.f64_value)
+            if subop == _MGT_H1_TS_SET and value != 1.0:
+                if not code:
+                    self.transport.tainted = True
+                    raise _failure('outcome_unknown', 'outcomeUnknown', 'Hades speed receipt is missing')
+                self.transport.pending_speed_sequence = code
+            return 0.0 if value == 0.0 else value
         if code == _H1_TS_RES_OUTCOME_UNKNOWN:
             self.transport.tainted = True
             raise _failure('outcome_unknown', 'outcomeUnknown', reply.diagnostic)
         if reply.tainted or code == _H1_TS_RES_TAINTED or reply.status == MGT_RDV_RESTART_REQUIRED:
             self.transport.tainted = True
             raise _failure('restart_required', 'restartRequired', reply.diagnostic)
-        if code == _H1_TS_RES_OK and reply.status == MGT_RDV_OK:
-            value = float(reply.f64_value)
-            return 0.0 if value == 0.0 else value
         if allow_inactive_lease and reply.status == MGT_RDV_UNAUTHORIZED:
             # Native authorization refused before the speed handler ran.
             return None
