@@ -205,6 +205,8 @@ class _SidecarTimeWarp:
         self.transport = transport
         self._legacy = legacy_factory()
         self._target = None
+        self._pending_receipt = None
+        self._sequence = 0
 
     def _request(self, method, params=None, *, allow_start=False):
         self._legacy.reply_timeout_seconds = SIDECAR_DEFAULT_TIMEOUT_SECONDS
@@ -216,7 +218,7 @@ class _SidecarTimeWarp:
         )
         if 'error' in response:
             raise _worker_error(response['error'])
-        return response['result']
+        return response.get('result')
 
     def _speed(self, method, params=None):
         target = (self.transport.pid, self.transport.executable)
@@ -226,7 +228,37 @@ class _SidecarTimeWarp:
             pid, executable = target
             self._request('attach_time_warp', {'pid': pid, 'executable': executable}, allow_start=True)
             self._target = target
-        return self._request(method, params)['gameSpeed']
+        result = self._request(method, params)
+        if method == 'time_warp.set_speed':
+            speed = result.get('gameSpeed') if isinstance(result, dict) else None
+            receipt = result.get('speedReceipt') if isinstance(result, dict) else None
+            if (
+                type(speed) not in (int, float)
+                or not 0.0 <= speed <= 10.0
+                or not isinstance(receipt, str)
+                or not receipt
+                or result.get('connected') is not True
+                or type(result.get('pid')) is not int
+                or result['pid'] != target[0]
+            ):
+                raise SidecarTerminalError('Invalid Hades Time Warp receipt', outcome_unknown=True)
+            self._sequence += 1
+            self._pending_receipt = receipt
+        return result['gameSpeed']
+
+    def pending_ack(self, method):
+        if self._pending_receipt is None:
+            return None
+        return {'sequence': self._sequence, 'ackId': self._pending_receipt, 'method': method}
+
+    def acknowledge(self):
+        # The caller has durably confirmed the completed mutation. Until this
+        # message reaches the child, EOF must not trigger another clock write.
+        acknowledged = self._request('time_warp.acknowledge_speed', {'receipt': self._pending_receipt})
+        if not isinstance(acknowledged, dict) or acknowledged.get('acknowledged') is not True:
+            raise SidecarTerminalError('Invalid Hades Time Warp acknowledgement', outcome_unknown=True)
+        self._pending_receipt = None
+        return acknowledged
 
     def current_speed(self):
         return self._speed('time_warp.current_speed')
@@ -261,6 +293,7 @@ class DirectHadesSidecar:
         self.started = False
         self.terminal = False
         self.reply_timeout_seconds = SIDECAR_CONNECT_TIMEOUT_SECONDS
+        self._speed_ack = None
 
     def _request_fallback(self, method, params, *, allow_start, outcome_unknown_on_loss):
         self._fallback.reply_timeout_seconds = self.reply_timeout_seconds
@@ -289,7 +322,14 @@ class DirectHadesSidecar:
             )
         self.started = True
         try:
-            result = self._worker.dispatch(method, params or {})
+            if self._speed_ack is not None:
+                if method != 'acknowledge_result' or params != self._speed_ack:
+                    raise _failure('restart_required', 'commandResultConnectionLost')
+                result = self._worker.time_warp.acknowledge()
+                self._speed_ack = None
+            else:
+                result = self._worker.dispatch(method, params or {})
+                self._speed_ack = self._worker.time_warp.pending_ack(method)
         except _RendezvousUnavailable:
             if method != 'connect':
                 raise
@@ -309,7 +349,15 @@ class DirectHadesSidecar:
             raise
         except Exception as error:
             return {'error': error_payload(error), 'state': self._worker.state()}
-        return {'result': result, 'state': self._worker.state()}
+        state = self._worker.state()
+        if self._speed_ack is not None:
+            state.update(
+                ackPending=True,
+                ackSequence=self._speed_ack['sequence'],
+                ackId=self._speed_ack['ackId'],
+                ackMethod=self._speed_ack['method'],
+            )
+        return {'result': result, 'state': state}
 
     def close(self):
         if self.terminal:
@@ -319,8 +367,8 @@ class DirectHadesSidecar:
         if self._fallback is not None:
             self._fallback.close()
         try:
-            # The normal disconnect verified the reset. Closing the speed
-            # sidecar must not issue another command after a lost reply.
+            # EOF lets the child clean up its own confirmed clock state.
+            # It must not issue another write over an unacknowledged result.
             self._worker.time_warp.close()
         finally:
             self._transport.close()

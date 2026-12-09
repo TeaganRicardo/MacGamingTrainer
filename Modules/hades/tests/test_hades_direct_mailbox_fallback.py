@@ -13,7 +13,6 @@ from core.sidecar import SidecarTerminalError
 from games.hades import direct_mailbox
 from games.hades.client import HadesRuntimeClient
 from games.hades.recovery import HadesRecoveryJournal
-from games.hades.time_warp_worker import HadesTimeWarpWorker
 
 
 class LegacyWorker:
@@ -83,32 +82,5 @@ with tempfile.TemporaryDirectory(prefix='hades-direct-fallback-') as temp:
         assert_error('restart_required', client_for(calls, journal).connect, 42, '/fixture/Hades')
         assert calls == ['bootstrap_mailbox'], calls
 
-
-# An EOF on the speed-only worker could mean that the Backend lost the
-# previous reset reply. Only explicit, verified disconnect resets the clock.
-class AttachedTarget:
-    def attach(self, pid, executable, *, prepare_mailbox):
-        assert (pid, executable, prepare_mailbox) == (42, '/fixture/Hades', False)
-
-    def alive(self):
-        return True
-
-    def close(self):
-        self.closed = True
-
-
-class Speed:
-    def __init__(self, transport):
-        pass
-
-    def reset(self):
-        raise AssertionError('EOF replayed native TimeScale reset')
-
-
-target = AttachedTarget()
-worker = HadesTimeWarpWorker(transport=target, time_warp_factory=Speed)
-worker.dispatch('attach_time_warp', {'pid': 42, 'executable': '/fixture/Hades'})
-worker.close()
-assert target.closed
 
 print('hades_direct_mailbox_fallback_ok')
