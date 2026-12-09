@@ -193,7 +193,7 @@ private extension Hades2WorkbenchEntry {
         case "hades2.feature.forceLegendary", "hades2.feature.forceDuo":
             return unavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
         case "hades2.resource.materials":
-            return unavailable(model.canSetResource && model.resources.contains { $0.id != "Money" })
+            return unavailable(model.canUseMaterialEditor && model.resources.contains { $0.id != "Money" })
         case "hades2.section.elements": return unavailable(model.canSetElements && !model.elements.compactMap { $0.count }.isEmpty)
         case "hades2.traits.manager": return unavailable(!model.currentRunTraits.isEmpty, reason: "hades2.traits.empty")
         case "hades2.traits.targetLevel", "hades2.traits.targetRarity":

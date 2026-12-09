@@ -170,7 +170,8 @@ struct Hades2ResourcesSection: View {
                 selection: $selectedMaterial,
                 amount: draft(.material),
                 sections: resourceGroups(filtered),
-                enabled: model.canSetResource,
+                enabled: model.canUseMaterialEditor,
+                preserveDisabledDraft: model.preservesMaterialDraft,
                 lock: TrainerResourceLock(locked: material?.locked ?? false) {
                     guard let material else { return }
                     model.lockResource(material.id, locked: !material.locked)

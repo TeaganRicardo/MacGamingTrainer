@@ -496,6 +496,7 @@ struct HadesTrainerView: View {
                 amount: draft(.resource(selectedResource)),
                 sections: resourceGroups(filteredResources),
                 enabled: model.resourceEditorUnavailableReason == nil,
+                preserveDisabledDraft: model.preservesResourceDraft,
                 lock: TrainerResourceLock(locked: selectedLocked) {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)

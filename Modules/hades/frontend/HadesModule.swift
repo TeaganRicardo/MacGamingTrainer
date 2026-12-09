@@ -42,6 +42,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private var pendingGameSpeedIntents: [PendingGameSpeed] = []
     @Published private var pendingBoonRarityIntent: PendingBoonRarityIntent?
     @Published private var pendingBlockingRequests = 0
+    @Published private var activeResourceStatusRequestID: UUID?
     @Published private var pendingRepeatableSpawns = 0
     @Published private(set) var boonRarityTarget = "Heroic"
     @Published private(set) var boonForceLegendary = false
@@ -182,7 +183,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     var canMutateResources: Bool { resourceMutationUnavailableReason == nil }
     var resourceEditorUnavailableReason: TrainerTextToken? {
-        resourceMutationUnavailableReason ?? (busy || resources.isEmpty ? Self.workbenchUnavailable : nil)
+        resourceMutationUnavailableReason ?? (busy || pendingBlockingRequests != 0 || resources.isEmpty
+            ? Self.workbenchUnavailable : nil)
+    }
+    // Keep a suspended amount draft while ready or during an actual status
+    // read, not during a write that can return a new balance.
+    var preservesResourceDraft: Bool {
+        canMutateResources && (resourceEditorUnavailableReason == nil || activeResourceStatusRequestID != nil)
     }
     var forcedRarityUnavailableReason: TrainerTextToken? {
         intentUnavailableReason ?? (isEnabled(.boonRarityEnabled) ? nil : Self.workbenchUnavailable)
@@ -309,6 +316,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         pendingBoonRarityIntent = nil
         pendingBlockingRequests = 0
         pendingRepeatableSpawns = 0
+        activeResourceStatusRequestID = nil
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
         launchAttachGate.cancel()
@@ -684,7 +692,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             apply = { self.setValue(value.rawValue, value: $0, target: captured) }
         case let .resource(id):
             current = resources[id]
-            available = canMutateResources && capturedGeneration == runtimeOwnerGeneration
+            available = resourceEditorUnavailableReason == nil && capturedGeneration == runtimeOwnerGeneration
             heroOwned = false
             apply = { self.setResource(id, value: $0) }
         case let .feature(feature):
@@ -754,11 +762,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         )
     }
     func setResource(_ resource: String, value: Double) {
-        guard canMutateResources else { return }
+        guard resourceEditorUnavailableReason == nil, resources[resource] != nil else { return }
         send(.setResource(resource: resource, value: value), operation: "hades.resources")
     }
     func lockResource(_ resource: String, locked: Bool) {
-        guard canMutateResources else { return }
+        guard resourceEditorUnavailableReason == nil, resources[resource] != nil else { return }
         send(.lockResource(resource: resource, locked: locked), operation: "hades.resources")
     }
     func lockHealth(_ locked: Bool) {
@@ -1415,6 +1423,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         for (key, value) in extraParams { payload[key] = value }
         let expectedPending = (request.command == .disableAll || request.command == .loadProfile) && !connected
         let restartGeneration = backendRestartGeneration
+        let observesResources = request.command == .status || request.command == .observeStatus
+        let observationID = observesResources ? UUID() : nil
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command.rawValue, params: payload, operation: operation,
@@ -1423,10 +1433,16 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                      requiresTrustedTarget: needsTrustedTarget,
                      requiresTargetOwnership: request.command == .launch
                          || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
+                     started: { [weak self] in
+                         if let observationID { self?.activeResourceStatusRequestID = observationID }
+                     },
                      reply: reply,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
+                if let observationID, self.activeResourceStatusRequestID == observationID {
+                    self.activeResourceStatusRequestID = nil
+                }
                 if repeatableSpawn { self.pendingRepeatableSpawns = max(0, self.pendingRepeatableSpawns - 1) }
             }
             if announceSuccess, ok, let self, !self.connected,

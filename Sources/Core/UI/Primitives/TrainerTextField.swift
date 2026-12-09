@@ -6,6 +6,10 @@ private struct TrainerDisclosureExpandedKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct TrainerPreserveDisabledDraftKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct TrainerDraftGenerationKey: EnvironmentKey {
     static let defaultValue: UInt64 = 0
 }
@@ -18,6 +22,11 @@ extension EnvironmentValues {
     var trainerDisclosureExpanded: Bool {
         get { self[TrainerDisclosureExpandedKey.self] }
         set { self[TrainerDisclosureExpandedKey.self] = newValue }
+    }
+
+    var trainerPreserveDisabledDraft: Bool {
+        get { self[TrainerPreserveDisabledDraftKey.self] }
+        set { self[TrainerPreserveDisabledDraftKey.self] = newValue }
     }
 
     /// Optional native tooltip and accessibility help for a field's disabled state.
@@ -63,6 +72,7 @@ package struct TrainerTextField: NSViewRepresentable {
     @Environment(\.trainerUnavailableFieldHelp) private var unavailableHelp
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trainerDisclosureExpanded) private var disclosureExpanded
+    @Environment(\.trainerPreserveDisabledDraft) private var preserveDisabledDraft
     @Environment(\.trainerDraftGeneration) private var draftGeneration
     let title: String
     @Binding var text: String
@@ -98,6 +108,7 @@ package struct TrainerTextField: NSViewRepresentable {
             let generation: UInt
             let initial: String
             let text: String
+            let preserveAcrossObservations: Bool
             var publicationPending = true
         }
         struct Edit {
@@ -126,10 +137,14 @@ package struct TrainerTextField: NSViewRepresentable {
         var acceptsSourceObservation: Bool {
             guard case .live = nativeLifetime else { return false }
             return edit == nil && suspendedDraft?.publicationPending != true
+                && suspendedDraft?.preserveAcrossObservations != true
         }
 
-        func observeSource(_ text: String) {
-            if let suspendedDraft, !suspendedDraft.publicationPending, suspendedDraft.text != text {
+        func observeSource(_ text: String, ownsPausedDraft: Bool) {
+            guard let suspendedDraft else { return }
+            if suspendedDraft.preserveAcrossObservations {
+                if !ownsPausedDraft { self.suspendedDraft = nil }
+            } else if !suspendedDraft.publicationPending && suspendedDraft.text != text {
                 self.suspendedDraft = nil
             }
         }
@@ -162,10 +177,12 @@ package struct TrainerTextField: NSViewRepresentable {
             // A replacement can acquire native focus before the queued teardown
             // callback runs. End the old edit before announcing the new one.
             Self.finishPendingCancellations()
-            // Disclosure did not complete this edit. Keep its original
-            // comparison value only while the same native field still shows
-            // that draft, and capture callbacks from the current parent.
-            let initial = suspendedDraft.flatMap { $0.text == parent.text ? $0.initial : nil } ?? parent.text
+            // Disclosure publishes its draft into the binding; a temporarily
+            // disabled field keeps it only in AppKit, so the binding is the
+            // comparison value from the latest observation.
+            let initial = suspendedDraft.flatMap {
+                !$0.preserveAcrossObservations && $0.text == parent.text ? $0.initial : nil
+            } ?? parent.text
             suspendedDraft = nil
             edit = Edit(initial: initial, initialValidationMessage: validationMessage, text: parent.$text,
                 onEditingChanged: parent.onEditingChanged, onCommit: parent.onCommit,
@@ -288,7 +305,7 @@ package struct TrainerTextField: NSViewRepresentable {
             }
         }
 
-        func suspendForDisclosure(_ field: NSTextField) -> Bool {
+        func suspendDraft(_ field: NSTextField, preserveAcrossObservations: Bool) -> Bool {
             guard case .live = nativeLifetime, let suspended = edit else { return false }
             // Resigning AppKit's editor can synchronously call becomeFirstResponder
             // or delegate begin again. That callback cannot recreate edit authority.
@@ -300,11 +317,13 @@ package struct TrainerTextField: NSViewRepresentable {
                 ?? field.stringValue
             suspensionGeneration &+= 1
             let generation = suspensionGeneration
-            suspendedDraft = SuspendedDraft(generation: generation, initial: suspended.initial, text: draft)
+            if !preserveAcrossObservations || draft != suspended.initial {
+                suspendedDraft = SuspendedDraft(generation: generation, initial: suspended.initial, text: draft,
+                                                preserveAcrossObservations: preserveAcrossObservations)
+            }
             edit = nil
-            // Layout retirement is not edit completion. Keep the visible draft,
-            // including an unfinished input-method composition, without sending
-            // an onCommit or redirecting the captured edit to another target.
+            // Suspension keeps the native text, including an unfinished
+            // composition, without completing the edit.
             if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
             field.stringValue = draft
             if let field = field as? Field {
@@ -315,7 +334,15 @@ package struct TrainerTextField: NSViewRepresentable {
                 // Only this still-live suspension may publish to that binding;
                 // its old editing owner must end even when publication retires.
                 if let self, let pending = self.suspendedDraft, pending.generation == generation {
-                    suspended.text.wrappedValue = pending.text
+                    if pending.preserveAcrossObservations {
+                        // Keep the draft in the native field while the model's
+                        // binding continues to receive read-only observations.
+                        if let lastDraft = suspended.lastNativeDraft, suspended.text.wrappedValue == lastDraft {
+                            suspended.text.wrappedValue = pending.initial
+                        }
+                    } else {
+                        suspended.text.wrappedValue = pending.text
+                    }
                     if self.suspendedDraft?.generation == generation { self.suspendedDraft?.publicationPending = false }
                 }
                 suspended.onEditingChanged(false)
@@ -486,17 +513,18 @@ package struct TrainerTextField: NSViewRepresentable {
     package func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
         context.coordinator.adoptDraftGeneration(draftGeneration, in: field)
-        if !disclosureExpanded {
-            _ = context.coordinator.suspendForDisclosure(field)
+        let preserveAcrossObservations = preserveDisabledDraft && !enabled
+        let suspendDraft = !disclosureExpanded || preserveAcrossObservations
+        if suspendDraft {
+            _ = context.coordinator.suspendDraft(field, preserveAcrossObservations: preserveAcrossObservations)
         }
         configure(field)
-        if disclosureExpanded {
-            // Busy/capability disabling keeps its existing native semantics.
-            // Only a confirmed disclosure retirement may consume the snapshot.
+        if !suspendDraft {
+            // A disable without suspension follows normal AppKit semantics.
             context.coordinator.discardDraftBeforeNativeDisable()
             context.coordinator.reconcileNativeEditor(field)
         }
-        context.coordinator.observeSource(text)
+        context.coordinator.observeSource(text, ownsPausedDraft: preserveDisabledDraft)
         // A background observation can update the source without replacing the
         // native draft or the callback/target captured when editing began.
         // Keep that ownership across every update until deferred suspension

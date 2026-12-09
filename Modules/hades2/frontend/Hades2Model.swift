@@ -49,6 +49,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var editGeneration: UInt64 = 0
     private var activeEditRequest: UUID?
     private var pendingBlockingRequests = 0
+    private var activeMaterialStatusRequestID: UUID?
     private var pendingRepeatableSpawns = 0
     private struct PendingFeatureIntent: Equatable {
         let requestID: UUID
@@ -416,6 +417,19 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canSetResource: Bool { connected && capabilities["setResource"] == true && !exiting }
     func canEditVital(_ vital: String, field: String) -> Bool {
         canSetVital(vital) && vitalValue(vital, field: field) != nil
+    }
+    // Materials follow the loaded save.
+    var canMutateMaterials: Bool {
+        canSetResource && backendAccess.hasTargetOwnership && !backendAccess.requiresTargetRestart
+            && protocolCompatible && !terminationRequestedFromHost
+    }
+    var canUseMaterialEditor: Bool {
+        canMutateMaterials && !busy && pendingBlockingRequests == 0
+    }
+    // Keep a suspended amount draft while ready or during an actual status
+    // read, not during a write that can return a new balance.
+    var preservesMaterialDraft: Bool {
+        canMutateMaterials && (canUseMaterialEditor || activeMaterialStatusRequestID != nil)
     }
     var canEditRunGold: Bool { canSetResource && money != nil }
     var canEditRerolls: Bool { canSetRerolls && rerolls != nil }
@@ -879,6 +893,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     func backendWillRestart() {
         invalidateTextEdits()
+        activeMaterialStatusRequestID = nil
         error = ""
         errorToken = nil
         notice = ""
@@ -1419,6 +1434,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     ) {
         let identity = UUID()
         var previousFailureReceiptID: String?
+        let observesMaterials = request.command == .status || request.command == .observeStatus
         if !allowsFollowingAction { pendingBlockingRequests += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         api.request(
@@ -1430,6 +1446,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             started: { [weak self] in
                 self?.activeEditRequest = allowsFollowingAction ? identity : nil
                 previousFailureReceiptID = self?.transientFailureReceiptID
+                if observesMaterials { self?.activeMaterialStatusRequestID = identity }
             },
             // Session has now applied the payload and any generic envelope.
             // Even a receipt with no generic publication ends its suppression
@@ -1448,6 +1465,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion: { [weak self] success in
                 if let self {
                     if self.activeEditRequest == identity { self.activeEditRequest = nil }
+                    if self.activeMaterialStatusRequestID == identity { self.activeMaterialStatusRequestID = nil }
                     if !allowsFollowingAction { self.pendingBlockingRequests -= 1 }
                     if repeatableSpawn { self.pendingRepeatableSpawns -= 1 }
                 }
@@ -1621,7 +1639,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         case let .resource(id):
             current = id == "Money" ? money : resources.first(where: { $0.id == id })?.count
             integer = true
-            available = id == "Money" ? canEditRunGold : canSetResource && current != nil
+            available = id == "Money" ? canEditRunGold : canUseMaterialEditor && current != nil
             apply = { self.setResource(id, amount: $0) }
         case .rerolls:
             current = rerolls; integer = true; available = canEditRerolls
@@ -1745,7 +1763,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func setResource(_ resource: String, amount: String) {
-        guard canSetResource, let count = amountValue(amount) else { return }
+        guard resource == "Money" ? canSetResource : canUseMaterialEditor,
+              let count = amountValue(amount) else { return }
         let current: Double?
         if resource == "Money" { current = money }
         else { current = resources.first(where: { $0.id == resource })?.count }
@@ -1755,7 +1774,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func lockResource(_ resource: String, locked: Bool) {
-        guard canSetResource, !(locked && resource == "Money" && infiniteMoney) else { return }
+        guard resource == "Money" ? canSetResource && !(locked && infiniteMoney) : canUseMaterialEditor else { return }
         guard resource == "Money" || resources.contains(where: { $0.id == resource }) else { return }
         send(.lockResource(resource: resource, locked: locked), title: locked ? "hades2.op.lockResource" : "hades2.op.unlockResource")
     }
