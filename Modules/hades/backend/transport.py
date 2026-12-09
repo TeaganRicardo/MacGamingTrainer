@@ -9,11 +9,10 @@ import time
 
 from core.adapter import AdapterError
 from debugger.lldb_python import import_sidecar_lldb
-
 from . import config
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
-from .native_mailbox import install_command_mailbox, prepare_command_mailbox
+from .native_mailbox import bootstrap_command_mailbox, install_command_mailbox, prepare_command_mailbox
 from .operation_budgets import (
     EXPRESSION_TIMEOUT_MICROSECONDS,
     LLDB_MODULE_PATH_TIMEOUT_SECONDS,
@@ -95,6 +94,15 @@ class HadesLuaTransport:
         while self.listener.GetNextEvent(event):
             pass
 
+    def _wait_for_process_event(self, remaining):
+        # LLDB exposes whole-second timeouts. Do not exceed the deadline
+        # during its final fractional second.
+        wait = getattr(getattr(self, 'listener', None), 'WaitForEvent', None)
+        if wait is not None and remaining >= 1:
+            wait(1, lldb.SBEvent())
+        else:
+            time.sleep(min(0.001, remaining))
+
     def alive(self):
         self._drain()
         return self.process is not None and self.process.GetState() not in (
@@ -103,7 +111,7 @@ class HadesLuaTransport:
             lldb.eStateInvalid,
         )
 
-    def attach(self, pid, executable):
+    def attach(self, pid, executable, *, resume_process=True, prepare_mailbox=True):
         if self.cleanup_pending:
             self.detach()
         if self.tainted and self._tainted_pid == pid:
@@ -140,12 +148,34 @@ class HadesLuaTransport:
                         raise failure('incompatible', 'unsupportedBuild', 'Function prefix mismatch: ' + name)
                 self.addresses[name] = address
             self.native_mailbox_library = (
-                prepare_command_mailbox(self, lldb) if getattr(self, 'mailbox_mode', 'lldb') == 'mailbox' else None
+                prepare_command_mailbox(self, lldb)
+                if prepare_mailbox and getattr(self, 'mailbox_mode', 'lldb') == 'mailbox'
+                else None
             )
             self.tainted = False
-            self._resume(time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS)
+            if resume_process:
+                self._resume(time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS)
         except Exception as exc:
             self._rollback_failed_attach(exc)
+
+    def bootstrap_mailbox(self, pid, executable, socket_path):
+        self.attach(pid, executable, resume_process=False)
+        try:
+            library = getattr(self, 'native_mailbox_library', None)
+            if library is None:
+                raise failure('incompatible', 'unsupportedBuild', 'Native Hades mailbox library is unavailable')
+            bootstrap_command_mailbox(self, lldb, library, socket_path)
+        except Exception as exc:
+            try:
+                self._rollback_failed_attach(exc)
+            except Exception as report:
+                if self.cleanup_pending:
+                    raise failure('outcome_unknown', 'outcomeUnknown', str(report)) from report
+                raise
+        try:
+            self.detach()
+        except Exception as exc:
+            raise failure('outcome_unknown', 'outcomeUnknown', str(exc)) from exc
 
     def _stop_or_release_late_stop(self, deadline):
         try:
@@ -193,13 +223,16 @@ class HadesLuaTransport:
             if self.process.GetState() == lldb.eStateStopped:
                 return
             raise failure('stop_failed', 'stopTimeout', str(error))
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             self._drain()
             if self.process.GetState() == lldb.eStateStopped:
                 return
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
-            time.sleep(0.005)
+            self._wait_for_process_event(remaining)
         self._drain()
         if not self.alive():
             raise failure('not_connected', 'notConnected')
@@ -217,7 +250,10 @@ class HadesLuaTransport:
         error = self.process.Continue()
         if error.Fail():
             raise failure('resume_failed', 'resumeFailed', str(error))
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             self._drain()
             state = self.process.GetState()
             if state == lldb.eStateRunning:
@@ -226,7 +262,7 @@ class HadesLuaTransport:
                 return
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
-            time.sleep(0.005)
+            self._wait_for_process_event(remaining)
         raise failure('resume_timeout', 'resumeFailed')
 
     def resume(self, deadline):
@@ -275,7 +311,7 @@ class HadesLuaTransport:
             raise failure('restore_failed', 'restoreFailed', str(error))
         self.focus_original = None
 
-    def _boundary(self, *, entry_address=None, touch_focus=True):
+    def _boundary(self, *, entry_address=None, touch_focus=True, require_lua=True):
         if self.cleanup_pending:
             raise self._quarantined_error()
         # The initial stop precedes target breakpoint, focus mutation, or
@@ -300,12 +336,15 @@ class HadesLuaTransport:
         self._diagnostic_boundary_breakpoint = breakpoint
         deadline = time.monotonic() + PROCESS_CONTROL_TIMEOUT_SECONDS
         self._resume(deadline, breakpoint_expected=True)
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             self._drain()
             if not self.alive():
                 raise failure('not_connected', 'notConnected')
             if self.process.GetState() != lldb.eStateStopped:
-                time.sleep(0.005)
+                self._wait_for_process_event(remaining)
                 continue
             matches = [
                 thread
@@ -322,11 +361,16 @@ class HadesLuaTransport:
                 ]
                 raise failure('unexpected_stop', 'unexpectedStop', ', '.join(reasons) if reasons else None)
             thread = matches[0]
-            state = self.process.ReadPointerFromMemory(
-                self.addresses['_ZN3sgg13ScriptManager13LUA_INTERFACEE'],
-                error,
-            )
-            if thread.GetName() == 'MainThread' and state and error.Success():
+            if require_lua:
+                state = self.process.ReadPointerFromMemory(
+                    self.addresses['_ZN3sgg13ScriptManager13LUA_INTERFACEE'],
+                    error,
+                )
+                lua_ready = bool(state and error.Success())
+            else:
+                state = None
+                lua_ready = True
+            if thread.GetName() == 'MainThread' and lua_ready:
                 breakpoint.SetEnabled(False)
                 return thread, state
             self._resume(deadline, breakpoint_expected=True)

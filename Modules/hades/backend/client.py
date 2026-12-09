@@ -2,10 +2,12 @@
 
 import os
 from pathlib import Path
+import sys
 
 from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
+from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import (
     SIDECAR_CONNECT_TIMEOUT_SECONDS,
     SIDECAR_DEFAULT_TIMEOUT_SECONDS,
@@ -46,7 +48,7 @@ class HadesRuntimeClient:
         return SIDECAR_DEFAULT_TIMEOUT_SECONDS
 
     def __init__(self, sidecar=None, *, recovery, identity=process_identity):
-        self.sidecar = sidecar or self._new_sidecar()
+        self.sidecar = sidecar if sidecar is not None else self._create_sidecar()
         self.connected = False
         self.pid = None
         self.uncertain_pid = None
@@ -68,6 +70,18 @@ class HadesRuntimeClient:
             reply_timeout_seconds=SIDECAR_CONNECT_TIMEOUT_SECONDS,
             child_owns_cleanup=True,
         )
+
+    def _create_sidecar(self):
+        if (
+            sys.platform == 'darwin'
+            and self._new_sidecar is _DEFAULT_NEW_SIDECAR
+            and os.environ.get('MGT_HADES_TRANSPORT', DEFAULT_TRANSPORT_MODE) == 'mailbox'
+            and os.environ.get('MGT_MAILBOX_RENDEZVOUS', '1') != '0'
+        ):
+            from .direct_mailbox import DirectHadesSidecar
+
+            return DirectHadesSidecar(self._new_sidecar)
+        return self._new_sidecar()
 
     def _require_current_lifetime(self, lifetime):
         if lifetime != (self.pid, self.process_identity, self.sidecar):
@@ -269,7 +283,7 @@ class HadesRuntimeClient:
         self.recovery.guard(pid, identity)
         if self.sidecar.terminal:
             self.sidecar.close()
-            self.sidecar = self._new_sidecar()
+            self.sidecar = self._create_sidecar()
         if self.pid != pid:
             self.game_speed_actual = None
         self.pid = pid
@@ -328,3 +342,6 @@ class HadesRuntimeClient:
             self.disconnect()
         finally:
             self.sidecar.close()
+
+
+_DEFAULT_NEW_SIDECAR = HadesRuntimeClient._new_sidecar

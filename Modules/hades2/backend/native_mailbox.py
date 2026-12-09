@@ -29,7 +29,8 @@ def _check_install_status(status, message, mailbox, transport):
 
 
 def _raise_install_unreturned(error, mailbox, transport):
-    mailbox.poison()
+    if mailbox is not None:
+        mailbox.poison()
     transport.tainted = True
     raise AdapterError(
         "restart_required",
@@ -44,6 +45,7 @@ class CommandMailboxLibrary:
     target_header_base: int
     installer: int
     main_update: int
+    bootstrap: int
 
 
 def prepare_command_mailbox(transport, lldb):
@@ -55,7 +57,7 @@ def prepare_command_mailbox(transport, lldb):
             path,
             abi_symbol="MGTMailboxABI",
             abi_version=2,
-            exports=("MGTCommandMailboxInstall",),
+            exports=("MGTCommandMailboxInstall", "MGTCommandMailboxBootstrap"),
         )
         # This entry runs before the game's focus/paused-world checks. The
         # native installer verifies its exact original (or already-owned) bytes.
@@ -83,6 +85,7 @@ def prepare_command_mailbox(transport, lldb):
             library.target_header_base,
             library.addresses["MGTCommandMailboxInstall"],
             addresses.pop() + 16,
+            library.addresses["MGTCommandMailboxBootstrap"],
         )
     except (OSError, ValueError) as error:
         raise AdapterError(
@@ -91,7 +94,16 @@ def prepare_command_mailbox(transport, lldb):
 
 
 def install_command_mailbox(transport, lldb, mailbox, library):
-    """No resident command is submitted until this installation has completed."""
+    """Install a lease at the debugger boundary for the legacy transport."""
+    _install_at_boundary(transport, lldb, library, str(mailbox.path), mailbox)
+
+
+def bootstrap_command_mailbox(transport, lldb, library, socket_path):
+    """Install the process-lifetime hook and leave the update stop for detach."""
+    _install_at_boundary(transport, lldb, library, socket_path, None)
+
+
+def _install_at_boundary(transport, lldb, library, path, mailbox):
     if getattr(transport, "cleanup_pending", False):
         raise transport._quarantined_error()
     if getattr(transport, "tainted", False):
@@ -102,31 +114,39 @@ def install_command_mailbox(transport, lldb, mailbox, library):
     cleanup_depth = getattr(transport, "_boundary_cleanup_depth", 0)
     transport._boundary_cleanup_depth = cleanup_depth + 1
     try:
-        thread, state, breakpoint = transport.boundary(entry_address=library.main_update)
-        path = str(mailbox.path).encode("utf-8") + b"\0"
+        boundary_options = {"entry_address": library.main_update}
+        if mailbox is None:
+            boundary_options["require_lua"] = False
+        thread, state, breakpoint = transport.boundary(**boundary_options)
+        path_bytes = path.encode("utf-8") + b"\0"
         capacity = 4096
         error = lldb.SBError()
         scratch = transport.process.AllocateMemory(
-            len(path) + capacity,
+            len(path_bytes) + capacity,
             lldb.ePermissionsReadable | lldb.ePermissionsWritable,
             error,
         )
         if error.Fail() or not scratch:
             raise AdapterError("memory_error", "hades2.error.commandConnectionUnavailable", diagnostic=str(error))
-        if transport.process.WriteMemory(scratch, path, error) != len(path) or error.Fail():
+        if transport.process.WriteMemory(scratch, path_bytes, error) != len(path_bytes) or error.Fail():
             raise AdapterError("memory_error", "hades2.error.commandConnectionUnavailable", diagnostic=str(error))
         query = transport.native_runtime_installer
         if query is None:
             raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable")
-        out = scratch + len(path)
-        installer = library.installer
-        expression = (
-            f"((int(*)(void*,unsigned long,const char*,unsigned long long,unsigned long long,"
-            f"unsigned long,char*,unsigned long)){installer})"
-            f"((void*){state},{library.target_header_base},(const char*){scratch},"
-            f"{mailbox.generation_hi}ULL,{mailbox.generation_lo}ULL,"
-            f"{query.installer},(char*){out},{capacity})"
-        )
+        out = scratch + len(path_bytes)
+        if mailbox is None:
+            expression = (
+                f"((int(*)(unsigned long,unsigned long,const char*,char*,unsigned long)){library.bootstrap})"
+                f"({library.target_header_base},{query.installer},(const char*){scratch},(char*){out},{capacity})"
+            )
+        else:
+            expression = (
+                f"((int(*)(void*,unsigned long,const char*,unsigned long long,unsigned long long,"
+                f"unsigned long,char*,unsigned long)){library.installer})"
+                f"((void*){state},{library.target_header_base},(const char*){scratch},"
+                f"{mailbox.generation_hi}ULL,{mailbox.generation_lo}ULL,"
+                f"{query.installer},(char*){out},{capacity})"
+            )
         options = expression_options(lldb, int(LUA_EXPRESSION_TIMEOUT_SECONDS * 1_000_000))
         result = thread.GetFrameAtIndex(0).EvaluateExpression(expression, options)
         if result.GetError().Fail():
@@ -137,8 +157,14 @@ def install_command_mailbox(transport, lldb, mailbox, library):
             message = transport.process.ReadCStringFromMemory(out, capacity, error)
             if error.Fail():
                 message = "Cannot read mailbox installation diagnostic"
-        _check_install_status(status, message, mailbox, transport)
-        mailbox.installed_in_target()
+        if mailbox is not None:
+            _check_install_status(status, message, mailbox, transport)
+            mailbox.installed_in_target()
+        elif status == INSTALL_RESTART_REQUIRED:
+            transport.tainted = True
+            raise AdapterError("restart_required", "hades2.error.restartRequired", diagnostic=message)
+        elif status != INSTALL_SUCCESS:
+            raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable", diagnostic=message)
     finally:
         initial_stop_failed = getattr(transport, "_boundary_initial_stop_pending", False)
         transport._boundary_initial_stop_pending = False
@@ -151,8 +177,10 @@ def install_command_mailbox(transport, lldb, mailbox, library):
                 transport.restore_focus()
                 if scratch is not None:
                     transport.process.DeallocateMemory(scratch)
-                transport.resume(time.monotonic() + LUA_CLEANUP_TIMEOUT_SECONDS)
+                if mailbox is not None:
+                    transport.resume(time.monotonic() + LUA_CLEANUP_TIMEOUT_SECONDS)
             except BaseException:
-                mailbox.poison()
+                if mailbox is not None:
+                    mailbox.poison()
                 transport.tainted = True
                 raise

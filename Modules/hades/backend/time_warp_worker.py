@@ -12,10 +12,28 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
     def __init__(self, transport=None, time_warp_factory=None):
         super().__init__(transport)
         self.time_warp = (time_warp_factory or HadesSimulationTimeWarp)(self.transport)
+        self._speed_only = False
 
     def dispatch(self, method, params):
         if not isinstance(params, dict):
             raise ValueError('Hades worker params must be an object')
+        if method in ('bootstrap_mailbox', 'attach_time_warp'):
+            pid = params.get('pid')
+            executable = params.get('executable')
+            if type(pid) is not int or pid <= 0 or not isinstance(executable, str) or not executable:
+                raise ValueError(f'{method} requires a target pid and executable path')
+            if method == 'attach_time_warp':
+                if self._speed_only and self.transport.alive() and self.transport.pid != pid:
+                    if not self.transport.tainted:
+                        self.time_warp.reset()
+                self.transport.attach(pid, executable, prepare_mailbox=False)
+                self._speed_only = True
+                return {'attached': True}
+            path = params.get('socketPath')
+            if not isinstance(path, str) or not path:
+                raise ValueError('bootstrap_mailbox requires a rendezvous socket path')
+            self.transport.bootstrap_mailbox(pid, executable, path)
+            return {'bootstrapped': True}
         if method in ('time_warp.current_speed', 'time_warp.set_speed'):
             if self._has_pending_acknowledgement():
                 raise AdapterError(
@@ -46,6 +64,11 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
         return super().dispatch(method, params)
 
     def close(self):
+        if self._speed_only:
+            # The direct Backend owns the receipt. EOF could be a lost reply
+            # for any operation on that lease, including the speed reset.
+            self.transport.close()
+            return
         # The JSONL server also exits on EOF and protocol failure, without
         # receiving an explicit "disconnect" method. Release an active speed
         # lease before the debugger is detached on those ordinary exit paths.

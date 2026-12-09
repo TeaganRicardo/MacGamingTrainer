@@ -10,12 +10,13 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import select
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
+from macos_fixture_policy import read_fixture_line
 from reference_module_project import MODULE_ID, create_project, stage_project, tool
 
 MGT_PLATFORM = "macos"
@@ -94,9 +95,8 @@ class Target:
         return self.process.poll() is None
 
     def line(self, timeout=10.0):
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
-        assert ready, "target did not answer"
-        return self.process.stdout.readline().rstrip("\n")
+        return read_fixture_line(self.process.stdout, deadline=time.monotonic() + timeout,
+                                 description="reference mailbox target response")
 
     def send(self, command):
         self.write_line(command)

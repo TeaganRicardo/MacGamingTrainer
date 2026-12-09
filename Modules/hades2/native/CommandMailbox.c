@@ -9,9 +9,10 @@
 #include "SupportedBuildIdentity.h"
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST))
-#if !defined(MGT_MAILBOX_RUNTIME_TEST)
+#if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
+#define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #endif
 
 typedef struct lua_State lua_State;
@@ -60,7 +61,8 @@ static LuaAPI lua;
 static uintptr_t image_base;
 static MailboxLease *installing_lease;
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
-static int hook_installed;
+static _Atomic int hook_installed;
+static NativeQueryInstaller cached_query_installer;
 #endif
 static char registry_key;
 
@@ -137,7 +139,7 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
     candidate.name = (result (*) arguments)(base + rva);
     LUA_APIS(RESOLVE_API)
 #undef RESOLVE_API
-    if (hook_installed) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         uint8_t expected[16], observed[16];
         entryPatch(expected);
         if (base != image_base || !readSelf(base + APP_UPDATE_RVA, observed, sizeof(observed))
@@ -155,7 +157,7 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
  * with a disabled rendezvous breakpoint beyond these 16 bytes and other
  * threads stopped. The debugger retains its stop-reason lease during eval. */
 static int installHook(uintptr_t base, char *output, size_t capacity) {
-    if (hook_installed) return 0;
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) return 0;
     uintptr_t entry = base + APP_UPDATE_RVA;
     mach_vm_address_t region = entry;
     mach_vm_size_t region_size = 0;
@@ -187,7 +189,7 @@ static int installHook(uintptr_t base, char *output, size_t capacity) {
                        "Cannot restore executable protection after installing mailbox hook");
     }
     image_base = base;
-    hook_installed = 1;
+    atomic_store_explicit(&hook_installed, 1, memory_order_release);
     return 0;
 }
 #endif
@@ -292,6 +294,64 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
+static int verifyQueryInstaller(uintptr_t query_installer, char *output, size_t capacity) {
+    Dl_info query_info;
+    if (query_installer == 0 || !dladdr((void *)query_installer, &query_info)
+        || query_info.dli_saddr != (void *)query_installer || query_info.dli_sname == NULL
+        || strcmp(query_info.dli_sname, "MGTNativeEffectQueryInstall") != 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
+    cached_query_installer = (NativeQueryInstaller)query_installer;
+    return 0;
+}
+
+static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]) {
+    static const uint8_t expected[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
+    memcpy(out_uuid, expected, sizeof(expected));
+}
+
+static int mgtMailboxIsReady(void) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire) == 0) return 0;
+    lua_State *current = NULL;
+    return readSelf(image_base + LUA_INTERFACE_RVA, &current, sizeof(current)) && current != NULL;
+}
+
+static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
+                                           uint32_t producer_pid, char *output, size_t capacity) {
+    int result = mgtMailboxBeginInstall(output, capacity);
+    if (result != 0) goto close_fds;
+    uintptr_t base = image_base;
+    result = verifyImage(base, output, capacity);
+    if (result != 0) goto close_fds;
+    if (cached_query_installer == NULL) {
+        result = failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
+        goto close_fds;
+    }
+    lua_State *current = *(lua_State *volatile *)(base + LUA_INTERFACE_RVA);
+    if (current == NULL) {
+        result = failure(output, capacity, -3, "LuaInterface is not yet initialized");
+        goto close_fds;
+    }
+    MGTMailboxSlot *slot = NULL;
+    result = mgtMailboxMapSlotFd(slot_fd, hi, lo, producer_pid, &slot, output, capacity);
+    slot_fd = -1;
+    if (result != 0) goto close_fds;
+    MailboxLease candidate = { slot, current, hi, lo, cached_query_installer };
+    installing = 1;
+    result = bindGeneration(&candidate);
+    if (result == 0) {
+        if (mgt_mailbox_monotonic_ns() == 0)
+            result = failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
+    } else result = failure(output, capacity, INSTALL_FAILURE, "Cannot bind mailbox Lua registry generation");
+    return mgtMailboxFinishInstallWithWake(&candidate, wake_fd, result);
+
+close_fds:
+    if (slot_fd >= 0) close(slot_fd);
+    if (wake_fd >= 0) close(wake_fd);
+    return result;
+}
+
+#include "MailboxRendezvous.h"
+
 EXPORT int MGTCommandMailboxInstall(void *state_pointer, uintptr_t base, const char *path,
                                     uint64_t hi, uint64_t lo, uintptr_t query_installer,
                                     char *output, size_t capacity) {
@@ -303,11 +363,8 @@ EXPORT int MGTCommandMailboxInstall(void *state_pointer, uintptr_t base, const c
     if (state_pointer == NULL || !readSelf(base + LUA_INTERFACE_RVA, &current, sizeof(current))
         || current != state_pointer)
         return failure(output, capacity, INSTALL_FAILURE, "LuaInterface changed before mailbox installation");
-    Dl_info query_info;
-    if (query_installer == 0 || !dladdr((void *)query_installer, &query_info)
-        || query_info.dli_saddr != (void *)query_installer || query_info.dli_sname == NULL
-        || strcmp(query_info.dli_sname, "MGTNativeEffectQueryInstall") != 0)
-        return failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
+    result = verifyQueryInstaller(query_installer, output, capacity);
+    if (result != 0) return result;
     MGTMailboxSlot *slot = NULL;
     result = mgtMailboxMapSlot(path, hi, lo, &slot, output, capacity);
     if (result != 0) return result;
@@ -321,5 +378,21 @@ EXPORT int MGTCommandMailboxInstall(void *state_pointer, uintptr_t base, const c
     } else result = failure(output, capacity, INSTALL_FAILURE, "Cannot bind mailbox Lua registry generation");
     return mgtMailboxFinishInstall(&candidate, result);
 }
+
+EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, uintptr_t query_installer, const char *socket_path,
+                                      char *output, size_t capacity) {
+    int result = mgtMailboxBeginInstall(output, capacity);
+    if (result != 0) return result;
+    result = verifyImage(base, output, capacity);
+    if (result != 0) return result;
+    result = verifyQueryInstaller(query_installer, output, capacity);
+    if (result != 0) return result;
+    if (mgt_mailbox_monotonic_ns() == 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
+    result = installHook(base, output, capacity);
+    if (result != 0) return result;
+    return mgtRdvStart(socket_path, output, capacity);
+}
+
 #endif
 #endif
