@@ -373,7 +373,9 @@ def exercise():
         original_uuid = slice_uuid_bytes(helper, architecture="arm64")
         with standin(target, native, socket_dir / "regular.sock", game_uuid) as (client, mailbox):
             samples = check_installed_helper(client, mailbox, helper, original_uuid)
-        shutil.copy2(partial, helper)
+        # A signed dylib can retain its vnode's validation state after the
+        # first target exits. Give the replacement a fresh inode.
+        partial.replace(helper)
         partial_uuid = slice_uuid_bytes(helper, architecture="arm64")
         assert original_uuid != partial_uuid
         with standin(target, native, socket_dir / "partial.sock", game_uuid) as (client, mailbox):
