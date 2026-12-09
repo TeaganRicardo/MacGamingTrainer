@@ -30,7 +30,7 @@ for cold in (False, True):
     lease = Mock(tainted=False, last_profile={"executionSeconds": 0.002})
     lease.execute.return_value = "receipt"
     rendezvous = Mock(socket_path=path)
-    rendezvous.ping.return_value = None if cold else RendezvousPing(pid, ready=True, tainted=False, flags=1)
+    rendezvous.ping.return_value = None if cold else RendezvousPing(pid, ready=True, tainted=False)
     rendezvous.install_slot.return_value = (MGT_RDV_OK, "")
     calls = Mock()
     calls.attach_mock(rendezvous, "rendezvous")
