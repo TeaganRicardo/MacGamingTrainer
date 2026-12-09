@@ -119,6 +119,13 @@ for raw in sys.stdin:
             raise SystemExit('Save fixture did not release the held ' + command + ' reply')
         time.sleep(0.005)
     if command == 'save_editor_inventory':
+        if req['params'].get('snapshotId') == 'fixture-empty-inventory':
+            respond({
+                'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game,
+                'ok': True, 'result': {'sources': [], 'targets': [], 'defaultSource': None},
+            })
+            continue
         backup = req['params'].get('snapshotId') is not None
         sources = [
             {'rootId': 'main', 'relativePath': path, 'profile': 'Profile2' if backup else 'Profile1', 'variant': variant}
@@ -984,6 +991,10 @@ struct Main {
                 .compactMap { $0.representedObject as? String }
             let expected = localization.string("hades2.saveEditor.workbench.section." + id)
             let shown = (popup.cell as? NSPopUpButtonCell)?.menuItem?.title
+            let expectedName = localization.language == .en ? "Scope" : "范围"
+            if popup.accessibilityLabel() != expectedName || popup.accessibilityValue() as? String != expected {
+                fail("Save scope AX name/value was \(String(describing: popup.accessibilityLabel())) / \(String(describing: popup.accessibilityValue())), expected \(expectedName) / \(expected)")
+            }
             if shown != expected || selected != [id] {
                 fail("Save scope popup shows \(shown ?? "<none>") rather than \(expected); selected \(selected ?? [])")
             }
@@ -1084,6 +1095,11 @@ struct Main {
             fail("staging mutated the loaded source row before Apply")
         }
         window.contentView?.layoutSubtreeIfNeeded();pump(0.3)
+        guard let remove = nativeAccessibilityControls(window.contentView!).first(where: {
+            $0.identifier == "hades2.saveEditor.remove." + action.entryID
+        }), remove.label == "Remove change for Ashes" else {
+            fail("Review Remove did not name the staged Ashes field")
+        }
         let applyTitle = localization.string("hades2.saveEditor.apply")
         guard let applyControl = namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle) else {
             fail("revealed review drawer has no native Apply control")
@@ -1993,6 +2009,7 @@ struct Main {
                     && (pageQueries().last?["params"] as? [String: Any])?["language"] as? String == language.rawValue
             }
             pump(0.10)
+            assertScope(model.selectedScope)
             let previousName = localization.string("hades2.saveEditor.previousPage")
             let nextName = localization.string("hades2.saveEditor.nextPage")
             guard let next = namedNativeControl(content, role: "AXButton", name: nextName),
@@ -2278,6 +2295,12 @@ struct Main {
             || manualModel.sourceFiles.count != 2 {
             fail("No-default inventory implicitly opened or selected a source")
         }
+        let choosePrompt = localization.string("hades2.saveEditor.source.choose")
+        pumpUntil {
+            guard let content = manualWindow.contentView else { return false }
+            content.layoutSubtreeIfNeeded()
+            return namedNativeControl(content, role: "AXStaticText", name: choosePrompt) != nil
+        }
         let initialManualCommands = Array(commands(at: commandLog).dropFirst(beforeManual))
         if initialManualCommands.compactMap({ $0["command"] as? String }) != ["save_editor_inventory"] {
             fail("No-default inventory issued an unexpected open: \(initialManualCommands)")
@@ -2294,6 +2317,19 @@ struct Main {
                   $0["command"] as? String == "save_editor_open"
               }).count == 1 else {
             fail("First visible source selection did not open the selected file exactly once")
+        }
+
+        manualModel.search = "fixture-no-matching-entries"
+        manualModel.submitSearch()
+        let noMatchesPrompt = localization.string("hades2.saveEditor.empty")
+        pumpUntil {
+            guard let content = manualWindow.contentView else { return false }
+            content.layoutSubtreeIfNeeded()
+            return !manualModel.querying && manualModel.items.isEmpty
+                && namedNativeControl(content, role: "AXStaticText", name: noMatchesPrompt) != nil
+        }
+        if manualModel.workspaceID != manualWorkspace || manualModel.canPreviousPage || manualModel.canNextPage {
+            fail("empty search lost the open document or kept stale paging controls")
         }
 
         // Inventory refresh must leave the loaded bytes and selected write
@@ -2582,6 +2618,43 @@ struct Main {
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         firstDocument.close()
+
+        recordPhase("no source files")
+        do {
+            let noFilesModel = Hades2SaveEditorModel(session: session, snapshotID: "fixture-empty-inventory")
+            let noFilesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 780),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
+            noFilesWindow.isReleasedWhenClosed = false
+            let noFilesHost = NSHostingView(rootView: Hades2SaveEditorView(model: noFilesModel)
+                .environmentObject(localization).trainerTheme(.standard))
+            noFilesWindow.contentView = noFilesHost
+            defer { noFilesWindow.close() }
+            let afterStart = commands(at: commandLog).count
+            pumpUntil {
+                noFilesHost.layoutSubtreeIfNeeded()
+                return !noFilesModel.busy && commands(at: commandLog).count > afterStart
+            }
+            for (language, expected) in [
+                (TrainerPresentationLanguage.en, "No Hades II source files are listed. Refresh the file list."),
+                (.zhCN, "列表中没有《哈迪斯 II》存档。请刷新文件列表。"),
+            ] {
+                localization.language = language
+                pumpUntil {
+                    noFilesHost.layoutSubtreeIfNeeded()
+                    return namedNativeControl(noFilesHost, role: "AXStaticText", name: expected) != nil
+                }
+            }
+            let refreshTitle = localization.string("hades2.saveEditor.source.refreshFiles")
+            guard let refresh = namedNativeControl(noFilesHost, role: "AXButton", name: refreshTitle),
+                  refresh.enabled, refresh.press() else {
+                fail("Refresh Files was not available with an empty inventory")
+            }
+            pumpUntil { !noFilesModel.busy && commands(at: commandLog).count >= afterStart + 2 }
+            let sent = commands(at: commandLog).dropFirst(afterStart).compactMap { $0["command"] as? String }
+            if Array(sent) != ["save_editor_inventory", "save_editor_inventory"] {
+                fail("an empty inventory sent a document or write request: \(sent)")
+            }
+        }
         session.stop()
         pump(0.10)
         recordPhase("complete")
