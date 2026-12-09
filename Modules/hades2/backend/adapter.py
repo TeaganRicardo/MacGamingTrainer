@@ -654,7 +654,8 @@ class Hades2Adapter(GameAdapter):
         elif decoded.get('moneyLocked'):
             self.preferences['resourceLocks']['Money'] = decoded.get('money', 0)
         self.preferences['rerollsLock'] = resident_locks.get(
-            'rerollsLock', decoded.get('rerolls') if decoded.get('rerollsLocked') else None,
+            'rerollsLock',
+            decoded.get('rerolls') if decoded.get('rerollsLocked') else None,
         )
         self.preferences['biomeTimerFrozen'] = decoded.get('biomeTimeLocked') is True
         self.preferences['elementLocks'] = {
