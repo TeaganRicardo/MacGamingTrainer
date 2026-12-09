@@ -23,7 +23,6 @@ struct Hades2SaveEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
-    @State private var section: Hades2SaveWorkbenchSection = .all
     @State private var confirmingSource = false
     @State private var advancedEditingEntry: Hades2SaveEditorEntry?
     @State private var retiredDraftsExpanded = false
@@ -195,7 +194,6 @@ struct Hades2SaveEditorView: View {
         .onChange(of: model.baselineGeneration) { _, _ in
             advancedEditingEntry = nil
             retiredDraftsExpanded = false
-            section = .all
         }
         .onChange(of: model.retiredDrafts.isEmpty) { _, empty in
             if empty { retiredDraftsExpanded = false }
@@ -278,22 +276,29 @@ struct Hades2SaveEditorView: View {
         else { model.openSelection() }
     }
 
+    private var selectedSection: Hades2SaveWorkbenchSection? {
+        switch model.selectedDomain {
+        case .entities: return Hades2SaveWorkbenchSection(rawValue: model.selectedScope)
+        case .advanced: return .advanced
+        default: return nil
+        }
+    }
+
     private var saveScopePicker: some View {
         TrainerNestedPopupButton(
-            title: TrainerPopupLabel(primary: text(section.titleKey)),
+            title: TrainerPopupLabel(primary: text((selectedSection ?? .all).titleKey)),
             entries: Hades2SaveWorkbenchSection.allCases.map { item in
                 .item(
                     id: item.rawValue,
                     label: TrainerPopupLabel(primary: text(item.titleKey)),
                     enabled: model.availableDomains.contains(item == .advanced ? .advanced : .entities),
-                    selected: section == item
+                    selected: selectedSection == item
                 )
             },
             accessibilityLabel: text("hades2.saveEditor.workbench.section.all"),
             accessibilityIdentifier: "hades2.saveEditor.scope"
         ) { rawValue in
-            guard let item = Hades2SaveWorkbenchSection(rawValue: rawValue), section != item else { return }
-            section = item
+            guard let item = Hades2SaveWorkbenchSection(rawValue: rawValue), selectedSection != item else { return }
             if item == .advanced {
                 model.selectDomain(.advanced)
             } else {
@@ -305,7 +310,7 @@ struct Hades2SaveEditorView: View {
 
     private var saveScopeTrailing: some View {
         HStack(spacing: theme.compactControlSpacing) {
-            if section == .advanced && !model.advancedPath.isEmpty {
+            if model.selectedDomain == .advanced && !model.advancedPath.isEmpty {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.up"),
                     enabled: !model.busy,
@@ -578,7 +583,6 @@ struct Hades2SaveEditorView: View {
             helpText: helpText
         ) {
             if model.selectedDomain == .discover {
-                section = .advanced
                 model.openDiscoveryEntry(entry)
             } else {
                 model.enterAdvanced(entry)

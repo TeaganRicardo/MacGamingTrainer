@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TrainerCore
 
@@ -16,6 +17,10 @@ struct Hades2SaveAdvancedValueView: View {
     @State private var lifetime = TrainerSheetLifetime()
     @State private var activeLoadID = UUID()
     @State private var valueDraft = ""
+    @State private var typedStage = TypedStage.idle
+    @State private var nativeSheet = AdvancedValueFooterRegion.Location()
+
+    private enum TypedStage { case idle, pending, finishWhenAccepted }
 
     private var membershipDraft: Hades2SaveAdvancedMembershipDraft {
         model.membershipDrafts[entry.id] ?? Hades2SaveAdvancedMembershipDraft()
@@ -85,10 +90,13 @@ struct Hades2SaveAdvancedValueView: View {
                         accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
                         helpText: typedFieldHelp,
                         onCommit: { edit in
-                            guard lifetime.accepts(presentationID) else { return edit.text }
-                            return model.completeTypedEdit(entry, text: edit.text, changed: edit.changed) { token in
+                            guard edit.changed, lifetime.accepts(presentationID) else { return edit.text }
+                            let canStart = !model.busy
+                            let normalized = model.completeTypedEdit(entry, text: edit.text) { token in
                                 _ = edit.rejected(message: localization.string(token))
                             }
+                            if canStart && model.busy { typedStage = .pending }
+                            return normalized
                         }
                     )
                     .disabled(!editable || !mutations.contains("set"))
@@ -172,21 +180,45 @@ struct Hades2SaveAdvancedValueView: View {
             }
         } footer: {
             HStack {
+                TrainerSecondaryActionButton(
+                    title: localization.localized("host.cancel"),
+                    enabled: lifetime.isActive && !model.busy,
+                    widthRole: .sheet,
+                    action: cancelSheet
+                )
+                .background(AdvancedValueFooterRegion(location: nativeSheet, role: .cancel)
+                    .allowsHitTesting(false).accessibilityHidden(true))
                 Spacer()
                 TrainerPrimaryActionButton(
                     title: localization.localized("host.done"),
                     enabled: lifetime.isActive && !model.busy,
                     widthRole: .sheet
                 ) {
-                    closeSheet()
+                    finishSheet()
                 }
                 .keyboardShortcut(.defaultAction)
                 .help(typedFieldHelp)
+                .background(AdvancedValueFooterRegion(location: nativeSheet, role: .done)
+                    .allowsHitTesting(false).accessibilityHidden(true))
             }
         }
-        .trainerDismissTextEditingOnClickAway()
         .interactiveDismissDisabled(model.busy)
-        .trainerSheetDoneGestures(enabled: lifetime.accepts(presentationID) && !model.busy) { closeSheet() }
+        // Ending the native field can start a stage before the shared
+        // Return/parent-click monitor delivers its deferred Done callback.
+        .trainerSheetDoneGestures(
+            enabled: lifetime.accepts(presentationID) && (!model.busy || typedStage != .idle),
+            perform: finishSheet
+        )
+        .onChange(of: model.busy) { _, busy in
+            guard !busy else { return }
+            let requestedDone = typedStage == .finishWhenAccepted
+            typedStage = .idle
+            // A failed or unconfirmed stage retains its draft. Only the
+            // acknowledgement for the current entry may complete Done.
+            guard requestedDone, model.documentCurrent, entry.baselineGeneration == model.baselineGeneration,
+                  model.typedDrafts[entry.id] == nil else { return }
+            finishSheet()
+        }
         .onAppear {
             lifetime.appear()
             load(preservingDraft: false)
@@ -200,6 +232,27 @@ struct Hades2SaveAdvancedValueView: View {
             guard model.reconciledEntryIDs == nil || model.reconciledEntryIDs?.contains(entry.id) == true else { return }
             load(preservingDraft: false)
         }
+    }
+
+    private func finishSheet() {
+        guard lifetime.isActive else { return }
+        // Pointer and keyboard gestures normally resign the editor first;
+        // a footer accessibility action can invoke Done directly.
+        if let window = nativeSheet.cancel?.window, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+            guard !editor.hasMarkedText(), window.makeFirstResponder(nil) else { return }
+        }
+        if model.busy {
+            if typedStage == .pending { typedStage = .finishWhenAccepted }
+            return
+        }
+        guard model.typedDrafts[entry.id] == nil || model.editFailures[entry.id] == nil else { return }
+        closeSheet()
+    }
+
+    private func cancelSheet() {
+        guard lifetime.isActive, !model.busy else { return }
+        closeSheet()
+        model.discardTypedDraft(entry)
     }
 
     private func closeSheet() {
@@ -266,4 +319,68 @@ struct Hades2SaveAdvancedValueView: View {
         draft.failure = TrainerTextToken(key: "hades2.saveEditor.invalidDraft")
         model.retainMembershipDraft(draft, for: entry.id, baseline: entry.baselineGeneration)
     }
+}
+
+// Ordinary clicks complete the field on blur. Footer actions instead own
+// completion: Cancel discards, and Done commits once after button activation.
+private struct AdvancedValueFooterRegion: NSViewRepresentable {
+    let location: Location
+    let role: Role
+
+    enum Role { case cancel, done }
+
+    final class Location {
+        weak var cancel: Anchor?
+        weak var done: Anchor?
+    }
+
+    final class Anchor: NSView {
+        weak var location: Location?
+        var observesClicks = false
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard observesClicks, window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      !self.contains(event), self.location?.done?.contains(event) != true,
+                      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                      let field = editor.delegate as? NSTextField else { return event }
+                if !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+                    window.makeFirstResponder(nil)
+                }
+                return event
+            }
+        }
+
+        private func contains(_ event: NSEvent) -> Bool {
+            let point = convert(event.locationInWindow, from: nil)
+            return window === event.window && !isHiddenOrHasHiddenAncestor
+                && bounds.contains(point) && visibleRect.contains(point)
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        deinit { stop() }
+    }
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        if role == .cancel {
+            anchor.observesClicks = true
+            anchor.location = location
+            location.cancel = anchor
+        } else {
+            location.done = anchor
+        }
+        return anchor
+    }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {}
+    static func dismantleNSView(_ anchor: Anchor, coordinator: ()) { anchor.stop() }
 }

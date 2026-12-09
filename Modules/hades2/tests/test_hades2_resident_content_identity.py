@@ -25,12 +25,18 @@ class ResidentContentIdentity(unittest.TestCase):
             'SessionState.fixturePending={}; SessionState.fixtureSellCalls=0; '
             'thread=function(fn) table.insert(SessionState.fixturePending,fn) end; '
             'AreScreensActive=function() return false end; ShowRerollUI=function() end; '
+            'HandleScreenInput=function() end; '
             'for _, name in ipairs({"AltAspectRatioFramesHide","OnScreenCloseStarted","SetAnimation",'
             '"UseableOff","CloseScreen","GetAllIds","OnScreenCloseFinished","ShowCombatUI",'
             '"SetPlayerVulnerable","SetupCostume"}) do _G[name]=function() end end; '
             'ScreenData.SellTraits={ComponentData={ActionBar={Children={CloseButton={Data={}}}}}}; '
             'OpenSellTraitMenu=function() SessionState.fixtureSellCalls=SessionState.fixtureSellCalls+1; '
-            'CurrentRun.Hero.Health=25; ' + ('error("native fault after commit"); ' if fails else '') + 'end'
+            'CurrentRun.Hero.Health=25; ' + (
+                'error("native fault after commit"); ' if fails else
+                'local screen=DeepCopyTable(ScreenData.SellTraits); '
+                'screen.Name="SellTraits"; screen.KeepOpen=true; ActiveScreens={SellTraits=screen}; '
+                'HandleScreenInput(screen); ActiveScreens.SellTraits=nil; '
+            ) + 'end'
         )
 
     def test_hades2_same_content_retains_resident_and_changed_content_replaces_once(self):
@@ -242,6 +248,35 @@ class ResidentContentIdentity(unittest.TestCase):
                     self.assertEqual(duplicate.payload['actionOutcome'], 'opened')
                     self.assertEqual(transport.execute('return tostring(SessionState.fixtureSellCalls)'), '1')
                     self.assertFalse(path.exists())
+
+    def test_hades2_opened_modal_keeps_live_native_callback_until_close(self):
+        transport = LuaObservationTransport()
+        self.addCleanup(transport.close)
+        source = (ROOT / 'Modules/hades2/backend/runtime/hades.lua').read_text()
+        original = Hades2ResidentSession(transport, bootstrap=source)
+        original.status()
+        self.configure_async_sell(transport, fails=False)
+        transport.evaluate('HandleScreenInput=function() coroutine.yield() end')
+        accepted = original.mutate('open_sell_traits', {'requestId': 'open-modal'})
+        self.assertEqual(accepted.payload['actionOutcome'], 'accepted')
+        transport.evaluate(
+            'SessionState.fixtureNativeTask=coroutine.create(SessionState.fixturePending[1]); '
+            'assert(coroutine.resume(SessionState.fixtureNativeTask))'
+        )
+        opened = original.status()
+        self.assertEqual(opened.payload['lastAction']['outcome'], 'opened')
+        updated = Hades2ResidentSession(transport, bootstrap=source + '\n-- update during input\n')
+        with self.assertRaises(AdapterError) as refused:
+            updated.status()
+        self.assertEqual(present_runtime_error('status', refused.exception).presentation,
+                         'hades2.error.residentActionPending')
+        self.assertFalse(transport.tainted)
+        transport.evaluate('assert(coroutine.resume(SessionState.fixtureNativeTask))')
+        updated.status()
+        previous = updated.mutate('open_sell_traits', {'requestId': 'open-modal'})
+        self.assertTrue(previous.payload['duplicate'])
+        self.assertEqual(previous.payload['actionOutcome'], 'opened')
+        self.assertEqual(transport.execute('return tostring(SessionState.fixtureSellCalls)'), '1')
 
     def test_hades2_full_legacy_ledger_requires_restart_before_replacement(self):
         transport = LuaObservationTransport()

@@ -58,13 +58,63 @@ enum SaveAdvancedPlayerJourney {
         until("Advanced root did not open") { !model.querying && model.items.contains { $0.rawID == "GameState" } }
         enter("GameState", in: model); enter("AdvancedFixture", in: model)
 
-        func edit(_ field: NSTextField, _ value: String) {
+        func typeDraft(_ field: NSTextField, _ value: String) {
             guard let owner = field.window else { fatalError("native input has no window") }
             field.scrollToVisible(field.bounds)
             require(owner.makeFirstResponder(field), "native input could not focus")
             guard let editor = field.currentEditor() as? NSTextView else { fatalError("native field editor missing") }
             editor.selectAll(nil); editor.insertText(value, replacementRange: editor.selectedRange())
-            owner.makeFirstResponder(nil); pump()
+        }
+        func edit(_ field: NSTextField, _ value: String) {
+            typeDraft(field, value)
+            field.window?.makeFirstResponder(nil); pump()
+        }
+        func sendReturn(to sheet: NSWindow) {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36
+            )!
+            app.sendEvent(event)
+            pump()
+        }
+        func clickSheetParent() {
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: CGPoint(x: 12, y: 12), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            )!
+            app.sendEvent(event)
+            pump()
+        }
+        func clickButton(_ key: String, in sheet: NSWindow) {
+            guard let content = sheet.contentView,
+                  let control = namedNativeControl(content, role: "AXButton", name: text(key)),
+                  control.enabled && !control.frame.isEmpty else { fatalError("native button missing: \(key)") }
+            let point = sheet.convertPoint(fromScreen: CGPoint(x: control.frame.midX, y: control.frame.midY))
+            let now = ProcessInfo.processInfo.systemUptime
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
+                                windowNumber: sheet.windowNumber, context: nil,
+                                eventNumber: 2, clickCount: 1, pressure: 1)!
+            }
+            // This is confined to the synthetic fixture process, including
+            // the up event if AppKit tracks the button synchronously.
+            app.postEvent(event(.leftMouseUp), atStart: true)
+            app.sendEvent(event(.leftMouseDown))
+            if let up = app.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                app.sendEvent(up)
+            }
+            pump()
+        }
+        func mutationCommands() throws -> [String] {
+            let log = try String(contentsOf: base.appendingPathComponent("commands.jsonl"), encoding: .utf8)
+            return try log.split(separator: "\n").compactMap { line in
+                let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                let command = request?["command"] as? String
+                return command == "save_editor_stage" || command == "save_editor_apply" ? command : nil
+            }
         }
         func search(_ value: String) -> Hades2SaveEditorEntry {
             guard let input = fields(root).first(where: { $0.placeholderString == text("hades2.saveEditor.workbench.search") })
@@ -99,51 +149,108 @@ enum SaveAdvancedPlayerJourney {
             }
             return sheet
         }
-        func typed(_ row: Hades2SaveEditorEntry, _ value: String, probeLanguage: Bool = false, probeBackend: Bool = false) {
+        func typed(_ row: Hades2SaveEditorEntry, _ value: String, probeLanguage: Bool = false, probeBackend: Bool = false) throws {
             var sheet = openValue(row)
-            var input = fields(sheet).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!
+            var sheetWindow = window.attachedSheet!
+            func typedInput(_ owner: NSView) -> NSTextField {
+                fields(owner).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!
+            }
+            var input = typedInput(sheet)
             if probeLanguage {
-                require(input.window!.makeFirstResponder(input), "typed value did not focus")
-                let editor = input.currentEditor() as! NSTextView
-                editor.selectAll(nil); editor.insertText("unfinished draft", replacementRange: editor.selectedRange())
+                typeDraft(input, "unfinished draft")
                 localization.language = .zhCN; pump(0.30)
                 require(input.stringValue == "unfinished draft", "Advanced language/detail refresh replaced focused draft")
                 localization.language = .en; pump(0.30)
                 require(input.stringValue == "unfinished draft", "Advanced bilingual refresh discarded unfinished text")
-                edit(input, "invalid tagged value")
-                require(model.editFailures[row.id] != nil, "invalid typed input lost its scoped correction")
-                let nativeInput = input as? TrainerTextField.Field
-                require(nativeInput?.presentation == .invalid
-                        && nativeInput?.validationMessage == text("hades2.saveEditor.invalidDraft"),
-                        "invalid typed input did not mark TrainerTextField rejected")
+                let before = try mutationCommands()
+                let malformed = ["{", "[", "{-"]
+                for (index, invalid) in malformed.enumerated() {
+                    typeDraft(input, invalid)
+                    switch index {
+                    case 0: sendReturn(to: sheetWindow)
+                    case 1: clickSheetParent()
+                    default: press(sheet, "host.done")
+                    }
+                    require(window.attachedSheet === sheetWindow,
+                            "rejected typed Done dismissed the Advanced sheet")
+                    require(input.stringValue == invalid && model.typedDrafts[row.id] == invalid,
+                            "rejected typed Done did not retain the exact draft")
+                    let nativeInput = input as? TrainerTextField.Field
+                    require(nativeInput?.presentation == .invalid
+                            && nativeInput?.validationMessage == text("hades2.saveEditor.invalidDraft")
+                            && model.editFailures[row.id] != nil,
+                            "invalid typed Done lost the native or model correction")
+                    let after = try mutationCommands()
+                    require(after == before, "locally rejected typed Done staged or applied an invalid value")
+                }
                 press(sheet, "host.done")
-                until("invalid typed editor did not dismiss") { window.attachedSheet == nil }
+                require(window.attachedSheet === sheetWindow && input.stringValue == malformed.last,
+                        "footer Done discarded a retained rejected draft")
+                let esc = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheetWindow.windowNumber,
+                    context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                    isARepeat: false, keyCode: 53
+                )!
+                app.sendEvent(esc)
+                pump()
+                require(window.attachedSheet === sheetWindow && input.stringValue == malformed.last,
+                        "Escape no longer follows Done on a rejected typed draft")
+                typeDraft(input, value)
+                clickButton("host.cancel", in: sheetWindow)
+                until("Cancel did not close the Advanced sheet") { window.attachedSheet == nil }
+                let cancelled = try mutationCommands()
+                require(cancelled == before && model.typedDrafts[row.id] == nil && model.editFailures[row.id] == nil,
+                        "Cancel staged, applied, or retained a discarded typed edit")
                 sheet = openValue(row)
-                input = fields(sheet).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!
-                require(input.stringValue == "invalid tagged value", "reopening the same Advanced field lost its retained invalid draft")
+                sheetWindow = window.attachedSheet!
+                input = typedInput(sheet)
+                require(input.stringValue != value, "reopening picked up input that Cancel discarded")
             }
             if probeBackend {
                 // Structurally tagged JSON reaches the real backend, where
                 // the codec owner rejects inconsistent allocation hints.
                 let rejected = "{\"luaType\":\"table\",\"arraySize\":1,\"hashSize\":0,\"entries\":[]}"
                 let count = model.pendingCount
-                edit(input, rejected)
+                let before = try mutationCommands()
+                typeDraft(input, rejected)
+                sendReturn(to: sheetWindow)
                 until("backend refusal did not retain its field correction") { !model.busy && model.editFailures[row.id] != nil }
+                require(window.attachedSheet === sheetWindow && input.stringValue == rejected
+                        && model.typedDrafts[row.id] == rejected,
+                        "backend-refused Done dismissed or cleared the Advanced sheet")
                 require(model.pendingCount == count && !model.pendingActions.contains { $0.entryID == row.id },
                         "refused typed value joined the acknowledged Changes batch")
-                press(sheet, "host.done")
-                until("refused value editor did not dismiss") { window.attachedSheet == nil }
+                let after = try mutationCommands()
+                require(after == before + ["save_editor_stage"], "backend-refused Done retried or wrote the save")
+                clickButton("host.cancel", in: sheetWindow)
+                until("Cancel did not close the codec-refused draft") { window.attachedSheet == nil }
+                let cancelled = try mutationCommands()
+                require(cancelled == after && model.typedDrafts[row.id] == nil
+                        && model.editFailures[row.id] == nil && model.pendingCount == count,
+                        "Cancel did not discard only the codec-refused typed draft")
                 sheet = openValue(row)
-                input = fields(sheet).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!
-                require(input.stringValue == rejected, "reopening lost the backend-refused typed draft needed for correction")
-                require(model.editFailures[row.id] != nil, "reopening discarded the backend-refused field correction")
+                sheetWindow = window.attachedSheet!
+                input = typedInput(sheet)
+                require(input.stringValue != rejected, "reopening picked up text the user cancelled")
             }
-            edit(input, value)
-            until("Advanced typed edit did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
+            let before = try mutationCommands()
+            typeDraft(input, value)
+            if probeLanguage {
+                // Unlike an AX action, a pointer action requires the reopened
+                // sheet's native presentation animation to have finished.
+                pump(0.35)
+                clickButton("host.done", in: sheetWindow)
+            }
+            else if probeBackend { clickSheetParent() }
+            else { sendReturn(to: sheetWindow) }
+            until("Advanced typed Done did not stage and close after acceptance") {
+                !model.busy && model.pendingActions.contains { $0.entryID == row.id } && window.attachedSheet == nil
+            }
+            let after = try mutationCommands()
+            require(after == before + ["save_editor_stage"], "accepted typed Done must stage once without applying")
             require(model.editFailures[row.id] == nil && model.typedDrafts[row.id] == nil,
                     "acknowledged typed correction retained its rejected draft or error")
-            press(sheet, "host.done")
-            until("Advanced sheet did not close") { window.attachedSheet == nil }
         }
         func membership(_ operation: String, key: String, value: String? = nil) {
             let row = search("Members")
@@ -198,9 +305,9 @@ enum SaveAdvancedPlayerJourney {
         require(namedNativeControl(root, role: "AXCheckBox", name: boolean.displayName)?.press() == true, "Advanced boolean is not a native inline control")
         until("Advanced boolean did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == boolean.id } }
         numericOrText("Text", "  exact  "); numericOrText("Empty", "")
-        typed(search("Binary"), "{\"luaType\":\"string\",\"encoding\":\"base64\",\"value\":\"AP4=\"}", probeLanguage: true)
-        typed(search("Nil"), "{\"luaType\":\"number\",\"value\":3}", probeBackend: true)
-        typed(search("Members"), "{\"luaType\":\"table\",\"entries\":[{\"key\":{\"luaType\":\"boolean\",\"value\":true},\"value\":{\"luaType\":\"string\",\"value\":\"boolean changed\"}},{\"key\":{\"luaType\":\"number\",\"value\":1},\"value\":{\"luaType\":\"string\",\"value\":\"number changed\"}},{\"key\":{\"luaType\":\"string\",\"value\":\"1\"},\"value\":{\"luaType\":\"string\",\"value\":\"string changed\"}},{\"key\":{\"luaType\":\"string\",\"encoding\":\"base64\",\"value\":\"/w==\"},\"value\":{\"luaType\":\"string\",\"value\":\"binary changed\"}}]}")
+        try typed(search("Binary"), "{\"luaType\":\"string\",\"encoding\":\"base64\",\"value\":\"AP4=\"}", probeLanguage: true)
+        try typed(search("Nil"), "{\"luaType\":\"number\",\"value\":3}", probeBackend: true)
+        try typed(search("Members"), "{\"luaType\":\"table\",\"entries\":[{\"key\":{\"luaType\":\"boolean\",\"value\":true},\"value\":{\"luaType\":\"string\",\"value\":\"boolean changed\"}},{\"key\":{\"luaType\":\"number\",\"value\":1},\"value\":{\"luaType\":\"string\",\"value\":\"number changed\"}},{\"key\":{\"luaType\":\"string\",\"value\":\"1\"},\"value\":{\"luaType\":\"string\",\"value\":\"string changed\"}},{\"key\":{\"luaType\":\"string\",\"encoding\":\"base64\",\"value\":\"/w==\"},\"value\":{\"luaType\":\"string\",\"value\":\"binary changed\"}}]}")
         let precision = search("Precision")
         let precisionSheet = openValue(precision)
         let precisionInput = fields(precisionSheet).first {
@@ -296,9 +403,9 @@ enum SaveAdvancedPlayerJourney {
         until("new member action removal did not finish") { !model.busy && model.pendingCount == 0 }
         membership("hades2.saveEditor.advanced.addMember", key: "Added", value: "{\"luaType\":\"number\",\"value\":42}")
         let added = model.pendingActions.first!
-        typed(added.editorEntry, "{\"luaType\":\"boolean\",\"value\":false}")
+        try typed(added.editorEntry, "{\"luaType\":\"boolean\",\"value\":false}")
         membership("hades2.saveEditor.advanced.removeMember", key: "1")
-        typed(search("Nil"), "{\"luaType\":\"nil\",\"value\":null}")
+        try typed(search("Nil"), "{\"luaType\":\"nil\",\"value\":null}")
         apply(3)
         let installedSource = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         require(installedSource == original, "Advanced explicit-target Apply overwrote its fixed source")
