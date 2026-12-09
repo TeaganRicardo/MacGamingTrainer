@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from hades_journey_budgets import JOURNEY_BUDGETS
@@ -20,7 +21,63 @@ if sys.platform != "darwin":
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
-from core.protocol import HOST_PROTOCOL_VERSION
+from core.adapter import AdapterError, GameAdapterContext
+from core.protocol import HOST_PROTOCOL_VERSION, JsonlRequestRouter
+from core.sidecar import SidecarTerminalError
+from games.hades import config as hades_config
+from games.hades.adapter import HadesAdapter
+from games.hades.client import HadesRuntimeClient
+from games.hades.recovery import HadesRecoveryJournal
+
+MODULE_PROTOCOL_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
+
+
+def create_sparse_recovery_error(folder):
+    """Capture the adapter's actual sparse error when an older worker journals late."""
+
+    class Sidecar:
+        terminal = False
+
+        def request(self, method, params, **options):
+            if method == "connect":
+                return {"result": {"connected": True, "pid": params["pid"]}}
+            assert method == "status"
+            raise SidecarTerminalError("old worker lost its target", outcome_unknown=True)
+
+    journal = HadesRecoveryJournal(folder / "runtime-request.json")
+
+    def runtime():
+        return HadesRuntimeClient(Sidecar(), recovery=journal, identity=lambda pid: f"fixture-birth-{pid}")
+
+    previous = runtime()
+    image = folder / "synthetic-game"
+    previous.connect(42, str(image))
+    context = GameAdapterContext("hades", "Hades", MODULE_PROTOCOL_VERSION, ROOT / "Modules/hades", {}, home=folder)
+    adapter = HadesAdapter(context, runtime=runtime(), locate_process=lambda: (43, str(image)))
+    router = JsonlRequestRouter(adapter, save_data_root=folder / "save-data", target_running_probe=lambda: False)
+
+    def fail_before_first_snapshot(_):
+        # The attach to PID 43 has settled. The original worker loses its
+        # reply before the replacement worker can publish its first snapshot.
+        try:
+            previous.status()
+        except AdapterError as error:
+            assert error.code == "outcome_unknown"
+        else:
+            raise AssertionError("the previous worker must have a durable unknown outcome")
+        raise OSError("fixture install metadata unavailable")
+
+    with (
+        patch.object(hades_config, "inspect_install", side_effect=fail_before_first_snapshot),
+        patch("core.protocol.logging.exception"),
+    ):
+        reply = router.handle({"id": "captured-old-recovery", "command": "connect", "params": {}})
+    assert reply["ok"] is False and reply["error"]["code"] == "operation_failed"
+    assert set(reply["state"]) == {"recovery"}
+    assert reply["state"]["recovery"]["pid"] == 42
+    assert reply["state"]["recovery"]["outcome"] == "unknown"
+    return reply
+
 
 WORKER = r"""
 import argparse, json, pathlib, sys, time
@@ -310,6 +367,10 @@ for line in sys.stdin:
             if time.monotonic() > deadline:
                 raise AssertionError("fixture did not release the captured reply")
             time.sleep(0.01)
+    if command == "connect" and state.get("fixtureSparseRecoveryError"):
+        reply = json.loads((folder / "sparse-recovery-error.json").read_text())
+        emit({**reply, "id": request["id"]})
+        continue
     if command.startswith("save_editor_"):
         try:
             emit({
@@ -559,13 +620,12 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let logSink = TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
         let script = folder.appendingPathComponent("worker.py")
         let context: TrainerGameContext<HadesGameModule>?
+        var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
         let model: HadesTrainerModel
         if journey == "model_controls" {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
-                targetMonitor: TrainerTargetProcessMonitor {
-                    .init(isRunning: true, launchGeneration: 0, processIdentifier: 42)
-                },
+                targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
                 makeModel: makeModel
             )
             model = context!.model
@@ -878,6 +938,52 @@ func pump(_ seconds: TimeInterval = 0.05) {
             resolver: HadesGameModule.presentationText)
 
         if journey == "model_controls" {
+            // Hold a real adapter error envelope at the worker boundary until
+            // the Host's process monitor has retired its originating target.
+            let stateBeforeExit = try Data(contentsOf: stateURL)
+            let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
+            let release = folder.appendingPathComponent("release-pre-reset-receipt")
+            var restoredOldRecovery = false
+            let recoveryChanges = model.$recoveryText.sink { token in
+                if token != nil { restoredOldRecovery = true }
+            }
+            try setConnection(false, heroReady: false)
+            model.refreshFromHost()
+            wait("detached before the replacement connect") { !model.connected && !model.busy }
+            try modifyState {
+                $0["fixtureSparseRecoveryError"] = true
+                $0["holdRuntimeReply"] = "connect"
+            }
+            model.connectFromHost(reason: .manual)
+            wait("worker held the sparse old-process error") { FileManager.default.fileExists(atPath: captured.path) }
+            fixtureTarget = .init(isRunning: false, launchGeneration: 0)
+            context!.targetMonitor.refresh()
+            check(!model.connected && model.pid == nil && model.recoveryText == nil,
+                  "the Host did not retire the exited synthetic process")
+            try modifyState {
+                $0["fixtureSparseRecoveryError"] = nil
+                $0["holdRuntimeReply"] = nil
+                $0["connected"] = false
+                $0["heroReady"] = false
+                $0["resourcesReady"] = false
+                $0["pid"] = nil
+                $0["status"] = "not_running"
+            }
+            try Data().write(to: release)
+            wait("retired error and the automatic exit refresh settled") { !model.busy }
+            withExtendedLifetime(recoveryChanges) {
+                check(!restoredOldRecovery && model.recoveryText == nil,
+                      "a recovery-only error from the exited target restored Restart Required")
+            }
+            recoveryChanges.cancel()
+            try FileManager.default.removeItem(at: captured)
+            try FileManager.default.removeItem(at: release)
+            try stateBeforeExit.write(to: stateURL, options: .atomic)
+            fixtureTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+            context!.targetMonitor.refresh()
+            model.refreshFromHost()
+            wait("fixture connected after the recovery-only error") { model.canMutate && !model.busy }
+
             // 1. Feedback, currentIssues, Hero-less resourcesReady, recovery & scene status titles.
             for connected in [true, false] {
                 try setConnection(connected, heroReady: false)
@@ -1884,7 +1990,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         destination.mkdir()
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
     worker_source = WORKER.replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION)).replace(
-        "MODULE_VERSION", str(json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"])
+        "MODULE_VERSION", str(MODULE_PROTOCOL_VERSION)
     )
     initial_state = {
         "connected": True,
@@ -1946,6 +2052,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         (case_folder / "worker.py").write_text(worker_source, encoding="utf-8")
         (case_folder / "state.json").write_text(json.dumps(initial_state), encoding="utf-8")
         (case_folder / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+        if journey == "model_controls":
+            reply = create_sparse_recovery_error(case_folder)
+            (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
         home = case_folder / "home"
         home.mkdir()
         env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}

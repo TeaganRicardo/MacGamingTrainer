@@ -1357,7 +1357,15 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
-        guard let connected = payload["connected"] as? Bool else { return .independent }
+        guard let connected = payload["connected"] as? Bool else {
+            // An error can carry recovery without a connection snapshot.
+            // It still belongs to the observed target, even when clearing it.
+            guard let recovery = payload["recovery"] else { return .independent }
+            if let identifier = (recovery as? [String: Any])?["pid"] as? Int {
+                return .process(identifier: identifier)
+            }
+            return .lifetime
+        }
         return connected || payload["lastRuntimeObservation"] != nil
             ? .process(identifier: payload["pid"] as? Int) : .lifetime
     }
