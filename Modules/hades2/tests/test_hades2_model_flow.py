@@ -142,7 +142,7 @@ for raw in sys.stdin:
     cmd = req['command']
     params = req.get('params', {})
     if cmd == 'open_sell_traits':
-        outcomes = ['accepted', 'opened', 'completed', 'completed', 'failed', 'outcome_unknown']
+        outcomes = ['accepted', 'opened', 'completed', 'completed', 'failed', 'completed', 'failed', 'outcome_unknown']
         ack_loss = 'ack_loss_' in pathlib.Path(__file__).name
         observation_failure = 'observation_failure_' in pathlib.Path(__file__).name
         outcome = ('accepted' if 'accepted' in pathlib.Path(__file__).name else 'completed') if ack_loss or observation_failure else outcomes[count]
@@ -943,6 +943,18 @@ struct Main {
         model.showFeedbackDetails(for: failed.id)
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
+        model.applyBackendPayload(["desiredLocks": ["rerolls": 20]])
+        _ = nextNotice("hades2.receipt.completed")
+        check(model.errorText.key.isEmpty && !model.currentIssues.contains { $0.id == "operation" },
+              "successful action retained a previous known refusal in Current Issues")
+        check(model.currentIssues.contains { $0.id == "pendingLock.rerolls" },
+              "successful action erased unrelated pending lock state")
+
+        _ = nextNotice("hades2.receipt.failed")
+        model.refreshFromHost()
+        waitFeedback("successful refresh clears backend refusal") { !model.busy && model.backendStatus.error.isEmpty }
+        check(model.errorText.key.isEmpty && !model.currentIssues.contains { $0.id == "operation" },
+              "successful refresh retained a previous known refusal in Current Issues")
         let unknown = nextNotice("hades2.receipt.outcomeUnknown")
         check(model.currentIssues.contains { $0.id == "recovery" }, "outcome-unknown omitted restart requirement")
         let originalLanguage = localization.language
@@ -983,6 +995,14 @@ struct Main {
         check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
               "read-only refresh released recovery or announced a successful operation")
         check(model.health == nil, "unverified process identity retained a previous runtime observation")
+        check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text }
+                && model.currentIssues.contains { $0.id == "pendingLock.rerolls" },
+              "successful read-only observation erased an unknown receipt or pending lock")
+        let feedbackCommands = commands(at: commandLog).compactMap { $0["command"] as? String }
+        check(feedbackCommands.last == "observe_status"
+                && feedbackCommands.filter { $0 == "open_sell_traits" }.count == 8,
+              "read-only observation replayed an action")
+        model.applyBackendPayload(["desiredLocks": [String: Any]()])
 
         model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1))
         session.targetLifetimeChanged()
