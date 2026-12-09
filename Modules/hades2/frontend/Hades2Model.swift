@@ -57,7 +57,12 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
     private var pendingFeatureIntents: [Hades2FeatureKey: PendingFeatureIntent] = [:]
     @ObservationIgnored private var pendingBoonRarityRequestID: UUID?
-    @ObservationIgnored private var pendingGameSpeedRequestID: UUID?
+    private struct PendingGameSpeedIntent {
+        let requestID: UUID
+        let value: Double
+        let requiresTrustedTarget: Bool
+    }
+    private var pendingGameSpeedIntents: [PendingGameSpeedIntent] = []
     private let services: TrainerModuleServices
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     private let runLogDirectoryURL: URL?
@@ -229,7 +234,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     var boonRarityEnabled = false
     var forceEnableRerolls = false
     var damageMultiplier = Hades2MultiplierKey.damageMultiplier.defaultValue
-    var gameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
+    // The backend reports the durable desired speed, not a live speed observation.
+    private var acknowledgedGameSpeed = Hades2MultiplierKey.gameSpeed.defaultValue
+    var gameSpeed: Double { pendingGameSpeedIntents.last?.value ?? acknowledgedGameSpeed }
     var boonRarityTarget = "Heroic"
     // These wire keys now mean force one currently eligible special boon
     // into the native three-choice pool.
@@ -728,6 +735,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        retireTargetBoundSpeedIntents()
         if connected || pid != nil || recoveryText != nil {
             resetTargetObservation()
             status = observation.isRunning ? "disconnected" : "not_running"
@@ -793,6 +801,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             if event == .runtimeReset {
                 // Lua can replace the live owner without replacing the process.
                 backendSession.invalidateTargetObservation()
+                retireTargetBoundSpeedIntents()
             }
             // The native event, not the reset acknowledgement, ends this
             // catalog's live owner. Static definitions remain browseable.
@@ -909,7 +918,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         services.feedback.clearNotice()
         pendingFeatureIntents.removeAll()
         pendingBoonRarityRequestID = nil
-        pendingGameSpeedRequestID = nil
+        pendingGameSpeedIntents.removeAll()
         pendingRunReadySignal = false
         noticeToken = nil
         errorToken = nil
@@ -1246,7 +1255,7 @@ final class Hades2TrainerModel: TrainerHostModel {
                 self[keyPath: key.modelKeyPath] = pendingFeatureIntents[key]?.enabled ?? value
             }
         }
-        if let value = patch.gameSpeed, pendingGameSpeedRequestID == nil { gameSpeed = value }
+        if let value = patch.gameSpeed { acknowledgedGameSpeed = value }
         if let value = patch.damageMultiplier { damageMultiplier = value }
         if let value = patch.moneyMultiplier { moneyMultiplier = value }
         if let value = patch.resourceMultiplier { resourceMultiplier = value }
@@ -1568,32 +1577,28 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        let requestID = UUID()
+        let request = Hades2Request.setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value)
+        let intent = PendingGameSpeedIntent(
+            requestID: UUID(), value: value,
+            requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected)
+        )
         var completed = false
-        var rejectedObservedSpeed: Double?
-        send(
-            .setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value),
-            title: "hades2.op.updateGameSpeed",
-            allowsFollowingAction: true,
-            announceSuccess: false,
-            onReply: { reply in
-                if !reply.success, let state = reply.state {
-                    rejectedObservedSpeed = Hades2StatePatch(state).gameSpeed
-                }
-            }
-        ) { [weak self] success in
+        send(request, title: "hades2.op.updateGameSpeed", allowsFollowingAction: true, announceSuccess: false,
+             completion: { [weak self] success in
             completed = true
-            if let self, self.pendingGameSpeedRequestID == requestID {
-                self.pendingGameSpeedRequestID = nil
-                if !success, let observed = rejectedObservedSpeed { self.gameSpeed = observed }
+            if let self, let index = self.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == intent.requestID }) {
+                self.pendingGameSpeedIntents.remove(at: index)
             }
             completion?(success)
-        }
-        // Admission failures complete synchronously. Keep the previous
-        // speed and its pending request when this key never entered the queue.
-        guard !completed else { return }
-        pendingGameSpeedRequestID = requestID
-        gameSpeed = value
+        })
+        // A synchronous rejection never entered Core's queue.
+        if !completed { pendingGameSpeedIntents.append(intent) }
+    }
+
+    private func retireTargetBoundSpeedIntents() {
+        // Drop optimistic input from the retired owner. Core cancels queued
+        // requests; a dispatched reply may still acknowledge the durable value.
+        pendingGameSpeedIntents.removeAll(where: \.requiresTrustedTarget)
     }
 
     static func displayBiomeTime(_ time: Double?) -> String {
