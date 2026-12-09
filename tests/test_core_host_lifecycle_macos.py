@@ -1176,12 +1176,14 @@ struct Runner {
 
                 waitWindow(shortcutHost, message: "shortcut settings chrome & registration conflict in \(language)") {
                     hasAXText(expectedTitle, in: shortcutHost)
-                        && hasAXText(expectedHelp, in: shortcutHost)
+                        && !hasAXText(expectedHelp, in: shortcutHost)
                         && hasAXText(expectedRegFailed, in: shortcutHost)
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.enabled == true
+                        && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.help == expectedHelp
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedDone)?.enabled == true
                         && nativeAccessibilityControls(shortcutHost).contains {
                             $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first"
+                                && $0.help == expectedHelp
                         }
                 }
                 check(namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)!.press(),
@@ -1334,8 +1336,10 @@ struct Runner {
                     hasAXText(unavailableReason, in: readOnlyHost)
                         && !hasAXText(expectedHelp, in: readOnlyHost)
                         && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.enabled == false
+                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.help == unavailableReason
                         && nativeAccessibilityControls(readOnlyHost).contains {
                             $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first" && !$0.enabled
+                                && $0.help == unavailableReason
                         }
                         && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)?.enabled == true
                 }
@@ -1346,6 +1350,37 @@ struct Runner {
                 }
                 readOnlyWindow.contentView = nil
                 readOnlyWindow.close()
+                pump(0.05)
+
+                // A partially compatible load must stay discoverable while the
+                // profile list is empty, when there is no row to hover.
+                let profileWarning = localization.localized("host.hotkeys.layoutUnavailable")
+                let profileWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                    styleMask: [.titled], backing: .buffered, defer: false
+                )
+                profileWindow.isReleasedWhenClosed = false
+                let profileHost = NSHostingView(rootView:
+                    TrainerProfileManagerView(
+                        labels: TrainerProfileManagerLabels(
+                            title: "Profiles", explanation: "Instructions", name: "Name",
+                            picker: "Profile", save: "Save", load: "Load", empty: "Empty"
+                        ),
+                        entries: [], busy: false, enabled: true, warning: profileWarning,
+                        actions: TrainerProfileManagerActions(
+                            refresh: {}, save: { _, _ in }, load: { _ in }, delete: { _ in }, dismiss: {}
+                        )
+                    )
+                    .environmentObject(localization)
+                    .trainerTheme(.standard)
+                )
+                profileWindow.contentView = profileHost
+                profileWindow.orderBack(nil)
+                waitWindow(profileHost, message: "partial profile-load warning in \(language)") {
+                    hasAXText(profileWarning, in: profileHost)
+                }
+                profileWindow.contentView = nil
+                profileWindow.close()
                 pump(0.05)
             }
         }

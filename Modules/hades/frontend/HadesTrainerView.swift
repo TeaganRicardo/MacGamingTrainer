@@ -573,6 +573,13 @@ private struct HadesCatalogView: View {
         }
     }
 
+    private var acquisitionRarityAdjustmentHelp: String {
+        guard model.acquisitionRarityAdjustment != .none else { return "" }
+        return model.acquisitionAllowsCallerRarity
+            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
+            : text("hades.acquisition.gameControlledHint")
+    }
+
     private var acquisitionSettingsRow: some View {
         HStack(spacing: TrainerTheme.inlineGroupSpacing) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
@@ -613,20 +620,7 @@ private struct HadesCatalogView: View {
                 }
                 .labelsHidden()
                 .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-
-                if model.acquisitionRarityAdjustment != .none {
-                    Text(model.acquisitionAllowsCallerRarity
-                         ? text("hades.acquisition.rarityAdjustedCompact") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                         : text("hades.acquisition.gameControlledCompact"))
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 88, alignment: .leading)
-                        .help(model.acquisitionAllowsCallerRarity
-                            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
-                            : text("hades.acquisition.gameControlledHint"))
-                        .accessibilityIdentifier("hades.acquisition.adjustment")
-                }
+                .help(acquisitionRarityAdjustmentHelp)
             }
         }
     }

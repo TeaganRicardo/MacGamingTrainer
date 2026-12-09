@@ -516,6 +516,10 @@ private struct HadesSaveEditorControlRow: View {
         }
     }
 
+    private var warningHelp: String? {
+        row.warning.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     var body: some View {
         if let choices = row.choices, !choices.isEmpty {
             HadesDescriptionPopup(
@@ -532,14 +536,15 @@ private struct HadesSaveEditorControlRow: View {
                     .init(id: String(index), title: choice.name,
                           description: HadesDescription.tooltip(choice.descriptions, using: localization))
                 })],
-                placeholder: displayValue, width: .rowValue, enabled: model.canEdit(row)
+                placeholder: displayValue, width: .rowValue, enabled: model.canEdit(row),
+                fallbackHelp: warningHelp
             )
         } else if case .some(.boolean(let enabled)) = value {
             TrainerToggleControl(
                 title: row.name,
                 isOn: enabled,
                 enabled: model.canEdit(row),
-                helpText: row.name
+                helpText: warningHelp ?? row.name
             ) { newValue in
                 model.stage(row.id, operation: "set", value: HadesSaveValue.boolean(newValue).object, workspace: workspace, baseline: row.baselineGeneration)
             }
@@ -556,6 +561,7 @@ private struct HadesSaveEditorControlRow: View {
                         )
                     }
                 ),
+                helpText: warningHelp,
                 onEditingChanged: {
                     focused = $0
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: $0)
@@ -579,10 +585,12 @@ private struct HadesSaveEditorControlRow: View {
             .frame(width: compactFieldWidth ?? (row.valueType == "string" ? 280 : 155))
         } else {
             Text(displayValue).font(.caption).lineLimit(3).textSelection(.enabled).frame(maxWidth: 220, alignment: .trailing)
+                .help(warningHelp ?? "")
             TrainerSecondaryActionButton(
                 title: text("hades.saveEditor.editTyped"),
                 enabled: model.canEdit(row),
-                widthRole: .sheet
+                widthRole: .sheet,
+                helpText: warningHelp
             ) {
                 model.detail(row.id, baseline: row.baselineGeneration)
             }
@@ -602,20 +610,26 @@ private struct HadesSaveEditorField: View {
     private var value: HadesSaveValue? {
         pending?.operation == "set" ? (pending?.typedValue ?? row.typedValue) : row.typedValue
     }
+    private var warningHelp: String? {
+        row.warning.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             TrainerLabeledControlRow(
                 title: row.name,
                 icon: row.hasChildren ? TrainerSemanticIcon.Tool.saveFolder : TrainerSemanticIcon.Action.rename,
                 tint: theme.accent,
-                emphasized: pending != nil
+                emphasized: pending != nil,
+                helpText: warningHelp ?? ""
             ) {
                 HadesSaveEditorControlRow(model: model, row: row, workspace: workspace)
                 if model.domain == .advanced && hasNativeControl {
                     TrainerSecondaryActionButton(
                         title: text("hades.saveEditor.editTyped"),
                         enabled: model.canEdit(row),
-                        widthRole: .sheet
+                        widthRole: .sheet,
+                        helpText: warningHelp
                     ) {
                         model.detail(row.id, typed: true, baseline: row.baselineGeneration)
                     }
@@ -628,7 +642,7 @@ private struct HadesSaveEditorField: View {
                         Image(systemName: "chevron.right")
                     }
                     .buttonStyle(.borderless)
-                    .help(text("hades.saveEditor.browse"))
+                    .help(warningHelp.map { text("hades.saveEditor.browse") + "\n" + $0 } ?? text("hades.saveEditor.browse"))
                     .accessibilityLabel(text("hades.saveEditor.browse") + " " + row.name)
                 }
                 if row.operations.contains("unset") {
@@ -721,9 +735,7 @@ private struct HadesSaveTypedEditor: View {
                             .foregroundStyle(theme.warning)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Text(text("hades.saveEditor.typedHelp"))
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
+                    let typedEditorHelp = text("hades.saveEditor.typedHelp")
                     if row.operations.contains("append") {
                         TrainerCheckboxControl(
                             title: text("hades.saveEditor.append"),
@@ -738,19 +750,33 @@ private struct HadesSaveTypedEditor: View {
                     }
                     if append {
                         Text(text("hades.saveEditor.key")).font(.caption)
-                        TrainerSaveJSONEditorView(title: text("hades.saveEditor.key"), text: $appendKey, focused: $editingKey, onCancel: finishSheet)
-                            .frame(height: 70)
-                            .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
-                            .disabled(staging)
-                    }
-                    TrainerSaveJSONEditorView(title: row.name, text: $json, focused: $editing, onCancel: finishSheet)
-                        .frame(minHeight: 280)
+                        TrainerSaveJSONEditorView(
+                            title: text("hades.saveEditor.key"),
+                            text: $appendKey,
+                            focused: $editingKey,
+                            helpText: typedEditorHelp,
+                            onCancel: finishSheet
+                        )
+                        .frame(height: 70)
                         .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
                         .disabled(staging)
-                        .onChange(of: editing) { old, current in
-                            if old && !current && !discarding { commit() }
-                            model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
-                        }
+                        .help(typedEditorHelp)
+                    }
+                    TrainerSaveJSONEditorView(
+                        title: row.name,
+                        text: $json,
+                        focused: $editing,
+                        helpText: typedEditorHelp,
+                        onCancel: finishSheet
+                    )
+                    .frame(minHeight: 280)
+                    .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
+                    .disabled(staging)
+                    .help(typedEditorHelp)
+                    .onChange(of: editing) { old, current in
+                        if old && !current && !discarding { commit() }
+                        model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
+                    }
                 }
                 if !valid {
                     TrainerInlineNotice(color: theme.warning) {

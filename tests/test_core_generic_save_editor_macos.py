@@ -264,7 +264,10 @@ class SampleJsonGameAdapter(GameAdapter):
                     _SaveFileChange, "rollback", side_effect=OSError("synthetic rollback failure")
                 ):
                     return self.dispatch_save_editor(command, params)
-            return self.dispatch_save_editor(command, params)
+            result = self.dispatch_save_editor(command, params)
+            if command == "save_editor_apply" and RUNNING_FLAG.exists():
+                result["maintenanceWarning"] = "staging_cleanup_failed"
+            return result
         if command == "status":
             return {"connected": False}
         raise ValueError("Unsupported sample command.")
@@ -516,9 +519,10 @@ func readCommands(at url: URL) -> [[String: Any]] {
               "unknown discovered field missing editable flag or warning")
         check(nativeAccessibilityControls(root).contains {
             $0.role == "AXStaticText" && ($0.text?.lowercased().contains("unknown") == true)
-        }, "unknown-impact warning not visible in SwiftUI hierarchy")
+        }, "unknown-impact warning must be visible before editing, without hover")
         guard let charmToggle = namedNativeControl(root, role: "AXCheckBox", name: "luckyCharm"),
-              charmToggle.press() else { fail("unknown boolean field switch missing") }
+              charmToggle.help?.lowercased().contains("unknown") == true,
+              charmToggle.press() else { fail("unknown boolean field switch missing or missing AXHelp") }
         wait("unknown field staged") { !model.busy && model.review.count == 3 }
 
         // Verify overflow unset button on discovered:ephemeral.
@@ -760,6 +764,16 @@ func readCommands(at url: URL) -> [[String: Any]] {
         }
         check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
             == applyCount + 1, "hot Apply sent more than one request")
+        check(model4.receipt?.maintenanceWarning == "staging_cleanup_failed",
+              "fixture did not deliver the maintenance warning")
+        wait("hot Apply caveat and maintenance warning visible without hover") {
+            root4.layoutSubtreeIfNeeded()
+            return namedNativeControl(
+                root4, role: "AXStaticText", name: localization.localized("host.saveEditor.hot")
+            ) != nil && namedNativeControl(
+                root4, role: "AXStaticText", name: localization.localized("host.save.warning.maintenance")
+            ) != nil
+        }
         try? FileManager.default.removeItem(at: runningFlag)
 
         // Rollback failure without a recoveryPath still sets recoveryUnresolved & shows warning notice.

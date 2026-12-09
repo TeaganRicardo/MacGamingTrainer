@@ -17,6 +17,18 @@ struct TrainerSaveRetentionSettings: View {
         return (count, mib * 1024 * 1024)
     }
 
+    private var floorHelp: String {
+        localization.localized("host.save.retention.floor")
+    }
+
+    private var invalidHelp: String? {
+        values == nil ? localization.localized("host.save.retention.invalid") : nil
+    }
+
+    private var inputHelp: String {
+        [invalidHelp, floorHelp].compactMap { $0 }.joined(separator: "\n")
+    }
+
     var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.save.retention.title"), icon: TrainerSemanticIcon.Tool.retention, width: 500) {
             EmptyView()
@@ -30,17 +42,18 @@ struct TrainerSaveRetentionSettings: View {
                     TrainerNumberField(text: $count, placeholder: "host.save.retention.count", width: theme.resourceFieldWidth,
                         enabled: !saving, onEditingChanged: { setEditing("count", $0) })
                 }
+                .help(inputHelp)
                 HStack {
                     Text(localization.localized("host.save.retention.bytes"))
                     Spacer()
                     TrainerNumberField(text: $mebibytes, placeholder: "host.save.retention.bytes", width: theme.resourceFieldWidth,
                         enabled: !saving, onEditingChanged: { setEditing("bytes", $0) })
                 }
-                Text(localization.localized("host.save.retention.floor"))
-                    .font(.caption).foregroundStyle(.secondary)
-                if values == nil {
-                    Text(localization.localized("host.save.retention.invalid"))
-                        .font(.caption).foregroundStyle(.secondary)
+                .help(inputHelp)
+                if let invalidHelp {
+                    Text(invalidHelp)
+                        .font(.caption)
+                        .foregroundStyle(theme.warning)
                 }
                 if !model.error.isEmpty {
                     Text(localization.presentation(model.error, arguments: model.errorArguments))
@@ -63,6 +76,7 @@ struct TrainerSaveRetentionSettings: View {
                         if success { onClose() }
                     }
                 }
+                .help(invalidHelp ?? "")
             }
         }
         .onAppear(perform: refreshDrafts)

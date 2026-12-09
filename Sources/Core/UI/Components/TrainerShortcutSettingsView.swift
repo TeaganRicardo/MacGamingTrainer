@@ -56,6 +56,8 @@ package struct TrainerShortcutSettingsView: View {
     package var body: some View {
         let presentationID = lifetime.id
         let canEdit = editingUnavailableReason == nil
+        let instructions = localization.localized("host.hotkeys.help")
+        let shortcutHelp = editingUnavailableReason ?? instructions
         TrainerSheetScaffold(
             title: localization.localized("host.shortcutSettings"),
             icon: TrainerSemanticIcon.Tool.shortcuts, width: 560, minimumWidth: 360
@@ -68,11 +70,14 @@ package struct TrainerShortcutSettingsView: View {
                     onReset()
                 }
                 .disabled(!canEdit)
+                .help(shortcutHelp)
             }
         } content: {
-            Text(editingUnavailableReason ?? localization.localized("host.hotkeys.help"))
-                .foregroundStyle(canEdit ? Color.secondary : theme.warning)
-                .fixedSize(horizontal: false, vertical: true)
+            if let editingUnavailableReason {
+                Text(editingUnavailableReason)
+                    .foregroundStyle(theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: theme.sheetSpacing) {
                     ForEach(entries) { entry in
@@ -96,6 +101,7 @@ package struct TrainerShortcutSettingsView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .disabled(!canEdit)
+                                .help(shortcutHelp)
                                 .accessibilityIdentifier("trainer.shortcut.capture." + entry.id)
                             } else {
                                 // Fixed panic bindings are displayed, not clickable.

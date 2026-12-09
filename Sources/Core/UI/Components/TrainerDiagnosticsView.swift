@@ -107,15 +107,18 @@ package struct TrainerDiagnosticsView: View {
                 actions.export()
             } label: {
                 Label(labels.export, systemImage: TrainerSemanticIcon.Tool.exportDiagnostics)
-            }.disabled(!lifetime.isActive || busy || !canExport)
+            }
+            .disabled(!lifetime.isActive || busy || !canExport)
+            .help(labels.explanation)
             Button {
                 guard lifetime.accepts(presentationID), !busy, canRefresh else { return }
                 actions.refresh()
             } label: {
                 Label(labels.refresh, systemImage: TrainerSemanticIcon.Concept.refresh)
-            }.disabled(!lifetime.isActive || busy || !canRefresh)
+            }
+            .disabled(!lifetime.isActive || busy || !canRefresh)
+            .help(labels.explanation)
         } content: {
-            Text(labels.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if checks.isEmpty && !busy {
