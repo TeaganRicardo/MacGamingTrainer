@@ -189,8 +189,10 @@ package struct TrainerFeatureMultiplierRow: View {
     package var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
-            TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: theme.inlineFieldWidth, enabled: state.canEditValue, onEditingChanged: onEditingChanged, onCommit: onCommit)
-            Text("×").foregroundStyle(.secondary)
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: theme.inlineFieldWidth, enabled: state.canEditValue, onEditingChanged: onEditingChanged, onCommit: onCommit)
+                Text("×").foregroundStyle(.secondary)
+            }
             TrainerShortcutBadgeSlot(text: shortcutText)
             TrainerToggleControl(
                 title: title,

@@ -39,7 +39,7 @@ struct TrainerSaveManagerView: View {
         } content: {
             if let pending = model.pendingRestore {
                 TrainerInlineNotice(color: pending.indeterminate ? theme.warning : theme.deferred) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: theme.compactControlSpacing) {
                         Image(systemName: TrainerSemanticIcon.Tool.saveHistory)
                         Text(pendingRestoreText(pending))
                             .font(.caption)
@@ -59,7 +59,7 @@ struct TrainerSaveManagerView: View {
 
             if !model.recoveryPaths.isEmpty {
                 TrainerInlineNotice(color: theme.warning) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: theme.compactControlSpacing) {
                         Image(systemName: TrainerSemanticIcon.Feedback.warning)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(localization.localized("host.save.recoveryCopiesWarning"))
@@ -79,7 +79,7 @@ struct TrainerSaveManagerView: View {
 
             ForEach(model.unconfirmedWrites) { write in
                 TrainerInlineNotice(color: theme.warning) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: theme.compactControlSpacing) {
                         Image(systemName: TrainerSemanticIcon.Feedback.warning)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(localization.localized(write.operation)).font(.caption.bold())
@@ -202,7 +202,7 @@ struct TrainerSaveManagerView: View {
 
     private var selectionActions: some View {
         let deletable = selectedIDs.subtracting(model.pendingRestoreSnapshotIDs)
-        return HStack(spacing: 10) {
+        return HStack(spacing: theme.compactControlSpacing) {
             Text(localization.localized("host.selectedCount", arguments: [String(selectedIDs.count)]))
                 .font(.caption)
                 .foregroundStyle(.secondary)

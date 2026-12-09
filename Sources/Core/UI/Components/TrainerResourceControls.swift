@@ -135,7 +135,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 .frame(width: theme.panelSearchWidth)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: theme.rowContentSpacing) {
                 optionPicker
 
                 TrainerNumberField(
@@ -280,16 +280,16 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
                     }
                 } else {
                     TrainerRow {
-                        HStack(spacing: 16) {
+                        HStack(spacing: theme.rowContentSpacing) {
                             optionPicker
                             actionControls
                         }
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: title == nil ? 0 : 10) {
+                VStack(alignment: .leading, spacing: title == nil ? 0 : theme.sectionSpacing) {
                     titleLabel
-                    HStack(spacing: 12) {
+                    HStack(spacing: theme.rowContentSpacing) {
                         optionPicker
                         actionControls
                     }
