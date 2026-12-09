@@ -386,6 +386,7 @@ EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, uintptr_t query_installer,
         return failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
     result = installHook(base, output, capacity);
     if (result != 0) return result;
+    // The listener reports a distinct status when only socket setup failed.
     return mgtRdvStart(socket_path, output, capacity);
 }
 

@@ -17,6 +17,9 @@ from .config import MODULE_NATIVE_DIR
 from .operation_budgets import LUA_CLEANUP_TIMEOUT_SECONDS, LUA_EXPRESSION_TIMEOUT_SECONDS
 
 
+BOOTSTRAP_RENDEZVOUS_UNAVAILABLE = -3
+
+
 def _check_install_status(status, message, mailbox, transport):
     check_install_status(
         status,
@@ -163,6 +166,10 @@ def _install_at_boundary(transport, lldb, library, path, mailbox):
         elif status == INSTALL_RESTART_REQUIRED:
             transport.tainted = True
             raise AdapterError("restart_required", "hades2.error.restartRequired", diagnostic=message)
+        elif status == BOOTSTRAP_RENDEZVOUS_UNAVAILABLE:
+            raise AdapterError(
+                "rendezvous_unavailable", "hades2.error.commandConnectionUnavailable", diagnostic=message
+            )
         elif status != INSTALL_SUCCESS:
             raise AdapterError("incompatible", "hades2.error.commandConnectionUnavailable", diagnostic=message)
     finally:

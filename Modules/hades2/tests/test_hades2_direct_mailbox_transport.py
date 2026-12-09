@@ -134,8 +134,39 @@ def test_bootstrap_requires_explicit_untainted_release():
         assert worker.terminal
 
 
+def test_bootstrap_listener_failure_requires_verified_release_to_fall_back():
+    released = {"pid": None, "cleanupPending": False, "pendingResumePid": None, "tainted": False}
+    for state in (
+        None, {**released, "pid": pid}, {**released, "tainted": True},
+        {**released, "cleanupPending": True}, {**released, "pendingResumePid": pid},
+    ):
+        assert_bootstrap_refusal("rendezvous_unavailable", state, "outcome_unknown")
+    assert_bootstrap_refusal("incompatible", released, "incompatible", "hades2.error.unsupportedBuild")
+
+
+def assert_bootstrap_refusal(code, state, expected, presentation="hades2.error.commandConnectionUnavailable"):
+    rendezvous = Mock(socket_path=path)
+    rendezvous.ping.return_value = None
+    sidecar = Mock(started=True, terminal=False)
+    sidecar.request.side_effect = [
+        {"result": {"protocolVersion": 1}},
+        {"error": {"code": code, "presentation": presentation}, "state": state},
+    ]
+    sidecar.invalidate.side_effect = SidecarTerminalError("release not confirmed", outcome_unknown=True)
+    with (
+        patch.object(transport_client._LLDBWorkerClient, "_make_sidecar", return_value=sidecar),
+        patch.object(transport_client.Hades2LuaTransport, "_rendezvous_client", return_value=rendezvous),
+        patch.object(transport_client, "process_identity", return_value="birth"),
+    ):
+        transport = transport_client.Hades2LuaTransport()
+        assert_error(lambda: transport.attach(pid), expected)
+    assert [call.args[0] for call in sidecar.request.call_args_list] == ["hello", "transport.bootstrap_mailbox"]
+    rendezvous.install_slot.assert_not_called()
+
+
 test_pid_reuse_replaces_direct_mailbox()
 test_fallback_is_limited_to_read_only_probe()
+test_bootstrap_listener_failure_requires_verified_release_to_fall_back()
 test_bootstrap_requires_explicit_untainted_release()
 
 print("hades2_direct_mailbox_transport_ok")

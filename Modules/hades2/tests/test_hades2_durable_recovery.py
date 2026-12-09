@@ -117,6 +117,52 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(adapter.state['status'], 'restart_required')
         self.assertEqual(adapter.state['recovery']['method'], 'spawn_reward')
 
+    def test_mailbox_bootstrap_listener_failure_falls_back_after_release(self):
+        pid = os.getpid()
+        target = LocatedTarget(pid, Path('/synthetic/game'), Path('/synthetic'))
+        identity = Mock(return_value='birth-A')
+        journal = self.context.data_dir / 'runtime-recovery.json'
+        rendezvous = Mock()
+        rendezvous.ping.return_value = None
+        rendezvous.socket_path = self.context.data_dir / 'rendezvous.sock'
+        released = {'pid': None, 'cleanupPending': False, 'pendingResumePid': None, 'tainted': False}
+
+        def request(method, params, **options):
+            if method == 'hello':
+                return {'result': {'protocolVersion': 1}}
+            if method == 'transport.bootstrap_mailbox':
+                self.assertTrue(journal.exists(), 'bootstrap was not journaled')
+                self.assertTrue(options['outcome_unknown_on_loss'])
+                return {
+                    'error': {'code': 'rendezvous_unavailable', 'diagnostic': 'could not bind socket'},
+                    'state': released,
+                }
+            self.assertEqual(method, 'transport.attach')
+            self.assertEqual(params, {'pid': pid})
+            self.assertFalse(journal.exists(), 'legacy attach preceded retirement of the known error')
+            return {'result': True, 'state': {**released, 'pid': pid}}
+
+        sidecar = Mock(started=True, terminal=False, request=Mock(side_effect=request))
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch('games.hades2.adapter.preparation.compatibility',
+                  return_value={'version': 'test', 'steam_build': 'fixture'}),
+            patch.object(transport_client, 'process_identity', identity),
+            patch.object(transport_client.Hades2LuaTransport, '_rendezvous_client', return_value=rendezvous),
+            patch.object(transport_client._LLDBWorkerClient, '_make_sidecar', return_value=sidecar),
+        ):
+            transport = transport_client.Hades2LuaTransport()
+            adapter = self.adapter(transport, identity=identity)
+            reply = adapter.dispatch('connect', {'probeRuntime': False}, 'connect-legacy')
+        self.assertTrue(reply['connected'])
+        self.assertEqual(transport.pid, pid)
+        self.assertFalse(transport.tainted)
+        self.assertFalse(journal.exists())
+        self.assertEqual([call.args[0] for call in sidecar.request.call_args_list], [
+            'hello', 'transport.bootstrap_mailbox', 'transport.attach',
+        ])
+        rendezvous.install_slot.assert_not_called()
+
     def test_mailbox_bootstrap_receipt_loss_blocks_connect_until_new_process_identity(self):
         pid = os.getpid()
         target = LocatedTarget(pid, Path('/synthetic/game'), Path('/synthetic'))

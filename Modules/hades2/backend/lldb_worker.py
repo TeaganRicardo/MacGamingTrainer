@@ -107,14 +107,17 @@ class Hades2LLDBWorker:
         # The main backend owns the resident mailbox. This worker borrows a
         # stopped debugger attachment solely for the existing speed operation.
         pid = params.get("pid")
+        identity = params.get("processIdentity")
         action = params.get("method")
         if type(pid) is not int or pid <= 0:
             raise ValueError("time_warp.attached requires a positive integer pid")
         if action not in ("time_warp.current_speed", "time_warp.reset", "time_warp.set_speed"):
             raise ValueError("time_warp.attached requires a supported Time Warp method")
-        self._configure_time_warp(params)
-        self.transport.attach(pid, resume_process=False)
+        if not isinstance(identity, str) or not identity:
+            raise ValueError("time_warp.attached requires a processIdentity")
+        self.transport.attach(pid, resume_process=False, expected_identity=identity)
         try:
+            self._configure_time_warp(params)
             speed = self.dispatch(action, params)
         except Exception as exc:
             self.transport._rollback_failed_attach(exc)

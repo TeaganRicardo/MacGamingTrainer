@@ -261,12 +261,13 @@ class _LLDBWorkerClient:
             self._protocol_failure(method, f"Malformed worker error: {error!r}")
         state = response.get("state")
         released = _worker_released_target(state)
-        if (
-            method == "transport.bootstrap_mailbox"
-            and error is None
-            and (response.get("result") is not True or not released or state.get("tainted") is not False)
-        ):
-            self._protocol_failure(method, "Mailbox bootstrap did not confirm debugger release")
+        if method == "transport.bootstrap_mailbox" and (error is None or error.get("code") == "rendezvous_unavailable"):
+            if (
+                not released
+                or state.get("tainted") is not False
+                or (error is None and response.get("result") is not True)
+            ):
+                self._protocol_failure(method, "Mailbox bootstrap did not confirm debugger release")
         if released and isinstance(self._sidecar, JsonLineSidecarClient):
             self._sidecar.confirm_child_cleanup()
         # A method can fail after changing the attachment. Adopt the worker's
@@ -510,14 +511,26 @@ class Hades2LuaTransport:
             ) from exc
         except (OSError, RendezvousProtocolError):
             # PING is read-only. The debugger path still verifies the game image
-            # before acting. Failures after bootstrap or slot transfer do not fall back.
+            # before acting.
             self._call("transport.attach", {"pid": pid})
             return
         if ping is None:
-            if self._bootstrap_guard is None:
-                self._bootstrap_mailbox(lifetime, client.socket_path)
-            else:
-                self._bootstrap_guard(lifetime, lambda: self._bootstrap_mailbox(lifetime, client.socket_path))
+            try:
+                if self._bootstrap_guard is None:
+                    self._bootstrap_mailbox(lifetime, client.socket_path)
+                else:
+                    self._bootstrap_guard(lifetime, lambda: self._bootstrap_mailbox(lifetime, client.socket_path))
+            except AdapterError as exc:
+                if (
+                    exc.code != "rendezvous_unavailable"
+                    or self.pid is not None
+                    or self.cleanup_pending
+                    or self.pending_resume_pid is not None
+                    or self.tainted
+                ):
+                    raise
+                self._call("transport.attach", {"pid": pid})
+                return
         elif ping.tainted:
             self._tainted = True
             raise AdapterError("restart_required", "hades2.error.restartRequired")
@@ -664,7 +677,13 @@ class RemoteProcessTimeWarpController:
             try:
                 return transport._call(
                     "time_warp.attached",
-                    {**self._configuration(), **(params or {}), "pid": transport.pid, "method": method},
+                    {
+                        **self._configuration(),
+                        **(params or {}),
+                        "pid": transport.pid,
+                        "processIdentity": transport._direct_lifetime.identity,
+                        "method": method,
+                    },
                 )
             except AdapterError as exc:
                 if exc.code in ("outcome_unknown", "restart_required"):

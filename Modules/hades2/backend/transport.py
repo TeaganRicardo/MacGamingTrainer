@@ -146,7 +146,7 @@ class Hades2LuaTransport:
                         raise TransportError(
                             'disconnected',
                             'hades2.error.notAttached',
-                            diagnostic='Target process changed before native bootstrap',
+                            diagnostic='Target process changed before the debugger operation',
                         )
                 self.runtime_uuid = self.target.GetModuleAtIndex(0).GetUUIDString()
                 triple = self.target.GetTriple() or ''

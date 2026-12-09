@@ -341,20 +341,22 @@ static void *mgtRdvListenerLoop(void *argument) {
     return NULL;
 }
 
+enum { MGT_RDV_START_UNAVAILABLE = -3 };
+
 static int mgtRdvStart(const char *socket_path, char *output, size_t capacity) {
     if (!pthread_main_np() || socket_path == NULL || socket_path[0] != '/')
         return failure(output, capacity, INSTALL_FAILURE, "Rendezvous requires main-thread setup and an absolute path");
     if (mgt_rdv_socket_path[0] != 0) {
         if (strcmp(mgt_rdv_socket_path, socket_path) == 0) return 0;
-        return failure(output, capacity, INSTALL_FAILURE, "Rendezvous listener is already active at another path");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Rendezvous listener is already active at another path");
     }
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     size_t path_len = strnlen(socket_path, sizeof(address.sun_path));
     if (path_len == sizeof(address.sun_path))
-        return failure(output, capacity, INSTALL_FAILURE, "Rendezvous socket path exceeds sun_path limit");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Rendezvous socket path exceeds sun_path limit");
     const char *slash = strrchr(socket_path, '/');
     if (slash == socket_path)
-        return failure(output, capacity, INSTALL_FAILURE, "Rendezvous socket must reside in a private directory");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Rendezvous socket must reside in a private directory");
     char dir_path[sizeof(address.sun_path)];
     size_t dir_len = (size_t)(slash - socket_path);
     memcpy(dir_path, socket_path, dir_len);
@@ -363,28 +365,28 @@ static int mgtRdvStart(const char *socket_path, char *output, size_t capacity) {
     struct stat metadata;
     if (lstat(dir_path, &metadata) != 0 || !S_ISDIR(metadata.st_mode)
         || metadata.st_uid != getuid() || (metadata.st_mode & 0077) != 0)
-        return failure(output, capacity, INSTALL_FAILURE, "Rendezvous directory ownership or mode is unsafe");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Rendezvous directory ownership or mode is unsafe");
     if (!mgtRdvEnsureUuids())
         return failure(output, capacity, INSTALL_FAILURE, "Cannot inspect mailbox dylib UUID for rendezvous");
     if (lstat(socket_path, &metadata) == 0
         && (!S_ISSOCK(metadata.st_mode) || metadata.st_uid != getuid() || unlink(socket_path) != 0))
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot replace existing rendezvous path");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Cannot replace existing rendezvous path");
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot create rendezvous socket");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Cannot create rendezvous socket");
     memcpy(address.sun_path, socket_path, path_len);
     int bound = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0
         && bind(fd, (const struct sockaddr *)&address, sizeof(address)) == 0;
     if (!bound || chmod(socket_path, 0600) != 0 || listen(fd, 8) != 0) {
         close(fd);
         if (bound) unlink(socket_path);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot open rendezvous socket");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Cannot open rendezvous socket");
     }
     pthread_t listener_thread;
     if (pthread_create(&listener_thread, NULL, mgtRdvListenerLoop, (void *)(intptr_t)fd) != 0) {
         close(fd);
         unlink(socket_path);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot start rendezvous listener thread");
+        return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Cannot start rendezvous listener thread");
     }
     pthread_detach(listener_thread);
     memcpy(mgt_rdv_socket_path, socket_path, path_len + 1);
