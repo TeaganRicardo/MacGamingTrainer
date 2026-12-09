@@ -409,18 +409,21 @@ def localize_catalog(decoded, game_path=None):
     ]
     if not lookup and not facilities:
         return decoded
-    unique = set(lookup)
-    linked_ids = set(_LINKED_OFFICIAL_NAME_IDS.values())
-    linked_ids.update(base_id for base_id, _, _ in _LINKED_PROVISIONAL_RULES.values())
-    localization_ids = (
-        unique
-        | linked_ids
-        | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values())
-        | set(_NATIVE_CHOICE_TITLE_IDS.values())
-        | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values())
-        | set(_OFFICIAL_CATEGORY_TITLE_IDS.values())
-        | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
-    )
+    # Facility-only replies use descriptions, not catalog names or grouping.
+    has_catalog_rows = bool(entries or resources or current_run_traits)
+    localization_ids = set()
+    if has_catalog_rows:
+        linked_ids = set(_LINKED_OFFICIAL_NAME_IDS.values())
+        linked_ids.update(base_id for base_id, _, _ in _LINKED_PROVISIONAL_RULES.values())
+        localization_ids = (
+            set(lookup)
+            | linked_ids
+            | set(_SPECIAL_SOURCE_LOCALIZATION_IDS.values())
+            | set(_NATIVE_CHOICE_TITLE_IDS.values())
+            | set(_NATIVE_SYSTEM_SOURCE_TITLE_IDS.values())
+            | set(_OFFICIAL_CATEGORY_TITLE_IDS.values())
+            | {_OLYMPIAN_BOON_TITLE_ID, _SELENE_TALENT_TITLE_ID, _HAMMER_TITLE_ID, _ECHO_LAST_RUN_TITLE_ID}
+        )
     description_ids = {_FACILITY_DESCRIPTION_IDS[row['id']] for row in facilities}
     # ResourceData rows are real picker leaves too. Their displayId is the
     # installed resource's native HelpText identity (or the stable resource ID).
@@ -444,6 +447,8 @@ def localize_catalog(decoded, game_path=None):
     descriptions = {'en': descriptions_en, 'zh-CN': descriptions_zh} if description_ids else {}
     for item in facilities:
         _project_official_description(item, _FACILITY_DESCRIPTION_IDS[item['id']], descriptions)
+    if not has_catalog_rows:
+        return decoded
     for item in resources:
         if not isinstance(item, dict):
             continue
