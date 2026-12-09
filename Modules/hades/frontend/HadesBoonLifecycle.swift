@@ -18,6 +18,7 @@ struct HadesEffectLifecycleControls: View {
     }
 
     var body: some View {
+        let unavailableHelp = model.liveEditUnavailableReason.map { localization.string($0) }
         HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
             if let remaining = trait.remainingUses {
                 HStack(spacing: TrainerTheme.inlinePairSpacing) {
@@ -44,10 +45,12 @@ struct HadesEffectLifecycleControls: View {
                         }
                     )
 
+                    .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
                     TrainerSecondaryActionButton(
                         title: text("hades.apply"),
                         enabled: canApplyUses,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: unavailableHelp
                     ) {
                         guard let value = Int(uses.text), (0...1000).contains(value) else {
                             model.rejectInvalidValue()
@@ -65,7 +68,8 @@ struct HadesEffectLifecycleControls: View {
                 TrainerSecondaryActionButton(
                     title: text("hades.refreshEffect"),
                     enabled: model.canMutate,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: unavailableHelp
                 ) {
                     model.refreshTrait(trait)
                 }
@@ -75,7 +79,8 @@ struct HadesEffectLifecycleControls: View {
                 TrainerSecondaryActionButton(
                     title: text(trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing"),
                     enabled: model.canMutate && trait.canRemove,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: unavailableHelp
                 ) {
                     model.expireTrait(trait)
                 }

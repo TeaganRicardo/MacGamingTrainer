@@ -1924,7 +1924,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
                            .generateChamberObject, .generateChaosGate, .spawnOlympian, .spawnPickup, .spawnSpecial] {
                 if let fid = model.feedback?.id { model.dismissFeedback(fid) }
                 model.performShortcut(action.rawValue); pump(0.01)
-                check(model.feedback?.text.key == "hades.shortcut.unavailable", "missing unavailable warning for \(action.rawValue)")
+                check(model.feedback?.text.key == "hades.error.notConnected" && model.feedback?.tone == .warning,
+                      "shortcut \(action.rawValue) did not explain the detached destination")
             }
             check(commands().count == beforeNoHeroShot, "no-hero shortcuts escaped backend gating")
 

@@ -181,6 +181,7 @@ struct HadesTrainerView: View {
                     )
                 }
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
+                .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
@@ -191,6 +192,8 @@ struct HadesTrainerView: View {
                                 suffix: feature == .dashBonus ? "" : "×", editable: model.canEditIntent,
                                 onCommit: completing(.feature(feature))
                             )
+                            .environment(\.trainerUnavailableFieldHelp,
+                                model.intentUnavailableReason.map { localization.string($0) })
                         }
                     }
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
@@ -264,16 +267,18 @@ struct HadesTrainerView: View {
         let definition = HadesFeature.gameSpeed.cheatDefinition
         let title = definition.label.resolve(using: localization)
         let generation = model.gameSpeedDraftGeneration
+        let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
+        let help = unavailableHelp ?? localization.localized("host.timeWarp.hint")
         return TrainerTimeWarpRow(
             title: title,
             icon: definition.icon,
-            helpText: localization.localized("host.timeWarp.hint"),
+            helpText: help,
             input: gameSpeedInputBinding,
             sliderValue: gameSpeedSliderValue,
             mapping: gameSpeedMapping,
             placeholder: "1.0",
             accessibilityLabel: title,
-            accessibilityHint: localization.localized("host.timeWarp.hint"),
+            accessibilityHint: help,
             enabled: model.canEditIntent,
             emphasized: model.canEditIntent,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
@@ -312,6 +317,7 @@ struct HadesTrainerView: View {
             gameSpeedPreview = nil
             gameSpeedInput = speedNumber(model.number(.gameSpeed))
         }
+        .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
         .onChange(of: model.number(.gameSpeed), initial: true) { _, value in
             if !gameSpeedEditing && gameSpeedPreview == nil { gameSpeedInput = speedNumber(value) }
         }
@@ -321,7 +327,8 @@ struct HadesTrainerView: View {
         let definition = HadesFeature.boonRarityEnabled.cheatDefinition
         let title = definition.label.resolve(using: localization)
         let controlState = featureState(.boonRarityEnabled)
-        let forceEnabled = model.canEditIntent && model.isEnabled(.boonRarityEnabled)
+        let forceReason = model.forcedRarityUnavailableReason
+        let forceHelp = forceReason.map { localization.string($0) } ?? ""
         return TrainerLabeledControlRow(
             title: title,
             icon: definition.icon,
@@ -334,17 +341,19 @@ struct HadesTrainerView: View {
                 TrainerCheckboxControl(
                     title: text("hades.rarity.forceLegendary"),
                     isOn: model.effectiveBoonForceLegendary,
-                    enabled: forceEnabled,
+                    enabled: forceReason == nil,
                     onChange: model.setBoonForceLegendary
                 )
+                .help(forceHelp)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier("hades.feature.forceLegendary")
                 TrainerCheckboxControl(
                     title: text("hades.rarity.forceDuo"),
                     isOn: model.effectiveBoonForceDuo,
-                    enabled: forceEnabled,
+                    enabled: forceReason == nil,
                     onChange: model.setBoonForceDuo
                 )
+                .help(forceHelp)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier("hades.feature.forceDuo")
             }
@@ -358,6 +367,7 @@ struct HadesTrainerView: View {
             }
             .labelsHidden()
             .trainerPicker(.compactValue, state: model.canEditIntent ? .interactive : .unavailable)
+            .help(model.intentUnavailableReason.map { localization.string($0) } ?? "")
             TrainerShortcutBadgeSlot(text: model.shortcutText(.boonRarityEnabled))
             TrainerToggleControl(
                 title: title,
@@ -386,7 +396,8 @@ struct HadesTrainerView: View {
                 TrainerSecondaryActionButton(
                     title: text("hades.open"),
                     enabled: model.canOpenSellTraitsAction,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: model.shortcutUnavailableReason(.openSellTraits).map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
             .trainerGroupedRows()
@@ -467,6 +478,8 @@ struct HadesTrainerView: View {
                         model.setFeature(toggle, value: !model.isEnabled(toggle))
                     }
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
+                    .environment(\.trainerUnavailableFieldHelp,
+                        model.intentUnavailableReason.map { localization.string($0) })
                 }
             }
             .trainerGroupedRows()
@@ -479,7 +492,7 @@ struct HadesTrainerView: View {
                 selection: $selectedResource,
                 amount: draft(.resource(selectedResource)),
                 sections: resourceGroups(filteredResources),
-                enabled: model.canMutateResources && !model.busy && !model.resources.isEmpty,
+                enabled: model.resourceEditorUnavailableReason == nil,
                 lock: TrainerResourceLock(locked: selectedLocked) {
                     guard !selectedResource.isEmpty else { return }
                     model.lockResource(selectedResource, locked: !selectedLocked)
@@ -496,6 +509,8 @@ struct HadesTrainerView: View {
                 ),
                 onCommit: completing(.resource(selectedResource))
             )
+            .environment(\.trainerUnavailableFieldHelp,
+                model.resourceEditorUnavailableReason.map { localization.string($0) })
             .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
             .trainerPanel()
             .onAppear { repairSelectedResource() }
@@ -567,9 +582,6 @@ private struct HadesCatalogView: View {
     }
     private var chaosCurses: [HadesCatalogEntry] {
         model.catalog.filter { $0.kind == "curse" }
-    }
-    private var selectedChaosBlessing: HadesCatalogEntry? {
-        chaosBlessings.first { $0.id == model.selectedChaosBlessing }
     }
     /// Resolve native names once for both exact and Chaos acquisition rows.
     private func itemTitle(_ entry: HadesCatalogEntry) -> String {
@@ -715,10 +727,9 @@ private struct HadesCatalogView: View {
             exactBoonShortcut(.acquireChaosPair)
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: model.canMutate && model.canAcceptRuntimeAction
-                    && selectedChaosBlessing != nil
-                    && chaosCurses.contains(where: { $0.id == model.selectedChaosCurse }),
-                widthRole: .compactRow
+                enabled: model.shortcutUnavailableReason(.acquireChaosPair) == nil,
+                widthRole: .compactRow,
+                helpText: model.shortcutUnavailableReason(.acquireChaosPair).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
@@ -780,9 +791,9 @@ private struct HadesCatalogView: View {
             exactBoonShortcut(.acquireExactBoon)
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: selected?.acquirable != false
-                    && selected != nil && model.canAcquireExactTrait,
-                widthRole: .compactRow
+                enabled: selected != nil && model.shortcutUnavailableReason(.acquireExactBoon) == nil,
+                widthRole: .compactRow,
+                helpText: model.shortcutUnavailableReason(.acquireExactBoon).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedTrait()
             }
@@ -926,7 +937,9 @@ private struct HadesCurrentTraitsPanel: View {
                 HadesCurrentTraitRow(model: model, trait: selected)
                     .id(selected.instanceId)
             } else {
-                HadesCurrentTraitPlaceholderRow()
+                HadesCurrentTraitPlaceholderRow(
+                    unavailableHelp: model.traitActionUnavailableReason.map { localization.string($0) }
+                )
             }
         }
         .trainerPanel()
@@ -946,6 +959,7 @@ private struct HadesCurrentTraitsPanel: View {
 private struct HadesCurrentTraitPlaceholderRow: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    let unavailableHelp: String?
 
     private func text(_ key: String) -> String {
         localization.string(key)
@@ -967,10 +981,12 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                     enabled: false,
                     onCommit: { $0.text }
                 )
+                .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
                 TrainerSecondaryActionButton(
                     title: text("hades.setLevel"),
                     enabled: false,
                     widthRole: .compactRow,
+                    helpText: unavailableHelp,
                     action: {}
                 )
             }
@@ -997,6 +1013,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                     title: text("hades.setRarity"),
                     enabled: false,
                     widthRole: .compactRow,
+                    helpText: unavailableHelp,
                     action: {}
                 )
             }
@@ -1018,6 +1035,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
             .buttonStyle(.bordered)
             .frame(width: TrainerManagedRowLayout.trailingActionWidth)
             .disabled(true)
+            .help(unavailableHelp ?? "")
         }
         .frame(
             width: TrainerManagedRowLayout.trailingControlsWidth(
@@ -1069,6 +1087,10 @@ private struct HadesCurrentTraitRow: View {
         _owner = State(initialValue: model.target)
     }
 
+    private var unavailableHelp: String? {
+        model.liveEditUnavailableReason.map { localization.string($0) }
+    }
+
     private var canApplyLevel: Bool {
         guard model.canMutate, trait.canEdit, entry?.supportsLevel != false,
               let amount = Int(level), (1...100).contains(amount) else { return false }
@@ -1116,10 +1138,12 @@ private struct HadesCurrentTraitRow: View {
                             return String(amount)
                         }
                     )
+                    .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
                     TrainerSecondaryActionButton(
                         title: text("hades.setLevel"),
                         enabled: canApplyLevel,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: unavailableHelp
                     ) {
                         guard let amount = Int(level), (1...100).contains(amount) else {
                             model.rejectInvalidValue()
@@ -1154,7 +1178,8 @@ private struct HadesCurrentTraitRow: View {
                     TrainerSecondaryActionButton(
                         title: text("hades.setRarity"),
                         enabled: canApplyRarity,
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        helpText: unavailableHelp
                     ) {
                         model.updateTrait(trait, rarity: rarity, level: trait.level, target: owner)
                     }
@@ -1182,6 +1207,7 @@ private struct HadesCurrentTraitRow: View {
                 .buttonStyle(.bordered)
                 .frame(width: TrainerManagedRowLayout.trailingActionWidth)
                 .disabled(!model.canMutate || !trait.canRemove)
+                .help(unavailableHelp ?? "")
             }
             .frame(
                 width: TrainerManagedRowLayout.trailingControlsWidth(

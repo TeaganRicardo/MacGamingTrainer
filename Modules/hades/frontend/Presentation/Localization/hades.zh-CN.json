@@ -291,6 +291,8 @@
     "hades.shortcut.acquireExactBoon": "获取所选奖励",
     "hades.shortcut.openPurgingPool": "打开净化之池",
     "hades.purgingPool": "净化之池",
+    "hades.purgingPool.requiresChamber": "只能在本局的房间中打开净化之池。",
+    "hades.purgingPool.unavailable": "当前游戏状态无法打开净化之池。",
     "hades.open": "打开",
     "hades.selectTraitPlaceholder": "选择奖励",
     "hades.acquisition.rarityAdjusted": "已自动调整为此目标支持的稀有度：",

@@ -1,0 +1,378 @@
+"""Hades I discovery, live ownership affordances and navigation-only search."""
+
+MGT_PLATFORM = "macos"
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import compile_swift_test
+
+from hades_journey_budgets import JOURNEY_BUDGETS
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "Backend"))
+from core.protocol import HOST_PROTOCOL_VERSION
+MODULE_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
+
+WORKER = r'''
+import json, pathlib, sys
+log = pathlib.Path(__file__).with_suffix(".commands.jsonl")
+for raw in sys.stdin:
+    req = json.loads(raw)
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(req, sort_keys=True) + "\n")
+    print(json.dumps({
+        "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
+        "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
+    }), flush=True)
+'''
+
+HARNESS = r'''
+import AppKit
+import Foundation
+import SwiftUI
+
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() {
+        fputs("FAIL: \(message)\n", stderr)
+        exit(1)
+    }
+}
+
+func wait(_ reason: String, _ test: () -> Bool) {
+    let end = Date().addingTimeInterval(4)
+    while Date() < end && !test() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    check(test(), reason)
+}
+
+@MainActor
+@main struct HadesAvailabilityJourney {
+    static func main() {
+        let worker = URL(fileURLWithPath: CommandLine.arguments[1])
+        let python = URL(fileURLWithPath: CommandLine.arguments[2])
+        let caseName = CommandLine.arguments[3]
+        let occupied = caseName == "nonowner"
+        let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+        let hostLog = worker.deletingPathExtension().appendingPathExtension("log")
+        var feedback: [TrainerHotkeyFeedback] = []
+        let session = TrainerBackendSession(
+            client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
+            acquireTargetOwnership: occupied ? { .occupied(ownerPID: 100) } : nil
+        )
+        let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: TrainerLogSink(url: hostLog),
+            backendScriptURL: worker) {
+            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                runLogDirectoryURL: worker.deletingLastPathComponent(), hotkeyFeedback: { feedback.append($0) })
+        }
+        defer { session.stop() }
+        wait("worker idle") { model.backendAvailable && model.hostActionsEnabled }
+        func commands() -> [String] {
+            let text = (try? String(contentsOf: commandLog, encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["command"] as? String
+            }
+        }
+
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
+                                              resolver: HadesGameModule.presentationText)
+        localization.language = .en
+        let search = HadesGameModule.workbenchSearch(model: model)!
+        func result(_ id: String) -> TrainerWorkbenchSearchCatalog.Result {
+            guard let entry = HadesWorkbenchCatalog.entries.first(where: { $0.id == id }),
+                  let result = search.search(localization.string(entry.titleKey), localization).first(where: { $0.id == id })
+            else { fatalError("Search did not discover \(id)") }
+            return result
+        }
+
+        let sell = HadesShortcutAction.openSellTraits
+        let fish = HadesShortcutAction.generateFishing
+        let chaos = HadesShortcutAction.generateChaosGate
+        func observe(roomAllowsActions: Bool, scene: String = "run") {
+            var observation: [String: Any] = [
+                "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true, "scene": scene,
+                "target": ["heroId": "run:hero:1"], "health": 80, "resources": ["Gems": 12],
+                "features": ["boonRarityEnabled": true],
+                "canOpenSellTraits": roomAllowsActions,
+            ]
+            if scene == "run" {
+                observation["world"] = [
+                    "roomId": "room:1", "doors": [], "objects": [], "canFish": roomAllowsActions,
+                    "fishingReason": "rod", "canChaos": roomAllowsActions, "chaosReason": "occupied",
+                ] as [String: Any]
+            }
+            model.applyBackendPayload(observation)
+            check(model.connected && model.heroReady && model.resourcesReady && model.scene == scene
+                      && (model.world != nil) == (scene == "run"),
+                  "fixture did not reach a positive observation in \(scene)")
+        }
+        let traitMutations = [
+            "hades.setLevel", "hades.setRarity", "hades.remove", "hades.remainingUses", "hades.apply",
+            "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect",
+        ]
+        func checkNativeReasons(occupied: Bool) {
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            localization.language = .en
+            model.numericControlsExpanded = true
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            window.contentView = host
+            defer { window.close() }
+            func nativeFields(in view: NSView) -> [NSTextField] {
+                let current = (view as? NSTextField).map { [$0] } ?? []
+                return current + view.subviews.flatMap { nativeFields(in: $0) }
+            }
+            let ownershipHelp = localization.string("host.liveSession.occupied")
+            let multiplierTitle = HadesFeature.moneyMultiplierEnabled.cheatDefinition.label.resolve(using: localization)
+            let damageTitle = HadesFeature.damageMultiplier.cheatDefinition.label.resolve(using: localization)
+            let fields = [
+                localization.string("hades.gameSpeed"),
+                multiplierTitle,
+                damageTitle,
+                localization.string("hades.fishing.title") + " " + localization.string("hades.fishing.probability"),
+                localization.string("hades.chaosGate.title") + " " + localization.string("hades.chaosGate.probability"),
+                localization.string("hades.gainAmount"),
+                localization.string("host.amount"),
+            ]
+            for title in fields {
+                wait("native field for \(title)") {
+                    host.layoutSubtreeIfNeeded()
+                    return nativeFields(in: host).contains { $0.accessibilityLabel() == title }
+                }
+                let field = nativeFields(in: host).first { $0.accessibilityLabel() == title }!
+                if occupied {
+                    check(!field.isEnabled && field.toolTip == ownershipHelp && field.accessibilityHelp() == ownershipHelp,
+                          "native field \(title) is missing the ownership tooltip/AXHelp")
+                } else {
+                    check(field.isEnabled && field.toolTip != ownershipHelp && field.accessibilityHelp() != ownershipHelp,
+                          "owner's \(title) field inherited the non-owner reason")
+                }
+            }
+            if !occupied {
+                let help = "Existing enabled-field help"
+                let control = NSHostingView(rootView: TrainerTextField(
+                    title: "Help control", text: .constant(""), helpText: help
+                ).environment(\.trainerUnavailableFieldHelp, ownershipHelp))
+                window.contentView = control
+                wait("native enabled field keeps its distinct help") {
+                    control.layoutSubtreeIfNeeded()
+                    return nativeFields(in: control).contains {
+                        $0.isEnabled && $0.toolTip == help && $0.accessibilityHelp() == help
+                    }
+                }
+            }
+        }
+
+        if occupied {
+            observe(roomAllowsActions: true)
+            check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
+                  "non-owner is offered live and durable control despite the missing lease")
+            let ownership = TrainerTextToken(key: "host.liveSession.occupied")
+            let ids = ["hades.gameSpeed", "shortcut.increaseGameSpeed", "numeric.damageMultiplier",
+                       "shortcut.moneyMultiplierEnabled", "hades.minimumRarity", "hades.rarity.forceLegendary",
+                       "hades.fishing.probability", "hades.chaosGate.probability", "hades.resources", "hades.health"]
+            for language in TrainerPresentationLanguage.allCases {
+                localization.language = language
+                let reason = localization.string(ownership)
+                check(reason != ownership.key, "missing localization for target ownership")
+                for id in ids + traitMutations {
+                    let row = result(id)
+                    check(!row.isAvailable && row.unavailableReason == reason,
+                          "\(id) did not explain blocked destination in \(language.rawValue)")
+                }
+                check(result("hades.catalog").isAvailable && result("hades.manage.diagnostics").isAvailable,
+                      "lost browse/diagnostics access without ownership")
+            }
+            checkNativeReasons(occupied: true)
+            let before = commands()
+            let noticeBefore = feedback.count
+            for shortcut in [HadesShortcutAction.increaseGameSpeed, .moneyMultiplierEnabled, .resourceMultiplierEnabled,
+                             .boonRarityEnabled, .openSellTraits] {
+                model.performShortcut(shortcut.rawValue)
+                check(model.feedback?.text == ownership && model.feedback?.tone == .warning,
+                      "\(shortcut) did not explain why it was rejected")
+            }
+            check(feedback.dropFirst(noticeBefore).allSatisfy { $0 == .rejected } && feedback.count == noticeBefore + 5,
+                  "non-owner hotkey claimed success")
+            var results: [Bool] = []
+            model.setFeature(.gameSpeed, value: 1.5) { results.append($0) }
+            model.setBoonRarity(target: "Epic", forceLegendary: false, forceDuo: false) { results.append($0) }
+            model.setFishingChance(55) { results.append($0) }
+            model.setChaosGateChance(55) { results.append($0) }
+            model.setResource("Gems", value: 99)
+            check(results == [false, false, false, false] && commands() == before && model.hostActionsEnabled,
+                  "an unavailable edit was accepted")
+            check(model.backendStatus.errorCode != "target_ownership_unavailable",
+                  "unavailable edits tried transport instead of using presentation admission")
+            model.runDiagnostics()
+            wait("passive diagnostics still dispatched") { model.hostActionsEnabled && commands().count > before.count }
+            check(commands().dropFirst(before.count) == ["observe_status"], "unavailable actions crossed to worker")
+            model.applyBackendPayload(["connected": false, "pid": 77, "heroReady": false, "resourcesReady": false])
+            check(!model.canEditIntent && !result("hades.gameSpeed").isAvailable,
+                  "non-owner gained durable controls by clearing its connected observation")
+        } else {
+            check(!model.connected && model.canEditIntent, "owner did not start with legitimate detached configuration")
+            for language in TrainerPresentationLanguage.allCases {
+                localization.language = language
+                let row = result("shortcut.\(sell.rawValue)")
+                check(!model.canOpenSellTraitsAction && !row.isAvailable && row.unavailableReason?.isEmpty == false,
+                      "detached Sell Boons was discoverable but pretended to be available")
+                let label = localization.string("host.search.revealInWorkbench", arguments: [row.title])
+                check(label.contains(row.title) && !label.contains("{0}") && !label.contains("%@"),
+                      "disabled navigation lost its action name in \(language.rawValue): \(label)")
+                let detached = localization.string("hades.error.notConnected")
+                for id in traitMutations {
+                    let trait = result(id)
+                    check(!trait.isAvailable && trait.canNavigate && trait.unavailableReason == detached,
+                          "detached mutation \(id) did not explain the inactive trait destination")
+                }
+                check(result("hades.gameSpeed").isAvailable && result("hades.fishing.probability").isAvailable
+                      && result("hades.minimumRarity").isAvailable && result("hades.catalog").isAvailable,
+                      "detached durable controls or browse became unavailable")
+            }
+            let before = commands().count
+            // Drive the production Arrow/Return + pointer selection coordinator
+            // with the actual catalog. The Host uses the same eligibility
+            // property and calls onNavigate before scrolling to this section.
+            let sellQuery = localization.string(sell.key)
+            let searchRows = { (query: String) in search.search(query, localization) }
+            let id: (TrainerWorkbenchSearchCatalog.Result) -> String = { $0.id }
+            let canNavigate: (TrainerWorkbenchSearchCatalog.Result) -> Bool = { $0.canNavigate }
+            let sellID = "shortcut.\(sell.rawValue)"
+            var navigatedTo: [String] = []
+            let navigate = { (row: TrainerWorkbenchSearchCatalog.Result) in
+                navigatedTo.append(row.sectionID)
+                row.onNavigate()
+            }
+            var keyboard = TrainerWorkbenchSearchPresentation<String>()
+            search.query.wrappedValue = sellQuery
+            let rows = searchRows(sellQuery)
+            let ids = rows.filter(canNavigate).map(id)
+            keyboard.queryChanged(sellQuery, pageVisible: true, results: ids)
+            if let sellIndex = ids.firstIndex(of: sellID) {
+                for _ in 0..<sellIndex {
+                    _ = keyboard.moveSelection(by: 1, query: sellQuery, pageVisible: true, results: ids)
+                }
+            }
+            check(keyboard.selectedID == sellID && keyboard.submit(
+                query: sellQuery, pageVisible: true, search: searchRows,
+                identifier: id, isAvailable: canNavigate, navigate: navigate
+            ), "Arrow/Return skipped the disabled but navigable Sell Boons result")
+            check(search.query.wrappedValue.isEmpty && navigatedTo == [HadesWorkbenchSection.boons.id],
+                  "Return did not reveal Boons without a mutation")
+            search.query.wrappedValue = sellQuery
+            keyboard.queryChanged(sellQuery, pageVisible: true, results: ids)
+            check(keyboard.select(sellID, query: sellQuery, pageVisible: true, search: searchRows,
+                                  identifier: id, isAvailable: canNavigate, navigate: navigate),
+                  "direct selection could not reveal the disabled Sell Boons action")
+            check(commands().count == before && feedback.isEmpty,
+                  "navigating to an unavailable action dispatched or claimed a mutation")
+
+            let defaultUnavailable = TrainerWorkbenchSearchCatalog.Result(
+                id: "default", title: "Default", detail: "", icon: "", sectionID: "other",
+                isAvailable: false, unavailableReason: "Disabled", onNavigate: { fatalError("non-navigable row opened") }
+            )
+            keyboard.queryChanged("default", pageVisible: true, results: [])
+            check(!defaultUnavailable.canNavigate && !keyboard.submit(
+                query: "default", pageVisible: true, search: { _ in [defaultUnavailable] },
+                identifier: id, isAvailable: canNavigate, navigate: navigate
+            ) && !keyboard.select(
+                "default", query: "default", pageVisible: true, search: { _ in [defaultUnavailable] },
+                identifier: id, isAvailable: canNavigate, navigate: navigate
+            ), "other modules must explicitly opt in to unavailable navigation")
+            model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+            wait("legitimate detached speed write") { model.hostActionsEnabled && commands().count > before }
+            check(commands().dropFirst(before) == ["set_feature"], "detached speed did not stay writable")
+            // Only an observed hub identifies the reason. The same false
+            // flag in a live chamber must not invent a screen/data failure.
+            for (scene, key) in [("house", "hades.purgingPool.requiresChamber"),
+                                 ("courtyard", "hades.purgingPool.requiresChamber"),
+                                 ("run", "hades.purgingPool.unavailable")] {
+                observe(roomAllowsActions: false, scene: scene)
+                let reason = TrainerTextToken(key: key)
+                let localized = localization.string(reason)
+                check(localized != key && model.shortcutUnavailableReason(sell) == reason,
+                      "Sell control gave an unverified reason in \(scene)")
+                for id in ["shortcut.\(sell.rawValue)", "hades.purgingPool"] {
+                    let row = result(id)
+                    check(!row.isAvailable && row.canNavigate && row.unavailableReason == localized,
+                          "\(id) did not explain the Sell control in \(scene)")
+                }
+                let count = commands().count
+                model.performShortcut(sell.rawValue)
+                check(commands().count == count && feedback.last == .rejected && model.feedback?.text == reason,
+                      "Sell shortcut gave a different reason or crossed the backend in \(scene)")
+            }
+            for (action, key) in [(fish, "hades.fishing.unavailable.rod"), (chaos, "hades.chaosGate.unavailable.occupied")] {
+                let row = result("shortcut.\(action.rawValue)")
+                let reason = TrainerTextToken(key: key)
+                check(!row.isAvailable && row.unavailableReason == localization.string(reason),
+                      "search gave the wrong room reason for \(action)")
+                let count = commands().count
+                model.performShortcut(action.rawValue)
+                check(commands().count == count && feedback.last == .rejected && model.feedback?.text == reason,
+                      "wrong-room action claimed success or had a different explanation")
+            }
+            observe(roomAllowsActions: true)
+            checkNativeReasons(occupied: false)
+            check(result("shortcut.\(sell.rawValue)").isAvailable && result("shortcut.\(fish.rawValue)").isAvailable
+                  && result("shortcut.\(chaos.rawValue)").isAvailable, "an eligible room lost actions")
+            check(result("hades.setLevel").unavailableReason == localization.string("hades.emptyTraits"),
+                  "empty Current Effects advertised an editable level")
+            model.applyBackendPayload([
+                "connected": true, "pid": 77, "heroReady": false, "resourcesReady": true, "resources": ["Gems": 12],
+            ])
+            check(!result("hades.health").isAvailable && result("hades.resources").isAvailable,
+                  "save-owned balances became unavailable when only the Hero retired")
+        }
+        print("hades_workbench_availability_ok")
+    }
+}
+'''
+
+with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
+    root = Path(directory)
+    source = root / "main.swift"
+    source.write_text(HARNESS, encoding="utf-8")
+    for language in ("en", "zh-CN"):
+        destination = root / f"{language}.lproj"
+        destination.mkdir()
+        shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
+    binary = root / "fixture"
+    compile_swift_test(games=("hades",), harness_sources=[
+        ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
+        ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+        source,
+    ], output=binary, cwd=ROOT)
+    failures = []
+    for case in ("owner", "nonowner"):
+        folder = root / case
+        folder.mkdir()
+        worker = folder / "worker.py"
+        worker.write_text(WORKER.replace("HOST_VERSION", str(HOST_PROTOCOL_VERSION)).replace("MODULE_VERSION", str(MODULE_VERSION)),
+                          encoding="utf-8")
+        home = folder / "home"
+        home.mkdir()
+        tmp = folder / "tmp"
+        tmp.mkdir()
+        result = launch_fixture(
+            [str(binary), str(worker), FixtureWorker(sys.executable), case],
+            journey="hades.workbench_availability", budgets=JOURNEY_BUDGETS,
+            diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log"),
+            capture_output=True, text=True,
+            env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(tmp)},
+        )
+        print(case, result.stdout, result.stderr, sep="\n")
+        if result.returncode or "hades_workbench_availability_ok" not in result.stdout.splitlines():
+            failures.append(case)
+    if failures:
+        raise SystemExit("Failed cases: " + ", ".join(failures))

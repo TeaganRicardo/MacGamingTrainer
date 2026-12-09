@@ -10,10 +10,20 @@ private struct TrainerDraftGenerationKey: EnvironmentKey {
     static let defaultValue: UInt64 = 0
 }
 
+private struct TrainerUnavailableFieldHelpKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
 extension EnvironmentValues {
     var trainerDisclosureExpanded: Bool {
         get { self[TrainerDisclosureExpandedKey.self] }
         set { self[TrainerDisclosureExpandedKey.self] = newValue }
+    }
+
+    /// Optional native tooltip and accessibility help for a field's disabled state.
+    package var trainerUnavailableFieldHelp: String? {
+        get { self[TrainerUnavailableFieldHelpKey.self] }
+        set { self[TrainerUnavailableFieldHelpKey.self] = newValue }
     }
 
     /// A new value means the sources behind the fields were replaced: each field
@@ -50,6 +60,7 @@ package struct TrainerTextField: NSViewRepresentable {
         fileprivate var validationMessage: String? { validation.message }
     }
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.trainerUnavailableFieldHelp) private var unavailableHelp
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trainerDisclosureExpanded) private var disclosureExpanded
     @Environment(\.trainerDraftGeneration) private var draftGeneration
@@ -523,8 +534,9 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         if let field = field as? Field {
             field.reduceMotion = reduceMotion
-            field.defaultHelpText = helpText
-            let resolvedHelp = field.validationMessage ?? helpText
+            let defaultHelp = enabled ? helpText : unavailableHelp ?? helpText
+            field.defaultHelpText = defaultHelp
+            let resolvedHelp = field.validationMessage ?? defaultHelp
             if field.toolTip != resolvedHelp { field.toolTip = resolvedHelp }
             if field.accessibilityHelp() != resolvedHelp { field.setAccessibilityHelp(resolvedHelp) }
             field.updatePresentation()

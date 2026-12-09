@@ -13,17 +13,6 @@ struct HadesGatheringPanel: View {
 
     private func text(_ key: String) -> String { localization.string(key) }
 
-    /// The current-room observation explains why Generate is unavailable.
-    private var fishingHelp: String {
-        guard let world = model.world else { return text("hades.fishing.unavailable.scene") }
-        if world.canFish { return text("hades.fishingHelp") }
-        let known: Set<String> = ["scene", "native", "existing", "placement", "rod", "spacing", "progression"]
-        if let reason = world.fishingReason, known.contains(reason) {
-            return text("hades.fishing.unavailable.\(reason)")
-        }
-        return text("hades.fishing.unavailable.room")
-    }
-
     private func gain() {
         guard let value = Double(amount), value.isFinite, value.rounded() == value,
               value >= 1, value <= 1_000_000 else { model.rejectInvalidValue(); return }
@@ -52,8 +41,13 @@ struct HadesGatheringPanel: View {
                     onEditingChanged: { editing in if editing { capturedTarget = model.target } },
                     onCommit: { $0.text }
                 )
-                TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate, action: gain)
+                .environment(\.trainerUnavailableFieldHelp,
+                    model.liveEditUnavailableReason.map { localization.string($0) })
+                TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate,
+                    helpText: model.liveEditUnavailableReason.map { localization.string($0) }, action: gain)
             }
+            let fishingReason = model.shortcutUnavailableReason(.generateFishing)
+            let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
             TrainerPercentageSettingRow(
                 title: text("hades.fishing.title"),
                 icon: HadesWorkbenchIcon.fishing,
@@ -63,7 +57,7 @@ struct HadesGatheringPanel: View {
                 probabilityLabel: text("hades.fishing.probability"),
                 nativeLabel: text("hades.occurrence.native"),
                 resetLabel: text("hades.occurrence.resetToNative"),
-                probabilityHelp: text("hades.fishing.probabilityHelp"),
+                probabilityHelp: unavailableHelp ?? text("hades.fishing.probabilityHelp"),
                 onEditingChanged: { fishingEditing = $0 },
                 onCommit: { completion in
                     model.completeTextEdit(
@@ -82,8 +76,8 @@ struct HadesGatheringPanel: View {
                 },
                 actionLabel: text("hades.generate"),
                 actionShortcutText: model.shortcutText(.generateFishing),
-                actionHelp: fishingHelp,
-                actionEnabled: model.canMutate && model.canAcceptRuntimeAction && model.world?.canFish == true,
+                actionHelp: fishingReason.map { localization.string($0) } ?? text("hades.fishingHelp"),
+                actionEnabled: fishingReason == nil,
                 actionAccessibilityLabel: text("hades.generateFishing"),
                 onAction: { _ = model.generateFishing() }
             )
@@ -92,6 +86,7 @@ struct HadesGatheringPanel: View {
                 fishingEditing = false
                 fishingInput = model.fishingChance.map(HadesTrainerModel.displayText) ?? ""
             }
+            .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
             .onChange(of: model.fishingChance, initial: true) { _, value in
                 if !fishingEditing {
                     fishingInput = value.map(HadesTrainerModel.displayText) ?? ""
@@ -381,7 +376,8 @@ struct HadesRoomsPanel: View {
 
     /// Hades II's Generate row: grouped picker, shortcut badge, then Generate.
     private func spawnRow(_ group: HadesRewardGroup, title key: String, icon: String) -> some View {
-        TrainerGroupedOptionPicker(
+        let reason = model.rewardActionUnavailableReason(group)
+        return TrainerGroupedOptionPicker(
             title: text(key),
             icon: icon,
             pickerLabel: text(key),
@@ -389,7 +385,7 @@ struct HadesRoomsPanel: View {
                                set: { model.selectedRewards[group] = $0 }),
             sections: rewardSections(group),
             enabled: true,
-            actionEnabled: model.canSpawnReward,
+            actionEnabled: reason == nil,
             inline: true,
             emptyLabel: text("hades.spawn.noItems"),
             actionTitle: text("hades.generate"),
@@ -398,10 +394,12 @@ struct HadesRoomsPanel: View {
             itemDescription: { worldDescription($0.id) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )
+        .help(reason.map { localization.string($0) } ?? "")
     }
 
     private var worldExitRow: some View {
         let exit = model.selectedWorldExit
+        let reason = model.shortcutUnavailableReason(.applyWorldExit)
         return TrainerDualPickerActionRow(
             title: text("hades.worldActions.modifyExit"),
             icon: HadesWorkbenchIcon.doorway,
@@ -435,11 +433,12 @@ struct HadesRoomsPanel: View {
         } action: {
             TrainerSecondaryActionButton(
                 title: text(model.selectedWorldExitLease != nil ? "hades.cancel" : "hades.apply"),
-                enabled: model.selectedWorldExitActionAvailable,
+                enabled: reason == nil,
                 latched: model.selectedWorldExitLease != nil,
                 subduedLatched: true,
                 widthRole: .compactRow,
-                helpText: text(model.selectedWorldExitLease != nil ? "hades.cancel" : "hades.apply")
+                helpText: reason.map { localization.string($0) }
+                    ?? text(model.selectedWorldExitLease != nil ? "hades.cancel" : "hades.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -452,6 +451,7 @@ struct HadesRoomsPanel: View {
         let characters = targets.filter { $0.kind == "character" }
         let shops = targets.filter { $0.kind == "shop" }
         let pending = model.worldOccurrenceLease != nil
+        let reason = model.shortcutUnavailableReason(.applyWorldOccurrence)
         return TrainerLabeledControlRow(
             title: text("hades.occurrence.title"),
             icon: HadesWorkbenchIcon.characterReward,
@@ -474,10 +474,10 @@ struct HadesRoomsPanel: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.applyWorldOccurrence))
             TrainerSecondaryActionButton(
                 title: text(pending ? "hades.cancel" : "hades.apply"),
-                enabled: model.worldOccurrenceActionAvailable,
+                enabled: reason == nil,
                 latched: pending,
                 subduedLatched: true,
-                helpText: text(pending ? "hades.cancel" : "hades.apply")
+                helpText: reason.map { localization.string($0) } ?? text(pending ? "hades.cancel" : "hades.apply")
             ) {
                 _ = model.toggleWorldOccurrence()
             }
@@ -486,7 +486,8 @@ struct HadesRoomsPanel: View {
 
     private var chamberObjectRow: some View {
         let objects = model.world?.chamberObjectChoices ?? []
-        let help = text(model.world?.objectReasons?[model.selectedChamberObject] ?? "hades.chamberObject.help")
+        let reason = model.shortcutUnavailableReason(.generateChamberObject)
+        let help = reason.map { localization.string($0) } ?? text("hades.chamberObject.help")
         let selection = Binding<String>(
             get: { objects.contains(model.selectedChamberObject) ? model.selectedChamberObject : "" },
             set: { if !$0.isEmpty { model.selectedChamberObject = $0 } }
@@ -511,7 +512,7 @@ struct HadesRoomsPanel: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberObject))
             TrainerSecondaryActionButton(
                 title: text("hades.generate"),
-                enabled: model.chamberObjectActionAvailable,
+                enabled: reason == nil,
                 helpText: help,
                 accessibilityLabel: text("hades.chamberObject")
             ) {
@@ -520,20 +521,10 @@ struct HadesRoomsPanel: View {
         }
     }
 
-    private var chaosGateHelp: String {
-        guard let world = model.world else { return text("hades.chaosGate.unavailable.scene") }
-        if world.canChaos { return text("hades.chaosGateHelp") }
-        let known: Set<String> = [
-            "scene", "native", "existing", "route", "placement", "occupied", "room", "spacing", "progression",
-        ]
-        if let reason = world.chaosReason, known.contains(reason) {
-            return text("hades.chaosGate.unavailable.\(reason)")
-        }
-        return text("hades.chaosGate.unavailable.progression")
-    }
-
     private var chaosGateRow: some View {
         let profileGeneration = model.profileDraftGeneration
+        let reason = model.shortcutUnavailableReason(.generateChaosGate)
+        let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
         return TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
             icon: HadesWorkbenchIcon.portal,
@@ -543,7 +534,7 @@ struct HadesRoomsPanel: View {
             probabilityLabel: text("hades.chaosGate.probability"),
             nativeLabel: text("hades.occurrence.native"),
             resetLabel: text("hades.occurrence.resetToNative"),
-            probabilityHelp: text("hades.chaosGate.probabilityHelp"),
+            probabilityHelp: unavailableHelp ?? text("hades.chaosGate.probabilityHelp"),
             onEditingChanged: { chaosGateEditing = $0 },
             onCommit: { completion in
                 model.completeTextEdit(
@@ -562,8 +553,8 @@ struct HadesRoomsPanel: View {
             },
             actionLabel: text("hades.generate"),
             actionShortcutText: model.shortcutText(.generateChaosGate),
-            actionHelp: chaosGateHelp,
-            actionEnabled: model.canMutate && model.canAcceptRuntimeAction && model.world?.canChaos == true,
+            actionHelp: reason.map { localization.string($0) } ?? text("hades.chaosGateHelp"),
+            actionEnabled: reason == nil,
             actionAccessibilityLabel: text("hades.generateChaosGate"),
             onAction: { _ = model.generateChaosGate() }
         )
@@ -572,6 +563,7 @@ struct HadesRoomsPanel: View {
             chaosGateEditing = false
             chaosGateInput = model.chaosGateChance.map(HadesTrainerModel.displayText) ?? ""
         }
+        .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
         .onChange(of: model.chaosGateChance, initial: true) { _, value in
             if !chaosGateEditing {
                 chaosGateInput = value.map(HadesTrainerModel.displayText) ?? ""

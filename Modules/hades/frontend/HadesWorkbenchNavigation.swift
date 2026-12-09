@@ -133,6 +133,50 @@ struct HadesWorkbenchEntry: Identifiable {
     var worldNames: [String: String]? = nil
 
     var requiresExpandedMetrics: Bool { id.hasPrefix("numeric.") }
+
+    @MainActor
+    func unavailableReason(model: HadesTrainerModel) -> TrainerTextToken? {
+        if let shortcut { return model.shortcutUnavailableReason(shortcut) }
+        if requiresExpandedMetrics { return model.intentUnavailableReason }
+        if resource != nil { return model.resourceEditorUnavailableReason }
+
+        switch id {
+        case "hades.health", "hades.maxHealth", "hades.money", "hades.rerolls", "hades.godGauge",
+             "hades.gainResource":
+            return model.liveEditUnavailableReason
+        case "hades.gameSpeed", "hades.minimumRarity", "hades.fishing.probability", "hades.chaosGate.probability":
+            return model.intentUnavailableReason
+        case "hades.rarity.forceLegendary", "hades.rarity.forceDuo":
+            return model.forcedRarityUnavailableReason
+        case "hades.purgingPool":
+            return model.shortcutUnavailableReason(.openSellTraits)
+        case "hades.chaosPair":
+            return model.shortcutUnavailableReason(.acquireChaosPair)
+        case "hades.setLevel", "hades.setRarity", "hades.remove", "hades.remainingUses", "hades.apply",
+             "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect":
+            return model.traitActionUnavailableReason
+        case "hades.resources":
+            return model.resourceEditorUnavailableReason
+        case "hades.spawn.olympianBoons":
+            return model.rewardActionUnavailableReason(.olympian)
+        case "hades.spawn.pickupRewards":
+            return model.rewardActionUnavailableReason(.pickup)
+        case "hades.spawn.characterRewards":
+            return model.rewardActionUnavailableReason(.special)
+        case "world.fishing":
+            return model.shortcutUnavailableReason(.generateFishing)
+        case "world.trove", "world.well", "world.purge":
+            return model.chamberObjectUnavailableReason(String(id.dropFirst("world.".count)))
+        case "host.refreshStatus", "hades.manage.profiles", "hades.manage.diagnostics":
+            return model.hostActionsEnabled ? nil : HadesTrainerModel.workbenchUnavailable
+        case "hades.saveEditor.title", "host.saveManagement":
+            return model.canUseBackend ? nil : HadesTrainerModel.workbenchUnavailable
+        default:
+            // Catalog pickers, locally scoped selections and other read-only
+            // navigation still have a usable destination without a game lease.
+            return nil
+        }
+    }
     var icon: String {
         if let shortcut { return shortcut.icon }
         if let resource { return HadesResourceIcon.systemName(for: resource.id) }
