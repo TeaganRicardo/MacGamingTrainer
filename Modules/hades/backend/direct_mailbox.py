@@ -12,6 +12,8 @@ from core.mailbox_rendezvous import (
     MGT_RDV_WAITING,
     MailboxRendezvousClient,
     RendezvousMismatchError,
+    RendezvousNotSentError,
+    RendezvousPeerMismatchError,
     RendezvousProtocolError,
     parse_uuid_bytes,
     pid_alive,
@@ -240,6 +242,10 @@ class _HadesRendezvousTimeWarp:
                 # Poison before the normal EOF cleanup can attempt a reset.
                 self.transport.tainted = True
             raise
+        except RendezvousNotSentError as exc:
+            raise _failure('not_connected', 'notConnected', str(exc)) from exc
+        except RendezvousPeerMismatchError as exc:
+            raise _failure('incompatible', 'unsupportedBuild', str(exc)) from exc
         except (RendezvousMismatchError, RendezvousProtocolError) as exc:
             if mutating:
                 self.transport.tainted = True

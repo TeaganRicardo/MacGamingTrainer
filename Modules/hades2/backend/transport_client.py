@@ -22,6 +22,8 @@ from core.mailbox_rendezvous import (
     MGT_RDV_WAITING,
     MailboxRendezvousClient,
     RendezvousMismatchError,
+    RendezvousNotSentError,
+    RendezvousPeerMismatchError,
     RendezvousProtocolError,
     parse_uuid_bytes,
     pid_alive,
@@ -706,6 +708,12 @@ class RemoteProcessTimeWarpController:
             raise AdapterError("waiting", "hades2.error.commandNotExecuted")
         try:
             reply = client.control(subop, payload, hi=mailbox.generation_hi, lo=mailbox.generation_lo)
+        except (RendezvousNotSentError, RendezvousPeerMismatchError) as exc:
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic=str(exc),
+            ) from exc
         except (OSError, RendezvousProtocolError, RendezvousMismatchError) as exc:
             if mutate:
                 self._transport.tainted = True

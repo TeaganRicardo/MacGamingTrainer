@@ -40,8 +40,16 @@ _SOL_LOCAL = 0
 _LOCAL_PEERPID = 2
 
 
+class RendezvousNotSentError(OSError):
+    """Socket setup failed before attempting to publish a request."""
+
+
 class RendezvousMismatchError(RuntimeError):
     """Raised when the target's loaded helper or game UUID does not match expectations."""
+
+
+class RendezvousPeerMismatchError(RendezvousMismatchError):
+    """The kernel identified a different peer before request publication."""
 
 
 class RendezvousProtocolError(RuntimeError):
@@ -187,13 +195,17 @@ class MailboxRendezvousClient:
             self.game_uuid_bytes,
         )
         message = header + payload
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock = None
         try:
-            sock.settimeout(timeout)
-            sock.connect(os.fsencode(self.socket_path))
-            peer_pid = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID)
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(timeout)
+                sock.connect(os.fsencode(self.socket_path))
+                peer_pid = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID)
+            except OSError as error:
+                raise RendezvousNotSentError(*error.args) from error
             if peer_pid != self.target_pid:
-                raise RendezvousMismatchError(f"Unexpected rendezvous peer PID {peer_pid}")
+                raise RendezvousPeerMismatchError(f"Unexpected rendezvous peer PID {peer_pid}")
             if fds:
                 ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
                 sent = sock.sendmsg([message], ancillary)
@@ -214,14 +226,20 @@ class MailboxRendezvousClient:
             diagnostic = _recv_exact(sock, diag_len).decode("utf-8", errors="replace") if diag_len else ""
             return status, resp_flags, u32_value, f64_value, diagnostic
         finally:
-            sock.close()
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def ping(self, *, timeout: float = 0.5) -> Optional[RendezvousPing]:
         """Probe the target rendezvous socket. Returns None if absent or refused."""
         try:
             status, flags, pid, _, diagnostic = self._roundtrip(opcode=MGT_RDV_PING, timeout=timeout)
-        except (FileNotFoundError, ConnectionRefusedError):
-            return None
+        except RendezvousNotSentError as error:
+            if isinstance(error.__cause__, (FileNotFoundError, ConnectionRefusedError)):
+                return None
+            raise
         if status != MGT_RDV_OK:
             raise RendezvousProtocolError(diagnostic or f"Unexpected rendezvous ping status={status}")
         if pid != self.target_pid:
