@@ -86,7 +86,7 @@ static MGTRdvMainWork mgt_rdv_work;
 static pid_t mgt_rdv_owner_pid = 0;
 static char mgt_rdv_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 static uint8_t mgt_rdv_self_uuid[16];
-static uint8_t mgt_rdv_game_uuid[16];
+static const uint8_t mgt_rdv_game_uuid[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
 
 static int mgtRdvReadImageUuid(uintptr_t base, uint8_t out_uuid[16]) {
     uint32_t header[8];
@@ -113,7 +113,6 @@ static int mgtRdvEnsureUuids(void) {
     Dl_info info;
     if (!dladdr((const void *)&mgtRdvEnsureUuids, &info) || info.dli_fbase == NULL) return 0;
     if (!mgtRdvReadImageUuid((uintptr_t)info.dli_fbase, mgt_rdv_self_uuid)) return 0;
-    mgtMailboxExpectedGameUuid(mgt_rdv_game_uuid);
     return 1;
 }
 

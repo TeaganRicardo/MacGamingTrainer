@@ -255,11 +255,6 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
-static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]) {
-    static const uint8_t expected[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
-    memcpy(out_uuid, expected, sizeof(expected));
-}
-
 static int mgtMailboxIsReady(void) {
     if (atomic_load_explicit(&hook_installed, memory_order_acquire) == 0 || image_base == 0) return 0;
     lua_State *current = NULL;

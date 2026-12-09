@@ -52,7 +52,6 @@ static _Atomic int process_tainted = 0;
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <sys/socket.h>
 
-static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]);
 static int mgtMailboxIsReady(void);
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                            uint32_t producer_pid, char *output, size_t capacity);

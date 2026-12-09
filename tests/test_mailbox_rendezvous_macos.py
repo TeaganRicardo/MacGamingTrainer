@@ -84,6 +84,7 @@ _LIB_SOURCE = f"""
 
 #define MGT_MAILBOX_IMAGE_NAME "RdvStandIn"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_SUPPORTED_GAME_UUID_BYTES {GAME_UUID_BYTES}
 
 typedef struct {{
     MGTMailboxSlot *slot;
@@ -91,17 +92,7 @@ typedef struct {{
     uint64_t hi, lo;
 }} MailboxLease;
 
-static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]);
-static int mgtMailboxIsReady(void);
-static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
-                                           uint32_t producer_pid, char *output, size_t capacity);
-
 #include "MailboxConsumer.h"
-
-static void mgtMailboxExpectedGameUuid(uint8_t out_uuid[16]) {{
-    static const uint8_t expected[16] = {{ {GAME_UUID_BYTES} }};
-    memcpy(out_uuid, expected, sizeof(expected));
-}}
 
 static int mgtMailboxIsReady(void) {{
     return 1;
