@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+from core.adapter import AdapterError
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.persistence import PersistenceError
 from hades2_resident_session_fakes import FakeResidentSession
@@ -27,12 +28,17 @@ final class Session {
 struct Services {
     var targetObservation = 1
 }
+enum ExitRequest: Equatable {
+    case resetDesired, disableAllOnQuit(attachedPID: Int), disconnect
+}
 final class ExitHarness {
     var connected = true, exiting = false
     var services = Services()
     var terminationTargetObservation: Int?
     var backendSession = Session()
-    var commands: [Hades2Command] = []
+    var pid: Int? = 4242
+    var commands: [ExitRequest] = []
+    var onReset: (() -> Void)?
     var activeFeatures: [String: Bool] = [:], dormantFeatures: [String: Bool] = [:]
     var gatheringProbabilities: [String: Double] = [:]
     var chaosGateProbability: Double?
@@ -41,9 +47,10 @@ final class ExitHarness {
     var healthLocked = false, manaLocked = false, armorLocked = false
     var failReset = false, failCleanup = false
     func invalidateTextEdits() {}
-    func sendBarrier(_ command: Hades2Command, title: String, announceSuccess: Bool,
+    func sendBarrier(_ command: ExitRequest, title: String, announceSuccess: Bool,
                      completion: @escaping (Bool) -> Void) {
         commands.append(command)
+        if command == .resetDesired { onReset?() }
         completion(command == .resetDesired ? !failReset : !failCleanup)
     }
 ''' + termination + r'''
@@ -65,7 +72,7 @@ final class ExitHarness {
                 model.failCleanup = failure == "cleanup"
                 var finished = false
                 model.prepareForTermination { finished = true }
-                precondition(model.commands == [.resetDesired, .disableAll, .disconnect],
+                precondition(model.commands == [.resetDesired, .disableAllOnQuit(attachedPID: 4242), .disconnect],
                     "\(family)/\(failure): verified connection skipped resident teardown: \(model.commands)")
                 precondition(finished && !model.backendSession.stopped,
                     "module cleanup must return session ownership to the Context")
@@ -79,6 +86,10 @@ final class ExitHarness {
         replaced.terminationTargetObservation = 0
         replaced.prepareForTermination { }
         precondition(replaced.commands == [.resetDesired, .disconnect])
+        let changedWhileResetting = ExitHarness()
+        changedWhileResetting.onReset = { [weak changedWhileResetting] in changedWhileResetting?.pid = 5252 }
+        changedWhileResetting.prepareForTermination { }
+        precondition(changedWhileResetting.commands == [.resetDesired, .disconnect])
         let stopped = ExitHarness()
         stopped.backendSession.isRunning = false
         var stoppedFinished = false
@@ -161,7 +172,12 @@ class ExitSession(FakeResidentSession):
         events.append('attach')
         super().attach(pid)
 
+    def detach(self):
+        events.append(('detach', self.pid))
+        super().detach()
+
     def mutate(self, command, params=None):
+        assert 'attachedPid' not in params
         events.append(('mutate', command))
         return super().mutate(command, params)
 
@@ -201,5 +217,46 @@ assert events.index('attach') < events.index(('mutate', 'disable_all'))
 assert exit_adapter.preferences == original_preferences, (
     'failed durable reset must not pretend in-memory desired state was cleared'
 )
+
+# The Host still sees the acknowledged reset reply for the old PID when
+# the attachment is lost before the cleanup command reaches the adapter.
+for case in ('trusted', 'replacement', 'wrong_owner', 'lost', 'unknown'):
+    _, resident, adapter = make_adapter('mgt-quit-owner-', ExitSession())
+    resident.attach(4242)
+    adapter.state.update(connected=True, pid=4242, status='ready')
+    adapter.recovery.identity_provider = lambda pid: 'fixture-start-' + str(pid)
+    adapter.recovery.bind(4242)
+    adapter.preferences['invincibility'] = True
+    reset = adapter.dispatch('reset_desired', {}, 'quit-reset')
+    assert reset['connected'] and not adapter.preferences['invincibility']
+    events.clear()
+
+    def discover():
+        events.append('scan')
+        adapter.state['pid'] = 5252 if case == 'replacement' else None
+        return dict(adapter.state)
+
+    adapter.scan = discover
+    if case == 'unknown':
+        adapter.recovery.begin(4242, 'set_vital')
+    elif case == 'wrong_owner':
+        resident.attach(5252)
+        adapter.recovery.bind(5252)
+        events.clear()
+    elif case != 'trusted':
+        resident.live = False
+
+    try:
+        adapter.dispatch('disable_all', {'attachedPid': 4242}, 'quit-cleanup')
+    except AdapterError as error:
+        assert error.code == ('outcome_unknown' if case == 'unknown' else 'disconnected'), (case, error.code)
+    else:
+        assert case == 'trusted', case
+    adapter.dispatch('disconnect', {}, 'quit-detach')
+    expected = [('detach', 5252 if case == 'wrong_owner' else 4242)]
+    assert adapter.time_warp.calls == ([('reset', 1.0)] if case == 'trusted' else []), case
+    if case == 'trusted':
+        expected.insert(0, ('mutate', 'disable_all'))
+    assert events == expected and resident.pid is None, (case, events)
 
 print('exit_semantics_ok')
