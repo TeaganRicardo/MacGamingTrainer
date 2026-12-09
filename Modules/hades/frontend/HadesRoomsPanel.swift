@@ -390,7 +390,7 @@ struct HadesRoomsPanel: View {
             emptyLabel: text("hades.spawn.noItems"),
             actionTitle: text("hades.generate"),
             shortcutText: model.shortcutText(group.shortcut),
-            itemLabel: { $0.label(for: localization.language) },
+            itemLabel: { $0.name(language: localization.language) },
             itemDescription: { worldDescription($0.id) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )
@@ -598,6 +598,7 @@ struct HadesRoomsPanel: View {
                 spawnRow(.pickup, title: "hades.spawn.pickupRewards", icon: TrainerSemanticIcon.Section.inventory)
                 spawnRow(.special, title: "hades.spawn.characterRewards", icon: HadesWorkbenchIcon.characterReward)
             }
+            .trainerShortcutBadgeLane(HadesRewardGroup.allCases.map { model.shortcutText($0.shortcut) })
             .trainerGroupedRows()
         }
         .onChange(of: doors, initial: true) { _, _ in
