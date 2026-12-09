@@ -780,6 +780,46 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 return
             }
 
+            // Completing an unchanged field is not a request to re-parse it.
+            // Keep an existing noncanonical string and do not invent feedback.
+            func checkAcquisitionCompletion(_ key: String, value: () -> String) {
+                let input = field(key)
+                let before = commands().count
+                let notice = model.feedback?.id
+                check(window.makeFirstResponder(input) && input.currentEditor() != nil, "could not focus acquisition input")
+                finish(input)
+                pump()
+                check(value() == "09" && input.accessibilityHelp() == nil,
+                      "an unchanged acquisition field normalized its existing text or added validation feedback")
+
+                type("101", into: input)
+                finish(input)
+                pump()
+                let rejection = localization.string("hades.error.invalidValue")
+                check(value() == "101" && input.accessibilityHelp() == rejection, "changed invalid input did not show its error")
+                check(window.makeFirstResponder(input) && input.currentEditor() != nil, "could not refocus rejected input")
+                finish(input)
+                pump()
+                check(value() == "101" && input.accessibilityHelp() == rejection,
+                      "unchanged rejected input lost its existing validation feedback")
+                type("07", into: input)
+                finish(input)
+                pump()
+                check(value() == "7" && input.accessibilityHelp() == nil, "corrected input did not clear validation feedback")
+                check(commands().count == before && model.feedback?.id == notice,
+                      "an acquisition configuration field dispatched a command or added transient feedback")
+            }
+
+            model.selectedExactTrait = "ArtemisWeaponTrait"
+            _ = model.activateAcquisition(.exact)
+            model.acquisitionLevel = "09"
+            checkAcquisitionCompletion("hades.level") { model.acquisitionLevel }
+
+            model.selectedChaosBlessing = "ChaosBlessingAlphaStrikeTrait"
+            _ = model.activateAcquisition(.chaos)
+            model.acquisitionEncounters = "09"
+            checkAcquisitionCompletion("hades.chaosEncounters") { model.acquisitionEncounters }
+
             try modifyState { $0["editTransitionFixture"] = true }
 
             var staleWrites: [String] = []
@@ -2324,9 +2364,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     selected = next(row for row in data["entries"] if row["id"] == "AmmoBoltTrait")
     picker_entries = [next(row for row in data["entries"] if row["id"] == name) for name in ("ArtemisWeaponTrait", "ArtemisSecondaryTrait")]
     equipment_entries = [next(row for row in data["entries"] if row["id"] == name) for name in ("ReincarnationTrait", "FuryAssistTrait")]
+    chaos_entry = next(row for row in data["entries"] if row["id"] == "ChaosBlessingAlphaStrikeTrait")
     world_catalog = json.loads((ROOT / "Modules/hades/backend/world_catalog.json").read_text())
     catalog = {
-        "catalog": [selected, *picker_entries, *equipment_entries],
+        "catalog": [selected, *picker_entries, *equipment_entries, chaos_entry],
         "resourceCatalog": data["resources"],
         "traitNames": data["traitNames"],
         "worldRewards": list(world_catalog["rewards"].values()),
