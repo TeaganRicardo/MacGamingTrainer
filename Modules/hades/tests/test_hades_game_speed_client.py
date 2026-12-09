@@ -41,7 +41,7 @@ class Sidecar:
                 self.terminal = True
                 self.started = False
                 raise SidecarTerminalError('native speed reset acknowledgement lost', outcome_unknown=True)
-            return {'result': {'connected': False, 'pid': None}}
+            return {'result': {'connected': False, 'pid': None, 'gameSpeed': self.speed}}
         return {'result': {'connected': True, 'pid': 42, 'heroReady': True}}
 
     def close(self):

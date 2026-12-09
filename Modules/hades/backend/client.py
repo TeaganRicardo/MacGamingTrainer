@@ -327,8 +327,9 @@ class HadesRuntimeClient:
 
     def disconnect(self):
         if self.sidecar.started:
-            result = self._call('disconnect')
-            self.game_speed_actual = 1.0
+            result = self._call('disconnect', {'processIdentity': self.process_identity})
+            observed_speed = result.get('gameSpeed')
+            self.game_speed_actual = 1.0 if type(observed_speed) in (int, float) and observed_speed == 1.0 else None
             self.sidecar.close()
             return result
         self.connected = False

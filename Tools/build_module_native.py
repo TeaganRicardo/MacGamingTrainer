@@ -4,11 +4,18 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 # Core native headers every module library may include, such as the command
 # mailbox protocol shared by producer and game-side consumer.
-CORE_NATIVE_INCLUDE = Path(__file__).resolve().parents[1] / 'Native' / 'CommandMailbox'
+ROOT = Path(__file__).resolve().parents[1]
+CORE_NATIVE_INCLUDE = ROOT / 'Native' / 'CommandMailbox'
+BACKEND = str(ROOT / 'Backend')
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
+from core.macho import MH_DYLIB, macho_slice_uuid
 
 PROCESS_TIME_WARP_LIBRARY = {
     'source': 'ProcessTimeWarp.c',
@@ -34,10 +41,27 @@ def build_libraries(
     minimum_macos,
     output_dir=None,
     defer_signing=False,
+    process_time_warp_helper=None,
 ):
     module, staging = Path(module), Path(staging)
     target_dir = Path(output_dir) if output_dir is not None else (module / 'native')
-    for library in manifest.get('nativeLibraries', []):
+    libraries = manifest.get('nativeLibraries', [])
+    native_includes = [f'-I{CORE_NATIVE_INCLUDE}']
+    if libraries and manifest.get('buildRequirements', {}).get('processTimeWarp', False):
+        if process_time_warp_helper is None:
+            raise ValueError('Build the packaged Process Time Warp helper before its native consumers.')
+        architecture = manifest['supportedBuild']['architecture']
+        uuid_hex = macho_slice_uuid(
+            process_time_warp_helper, architecture=architecture, require_filetype=MH_DYLIB, dashed=False,
+        )
+        uuid_bytes = ', '.join(f'0x{byte:02x}' for byte in bytes.fromhex(uuid_hex))
+        generated = staging / f'{module.name}-native-include'
+        generated.mkdir(parents=True, exist_ok=True)
+        (generated / 'ProcessTimeWarpIdentity.h').write_text(
+            f'#define MGT_PROCESS_TIME_WARP_UUID_BYTES {uuid_bytes}\n', encoding='ascii',
+        )
+        native_includes.append(f'-I{generated}')
+    for library in libraries:
         sources = [module / library['source'], *(module / item for item in library.get('extraSources', ()))]
         for src in sources:
             if not src.is_file():
@@ -46,7 +70,7 @@ def build_libraries(
         if license_spec is not None and not (module / license_spec['source']).is_file():
             raise FileNotFoundError(f"Missing native license: {module / license_spec['source']}")
         include_args = [f'-I{module / item}' for item in library.get('includeDirectories', ())]
-        include_args.append(f'-I{CORE_NATIVE_INCLUDE}')
+        include_args.extend(native_includes)
         framework_args = [arg for fw in library.get('frameworks', ()) for arg in ('-framework', fw)]
         destination = target_dir / library['filename']
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +146,7 @@ def main():
     parser.add_argument('module', type=Path)
     parser.add_argument('staging', type=Path)
     parser.add_argument('--process-time-warp', action='store_true')
+    parser.add_argument('--process-time-warp-helper', type=Path)
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--defer-signing', action='store_true', help='print each library path for App signing')
     parser.add_argument('--clang', required=True)
@@ -154,6 +179,7 @@ def main():
         minimum_macos=args.minimum_macos,
         output_dir=args.output_dir,
         defer_signing=args.defer_signing,
+        process_time_warp_helper=args.process_time_warp_helper,
     )
 
 

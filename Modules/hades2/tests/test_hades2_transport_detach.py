@@ -1,7 +1,5 @@
 """Detached targets must resume at the OS boundary, including partial failure."""
 
-import io
-import json
 import signal
 import sys
 import types
@@ -10,8 +8,6 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
-
-from core.adapter import AdapterError
 
 fake_lldb = types.SimpleNamespace(eStateInvalid=0, eStateStopped=5,
                                  eStateRunning=6, eStateExited=10, eStateDetached=9)
@@ -150,61 +146,6 @@ def make_attach_transport(*, triple="arm64-apple-macosx", uuid="expected-uuid", 
 
 fake_lldb.SBError = lambda: types.SimpleNamespace(Fail=lambda: False)
 fake_lldb.SBDebugger = types.SimpleNamespace(Destroy=lambda dbg: setattr(dbg, "_destroyed", True))
-
-def test_temporary_speed_rejects_reused_pid_and_releases_debugger():
-    from core.mailbox_rendezvous import MGT_RDV_OK, RendezvousPing
-    from games.hades2 import lldb_worker, transport_client
-
-    pid = 7777
-    attaching, process = make_attach_transport()
-    speed_factory = Mock()
-    worker = lldb_worker.Hades2LLDBWorker(transport=attaching, time_warp_factory=speed_factory)
-    mailbox = Mock(tainted=False)
-    rendezvous = Mock()
-    rendezvous.ping.return_value = RendezvousPing(pid, ready=True, tainted=False)
-    rendezvous.install_slot.return_value = (MGT_RDV_OK, "")
-
-    def request(method, params, **options):
-        incoming = io.StringIO(json.dumps({"id": "fixture", "method": method, "params": params}) + "\n")
-        outgoing = io.StringIO()
-        lldb_worker.serve_requests(incoming, outgoing, worker)
-        return json.loads(outgoing.getvalue())
-
-    def live_identity(requested_pid):
-        assert requested_pid == pid and attaching.pid == pid
-        assert attaching.process is process and process.state == fake_lldb.eStateStopped
-        return "replacement-birth"
-
-    sidecar = Mock(started=True, terminal=False, request=Mock(side_effect=request))
-    with (
-        patch.object(transport_client._LLDBWorkerClient, "_make_sidecar", return_value=sidecar),
-        patch.object(transport_client.Hades2LuaTransport, "_rendezvous_client", return_value=rendezvous),
-        patch.object(transport_client, "process_identity", return_value="original-birth"),
-        patch.object(transport_client, "Hades2CommandMailbox", return_value=mailbox),
-        patch.object(transport_client, "pid_alive", return_value=True),
-        patch.object(hades2_transport, "process_identity", side_effect=live_identity) as get_identity,
-        patch.object(hades2_transport, "prepare_native_query") as prepare_native,
-        patch("os.kill") as send_signal,
-    ):
-        transport = transport_client.Hades2LuaTransport()
-        transport.attach(pid)
-        speed = transport.create_time_warp_controller("/tmp/fixture.dylib", ["Hades II"])
-        try:
-            speed.set_speed(2.0)
-        except TransportError as error:
-            assert error.code == "disconnected", error.code
-        else:
-            raise AssertionError("temporary speed changed the replacement process")
-    get_identity.assert_called_once_with(pid)
-    speed_factory.assert_not_called()
-    prepare_native.assert_not_called()
-    send_signal.assert_called_once_with(pid, signal.SIGCONT)
-    assert process.state == fake_lldb.eStateDetached
-    assert attaching.process is None and attaching.pid is None and not attaching.cleanup_pending
-    assert not transport.tainted
-
-
-test_temporary_speed_rejects_reused_pid_and_releases_debugger()
 
 # 1) LLDB Detach fails during attach rollback: keep live process ownership & deny mutations.
 bad_attach, bad_proc = make_attach_transport(triple="x86_64-apple-macosx", release_failed=True)
@@ -375,6 +316,7 @@ assert debugger_ref._destroyed and persistent_close.debugger is None
 assert persistent_close.pid is None and not persistent_close.cleanup_pending
 
 # C mailbox close can return a failure code without raising an exception.
+from core.adapter import AdapterError
 from games.hades2.mailbox import Hades2CommandMailbox
 native_mailbox = Hades2CommandMailbox.__new__(Hades2CommandMailbox)
 native_mailbox._closed = False

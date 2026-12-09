@@ -20,17 +20,19 @@ MGT_RDV_VERSION = 1
 
 MGT_RDV_PING = 1
 MGT_RDV_INSTALL_SLOT = 2
+MGT_RDV_CONTROL = 3
 
 MGT_RDV_OK = 0
 MGT_RDV_RESTART_REQUIRED = -2
 MGT_RDV_WAITING = -3
 MGT_RDV_MISMATCH = -4
+MGT_RDV_UNAUTHORIZED = -6
 
 MGT_RDV_RESP_READY = 1 << 0
 MGT_RDV_RESP_TAINTED = 1 << 1
 
-_REQUEST_STRUCT = struct.Struct("<3I12x2Q16s16s")
-_RESPONSE_STRUCT = struct.Struct("<2Ii3IQ16s16s")
+_REQUEST_STRUCT = struct.Struct("<5I4x2Q16s16s")
+_RESPONSE_STRUCT = struct.Struct("<2Ii3Id16s16s")
 _MAX_DIAG_BYTES = 1024
 _MAX_SUN_PATH_BYTES = 104
 _CS_DARWIN_USER_TEMP_DIR = 65537
@@ -38,8 +40,16 @@ _SOL_LOCAL = 0
 _LOCAL_PEERPID = 2
 
 
+class RendezvousNotSentError(OSError):
+    """Socket setup failed before attempting to publish a request."""
+
+
 class RendezvousMismatchError(RuntimeError):
     """Raised when the target's loaded helper or game UUID does not match expectations."""
+
+
+class RendezvousPeerMismatchError(RendezvousMismatchError):
+    """The kernel identified a different peer before request publication."""
 
 
 class RendezvousProtocolError(RuntimeError):
@@ -51,6 +61,16 @@ class RendezvousPing:
     pid: int
     ready: bool
     tainted: bool
+
+
+@dataclass(frozen=True)
+class RendezvousControlReply:
+    status: int
+    u32_value: int
+    f64_value: float
+    ready: bool
+    tainted: bool
+    diagnostic: str
 
 
 @lru_cache(maxsize=1)
@@ -156,36 +176,45 @@ class MailboxRendezvousClient:
         self,
         *,
         opcode: int,
+        subop: int = 0,
+        payload: bytes = b"",
         hi: int = 0,
         lo: int = 0,
         fds: tuple[int, ...] = (),
         timeout: float = 2.5,
-    ) -> tuple[int, int, int, str]:
+    ) -> tuple[int, int, int, float, str]:
         header = _REQUEST_STRUCT.pack(
             MGT_RDV_MAGIC,
             MGT_RDV_VERSION,
             opcode,
+            subop,
+            len(payload),
             hi,
             lo,
             self.dylib_uuid_bytes,
             self.game_uuid_bytes,
         )
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        message = header + payload
+        sock = None
         try:
-            sock.settimeout(timeout)
-            sock.connect(os.fsencode(self.socket_path))
-            peer_pid = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID)
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(timeout)
+                sock.connect(os.fsencode(self.socket_path))
+                peer_pid = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID)
+            except OSError as error:
+                raise RendezvousNotSentError(*error.args) from error
             if peer_pid != self.target_pid:
-                raise RendezvousMismatchError(f"Unexpected rendezvous peer PID {peer_pid}")
+                raise RendezvousPeerMismatchError(f"Unexpected rendezvous peer PID {peer_pid}")
             if fds:
                 ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
-                sent = sock.sendmsg([header], ancillary)
-                if sent < len(header):
-                    sock.sendall(header[sent:])
+                sent = sock.sendmsg([message], ancillary)
+                if sent < len(message):
+                    sock.sendall(message[sent:])
             else:
-                sock.sendall(header)
+                sock.sendall(message)
             raw_resp = _recv_exact(sock, _RESPONSE_STRUCT.size)
-            magic, version, status, resp_flags, u32_value, diag_len, _reserved, resp_dylib, resp_game = (
+            magic, version, status, resp_flags, u32_value, diag_len, f64_value, resp_dylib, resp_game = (
                 _RESPONSE_STRUCT.unpack(raw_resp)
             )
             if magic != MGT_RDV_MAGIC or version != MGT_RDV_VERSION:
@@ -195,16 +224,22 @@ class MailboxRendezvousClient:
             if diag_len > _MAX_DIAG_BYTES:
                 raise RendezvousProtocolError("Malformed rendezvous diagnostic length")
             diagnostic = _recv_exact(sock, diag_len).decode("utf-8", errors="replace") if diag_len else ""
-            return status, resp_flags, u32_value, diagnostic
+            return status, resp_flags, u32_value, f64_value, diagnostic
         finally:
-            sock.close()
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def ping(self, *, timeout: float = 0.5) -> Optional[RendezvousPing]:
         """Probe the target rendezvous socket. Returns None if absent or refused."""
         try:
-            status, flags, pid, diagnostic = self._roundtrip(opcode=MGT_RDV_PING, timeout=timeout)
-        except (FileNotFoundError, ConnectionRefusedError):
-            return None
+            status, flags, pid, _, diagnostic = self._roundtrip(opcode=MGT_RDV_PING, timeout=timeout)
+        except RendezvousNotSentError as error:
+            if isinstance(error.__cause__, (FileNotFoundError, ConnectionRefusedError)):
+                return None
+            raise
         if status != MGT_RDV_OK:
             raise RendezvousProtocolError(diagnostic or f"Unexpected rendezvous ping status={status}")
         if pid != self.target_pid:
@@ -224,7 +259,7 @@ class MailboxRendezvousClient:
             if wake:
                 wake_read, wake_write = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
                 fds += (wake_write.fileno(),)
-            status, _flags, _pid, diagnostic = self._roundtrip(
+            status, _flags, _pid, _, diagnostic = self._roundtrip(
                 opcode=MGT_RDV_INSTALL_SLOT,
                 hi=mailbox.generation_hi,
                 lo=mailbox.generation_lo,
@@ -243,3 +278,30 @@ class MailboxRendezvousClient:
                 wake_write.close()
             if wake_read is not None:
                 wake_read.close()
+
+    def control(
+        self,
+        subop: int,
+        payload: bytes = b"",
+        *,
+        hi: int,
+        lo: int,
+        timeout: float = 3.0,
+    ) -> RendezvousControlReply:
+        """Execute a module-owned native control command over the rendezvous socket."""
+        status, resp_flags, u32_value, f64_value, diagnostic = self._roundtrip(
+            opcode=MGT_RDV_CONTROL,
+            subop=subop,
+            hi=hi,
+            lo=lo,
+            payload=payload,
+            timeout=timeout,
+        )
+        return RendezvousControlReply(
+            status=status,
+            u32_value=u32_value,
+            f64_value=f64_value,
+            ready=bool(resp_flags & MGT_RDV_RESP_READY),
+            tainted=bool(resp_flags & MGT_RDV_RESP_TAINTED),
+            diagnostic=diagnostic,
+        )

@@ -8,8 +8,10 @@ all LLDB methods, failure meaning and runtime state remain Hades-owned here.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
+import struct
 import sys
 import time
 
@@ -20,12 +22,15 @@ from core.mailbox_rendezvous import (
     MGT_RDV_WAITING,
     MailboxRendezvousClient,
     RendezvousMismatchError,
+    RendezvousNotSentError,
+    RendezvousPeerMismatchError,
     RendezvousProtocolError,
     parse_uuid_bytes,
     pid_alive,
     rendezvous_socket_path,
     slice_uuid_bytes,
 )
+from core.process_time_warp import ProcessTimeWarpController, ProcessTimeWarpError
 from core.runtime_recovery import ProcessLifetime, identified_start
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
 from core.target_probe import BoundedCommandTimeoutError
@@ -47,7 +52,6 @@ _RISKY_METHODS = frozenset(
     {
         "transport.bootstrap_mailbox",
         "transport.execute",
-        "time_warp.attached",
         "time_warp.set_speed",
         "time_warp.reset",
     }
@@ -59,7 +63,7 @@ _TERMINAL_CLEANUP_METHODS = frozenset(
     }
 )
 
-_ATTACHING_METHODS = frozenset({"transport.attach", "transport.bootstrap_mailbox", "time_warp.attached"})
+_ATTACHING_METHODS = frozenset({"transport.attach", "transport.bootstrap_mailbox"})
 
 
 def _worker_released_target(state):
@@ -335,6 +339,20 @@ class _LLDBWorkerClient:
 
 _DEFAULT_MAKE_SIDECAR = _LLDBWorkerClient._make_sidecar
 _MAILBOX_LIBRARY_PATH = MODULE_NATIVE_DIR / "libMGTCommandMailbox.dylib"
+
+_MGT_H2_TW_CURRENT = 1
+_MGT_H2_TW_SET_SPEED = 2
+_MGT_H2_TW_RESET = 3
+_TW_RES_OK = 0
+_TW_RES_ABI_MISMATCH = 1
+_TW_RES_INSTALL_ERR = 2
+_TW_RES_STATE_UNKNOWN = 3
+_TW_RES_NO_CLOCK_BINDINGS = 4
+_TW_RES_SET_FAILED = 5
+_TW_RES_HELPER_MISSING = 6
+_TW_RES_LOAD_FAILED = 7
+_TW_RES_LOADED_SYMBOLS_MISSING = 8
+_TW_CONTROL_STRUCT = struct.Struct("<d16s")
 
 
 class Hades2LuaTransport:
@@ -648,59 +666,173 @@ class Hades2LuaTransport:
 
 
 class RemoteProcessTimeWarpController:
-    """Process Time Warp facade executed inside the same LLDB sidecar."""
+    """Process Time Warp facade executed over direct rendezvous or the LLDB sidecar."""
 
     def __init__(self, transport, *, helper_path, image_names):
         self._transport = transport
         self._helper_path = str(Path(helper_path))
         self._image_names = list(image_names)
+        self._helper_uuid_cache = None
 
-    def _configuration(self):
-        return {"helperPath": self._helper_path, "imageNames": self._image_names}
+    def _helper_uuid_bytes(self):
+        if self._helper_uuid_cache is None:
+            self._helper_uuid_cache = slice_uuid_bytes(Path(self._helper_path), architecture="arm64")
+        return self._helper_uuid_cache
+
+    def _direct_control(self, subop, speed=1.0, *, mutate=False):
+        client = self._transport._direct_client
+        if self._transport.tainted:
+            raise ProcessTimeWarpError(
+                "restart_required",
+                "host.timeWarp.error.restartRequired",
+                diagnostic="上次调用结果不明，请重启游戏后重试。",
+            )
+        if not self._transport.alive():
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic="游戏进程已退出或调试连接已断开。",
+            )
+        try:
+            helper_uuid = self._helper_uuid_bytes()
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            raise ProcessTimeWarpError(
+                "time_warp_helper_missing",
+                "host.timeWarp.error.helperMissing",
+                arguments=(self._helper_path,),
+                diagnostic=f"Time Warp helper is missing: {self._helper_path}",
+            ) from exc
+        payload = _TW_CONTROL_STRUCT.pack(float(speed), helper_uuid)
+        mailbox = self._transport._direct_mailbox
+        if mailbox is None or not mailbox.installed:
+            raise AdapterError("waiting", "hades2.error.commandNotExecuted")
+        try:
+            reply = client.control(subop, payload, hi=mailbox.generation_hi, lo=mailbox.generation_lo)
+        except (RendezvousNotSentError, RendezvousPeerMismatchError) as exc:
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic=str(exc),
+            ) from exc
+        except (OSError, RendezvousProtocolError, RendezvousMismatchError) as exc:
+            if mutate:
+                self._transport.tainted = True
+                raise AdapterError(
+                    "outcome_unknown",
+                    "hades2.error.outcomeUnknownGeneric",
+                    diagnostic=str(exc),
+                ) from exc
+            raise ProcessTimeWarpError(
+                "disconnected",
+                "host.timeWarp.error.disconnected",
+                diagnostic=str(exc),
+            ) from exc
+        if reply.tainted or reply.status == MGT_RDV_RESTART_REQUIRED:
+            self._transport.tainted = True
+        if reply.status == MGT_RDV_WAITING:
+            raise AdapterError("waiting", "hades2.error.commandNotExecuted", diagnostic=reply.diagnostic)
+        code = reply.u32_value
+        if code == _TW_RES_OK and reply.status == MGT_RDV_OK:
+            actual = float(reply.f64_value)
+            if mutate and (not math.isfinite(actual) or abs(actual - speed) > 0.000001):
+                raise ProcessTimeWarpError(
+                    "time_warp_verify_failed",
+                    "host.timeWarp.error.verifyFailed",
+                    arguments=(f"{speed:g}", f"{actual:g}"),
+                    diagnostic=f"Time Warp 设置校验失败（目标 {speed:g}，实际 {actual:g}）。",
+                )
+            return actual
+        if code == _TW_RES_ABI_MISMATCH:
+            abi = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "time_warp_abi_mismatch",
+                "host.timeWarp.error.abiMismatchVersion",
+                arguments=(ProcessTimeWarpController.ABI_VERSION, abi),
+                diagnostic=reply.diagnostic or f"Time Warp helper ABI mismatch ({abi})",
+            )
+        if code == _TW_RES_INSTALL_ERR:
+            raise ProcessTimeWarpController._install_error(int(round(reply.f64_value)))
+        if code == _TW_RES_STATE_UNKNOWN:
+            state = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "restart_required",
+                "host.timeWarp.error.installStateUnknown",
+                diagnostic=reply.diagnostic or f"Time Warp helper installation state is not usable ({state}).",
+            )
+        if code == _TW_RES_NO_CLOCK_BINDINGS:
+            raise ProcessTimeWarpError(
+                "time_warp_unsupported",
+                "host.timeWarp.error.noClockBindings",
+                diagnostic=reply.diagnostic or "目标镜像没有可用的 Time Warp 时钟绑定。",
+            )
+        if code == _TW_RES_SET_FAILED:
+            rc = int(round(reply.f64_value))
+            raise ProcessTimeWarpError(
+                "time_warp_set_failed",
+                "host.timeWarp.error.setFailed",
+                arguments=(rc,),
+                diagnostic=reply.diagnostic or f"Time Warp 设置失败（{rc}）。",
+            )
+        if code == _TW_RES_HELPER_MISSING:
+            raise ProcessTimeWarpError(
+                "time_warp_helper_missing",
+                "host.timeWarp.error.helperMissing",
+                arguments=(self._helper_path,),
+                diagnostic=reply.diagnostic or f"Time Warp helper is missing: {self._helper_path}",
+            )
+        if code == _TW_RES_LOAD_FAILED:
+            raise ProcessTimeWarpError(
+                "time_warp_load_failed",
+                "host.timeWarp.error.loadFailed",
+                arguments=(reply.diagnostic,),
+                diagnostic=reply.diagnostic or "Time Warp helper load failed",
+            )
+        if code == _TW_RES_LOADED_SYMBOLS_MISSING:
+            raise ProcessTimeWarpError(
+                "time_warp_load_failed",
+                "host.timeWarp.error.loadedSymbolsMissing",
+                diagnostic=reply.diagnostic or "Time Warp helper loaded without required exports",
+            )
+        raise AdapterError(
+            "restart_required" if reply.status == MGT_RDV_RESTART_REQUIRED else "incompatible",
+            "hades2.error.restartRequired"
+            if reply.status == MGT_RDV_RESTART_REQUIRED
+            else "hades2.error.commandConnectionUnavailable",
+            diagnostic=reply.diagnostic,
+        )
 
     def _configure(self):
         # Configuration belongs to a worker process. Reassert it through the
         # worker's idempotent owner so an idle child restart cannot lose it.
         self._transport._call(
             "time_warp.configure",
-            self._configuration(),
+            {
+                "helperPath": self._helper_path,
+                "imageNames": self._image_names,
+            },
             allow_start=False,
         )
 
     def _call(self, method, params=None):
-        transport = self._transport
-        if transport._direct_client is not None:
-            if transport.tainted:
-                raise AdapterError("restart_required", "hades2.error.restartRequired")
-            if not transport.alive():
-                raise AdapterError("disconnected", "hades2.error.notAttached")
-            try:
-                return transport._call(
-                    "time_warp.attached",
-                    {
-                        **self._configuration(),
-                        **(params or {}),
-                        "pid": transport.pid,
-                        "processIdentity": transport._direct_lifetime.identity,
-                        "method": method,
-                    },
-                )
-            except AdapterError as exc:
-                if exc.code in ("outcome_unknown", "restart_required"):
-                    transport.tainted = True
-                raise
         self._configure()
         return self._transport._call(method, params or {}, allow_start=False)
 
     def set_speed(self, value):
+        if self._transport._direct_client is not None:
+            speed = ProcessTimeWarpController._validate_speed(value)
+            return self._direct_control(_MGT_H2_TW_SET_SPEED, speed, mutate=True)
         return self._call("time_warp.set_speed", {"value": value})
 
     def current_speed(self):
         if self._transport.pid is None:
             return 1.0
+        if self._transport._direct_client is not None:
+            return self._direct_control(_MGT_H2_TW_CURRENT, 1.0, mutate=False)
         return self._call("time_warp.current_speed")
 
     def reset(self):
         if self._transport.pid is None:
             return 1.0
+        if self._transport._direct_client is not None:
+            return self._direct_control(_MGT_H2_TW_RESET, 1.0, mutate=True)
         return self._call("time_warp.reset")
