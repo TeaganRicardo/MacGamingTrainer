@@ -627,20 +627,35 @@ class Hades2Adapter(GameAdapter):
             if isinstance(item, dict) and item.get('locked') and type(item.get('target')) in (int, float):
                 locks[key] = item['target']
         self.preferences['statLocks'] = locks
-        vital = {}
-        for key in ('health', 'mana', 'armor'):
-            row = observed_vital_lock(key, decoded)
-            if row is not None:
-                vital[key] = row
-        self.preferences['vitalLocks'] = vital
+        # First attachment may find an already resident runtime whose
+        # native owners are temporarily unbound. For nullable metrics, adopt
+        # the resident's confirmed lock targets, not the live observations.
+        resident_locks = decoded.get('residentDesiredLocks')
+        resident_locks = resident_locks if isinstance(resident_locks, dict) else {}
+        vital = resident_locks.get('vitalLocks')
+        if not isinstance(vital, dict):
+            vital = {}
+            for key in ('health', 'mana', 'armor'):
+                row = observed_vital_lock(key, decoded)
+                if row is not None:
+                    vital[key] = row
+        self.preferences['vitalLocks'] = normalize_vital_locks(vital)
         self.preferences['resourceLocks'] = {
             str(item['id']): item.get('count', 0)
             for item in decoded.get('resources', [])
             if isinstance(item, dict) and item.get('locked') and isinstance(item.get('id'), str)
         }
-        if decoded.get('moneyLocked'):
+        resources = resident_locks.get('resourceLocks')
+        if isinstance(resources, dict):
+            if 'Money' in resources:
+                self.preferences['resourceLocks']['Money'] = resources['Money']
+            else:
+                self.preferences['resourceLocks'].pop('Money', None)
+        elif decoded.get('moneyLocked'):
             self.preferences['resourceLocks']['Money'] = decoded.get('money', 0)
-        self.preferences['rerollsLock'] = decoded.get('rerolls') if decoded.get('rerollsLocked') else None
+        self.preferences['rerollsLock'] = resident_locks.get(
+            'rerollsLock', decoded.get('rerolls') if decoded.get('rerollsLocked') else None,
+        )
         self.preferences['biomeTimerFrozen'] = decoded.get('biomeTimeLocked') is True
         self.preferences['elementLocks'] = {
             str(item['id']): item.get('count', 0)

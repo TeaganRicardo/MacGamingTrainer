@@ -9780,9 +9780,17 @@ if __MacGamingTrainerV1 == nil then
     }
   end
 
+  function runtimeState.observedNumber(value)
+    return finite(value) and value or jsonNull
+  end
+
   local function state(includeCatalogs)
     if runtimeState.preferenceReplayDepth > 0 then return {} end
     local hero = CurrentRun and CurrentRun.Hero or {}
+    local heroOwner = M.runtimeOwners.hero()
+    local runOwner = M.runtimeOwners.run()
+    local resourceOwner = M.runtimeOwners.resourceInventory()
+    local observedNumber = runtimeState.observedNumber
     local resourceFingerprint = M.observationRetention.resourceFingerprint()
     local retainResources = M.observationRetention.retain("resources", resourceFingerprint)
     local list
@@ -9791,11 +9799,17 @@ if __MacGamingTrainerV1 == nil then
     local support = statSupport()
     local statAvailable = statAvailableMap(support)
     local currentScene = sceneName()
-    local availableMana = number(hero.MaxMana)
-    if CurrentRun and CurrentRun.Hero and type(GetHeroMaxAvailableMana) == "function" then
+    local availableMana = observedNumber(heroOwner and heroOwner.MaxMana)
+    if heroOwner ~= nil and type(GetHeroMaxAvailableMana) == "function" then
       local ok, value = pcall(GetHeroMaxAvailableMana)
       if ok and finite(value) then availableMana = value end
     end
+    -- Native combat and resource reads define a missing balance as zero
+    -- once their owner exists. A missing owner is not a zero balance.
+    local armor = heroOwner and heroOwner.HealthBuffer
+    if heroOwner ~= nil and armor == nil then armor = 0 end
+    local money = resourceOwner and resourceOwner.resources.Money
+    if resourceOwner ~= nil and money == nil then money = 0 end
     local featureSupportMap, activeFeatureMap, dormantFeatureMap = featureRuntimeMaps(hero)
     local spellChargeCost = nil
     if type(currentSpellRuntime) == "function" then
@@ -9940,16 +9954,18 @@ if __MacGamingTrainerV1 == nil then
       damageMultiplier = M.damageMultiplier,
       moneyMultiplier = M.moneyMultiplier, moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled,
       resourceMultiplier = M.resourceMultiplier, resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled,
-      health = number(hero.Health), maxHealth = number(hero.MaxHealth), healthLocked = M.vitalLocks.health ~= nil,
-      mana = number(hero.Mana), maxMana = number(hero.MaxMana), manaLocked = M.vitalLocks.mana ~= nil,
-      availableMana = availableMana, totalMaxMana = number(hero.MaxMana),
-      armor = number(hero.HealthBuffer), armorLocked = M.vitalLocks.armor ~= nil,
-      spellCharge = number(CurrentRun and CurrentRun.SpellCharge), spellChargeCost = spellChargeCost == nil and jsonNull or spellChargeCost,
+      health = observedNumber(heroOwner and heroOwner.Health), maxHealth = observedNumber(heroOwner and heroOwner.MaxHealth),
+      healthLocked = M.vitalLocks.health ~= nil,
+      mana = observedNumber(heroOwner and heroOwner.Mana), maxMana = observedNumber(heroOwner and heroOwner.MaxMana),
+      manaLocked = M.vitalLocks.mana ~= nil,
+      availableMana = availableMana, totalMaxMana = observedNumber(heroOwner and heroOwner.MaxMana),
+      armor = observedNumber(armor), armorLocked = M.vitalLocks.armor ~= nil,
+      spellCharge = observedNumber(heroOwner and runOwner.SpellCharge), spellChargeCost = observedNumber(spellChargeCost),
       biomeTime = (type(CurrentRun) == "table" and CurrentRun.ActiveBiomeTimer and finite(CurrentRun.BiomeTime))
         and CurrentRun.BiomeTime or jsonNull,
       biomeTimeLocked = M.biomeTimerFrozen,
-      money = number(GameState.Resources and GameState.Resources.Money), moneyLocked = M.resourceLocks.Money ~= nil,
-      rerolls = number(CurrentRun and CurrentRun.NumRerolls), rerollsLocked = M.rerollsLock ~= nil,
+      money = observedNumber(money), moneyLocked = M.resourceLocks.Money ~= nil,
+      rerolls = observedNumber(runOwner and runOwner.NumRerolls), rerollsLocked = M.rerollsLock ~= nil,
       -- Private resident receipt of the durable lock targets. These tables
       -- represent intent even when their native owners are not yet mounted.
       residentDesiredLocks = {
