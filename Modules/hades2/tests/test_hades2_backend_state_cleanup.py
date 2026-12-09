@@ -387,7 +387,7 @@ struct Main {
 
         // Seed both runtime observations and durable desired intent.
         model.invincibility = true
-        model.gameSpeed = 2.5
+        model.applyBackendPayload(["gameSpeed": 2.5])
         model.damageMultiplier = 3.0
         model.moneyMultiplier = 4.0
         model.resourceMultiplier = 5.0

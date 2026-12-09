@@ -719,6 +719,11 @@ struct Main {
         observedModel.refreshFromHost()
         waitFor("held status did not start") { commands(at: commandLog).count == resetBaseline + 1 }
         observedModel.setResource("Money", amount: "777")
+        let sameProcessAcknowledgedSpeed = observedModel.gameSpeed
+        observedModel.performShortcut(.increaseGameSpeed)
+        check(observedModel.gameSpeed > sameProcessAcknowledgedSpeed
+              && commands(at: commandLog).count == resetBaseline + 1,
+              "speed step was not pending on the old runtime observation")
         let runLogHandle = try FileHandle(forWritingTo: runLog)
         try runLogHandle.seekToEnd()
         try runLogHandle.write(contentsOf: Data((
@@ -733,6 +738,8 @@ struct Main {
         }
         check(observedModel.busy && observedModel.status == "waiting" && !observedModel.canEditRunGold,
               "the reset did not immediately withdraw ownership while the old status was held")
+        check(observedModel.gameSpeed == sameProcessAcknowledgedSpeed,
+              "same-process reset left the retired speed intent visible while its command awaited cancellation")
         check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
               "same-PID reset left a retired native offer browsable while status was held")
         try FileManager.default.removeItem(at: holdStatus)
@@ -892,6 +899,45 @@ struct Main {
         check(mismatchedDone == true && observedModel.connected && observedModel.pid == 5151 && observedModel.health != 999,
               "late reply adopted the previous target PID after rapid replacement")
 
+        // A queued speed step is retired with the current target. The first
+        // detached step must start from the acknowledged preference, not from
+        // a live request that Core will cancel before it reaches the worker.
+        try FileManager.default.removeItem(at: release)
+        let speedBaseline = commands(at: commandLog).count
+        let acknowledgedSpeed = observedModel.gameSpeed
+        let expectedDetachedSpeed = (acknowledgedSpeed * 10 + 1).rounded() / 10
+        observedSession.send("late-observation", operation: "speed-owner-drain", announceSuccess: false)
+        waitFor("speed owner fixture did not hold the queue") {
+            commands(at: commandLog).last?["command"] as? String == "late-observation"
+        }
+        observedModel.performShortcut(.increaseGameSpeed)
+        check(observedModel.gameSpeed == expectedDetachedSpeed && commands(at: commandLog).count == speedBaseline + 1,
+              "the old owner's step did not stay queued")
+        try JSONSerialization.data(withJSONObject: ["connected": false, "status": "disconnected",
+                                                   "gameSpeed": acknowledgedSpeed]).write(to: observation)
+        target = .init(isRunning: false, launchGeneration: 1)
+        monitor.refresh()
+        check(!observedModel.connected && observedModel.canEditDesired, "exit did not admit durable settings")
+        observedModel.performShortcut(.increaseGameSpeed)
+        try Data().write(to: release)
+        func detachedSpeedWrites() -> [Double] {
+            commands(at: commandLog).dropFirst(speedBaseline).compactMap { row in
+                guard row["command"] as? String == "set_desired",
+                      let params = row["params"] as? [String: Any], params["feature"] as? String == "gameSpeed"
+                else { return nil }
+                return params["value"] as? Double
+            }
+        }
+        waitFor("fresh detached step did not settle") { !observedModel.busy && !detachedSpeedWrites().isEmpty }
+        check(detachedSpeedWrites() == [expectedDetachedSpeed] && observedModel.gameSpeed == expectedDetachedSpeed,
+              "the canceled speed step changed the first detached input: \(detachedSpeedWrites())")
+        try writeObservation(speed: expectedDetachedSpeed, pid: 5151)
+        target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 5151)
+        monitor.refresh()
+        waitFor("speed owner fixture did not regain a verified target") {
+            observedModel.connected && observedModel.pid == 5151 && !observedModel.busy
+        }
+
         // Quit freezes automatic work while the already-admitted request
         // settles. The process can exit and be replaced during that drain.
         try FileManager.default.removeItem(at: release)
@@ -900,9 +946,9 @@ struct Main {
             completion: { quitReply = $0 })
         waitFor("quit-drain request did not start") { commands(at: commandLog).last?["command"] as? String == "late-observation" }
         context.beginTermination()
-        target = .init(isRunning: false, launchGeneration: 1)
+        target = .init(isRunning: false, launchGeneration: 2)
         monitor.refresh()
-        target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 6161)
+        target = .init(isRunning: true, launchGeneration: 3, processIdentifier: 6161)
         monitor.refresh()
         try Data().write(to: release)
         waitFor("quit did not drain the pending reply") { quitReply != nil && !observedModel.busy }
