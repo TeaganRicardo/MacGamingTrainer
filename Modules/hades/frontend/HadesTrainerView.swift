@@ -545,7 +545,6 @@ private struct HadesCatalogView: View {
     @ObservedObject var model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var query = ""
     @State private var source = ""
 
     private struct SourceGroup: Identifiable {
@@ -554,17 +553,9 @@ private struct HadesCatalogView: View {
         let entries: [HadesCatalogEntry]
     }
 
-    private var matches: [HadesCatalogEntry] {
-        model.catalog.filter { $0.kind != "curse" && $0.kind != "chaos" && $0.matches(query) }
-    }
-
-    private func sourceID(_ entry: HadesCatalogEntry) -> String {
-        entry.presentationSourceID
-    }
-
     private var sourceGroups: [SourceGroup] {
         let kinds = ["boon", "hammer", "temporary", "special", "keepsake", "companion"]
-        return Dictionary(grouping: matches, by: sourceID).map { id, entries in
+        return Dictionary(grouping: model.filteredExactAcquisitionTraits, by: \.presentationSourceID).map { id, entries in
             SourceGroup(id: id, kind: entries[0].kind, entries: entries)
         }.sorted { lhs, rhs in
             let left = kinds.firstIndex(of: lhs.kind) ?? kinds.count
@@ -574,7 +565,12 @@ private struct HadesCatalogView: View {
         }
     }
 
-    private var selectedGroup: SourceGroup? { sourceGroups.first { $0.id == source } }
+    private var selectedGroup: SourceGroup? {
+        let groups = sourceGroups
+        return groups.first { group in group.entries.contains { $0.id == model.selectedExactTrait } }
+            ?? groups.first { $0.id == source }
+            ?? groups.first
+    }
     private var selectedEntries: [HadesCatalogEntry] { selectedGroup?.entries ?? [] }
     private var selected: HadesCatalogEntry? {
         selectedEntries.first { $0.id == model.selectedExactTrait }
@@ -610,16 +606,12 @@ private struct HadesCatalogView: View {
             model.selectedExactTrait = ""
         }
     }
-    private func repairSelections() {
-        if !sourceGroups.contains(where: { $0.id == source }) {
-            let matchingGroup = sourceGroups.first { group in
-                group.entries.contains(where: { $0.id == model.selectedExactTrait })
-            }
-            source = matchingGroup?.id ?? sourceGroups.first?.id ?? ""
-        }
-        if !selectedEntries.contains(where: { $0.id == model.selectedExactTrait }) {
-            model.selectedExactTrait = selectedEntries.first?.id ?? ""
-        }
+    private func initializeSelection() {
+        // Once initialized, filtering only projects a visible group. It must
+        // never assign a substitute trait, even when the original source is hidden.
+        guard source.isEmpty, model.exactAcquisitionQuery.isEmpty, let group = selectedGroup else { return }
+        source = group.id
+        if model.selectedExactTrait.isEmpty { model.selectedExactTrait = group.entries.first?.id ?? "" }
     }
 
     private var acquisitionRarityAdjustmentHelp: String {
@@ -772,7 +764,7 @@ private struct HadesCatalogView: View {
             Picker(
                 text("hades.exactSource"),
                 selection: Binding(
-                    get: { source },
+                    get: { selectedGroup?.id ?? "" },
                     set: { selectExactSource($0) }
                 )
             ) {
@@ -799,6 +791,7 @@ private struct HadesCatalogView: View {
             ) {
                 _ = model.acquireSelectedTrait()
             }
+            .accessibilityIdentifier("hades.acquisition.acquireExact")
         }
     }
 
@@ -806,7 +799,7 @@ private struct HadesCatalogView: View {
         TrainerAcquisitionPanel(
             title: text("hades.catalog"),
             icon: HadesWorkbenchIcon.catalog,
-            search: $query,
+            search: $model.exactAcquisitionQuery,
             searchPlaceholder: text("hades.search"),
             clearLabel: localization.localized("host.search.clear")
         ) {
@@ -817,8 +810,13 @@ private struct HadesCatalogView: View {
                 exactRow
             }
         }
-        .onChange(of: matches.map(\.id), initial: true) { _, _ in repairSelections() }
-        .onChange(of: model.selectedExactTrait) { _, _ in model.activateAcquisition(.exact) }
+        .onChange(of: model.filteredExactAcquisitionTraits.map(\.id), initial: true) { _, _ in initializeSelection() }
+        .onChange(of: model.selectedExactTrait) { _, id in
+            if let entry = model.filteredExactAcquisitionTraits.first(where: { $0.id == id }) {
+                source = entry.presentationSourceID
+            }
+            model.activateAcquisition(.exact)
+        }
         .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.catalog) { _, _ in model.activateAcquisition(model.acquisitionTarget) }

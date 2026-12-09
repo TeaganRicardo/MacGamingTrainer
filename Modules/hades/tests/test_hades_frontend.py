@@ -560,7 +560,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition"].contains(journey) else {
+        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -629,7 +629,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
         let model: HadesTrainerModel
-        if ["model_controls", "edit_transition", "speed_transition"].contains(journey) {
+        if ["model_controls", "edit_transition", "speed_transition", "selection_filter"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -676,7 +676,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             commands().dropFirst(offset).compactMap { $0["command"] as? String }
         }
 
-        if journey == "edit_transition" {
+        if journey == "edit_transition" || journey == "selection_filter" {
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
             localization.language = .en
@@ -715,6 +715,71 @@ func pump(_ seconds: TimeInterval = 0.05) {
                     check(window.makeFirstResponder(nil), "fixture editor would not resign")
                 }
             }
+            if journey == "selection_filter" {
+                enableNativeAccessibility()
+                let catalogSearch = localization.string("hades.search")
+                func exactButton() -> NativeAccessibilityControl? {
+                    nativeAccessibilityControls(host).first { $0.identifier == "hades.acquisition.acquireExact" }
+                }
+                wait("catalog search rendered after its settings row") {
+                    host.layoutSubtreeIfNeeded()
+                    _ = exactButton()
+                    return fields(host).filter { $0.accessibilityLabel() == catalogSearch }.count == 2
+                }
+                let query = fields(host).last { $0.accessibilityLabel() == catalogSearch }!
+                let selectedID = "ArtemisWeaponTrait"
+                model.selectedExactTrait = selectedID
+                wait("original exact trait is available") { exactButton()?.enabled == true }
+
+                func search(_ text: String) {
+                    type(text, into: query)
+                    finish(query)
+                    wait("catalog search updates its clear affordance") {
+                        host.layoutSubtreeIfNeeded()
+                        let clear = namedNativeControl(host, role: "AXButton", name: localization.localized("host.search.clear"))
+                        return (clear != nil) == !text.isEmpty
+                    }
+                }
+
+                func checkBlockedAcquisition(_ reason: String) {
+                    let before = commands().count
+                    check(exactButton()?.enabled == false && !model.acquireSelectedTrait(),
+                          "\(reason) did not block Apply")
+                    model.performShortcut(HadesShortcutAction.acquireExactBoon.rawValue)
+                    pump(0.1)
+                    check(commands().count == before, "\(reason) crossed the command boundary")
+                }
+
+                // Hide the same-source trait, then hide its entire source.
+                for filter in ["ArtemisSecondaryTrait", "AmmoBoltTrait"] {
+                    search(filter)
+                    check(model.selectedExactTrait == selectedID, "filter replaced the explicit selection")
+                    checkBlockedAcquisition("hidden selection")
+                    search("")
+                    wait("clearing the filter restores the exact action") { exactButton()?.enabled == true }
+                    check(model.selectedExactTrait == selectedID, "clearing the filter did not restore the original trait")
+                }
+
+                let before = commands().count
+                check(exactButton()?.press() == true, "restored Apply button could not be pressed")
+                wait("restored selection reaches the fixture") { tail(before) == ["add_trait"] && !model.busy }
+                let wire = commands().last?["params"] as? [String: Any]
+                check(wire?["trait"] as? String == selectedID, "restored Apply acquired a different trait")
+
+                var snapshot = try JSONSerialization.jsonObject(
+                    with: Data(contentsOf: folder.appendingPathComponent("catalog.json"))
+                ) as! [String: Any]
+                let entries = snapshot["catalog"] as! [[String: Any]]
+                snapshot["catalog"] = entries.filter { $0["id"] as? String != selectedID }
+                model.applyBackendPayload(snapshot)
+                wait("removed exact selection is unavailable") { exactButton()?.enabled == false }
+                checkBlockedAcquisition("retired catalog selection")
+                print("hades_exact_selection_filter_ok")
+                window.close()
+                stopBackend()
+                return
+            }
+
             try modifyState { $0["editTransitionFixture"] = true }
 
             var staleWrites: [String] = []
@@ -2284,6 +2349,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "interlock": "hades.interlock",
         "model_controls": "hades.model_controls",
         "edit_transition": "hades.edit_transition",
+        "selection_filter": "hades.selection_filter",
         "speed_transition": "hades.speed_transition",
         "save_editor": "hades.save_editor",
     }
@@ -2291,6 +2357,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("model_controls", "hades_model_controls_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
+        ("selection_filter", "hades_exact_selection_filter_ok"),
         ("speed_transition", "hades_speed_drag_transition_ok"),
         ("save_editor", "hades_save_editor_native_control_journeys_ok"),
     ):

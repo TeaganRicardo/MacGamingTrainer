@@ -67,6 +67,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var catalog: [HadesCatalogEntry] = []
     @Published private(set) var resourceCatalog: [HadesResourceDefinition] = []
     /// Exactly one session-scoped row controls acquisition rarity/level.
+    @Published var exactAcquisitionQuery = ""
     @Published var selectedExactTrait = ""
     @Published var selectedChaosBlessing = ""
     @Published var selectedChaosCurse = ""
@@ -915,10 +916,18 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         return worldAction(.spawnReward(reward), roomID: world?.roomId,
                            operation: "hades.spawnReward", repeatableSpawn: true, completion: completion)
     }
+    private func matchesExactAcquisitionQuery(_ entry: HadesCatalogEntry) -> Bool {
+        entry.kind != "curse" && entry.kind != "chaos" && entry.matches(exactAcquisitionQuery)
+    }
+
+    var filteredExactAcquisitionTraits: [HadesCatalogEntry] {
+        catalog.filter(matchesExactAcquisitionQuery)
+    }
+
     private func acquisitionOption(_ target: HadesAcquisitionTarget) -> HadesCatalogEntry? {
         switch target {
         case .exact:
-            return catalog.first { $0.id == selectedExactTrait && $0.kind != "curse" && $0.kind != "chaos" }
+            return catalog.first { $0.id == selectedExactTrait && matchesExactAcquisitionQuery($0) }
         case .chaos:
             return catalog.first { $0.id == selectedChaosBlessing && $0.kind == "chaos" }
         }
