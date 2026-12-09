@@ -784,6 +784,52 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 }
             }
             check(staleWrites.isEmpty, "Old numeric drafts crossed transitions: " + staleWrites.joined(separator: "; "))
+            enableNativeAccessibility()
+            let unlockLabels = ["hades.health", "hades.money", "hades.rerolls"].map {
+                localization.localized("host.unlockValue", arguments: [localization.string($0)])
+            }
+            func shownRunLocks() -> [String] {
+                unlockLabels.filter { namedNativeControl(host, role: "AXButton", name: $0) != nil }
+            }
+            let lockSuffix = localization.string("hades.vital.lockedSuffix")
+            func popups(_ view: NSView) -> [NSPopUpButton] {
+                ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popups)
+            }
+            func gemsMenuTitles() -> [String] {
+                host.layoutSubtreeIfNeeded()
+                return popups(host).flatMap { $0.itemArray }.compactMap { item in
+                    guard item.representedObject as? String == "Gems" else { return nil }
+                    return item.title
+                }
+            }
+            var lockObservation = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+            lockObservation["resourcesReady"] = true
+            lockObservation["resourceLocks"] = ["Gems": 12]
+            lockObservation["healthLocked"] = true
+            lockObservation["moneyLocked"] = true
+            lockObservation["rerollsLocked"] = true
+            model.applyBackendPayload(lockObservation)
+            wait("observed Gems lock in resource menu") {
+                gemsMenuTitles().contains { $0.contains(lockSuffix) }
+            }
+            wait("observed run locks in Values") { shownRunLocks().count == unlockLabels.count }
+            lockObservation["heroReady"] = false
+            model.applyBackendPayload(lockObservation)
+            wait("run locks retire without a Hero") { shownRunLocks().isEmpty }
+            check(gemsMenuTitles().contains { $0.contains(lockSuffix) },
+                  "Hero retirement removed the still-observed save lock")
+            lockObservation["connected"] = false
+            lockObservation["resourcesReady"] = false
+            model.applyBackendPayload(lockObservation)
+            pump(0.1)
+            check(model.resourceLocks["Gems"] == 12 && model.resources.isEmpty,
+                  "detached fixture lost durable intent or retained live resource counts")
+            let detachedTitles = gemsMenuTitles()
+            check(!detachedTitles.isEmpty, "detached resource catalog is unavailable")
+            let retiredRunLocks = shownRunLocks()
+            check(!detachedTitles.contains { $0.contains(lockSuffix) } && retiredRunLocks.isEmpty,
+                  "detached controls claimed observed locks: resources=\(detachedTitles), run=\(retiredRunLocks)")
+            print("hades_lock_owner_feedback_ok")
             print("hades_profile_disable_all_edit_transition_ok")
             window.close()
             stopBackend()
@@ -2227,6 +2273,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             folder / "main.swift",
         ],
         output=binary,
