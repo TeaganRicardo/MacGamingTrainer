@@ -616,6 +616,7 @@
     "hades2.saveEditor.source.confirmBody": "当前暂存修改将被放弃。写入目标会继续使用明确选定的文件。",
     "hades2.saveEditor.source.confirmTitle": "读取另一个来源？",
     "hades2.saveEditor.source.label": "读取来源",
+    "hades2.saveEditor.source.noneListed": "列表中没有《哈迪斯 II》存档。请刷新文件列表。",
     "hades2.saveEditor.source.read": "读取来源",
     "hades2.saveEditor.source.refreshFiles": "刷新文件列表",
     "hades2.saveEditor.target.choose": "选择物理写入文件",

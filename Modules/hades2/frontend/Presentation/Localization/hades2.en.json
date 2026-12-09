@@ -616,6 +616,7 @@
     "hades2.saveEditor.source.confirmBody": "Current staged changes will be discarded. The write target remains the explicitly selected file.",
     "hades2.saveEditor.source.confirmTitle": "Read another source?",
     "hades2.saveEditor.source.label": "Read Source",
+    "hades2.saveEditor.source.noneListed": "No Hades II source files are listed. Refresh the file list.",
     "hades2.saveEditor.source.read": "Read Source",
     "hades2.saveEditor.source.refreshFiles": "Refresh Files",
     "hades2.saveEditor.target.choose": "Choose a physical file",

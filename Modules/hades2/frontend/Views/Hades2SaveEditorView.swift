@@ -334,7 +334,8 @@ struct Hades2SaveEditorView: View {
     private var inlineResults: some View {
         TrainerSaveEditorResultContainer(
             phase: resultPhase,
-            sourcePrompt: text("hades2.saveEditor.source.choose"),
+            sourcePrompt: text(model.sourceFiles.isEmpty
+                ? "hades2.saveEditor.source.noneListed" : "hades2.saveEditor.source.choose"),
             emptyPrompt: text("hades2.saveEditor.empty")
         ) {
             ScrollView {
