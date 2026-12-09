@@ -295,12 +295,18 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         wait("empty room state observed") { !model.busy && model.world?.roomId == "run:room:2" }
 
         let beforeRefused = sentCommands().count
-        for action in [HadesShortcutAction.openSellTraits, .applyWorldExit, .applyWorldOccurrence, .generateChamberObject] {
+        let refusals: [(HadesShortcutAction, String)] = [
+            (.openSellTraits, "hades.purgingPool.unavailable"),
+            (.applyWorldExit, "hades.worldActions.noExit"),
+            (.applyWorldOccurrence, "hades.occurrence.noTarget"),
+            (.generateChamberObject, "hades.chamberObject.empty"),
+        ]
+        for (action, expectedKey) in refusals {
             model.performShortcut(action.rawValue)
             pump(0.03)
-            let toneOK = model.feedback?.tone == .warning
-            check(model.feedback?.text.key == "hades.shortcut.unavailable" && toneOK,
-                  "unavailable shortcut \(action.rawValue) missed warning feedback")
+            check(model.feedback?.text.key == expectedKey && model.feedback?.tone == .warning
+                  && playedSounds.last == .rejected,
+                  "shortcut \(action.rawValue) did not explain the unavailable destination or rejected sound")
         }
         check(sentCommands().count == beforeRefused, "refused room/sell shortcut reached backend")
 

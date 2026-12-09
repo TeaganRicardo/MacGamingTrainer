@@ -4,6 +4,7 @@ import SwiftUI
 /// semantics stay with the module; this view does not receive a backend session.
 package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @State private var pageVisible = true
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var text: String
@@ -15,6 +16,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     let detail: (Entry) -> String
     let icon: (Entry) -> String
     let isAvailable: (Entry) -> Bool
+    let canNavigate: (Entry) -> Bool
     let unavailableReason: (Entry) -> String?
     let onNavigate: (Entry) -> Void
 
@@ -28,6 +30,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         detail: @escaping (Entry) -> String,
         icon: @escaping (Entry) -> String,
         isAvailable: @escaping (Entry) -> Bool = { _ in true },
+        canNavigate: ((Entry) -> Bool)? = nil,
         unavailableReason: @escaping (Entry) -> String? = { _ in nil },
         onNavigate: @escaping (Entry) -> Void
     ) {
@@ -40,6 +43,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         self.detail = detail
         self.icon = icon
         self.isAvailable = isAvailable
+        self.canNavigate = canNavigate ?? isAvailable
         self.unavailableReason = unavailableReason
         self.onNavigate = onNavigate
     }
@@ -48,19 +52,21 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @FocusState private var searchFocused: Bool
 
     private var results: [Entry] { search(text) }
-    private var availableResultIDs: [Entry.ID] { results.compactMap { isAvailable($0) ? $0.id : nil } }
+    private var navigableResultIDs: [Entry.ID] { results.compactMap { canNavigate($0) ? $0.id : nil } }
 
+    // The presentation coordinator's availability predicate means eligible
+    // for selection, not whether the destination's action is enabled.
     private func locate(_ entry: Entry) {
         if presentation.select(entry.id, query: text, pageVisible: pageVisible,
                                search: search, identifier: { $0.id },
-                               isAvailable: isAvailable, navigate: onNavigate) {
+                               isAvailable: canNavigate, navigate: onNavigate) {
             searchFocused = false
         }
     }
 
     private func submitSearch() {
         if presentation.submit(query: text, pageVisible: pageVisible, search: search,
-                               identifier: { $0.id }, isAvailable: isAvailable,
+                               identifier: { $0.id }, isAvailable: canNavigate,
                                navigate: onNavigate) {
             searchFocused = false
         } else if text.isEmpty && pageVisible {
@@ -76,8 +82,23 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         return base.isEmpty ? reason : "\(base) · \(reason)"
     }
 
+    @ViewBuilder
+    private func resultButton(_ entry: Entry, revealsUnavailableAction: Bool) -> some View {
+        let button = TrainerSectionButton(
+            title: title(entry), detail: rowDetail(entry), systemImage: icon(entry)
+        ) { locate(entry) }
+        if revealsUnavailableAction {
+            button
+                .accessibilityLabel(Text(verbatim: localization.string("host.search.revealInWorkbench",
+                    arguments: [title(entry)])))
+                .accessibilityHint(Text(verbatim: rowDetail(entry)))
+        } else {
+            button
+        }
+    }
+
     private func moveSelection(by offset: Int) -> Bool {
-        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: availableResultIDs)
+        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: navigableResultIDs)
     }
 
     private func dismissResults() {
@@ -104,14 +125,13 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                         VStack(spacing: 0) {
                             ForEach(entries) { entry in
                                 let available = isAvailable(entry)
-                                TrainerSectionButton(
-                                    title: title(entry), detail: rowDetail(entry), systemImage: icon(entry)
-                                ) { locate(entry) }
+                                let navigable = canNavigate(entry)
+                                resultButton(entry, revealsUnavailableAction: navigable && !available)
                                 // The query owns Arrow/Return selection. A
                                 // result remains a native mouse/AX action,
                                 // without taking the active text editor's focus.
                                 .focusable(false)
-                                .disabled(!available)
+                                .disabled(!navigable)
                                 .opacity(available ? 1 : theme.disabledOpacity)
                                 .padding(.horizontal, 8)
                                 .background {
@@ -154,9 +174,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             .onExitCommand(perform: dismissResults)
         }
         .onChange(of: text) { _, query in
-            presentation.queryChanged(query, pageVisible: pageVisible, results: availableResultIDs)
+            presentation.queryChanged(query, pageVisible: pageVisible, results: navigableResultIDs)
         }
-        .onChange(of: availableResultIDs) { _, ids in
+        .onChange(of: navigableResultIDs) { _, ids in
             presentation.resultsChanged(ids)
         }
         .background {

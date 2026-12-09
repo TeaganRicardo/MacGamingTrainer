@@ -291,6 +291,8 @@
     "hades.shortcut.acquireExactBoon": "Acquire Selected Reward",
     "hades.shortcut.openPurgingPool": "Open Pool of Purging",
     "hades.purgingPool": "Pool of Purging",
+    "hades.purgingPool.requiresChamber": "The Pool of Purging can only open in a chamber during a run.",
+    "hades.purgingPool.unavailable": "The Pool of Purging can't open in the current game state.",
     "hades.open": "Open",
     "hades.selectTraitPlaceholder": "Select a reward",
     "hades.acquisition.rarityAdjusted": "Adjusted to supported rarity:",
