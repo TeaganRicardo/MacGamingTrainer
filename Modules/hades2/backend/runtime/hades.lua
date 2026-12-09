@@ -18,7 +18,7 @@ if previousModule and previousModule.revision ~= residentRevision then
     if request.status == "outcome_unknown" then
       error("MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry")
     end
-    if request.status == "accepted" then pendingAction = true end
+    if request.status == "accepted" or request.nativeModalRunning then pendingAction = true end
   end
   if previousModule.retainsPendingActions ~= true and #(previousModule.requestOrder or {}) >= 128 then
     error("MGT_RESIDENT_RESTART_REQUIRED: previous resident action history may have discarded pending callbacks")
@@ -2522,6 +2522,85 @@ if __MacGamingTrainerV1 == nil then
     end
     return { run = run, taint = taint, owner = owner, sameOwner = sameOwner, validateOwner = validateOwner }
   end)()
+  runtimeState.modalReceipts = (function()
+    local pending, rerollInput
+
+    local function finish(record, outcome, message)
+      record.status, record.error = outcome, message
+      actionLedger.publish(record)
+    end
+
+    local function handleInput(original, screen, ...)
+      local observer = pending
+      -- The native input loop starts after construction. A screen of the
+      -- same kind from another coroutine or owner is not this action.
+      if observer ~= nil and not observer.opened and observer.thread == coroutine.running()
+          and nativeOperations.sameOwner(observer.record.nativeOwner)
+          and type(screen) == "table" and screen.KeepOpen == true and not screen.Closing
+          and observer.matches(screen) then
+        observer.opened = true
+        finish(observer.record, "opened")
+      end
+      if rerollInput ~= nil then return rerollInput(original, screen, ...) end
+      return original(screen, ...)
+    end
+
+    local function reconcileInputHook()
+      if pending ~= nil or rerollInput ~= nil then
+        installHook("HandleScreenInput", handleInput)
+      else
+        releaseHook("HandleScreenInput")
+      end
+    end
+
+    local function setRerollInput(callback)
+      rerollInput = callback
+      reconcileInputHook()
+    end
+
+    local function retireLostOwner()
+      local observer = pending
+      if observer ~= nil and not nativeOperations.sameOwner(observer.record.nativeOwner) then
+        pending = nil
+        observer.record.nativeModalRunning = nil
+        reconcileInputHook()
+        finish(observer.record, "outcome_unknown", "Native modal owner changed after commit")
+      end
+    end
+
+    local function run(record, work)
+      local observer
+      local ok, message, crossed = nativeOperations.run(nil, "opened", function(operation)
+        -- Admission happened before scheduling. Once the native coroutine
+        -- runs, another action may already own the screen.
+        if pending ~= nil or AreScreensActive() then error("Another native screen is active") end
+        work(operation, function(matches, open, ...)
+          observer = { record = record, matches = matches, thread = coroutine.running() }
+          pending = observer
+          record.nativeModalRunning = true
+          reconcileInputHook()
+          return pcall(open, ...)
+        end)
+      end, record.nativeOwner)
+      if pending ~= nil and pending == observer then
+        pending = nil
+        reconcileInputHook()
+      end
+      record.nativeModalRunning = nil
+      if record.status == "outcome_unknown" and record.error ~= nil then return end
+      if not ok then
+        finish(record, crossed and "outcome_unknown" or "failed", tostring(message))
+      elseif observer == nil or not observer.opened then
+        finish(record, "failed", "Native menu returned without opening")
+      else
+        -- Becoming terminal changes the retention budget, not the already
+        -- published receipt or its ordering.
+        actionLedger.trim()
+      end
+    end
+
+    return { run = run, setRerollInput = setRerollInput, retireLostOwner = retireLostOwner }
+  end)()
   -- Retain effect evidence through the observation and JSON boundary. The
   -- weak keys live only as long as their returned result, never as a replay queue.
   runtimeState.mutationResults = setmetatable({}, { __mode = "k" })
@@ -2565,6 +2644,8 @@ if __MacGamingTrainerV1 == nil then
       if M.terminalActionUnknown then return end
       local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       if M.session ~= SessionState or M.run ~= CurrentRun or M.hero ~= hero then
+        runtimeState.modalReceipts.retireLostOwner()
+        if M.terminalActionUnknown then return end
         deactivateRuntime()
         if M.session ~= SessionState or M.run ~= CurrentRun then
           -- A one-time edit belongs to its run. Saved locks follow the next owner.
@@ -9504,7 +9585,7 @@ if __MacGamingTrainerV1 == nil then
           end
         end)
 
-        installHook("HandleScreenInput", function(original, screen, ...)
+        runtimeState.modalReceipts.setRerollInput(function(original, screen, ...)
           if M.desiredFeatures.forceEnableRerolls
               and type(screen) == "table" and screen.Name == "TradeScreen"
               and nemesisTradeArgs[screen.Args] ~= nil then
@@ -9580,7 +9661,7 @@ if __MacGamingTrainerV1 == nil then
       end
       releaseHook("HandleSurfaceShopAction")
       releaseHook("CreateSurfaceShopButtons")
-      releaseHook("HandleScreenInput")
+      runtimeState.modalReceipts.setRerollInput(nil)
       releaseHook("OpenTradeScreen")
       releaseHook("NemesisTradeChoice")
       releaseHook("UpdateTalentButtons")
@@ -9836,12 +9917,12 @@ if __MacGamingTrainerV1 == nil then
     local rewardOwner = M.runtimeOwners.rewardContext()
     local runHeroOwner = M.runtimeOwners.runHero()
     local sellTraitsFunctions = {
-      "OpenSellTraitMenu", "AreScreensActive", "thread", "DeepCopyTable",
+      "OpenSellTraitMenu", "AreScreensActive", "HandleScreenInput", "thread", "DeepCopyTable",
       "AltAspectRatioFramesHide", "OnScreenCloseStarted", "SetAnimation", "UseableOff",
       "CloseScreen", "GetAllIds", "OnScreenCloseFinished", "ShowCombatUI", "SetPlayerVulnerable",
     }
     local specialChoiceFunctions = {
-      "AreScreensActive", "OpenUpgradeChoiceMenu", "ShallowCopyTable", "DeepCopyTable",
+      "AreScreensActive", "HandleScreenInput", "OpenUpgradeChoiceMenu", "ShallowCopyTable", "DeepCopyTable",
       "IsGameStateEligible", "RemoveRandomValue", "RandomSynchronize", "thread",
     }
     local chaosPairFunctions = {
@@ -14028,19 +14109,13 @@ if __MacGamingTrainerV1 == nil then
         error = record.error,
       }
     end
-    local function publishActionReceipt(record)
-      if record.status == "outcome_unknown" then nativeOperations.taint(record.error) end
-      M.lastActionReceipt = actionReceipt(record, record.requestId, false)
-      -- An accepted callback must remain discoverable during a content update.
-      -- Retain pending requests plus the 128 most recently published receipts.
-      for index, requestId in ipairs(M.requestOrder) do
-        if requestId == record.requestId then table.remove(M.requestOrder, index); break end
-      end
-      M.requestOrder[#M.requestOrder + 1] = record.requestId
+    local function trimActionReceipts()
+      -- A native callback owns its captured resident until it returns, even
+      -- after a modal has already published evidence that it opened.
       local completed = 0
       for index = #M.requestOrder, 1, -1 do
         local requestId = M.requestOrder[index]
-        if M.requests[requestId].status ~= "accepted" then
+        if M.requests[requestId].status ~= "accepted" and not M.requests[requestId].nativeModalRunning then
           completed = completed + 1
           if completed > 128 then
             M.requests[requestId] = nil
@@ -14048,6 +14123,15 @@ if __MacGamingTrainerV1 == nil then
           end
         end
       end
+    end
+    local function publishActionReceipt(record)
+      if record.status == "outcome_unknown" then nativeOperations.taint(record.error) end
+      M.lastActionReceipt = actionReceipt(record, record.requestId, false)
+      for index, requestId in ipairs(M.requestOrder) do
+        if requestId == record.requestId then table.remove(M.requestOrder, index); break end
+      end
+      M.requestOrder[#M.requestOrder + 1] = record.requestId
+      trimActionReceipts()
     end
     local function addResultFields(result, record, duplicate)
       result.requestId, result.duplicate = record.requestId, duplicate
@@ -14135,6 +14219,7 @@ if __MacGamingTrainerV1 == nil then
     return {
       run = action,
       publish = publishActionReceipt,
+      trim = trimActionReceipts,
       encodeObservation = encodeObservation,
       latestReceipt = function() return M.lastActionReceipt end,
     }
@@ -15834,17 +15919,16 @@ if __MacGamingTrainerV1 == nil then
     if command == "open_sell_traits" then
       if M.runtimeOwners.traitInventory() == nil then error("Boon selling requires a live trait owner") end
       requireFunctions("native boon sell screen", {
-        "OpenSellTraitMenu", "AreScreensActive", "thread", "DeepCopyTable",
+        "OpenSellTraitMenu", "AreScreensActive", "HandleScreenInput", "thread", "DeepCopyTable",
         "AltAspectRatioFramesHide", "OnScreenCloseStarted", "SetAnimation", "UseableOff",
         "CloseScreen", "GetAllIds", "OnScreenCloseFinished", "ShowCombatUI", "SetPlayerVulnerable",
       })
       if type(ScreenData) ~= "table" or type(ScreenData.SellTraits) ~= "table" then
         error("Native boon sell screen data is unavailable")
       end
-      if AreScreensActive() then error("Cannot open boon sell screen while another screen is active") end
       return actionLedger.run(command, params, function(record)
         local function runSell()
-          nativeOperations.run(record, "opened", function(operation)
+          runtimeState.modalReceipts.run(record, function(operation, open)
             local originalScreen = ScreenData.SellTraits
             local trainerScreen = nil
             local ok, message = pcall(function()
@@ -15857,10 +15941,16 @@ if __MacGamingTrainerV1 == nil then
                 error("Native boon sell screen missing close button data")
               end
               closeButton.Data.OnPressedFunctionName = "MacGamingTrainerCloseSellTraitScreen"
+              -- Native Sell copies this definition; the transient marker
+              -- follows that copy, not ordinary shop screens.
+              trainerScreen.MacGamingTrainerOpenRequestId = record.requestId
               ScreenData.SellTraits = trainerScreen
-              local menuArgs = {}
               operation.enter()
-              OpenSellTraitMenu(menuArgs)
+              local opened, openMessage = open(function(screen)
+                return type(ActiveScreens) == "table" and ActiveScreens.SellTraits == screen
+                  and screen.MacGamingTrainerOpenRequestId == record.requestId
+              end, OpenSellTraitMenu, {})
+              if not opened then error(openMessage) end
             end)
             if trainerScreen ~= nil and ScreenData.SellTraits == trainerScreen then ScreenData.SellTraits = originalScreen end
             if not ok then error(message) end
@@ -15868,16 +15958,17 @@ if __MacGamingTrainerV1 == nil then
         end
         thread(runSell)
         return nil, "accepted"
+      end, function()
+        if AreScreensActive() then error("Cannot open boon sell screen while another screen is active") end
       end)
     end
     if command == "open_special_choice" then
       if M.runtimeOwners.runHero() == nil then error("Special blessing choice requires a live Hero/run owner") end
       if type(ScreenState) == "table" and ScreenState.InTransition then error("Cannot open special blessing choice during a transition") end
       requireFunctions("native special blessing choice", {
-        "AreScreensActive", "OpenUpgradeChoiceMenu", "ShallowCopyTable", "DeepCopyTable",
+        "AreScreensActive", "HandleScreenInput", "OpenUpgradeChoiceMenu", "ShallowCopyTable", "DeepCopyTable",
         "IsGameStateEligible", "RemoveRandomValue", "RandomSynchronize", "thread",
       })
-      if AreScreensActive() then error("Cannot open special blessing choice while another screen is active") end
       local definition = catalogs.nativeSpecialChoiceDefinitions[params.source]
       if type(definition) ~= "table" then error("Special blessing source has no audited native choice flow") end
       if type(EnemyData) ~= "table" or type(PresetEventArgs) ~= "table" or type(TraitData) ~= "table" then
@@ -15904,6 +15995,7 @@ if __MacGamingTrainerV1 == nil then
 
       local source, drawFixedPlan
       local function prepareChoice()
+        if AreScreensActive() then error("Cannot open special blessing choice while another screen is active") end
         source = DeepCopyTable(npcData)
         source.ObjectId = -1
         source.CanDuplicate = false
@@ -15960,14 +16052,18 @@ if __MacGamingTrainerV1 == nil then
         local ownerRun = CurrentRun
 
         local function runChoice()
-          nativeOperations.run(record, "opened", function(operation)
+          runtimeState.modalReceipts.run(record, function(operation, open)
             operation.enter()
             local previousLastReward = ownerRun.LastReward
             local injectedLastReward = definition.echoLastReward and previousLastReward == nil
             if injectedLastReward then
               ownerRun.LastReward = { Type = "Consumable", Name = "MaxHealthDrop", DisplayName = "MaxHealthDrop" }
             end
-            local ok, message = pcall(OpenUpgradeChoiceMenu, source, args)
+            local ok, message = open(function(screen)
+              return type(ScreenAnchors) == "table" and ScreenAnchors.ChoiceScreen == screen
+                and type(ActiveScreens) == "table" and ActiveScreens.UpgradeChoice == screen
+                and screen.Name == "UpgradeChoice" and screen.Source == source
+            end, OpenUpgradeChoiceMenu, source, args)
             if ok and definition.post == "costume" then ok, message = pcall(SetupCostume) end
             local cleanupOk, cleanupMessage = pcall(function()
               if injectedLastReward then ownerRun.LastReward = previousLastReward end

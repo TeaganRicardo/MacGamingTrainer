@@ -33,6 +33,7 @@ args = parser.parse_args()
 log = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 enable_count = 0
 world_lease = None
+modal_request = None
 for line in sys.stdin:
     request = json.loads(line)
     with log.open("a", encoding="utf-8") as file:
@@ -155,6 +156,13 @@ for line in sys.stdin:
         "worldActions": {"exits": exits_payload},
     }
     success = True
+    if request["command"] == "open_special_choice":
+        modal_request = request["id"]
+        success = not log.with_suffix(".refuse_modal").exists()
+        observed["lastAction"] = {"requestId": modal_request, "command": "open_special_choice",
+                                  "outcome": "accepted" if success else "failed"}
+    if request["command"] == "status" and modal_request and log.with_suffix(".open_modal").exists():
+        observed["lastAction"] = {"requestId": modal_request, "command": "open_special_choice", "outcome": "opened"}
     if request["command"] == "set_desired":
         feature = request["params"]["feature"]
         value = request["params"]["value"]
@@ -240,11 +248,12 @@ func waitForIdle(_ model: Hades2TrainerModel, logURL: URL, phase: String) {
 }
 func makeReward(
     _ id: String, group: String = "pickup", acquisitionMode: String = "",
-    rarities: [String] = [], supportsLevel: Bool = false, sourceId: String = "Pickup"
+    rarities: [String] = [], supportsLevel: Bool = false, sourceId: String = "Pickup",
+    kind: String = "consumable"
 ) -> BoonOption {
     BoonOption(
         id: id, name: id, englishName: id, category: "Pickup",
-        englishCategory: "Pickup", kind: "consumable", group: group,
+        englishCategory: "Pickup", kind: kind, group: group,
         targetID: id, officialName: true, sectionTitle: sourceId,
         englishSectionTitle: sourceId, sourceId: sourceId,
         sourceName: sourceId, sourceEnglishName: sourceId,
@@ -503,6 +512,40 @@ struct Main {
         check(model.selectedWorldExitTarget == "story"
               && model.selectedWorldExitActionAvailable,
               "completion of unrelated blocking request clobbered mid-flight target choice")
+
+        // Exercise the same feedback callback supplied by the Special
+        // Rewards hotkey, with a real queued worker reply. The receipt, not
+        // transport success, says when the native choice actually opens.
+        let nativeChoice = makeReward("Choice", group: "special", sourceId: "Artemis", kind: "native_choice")
+        let feedbackDrop = makeReward("FeedbackDrop", group: "special")
+        model.boons = [reward, specialReward, nativeChoice, feedbackDrop]
+        var specialOutcomes: [Bool] = []
+        check(model.performSpecialReward(nativeChoice.id, completion: { specialOutcomes.append($0) }),
+              "native special choice was not admitted")
+        waitForIdle(model, logURL: logURL, phase: "special choice accepted")
+        check(model.noticeText.key == "hades2.receipt.accepted" && specialOutcomes.isEmpty,
+              "special choice transport acceptance played its completion feedback")
+        let openReceipt = logURL.deletingPathExtension().appendingPathExtension("open_modal")
+        try Data().write(to: openReceipt)
+        model.refreshFromHost()
+        waitForIdle(model, logURL: logURL, phase: "special choice observed opened")
+        check(model.noticeText.key == "hades2.receipt.opened" && specialOutcomes.isEmpty,
+              "observed menu opening did not use the typed receipt")
+        try FileManager.default.removeItem(at: openReceipt)
+
+        let refusal = logURL.deletingPathExtension().appendingPathExtension("refuse_modal")
+        try Data().write(to: refusal)
+        check(model.performSpecialReward(nativeChoice.id, completion: { specialOutcomes.append($0) }),
+              "native special refusal was not dispatched")
+        waitForIdle(model, logURL: logURL, phase: "special choice refused")
+        check(model.errorText.key == "hades2.receipt.failed" && specialOutcomes == [false],
+              "native special refusal lost its rejection feedback")
+        try FileManager.default.removeItem(at: refusal)
+
+        check(model.performSpecialReward(feedbackDrop.id, completion: { specialOutcomes.append($0) }),
+              "ordinary special drop was not admitted")
+        waitForIdle(model, logURL: logURL, phase: "ordinary special drop completed")
+        check(specialOutcomes == [false, true], "ordinary special reward lost immediate completion feedback")
 
         // Empty targets on an otherwise editable exit must disable both target
         // selection and Apply while keeping the current-exit picker interactive.
