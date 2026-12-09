@@ -518,6 +518,65 @@ struct Main {
         waitForIdle(model, logURL: logURL, phase: "multi_exits refresh")
         check(model.worldActionExits.count == 3 && model.canSelectWorldExit,
               "multi_exits snapshot did not populate exits")
+        // The current-door identity stays prominent; its room and reward
+        // are secondary visual metadata in both the menu and the closed value.
+        do {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            app.finishLaunching()
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix,
+                                                    resolver: Hades2GameModule.presentationText)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: Hades2RoomsSection(model: model)
+                .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
+            window.contentView = host
+            defer { window.close() }
+            func currentPopup(_ view: NSView) -> NSPopUpButton? {
+                if let button = view as? NSPopUpButton,
+                   button.accessibilityIdentifier() == "hades2.worldActions.currentExit" { return button }
+                return view.subviews.lazy.compactMap(currentPopup).first
+            }
+            func checkLabel(_ label: NSAttributedString?, prefix: String, reward: String) {
+                guard let label, label.string.hasPrefix(prefix + " · "), label.string.hasSuffix(" · " + reward),
+                      label.length > prefix.utf16.count else { fail("Current Exit lost primary door or secondary room/reward text") }
+                let suffixStart = prefix.utf16.count
+                let primary = label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+                check(primary != .secondaryLabelColor, "Current Exit door identity was muted")
+                for index in suffixStart..<label.length {
+                    check(label.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor == .secondaryLabelColor,
+                          "Current Exit room/reward was not muted")
+                }
+            }
+            let before = loggedCommands(at: logURL).count
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                host.layoutSubtreeIfNeeded()
+                pump(0.10)
+                guard let popup = currentPopup(host), popup.isEnabled, !popup.pullsDown,
+                      let first = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:1" }),
+                      let second = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:2" }),
+                      let action = second.action else {
+                    fail("Current Exit did not expose native primary/secondary menu styling")
+                }
+                let name = localization.string("hades2.worldActions.exitNumber", arguments: ["1"])
+                let reward = localization.string("hades2.reward.RoomMoneyDrop")
+                checkLabel(first.attributedTitle, prefix: name, reward: reward)
+                checkLabel((popup.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle, prefix: name, reward: reward)
+                check(first.state == .on && popup.accessibilityValue() as? String == first.title,
+                      "Current Exit did not preserve selection and accessible full text")
+                check(NSApp.sendAction(action, to: second.target, from: second)
+                    && model.selectedWorldExitToken == "fixture-exit:2", "native Current Exit choice did not navigate locally")
+                guard let firstAction = first.action else { fail("first Current Exit choice has no action") }
+                check(NSApp.sendAction(firstAction, to: first.target, from: first)
+                    && model.selectedWorldExitToken == "fixture-exit:1", "first Current Exit choice could not be restored")
+                pump(0.10)
+            }
+            check(loggedCommands(at: logURL).count == before, "Current Exit selection dispatched a gameplay action")
+        }
+
         // #832: warned choices stay selectable; a refused reward does not.
         for (choice, expected) in [
             ("combat>RoomMoneyDrop", true), ("combat", true), ("story", true),
