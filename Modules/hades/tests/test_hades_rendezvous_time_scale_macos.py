@@ -40,6 +40,11 @@ from games.hades.config import SUPPORTED_BUILD  # noqa: E402
 from games.hades.direct_mailbox import DirectHadesSidecar, _HadesRendezvousTimeWarp  # noqa: E402
 from games.hades.mailbox import HadesCommandMailbox  # noqa: E402
 from games.hades.recovery import HadesRecoveryJournal, process_identity  # noqa: E402
+from games.hades.simulation_time_warp import (  # noqa: E402
+    APP_INSTANCE_SYMBOL,
+    AUTO_RESET_SYMBOL,
+    NO_FIXED_STEP_SYMBOL,
+)
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 _LUA_STUBS = [
@@ -145,9 +150,13 @@ int main(int argc, char **argv) {{
 
     uintptr_t vslot_addr = (uintptr_t)base + 0x52e2f8ULL;
     *(uintptr_t *)vslot_addr = update_addr;
-    *(uintptr_t *)(base + 0x22818d8ULL) = (uintptr_t)app;
-    *(uint8_t *)(base + 0x2280ff4ULL) = 0;
-    *(uint8_t *)(base + 0x1b4ad04ULL) = 0;
+    // Leave non-clock static data nonzero so a stray read cannot look like a clear flag.
+    uintptr_t auto_reset_addr = base + 0x{auto_reset_rva:x}ULL;
+    uintptr_t clock_page = auto_reset_addr & ~((uintptr_t)vm_page_size - 1);
+    memset((void *)(clock_page - vm_page_size), 0xA5, 2 * vm_page_size);
+    *(uintptr_t *)(base + 0x{app_instance_rva:x}ULL) = (uintptr_t)app;
+    *(uint8_t *)auto_reset_addr = 0;
+    *(uint8_t *)(base + 0x{no_fixed_step_rva:x}ULL) = 0;
 
     void *handle = dlopen(dylib_path, RTLD_NOW);
     if (!handle) {{
@@ -162,7 +171,7 @@ int main(int argc, char **argv) {{
         fprintf(stderr, "bootstrap failed: %s\\n", diag);
         return 7;
     }}
-    fprintf(stdout, "%p %p %p\\n", (void *)app, (void *)(base + 0x2280ff4ULL), (void *)(base + 0x1b4ad04ULL));
+    fprintf(stdout, "%p %p %p\\n", (void *)app, (void *)auto_reset_addr, (void *)(base + 0x{no_fixed_step_rva:x}ULL));
     fflush(stdout);
 
     struct pollfd observation = {{ .fd = STDIN_FILENO, .events = POLLIN }};
@@ -434,8 +443,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
     game_uuid_raw = parse_uuid_bytes(SUPPORTED_BUILD["uuid"])
     host_c = tmp / "h1_ts_host.c"
     host_bin = tmp / "h1_ts_host"
+    # Model the supported game image from the same symbol map used by the
+    # legacy speed controller, independently of the native C consumer.
+    symbol_map = ROOT / "Modules/hades/backend/symbols.json"
+    symbols = json.loads(symbol_map.read_text(encoding="utf-8"))["symbols"]
     host_c.write_text(
         _HOST_TEMPLATE.format(
+            app_instance_rva=symbols[APP_INSTANCE_SYMBOL]["rva"],
+            auto_reset_rva=symbols[AUTO_RESET_SYMBOL]["rva"],
+            no_fixed_step_rva=symbols[NO_FIXED_STEP_SYMBOL]["rva"],
             game_uuid_c=", ".join(f"0x{b:02x}" for b in game_uuid_raw),
             stub_writes=stub_writes,
             update_prefix_c=_c_bytes("554889e54157415641554154534883ec"),
@@ -548,6 +564,28 @@ print(client.control(
         )
         assert int(foreign_status) == MGT_RDV_UNAUTHORIZED, "control admitted from a same-UID non-owner"
 
+        # Disconnect must also succeed before the first speed command.
+        runtime = _connected_runtime(tmp, client, mailbox)
+        try:
+            result = runtime.disconnect()
+        except AdapterError as error:
+            raise AssertionError(f"{error.code}: {error.diagnostic}") from error
+        assert not result["connected"] and result["gameSpeed"] == 1.0
+        assert observe_time_scale() == 1.0
+
+        mailbox = HadesCommandMailbox(dylib_path, proc.pid, alive=lambda: proc.poll() is None)
+        assert client.install_slot(mailbox) == (MGT_RDV_OK, "")
+
+        # An ordinary live-lease disconnect restores the fixture's clock.
+        runtime = _connected_runtime(tmp, client, mailbox)
+        assert runtime.set_game_speed(3.0) == 3.0
+        assert observe_time_scale() == 3.0
+        result = runtime.disconnect()
+        assert not result["connected"] and result["gameSpeed"] == 1.0
+        assert observe_time_scale() == 1.0
+        mailbox = HadesCommandMailbox(dylib_path, proc.pid, alive=lambda: proc.poll() is None)
+        assert client.install_slot(mailbox) == (MGT_RDV_OK, "")
+        hi, lo = mailbox.generation_hi, mailbox.generation_lo
         proxy = DirectHadesTransportProxy(proc.pid, client, mailbox)
         tw = _HadesRendezvousTimeWarp(proxy)
 
