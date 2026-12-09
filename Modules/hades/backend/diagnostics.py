@@ -163,6 +163,7 @@ def build_diagnostics(adapter, state):
             'hades.diagnostics.check.process',
             False,
             'hades.diagnostics.detail.notRunning',
+            status='unknown',
             name_arguments=[config.DISPLAY_NAME],
         )
     # 12. connection (preserve legacy name)
@@ -172,6 +173,7 @@ def build_diagnostics(adapter, state):
         'hades.diagnostics.connection',
         connected,
         'hades.diagnostics.detail.connectedPid' if connected else 'hades.diagnostics.detail.disconnected',
+        status=None if connected else 'unknown',
         detail_arguments=[state.get('pid') or '-', mailbox_mode] if connected else None,
     )
     # 13. luaRevision
@@ -186,7 +188,7 @@ def build_diagnostics(adapter, state):
         else str(revision)[:12]
         if revision
         else 'hades.diagnostics.detail.disconnected',
-        status='unknown' if revision and last else None,
+        status='unknown' if last or not connected or not revision else None,
         detail_arguments=[str(revision)[:12]] if revision and last else None,
     )
     # 14. currentScene
@@ -206,20 +208,14 @@ def build_diagnostics(adapter, state):
             status='unknown',
             detail_arguments=[f'hades.scene.{scene}', room_name] if room_name else [f'hades.scene.{scene}'],
         )
-    elif room_name:
-        report.add(
-            'currentScene',
-            'hades.diagnostics.check.currentScene',
-            scene_ok,
-            'hades.diagnostics.detail.sceneWithRoom',
-            detail_arguments=[f'hades.scene.{scene}', room_name],
-        )
     else:
         report.add(
             'currentScene',
             'hades.diagnostics.check.currentScene',
             scene_ok,
-            f'hades.scene.{scene}',
+            'hades.diagnostics.detail.sceneWithRoom' if room_name else f'hades.scene.{scene}',
+            status='unknown' if not connected or scene == 'unknown' else None,
+            detail_arguments=[f'hades.scene.{scene}', room_name] if room_name else None,
         )
     # 15. hero (preserve legacy name)
     hero_ready = bool((last or state).get('heroReady'))
@@ -234,17 +230,20 @@ def build_diagnostics(adapter, state):
         else hero_id
         if (hero_ready and hero_id)
         else 'hades.diagnostics.detail.notAvailable',
-        status='unknown' if last_hero else None,
+        status='unknown' if last_hero or not connected or not hero_ready else None,
         detail_arguments=[hero_id] if last_hero else None,
     )
     # 16. speed (preserve legacy name, structured localized summary — zero json.dumps)
     speed = state['features']['gameSpeed']
     speed_detail, speed_args = _format_speed_detail(speed)
+    speed_observed = speed.get('actual') is not None
+    speed_failed = bool(speed.get('errorPresentation'))
     report.add(
         'speed',
         'hades.diagnostics.speed',
-        speed.get('actual') is not None and speed.get('errorPresentation') is None,
+        speed_observed and not speed_failed,
         speed_detail,
+        status='unknown' if not speed_observed and not speed_failed else None,
         detail_arguments=speed_args,
     )
     # 17. preferences (safe even if unreadable or newer-schema)

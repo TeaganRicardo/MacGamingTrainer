@@ -23,7 +23,8 @@ from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES
 
 
-def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, rosetta_ok=True, mailbox_ok=True):
+def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, rosetta_ok=True, mailbox_ok=True,
+                        build_mismatch=False):
     stack = ExitStack()
     fake_app = root / 'Hades/Game.macOS.app'
     fake_exe = fake_app / 'Contents/MacOS/Game.macOS'
@@ -39,8 +40,8 @@ def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, r
         'version': hades_config.SUPPORTED_BUILD['contentBuildInfo'] if installed else '',
         'steamBuild': hades_config.SUPPORTED_BUILD['steamBuildID'] if installed else '',
         'uuid': hades_config.SUPPORTED_BUILD['uuid'] if installed else None,
-        'compatible': installed,
-        'warnings': [] if installed else ['not_installed'],
+        'compatible': installed and not build_mismatch,
+        'warnings': ['uuid_mismatch'] if build_mismatch else [] if installed else ['not_installed'],
         'releaseMetadataWarnings': [],
     }
     stack.enter_context(patch.object(hades_config, 'inspect_install', return_value=install_report))
@@ -50,6 +51,13 @@ def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, r
     stack.enter_context(patch.object(hades_config, 'probe_rosetta', return_value=(rosetta_ok, 'x86_64')))
     stack.enter_context(patch.object(hades_config, 'probe_native_mailbox', return_value=(mailbox_ok, 'lldb', 'lldb · DEADBEEF' if mailbox_ok else 'missing')))
     return stack
+
+
+def failed_check_ids(report):
+    return {
+        check['id'] for check in report['checks']
+        if check.get('status', 'passed' if check['ok'] else 'failed') == 'failed'
+    }
 
 
 class Runtime:
@@ -149,6 +157,17 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert not next(check for check in report['checks'] if check['name'] == 'hades.diagnostics.hero')['ok']
     assert runtime.calls == [], 'offline diagnostics must not attach or probe native state'
 
+    detached_checks = {check['id']: check for check in report['checks']}
+    unavailable = ('connection', 'luaRevision', 'currentScene', 'hero', 'speed')
+    assert all(detached_checks[key].get('status') == 'unknown' for key in unavailable), {
+        key: detached_checks[key] for key in unavailable
+    }
+    assert failed_check_ids(report) == set()
+    with patched_environment(root), patch.object(adapter, 'locate_process', return_value=None):
+        no_process = adapter.dispatch('diagnostics', {}, 'no-running-game')['diagnostics']
+    assert next(check for check in no_process['checks'] if check['id'] == 'process')['status'] == 'unknown'
+    assert failed_check_ids(no_process) == set()
+
     # A known image with different release notes stays discoverable and gives
     # a distinct advisory. The inspection must never enter the runtime.
     fake_app = root / 'Synthetic.app'
@@ -182,6 +201,17 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     assert len(report['checks']) == 19 and report['passed'] == 19 and report['total'] == 19
     assert all(check['ok'] for check in report['checks']), [c for c in report['checks'] if not c['ok']]
     assert report['desired'] == reset and report['state']['target']['heroId'] == 'run:hero:1'
+    speed_fault = AdapterError('time_warp_set_failed', 'host.timeWarp.error.setFailed', arguments=[-7])
+    with patch.object(runtime, 'set_game_speed', side_effect=speed_fault):
+        rejected('time_warp_set_failed',
+                 lambda: adapter.dispatch('set_feature', {'feature': 'gameSpeed', 'value': 2}, 'speed-refusal'))
+    with patched_environment(root, build_mismatch=True):
+        faulty = adapter.dispatch('diagnostics', {}, 'diagnostics-speed-fault')['diagnostics']
+    faulty_checks = {check['id']: check for check in faulty['checks']}
+    assert faulty_checks['gameBuild']['detail'] == 'hades.diagnostics.detail.gameBuildMismatch'
+    assert faulty_checks['speed']['detail'] == 'host.timeWarp.error.setFailed'
+    assert failed_check_ids(faulty) == {'gameBuild', 'speed'}
+    adapter.dispatch('load_profile', {'name': '恢复'}, 'restore-before-next-case')
     # Failing install/environment probes & unreadable preferences stay safe and structured.
     preferences.path.write_text('{corrupt-json')
     try:
