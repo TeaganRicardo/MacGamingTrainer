@@ -394,6 +394,11 @@ for line in sys.stdin:
         continue
     if command == "catalog":
         result = json.loads((folder / "catalog.json").read_text())
+    elif command == "load_profile" and state.get("editTransitionFixture"):
+        state["features"].update(damageMultiplier=3, gameSpeed={"desired": 2.0, "actual": 2.0, "active": True})
+        state.update(fishingChance=30.0, chaosGateChance=25.0)
+        (folder / "state.json").write_text(json.dumps(state))
+        result = {**state, "profiles": profiles}
     elif command in ("list_profiles", "load_profile", "save_profile", "delete_profile"):
         if command == "save_profile" and params.get("name") == "Closing while saving":
             time.sleep(0.25)
@@ -457,6 +462,8 @@ for line in sys.stdin:
             state["chaosGateChance"] = params["chance"]
             (folder / "state.json").write_text(json.dumps(state))
         if command == "disable_all":
+            if state.get("editTransitionFixture"):
+                state["features"].update(damageMultiplier=1, gameSpeed={"desired": 1.0, "actual": 1.0, "active": False})
             state["boonRarityTarget"] = "Heroic"
             state["boonForceLegendary"] = False
             state["boonForceDuo"] = False
@@ -553,7 +560,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "model_controls", "save_editor"].contains(journey) else {
+        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -622,7 +629,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
         let model: HadesTrainerModel
-        if journey == "model_controls" {
+        if ["model_controls", "edit_transition", "speed_transition"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -664,6 +671,195 @@ func pump(_ seconds: TimeInterval = 0.05) {
             model.connected && !model.catalog.isEmpty && !model.busy
         }
         check(model.heroReady && model.health == 50, "catalog reply erased runtime observation")
+
+        func tail(_ offset: Int) -> [String] {
+            commands().dropFirst(offset).compactMap { $0["command"] as? String }
+        }
+
+        if journey == "edit_transition" {
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            let preferences = InMemoryDefaults()
+            preferences.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
+            let localization = TrainerLocalizationStore(defaults: preferences)
+            localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
+                HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
+            }
+            model.numericControlsExpanded = true
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3200),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            window.contentView = host
+
+            func fields(_ view: NSView) -> [NSTextField] {
+                ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+            }
+            func field(_ keys: String...) -> NSTextField {
+                let label = keys.map { localization.string($0) }.joined(separator: " ")
+                wait("mounted field " + label) {
+                    host.layoutSubtreeIfNeeded()
+                    return fields(host).contains { $0.accessibilityLabel() == label && $0.isEnabled }
+                }
+                return fields(host).first { $0.accessibilityLabel() == label && $0.isEnabled }!
+            }
+            func type(_ draft: String, into field: NSTextField) {
+                field.selectText(nil)
+                guard let editor = field.currentEditor() as? NSTextView else {
+                    fatalError("native field did not acquire its editor")
+                }
+                editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                check(editor.string == draft, "native field did not receive the draft")
+            }
+            func finish(_ field: NSTextField) {
+                if field.currentEditor() != nil {
+                    check(window.makeFirstResponder(nil), "fixture editor would not resign")
+                }
+            }
+            try modifyState { $0["editTransitionFixture"] = true }
+
+            var staleWrites: [String] = []
+            for (transition, expectedMultiplier, action) in [
+                ("load_profile", 3.0, { model.loadProfile("Fixture") }),
+                ("disable_all", 1.0, { model.performShortcut(HadesShortcutAction.disableAll.rawValue) }),
+            ] {
+                let controlStart = commands().count
+                let moneyField = field("hades.money")
+                let newMoney = (model.money ?? 25) + 1
+                type(HadesTrainerModel.displayText(newMoney), into: moneyField)
+                finish(moneyField)
+                wait("valid Money completion before " + transition) {
+                    !model.busy && model.money == newMoney
+                }
+                action()
+                wait("control transition " + transition) {
+                    !model.busy && tail(controlStart).count >= 2 && model.number(.damageMultiplier) == expectedMultiplier
+                }
+                let write = commands()[controlStart]["params"] as? [String: Any]
+                check(tail(controlStart) == ["set_value", transition]
+                      && (write?["target"] as? [String: Any])?["heroId"] as? String == model.target?.heroId
+                      && write?["value"] as? Double == newMoney && model.money == newMoney,
+                      "normal numeric edit did not reach the original Hero before \(transition)")
+
+                let staleStart = commands().count
+                let heldMoney = field("hades.money")
+                type("987", into: heldMoney)
+                action()
+                wait("held Money transition " + transition) { !model.busy && tail(staleStart).contains(transition) }
+                finish(heldMoney)
+                wait("held Money completion settled") { !model.busy }
+                if tail(staleStart) != [transition] || model.money != newMoney {
+                    staleWrites.append("Money across \(transition): \(tail(staleStart)), money=\(String(describing: model.money))")
+                }
+
+                let heldMultiplier = field("hades.damageMultiplier")
+                let multiplierStart = commands().count
+                type("7", into: heldMultiplier)
+                action()
+                wait("held multiplier transition " + transition) {
+                    !model.busy && tail(multiplierStart).contains(transition)
+                }
+                finish(heldMultiplier)
+                wait("held multiplier completion settled") { !model.busy }
+                if tail(multiplierStart) != [transition] || model.number(.damageMultiplier) != expectedMultiplier {
+                    staleWrites.append("multiplier across \(transition): \(tail(multiplierStart)), value=\(model.number(.damageMultiplier))")
+                }
+
+                for (setting, keyPath, profileValue) in [
+                    ("hades.fishing", \HadesTrainerModel.fishingChance, 30.0),
+                    ("hades.chaosGate", \HadesTrainerModel.chaosGateChance, 25.0),
+                ] {
+                    let heldChance = field(setting + ".title", setting + ".probability")
+                    let chanceStart = commands().count
+                    let expected = transition == "load_profile" ? profileValue : nil
+                    type("77", into: heldChance)
+                    action()
+                    wait("held probability transition " + transition) {
+                        !model.busy && tail(chanceStart).contains(transition)
+                    }
+                    finish(heldChance)
+                    wait("held probability completion settled") { !model.busy }
+                    if tail(chanceStart) != [transition] || model[keyPath: keyPath] != expected {
+                        staleWrites.append("\(setting) across \(transition): \(tail(chanceStart))")
+                    }
+                }
+            }
+            check(staleWrites.isEmpty, "Old numeric drafts crossed transitions: " + staleWrites.joined(separator: "; "))
+            print("hades_profile_disable_all_edit_transition_ok")
+            window.close()
+            stopBackend()
+            return
+        }
+
+        if journey == "speed_transition" {
+            try modifyState { $0["editTransitionFixture"] = true }
+            // Hold the production pointer state and the Hades binding a
+            // mounted row hands to the slider. Deliver the pending release
+            // explicitly, even if the UI would have already cancelled it.
+            let mapping = TrainerTimeWarpRow.defaultMapping
+            let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
+            func holdDrag(to position: Double) -> () -> Void {
+                let binding = HadesTrainerView(model: model).gameSpeedSliderValue
+                var drag = TrainerSliderDrag()
+                let current = mapping.position(for: model.number(.gameSpeed))
+                let pointer = geometry.x(at: position)
+                let preview = drag.update(startX: geometry.x(at: current), pointerX: pointer,
+                                          currentPosition: current, geometry: geometry)
+                check(drag.isActive && preview == position, "fixture did not hold a valid speed preview")
+                return {
+                    guard let release = drag.finish(pointerX: pointer, geometry: geometry) else {
+                        fatalError("the simulated pointer never reached release")
+                    }
+                    binding.wrappedValue = mapping.value(at: mapping.settledPosition(release))
+                }
+            }
+            var staleWrites: [String] = []
+
+            let controlStart = commands().count
+            holdDrag(to: 1)()
+            wait("ordinary drag sent one explicit speed change") {
+                !model.busy && tail(controlStart) == ["set_feature"] && model.number(.gameSpeed) == 5
+            }
+            let profileStart = commands().count
+            let releaseProfileDrag = holdDrag(to: 0)
+            model.loadProfile("Fixture")
+            wait("profile loaded while drag is held") {
+                !model.busy && tail(profileStart) == ["load_profile"] && model.number(.gameSpeed) == 2
+            }
+            releaseProfileDrag()
+            wait("profile-crossing release settled") { !model.busy }
+            if tail(profileStart) != ["load_profile"] || model.number(.gameSpeed) != 2 {
+                staleWrites.append("profile: \(tail(profileStart)), speed=\(model.number(.gameSpeed))")
+            }
+
+            model.setFeature(.gameSpeed, value: 1.5)
+            wait("explicit durable speed before target replacement") { !model.busy && model.number(.gameSpeed) == 1.5 }
+            let releaseTargetDrag = holdDrag(to: 1)
+            fixtureTarget = .init(isRunning: false, launchGeneration: 0)
+            context!.targetMonitor.refresh()
+            wait("the old target retired") { !model.connected && model.pid == nil }
+            try modifyState {
+                $0["pid"] = 43
+                $0["target"] = ["heroId": "run:replacement"]
+            }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 43)
+            context!.targetMonitor.refresh()
+            wait("target monitor switched to PID 43") { model.pid == 43 }
+            model.connectFromHost(reason: .manual)
+            wait("new target owns the explicit durable speed") {
+                !model.busy && model.connected && model.target?.heroId == "run:replacement" && model.number(.gameSpeed) == 1.5
+            }
+            let replacementStart = commands().count
+            releaseTargetDrag()
+            wait("target-crossing release settled") { !model.busy }
+            if tail(replacementStart).contains("set_feature") || model.number(.gameSpeed) != 1.5 {
+                staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.number(.gameSpeed))")
+            }
+            check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
+            print("hades_speed_drag_transition_ok")
+            stopBackend()
+            return
+        }
 
         if journey == "interlock" {
             let speedKey = HadesFeature.gameSpeed.rawValue
@@ -2040,11 +2236,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     JOURNEY_IDS = {
         "interlock": "hades.interlock",
         "model_controls": "hades.model_controls",
+        "edit_transition": "hades.edit_transition",
+        "speed_transition": "hades.speed_transition",
         "save_editor": "hades.save_editor",
     }
     for journey, completion_marker in (
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("model_controls", "hades_model_controls_ok"),
+        ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
+        ("speed_transition", "hades_speed_drag_transition_ok"),
         ("save_editor", "hades_save_editor_native_control_journeys_ok"),
     ):
         case_folder = folder / "journeys" / journey
