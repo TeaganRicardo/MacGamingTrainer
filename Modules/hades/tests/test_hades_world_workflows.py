@@ -403,9 +403,23 @@ runtime.cancel_world_exit({
 })
 assert(world().doors[1].activeLease == nil and world().doors[2].activeLease == nil)
 assert(originalRoom.FishingPointChanceSuccess == nil and originalRoom.SecretChanceSuccess == nil)
-runtime.gain_resource({ resource = "MetaPoints", amount = 7 })
-assert(GameState.Resources.MetaPoints == 17 and GameState.LifetimeResourcesGained.MetaPoints == 27)
-runtime.gain_resource({ resource = "Money", amount = 9 }); assert(CurrentRun.Money == 14)
+local gainedMeta = runtime.gain_resource({ resource = "MetaPoints", amount = 7 })
+assert(GameState.Resources.MetaPoints == 17 and GameState.LifetimeResourcesGained.MetaPoints == 27
+    and gainedMeta.gained == 7)
+local gainedMoney = runtime.gain_resource({ resource = "Money", amount = 9 })
+assert(CurrentRun.Money == 14 and gainedMoney.gained == 9)
+-- RoomManager.lua AddMoney adds 0 while a Hero trait carries BlockMoney; the
+-- native call still runs and the gain reports what the game added.
+local unblockedAddMoney = AddMoney
+local blockedCalls = 0
+function AddMoney(amount, source)
+  blockedCalls = blockedCalls + 1
+  return unblockedAddMoney(0, source)
+end
+local blockedMoney = runtime.gain_resource({ resource = "Money", amount = 9 })
+assert(blockedCalls == 1 and CurrentRun.Money == 14 and blockedMoney.gained == 0,
+  "a blocked Obol gain did not report what the game added")
+AddMoney = unblockedAddMoney
 fails("invalidValue", function() runtime.gain_resource({ resource = "Arbitrary", amount = 5 }) end)
 runtime.spawn_reward(params({ reward = "ZeusUpgrade" }))
 runtime.spawn_reward(params({ reward = "WeaponUpgrade" }))

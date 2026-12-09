@@ -303,6 +303,13 @@ for line in sys.stdin:
     state = json.loads((folder / "state.json").read_text())
     command = request["command"]
     params = request.get("params") or {}
+    if command == state.get("holdRuntimeReply"):
+        (folder / "pre-reset-receipt-captured").touch()
+        deadline = time.monotonic() + 5
+        while not (folder / "release-pre-reset-receipt").exists():
+            if time.monotonic() > deadline:
+                raise AssertionError("fixture did not release the captured reply")
+            time.sleep(0.01)
     if command.startswith("save_editor_"):
         try:
             emit({
@@ -334,9 +341,15 @@ for line in sys.stdin:
         if command == "delete_profile":
             profiles = [row for row in profiles if row["name"] != params["name"]]
         result = {"profiles": profiles}
-    elif command == "diagnostics":
-        checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
-        result = {**state, "diagnostics": {"gameID": "hades", "checks": checks}}
+    elif command == "disconnect" and state.get("holdRuntimeReply") == "disconnect":
+        features = {**state["features"], "gameSpeed": {"desired": 1.0, "actual": 1.0, "active": False}}
+        result = {**state, "connected": False, "heroReady": False, "resourcesReady": False,
+                  "status": "disconnected", "target": None, "features": features}
+    elif command in ("diagnostics", "observe_status"):
+        result = state.copy()
+        if command == "diagnostics" or params.get("diagnostics"):
+            checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
+            result["diagnostics"] = {"gameID": "hades", "checks": checks}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)
@@ -445,6 +458,14 @@ for line in sys.stdin:
                     trait["remainingUses"] = params["uses"]
             (folder / "state.json").write_text(json.dumps(state))
         result = state
+    if command in ("observe_status", "set_feature") and not state["connected"] and state.get("fixtureFrozen"):
+        result = {
+            **result, "target": None,
+            "lastRuntimeObservation": {
+                "heroReady": True, "health": state["health"],
+                "resourcesReady": True, "resources": {"Gems": 5},
+            },
+        }
     time.sleep(0.01)
     reply = {"type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION, "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": True, "result": result}
     if command == "status" and state.get("fixtureError"):
@@ -454,7 +475,9 @@ for line in sys.stdin:
 """
 
 HARNESS = r"""
+import AppKit
 import Foundation
+import SwiftUI
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
     if !condition() { fatalError(message, file: file, line: line) }
@@ -516,11 +539,42 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let client = BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1))
         let session = TrainerBackendSession(client: client)
         var resetFeedback: [TrainerHotkeyFeedback] = []
-        let model = makeFixtureModel(HadesGameModule.self, session: session,
-            logSink: TrainerLogSink(url: folder.appendingPathComponent("trainer.log")),
-            backendScriptURL: folder.appendingPathComponent("worker.py")) {
-            HadesTrainerModel(services: $0, defaults: defaults as InMemoryDefaults, hotkeyFeedback: { resetFeedback.append($0) })
+        // A temporary Hades support folder: journeys write native log lines here.
+        let runLogFolder = folder.appendingPathComponent("hades-support", isDirectory: true)
+        try FileManager.default.createDirectory(at: runLogFolder, withIntermediateDirectories: true)
+        let runLogURL = runLogFolder.appendingPathComponent("Hades.log")
+        try Data("seed\n".utf8).write(to: runLogURL)
+        func appendRunLog(_ line: String) throws {
+            let handle = try FileHandle(forWritingTo: runLogURL)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data((line + "\n").utf8))
+            try handle.close()
         }
+        func makeModel(_ services: TrainerModuleServices) -> HadesTrainerModel {
+            HadesTrainerModel(services: services, defaults: defaults as InMemoryDefaults, runLogDirectoryURL: runLogFolder,
+                              hotkeyFeedback: { resetFeedback.append($0) })
+        }
+        // The reset journey drives the production Context's freshness gate,
+        // through a fixed synthetic PID and an isolated fake worker.
+        let logSink = TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
+        let script = folder.appendingPathComponent("worker.py")
+        let context: TrainerGameContext<HadesGameModule>?
+        let model: HadesTrainerModel
+        if journey == "model_controls" {
+            context = TrainerGameContext(
+                session: session, backendScriptURL: script, logSink: logSink,
+                targetMonitor: TrainerTargetProcessMonitor {
+                    .init(isRunning: true, launchGeneration: 0, processIdentifier: 42)
+                },
+                makeModel: makeModel
+            )
+            model = context!.model
+        } else {
+            context = nil
+            model = makeFixtureModel(HadesGameModule.self, session: session, logSink: logSink,
+                                     backendScriptURL: script, makeModel: makeModel)
+        }
+        defer { withExtendedLifetime(context) {} }
         func recordPhase(_ stage: String) {
             try? (String(Date().timeIntervalSince1970) + " " + stage).write(
                 to: folder.appendingPathComponent("native-phase.txt"), atomically: true, encoding: .utf8)
@@ -645,16 +699,60 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 if code == "outcome_unknown" {
                     try setFixtureError(nil)
                     try setConnection(false, heroReady: false)
-                    model.setFeature(.invincibility, value: true)
-                    wait("detached desired intent after unknown outcome") {
-                        !model.busy && commands().count == afterFailure + 1 && model.isEnabled(.invincibility)
+                    try modifyState { $0["fixtureFrozen"] = true }
+                    // Refresh first; a local edit must keep the displayed telemetry without a second read.
+                    let beforeReads = afterFailure
+                    model.refreshFromHost()
+                    wait("read-only refresh after unknown outcome") { !model.busy && commands().count == beforeReads + 1 }
+                    check(commands().last?["command"] as? String == "observe_status",
+                          "refresh after an unknown outcome was refused or sent a live status")
+                    check(model.health == 50 && model.resources["Gems"] == 5
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "initial refresh did not show frozen telemetry")
+                    let newIntent = !model.isEnabled(.invincibility)
+                    model.setFeature(.invincibility, value: newIntent)
+                    wait("detached desired intent after the read") {
+                        !model.busy && commands().count == beforeReads + 2 && model.isEnabled(.invincibility) == newIntent
                     }
-                    check(session.currentStatus.requiresTargetRestart,
-                          "detached desired edit released unresolved runtime trust")
+                    check(commands().last?["command"] as? String == "set_feature"
+                          && session.currentStatus.requiresTargetRestart,
+                          "detached desired edit released unresolved runtime trust or requested another refresh")
+                    check(model.health == 50 && model.resources["Gems"] == 5
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "the durable edit reply erased the displayed last-known observations")
+                    model.runDiagnostics()
+                    wait("read-only diagnostics after unknown outcome") { !model.busy && commands().count == beforeReads + 3 }
+                    check(commands().last?["command"] as? String == "observe_status"
+                          && (commands().last?["params"] as? [String: Any])?["diagnostics"] as? Bool == true
+                          && !model.diagnostics.isEmpty,
+                          "diagnostics after an unknown outcome was refused or sent a live request")
+                    check(session.currentStatus.requiresTargetRestart, "a read-only observation released runtime trust")
+                    check(!model.connected && !model.heroReady && !model.resourcesReady && model.target == nil
+                          && !model.canMutate && !model.canMutateResources && model.hostActionsEnabled,
+                          "read-only telemetry restored live capabilities or blocked safe management")
+                    check(model.health == 50 && model.resources["Gems"] == 5 && model.isEnabled(.invincibility) == newIntent
+                          && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
+                          "detached read did not preserve and identify frozen observations and desired settings")
+                    let staleFrozen: [String: Any] = [
+                        "connected": false, "heroReady": false, "pid": 41,
+                        "lastRuntimeObservation": ["heroReady": true, "health": 1],
+                        "diagnostics": ["checks": [[String: Any]]()],
+                    ]
+                    if case .process(let observedPID) = model.backendPayloadTarget(staleFrozen) {
+                        check(observedPID == 41, "frozen telemetry is not scoped to the observed process")
+                    } else { fatalError("frozen telemetry must not bypass the target identity check") }
+                    model.applyStaleBackendPayload(staleFrozen)
+                    check(model.health == 50 && !model.diagnostics.isEmpty,
+                          "an old process replaced the current frozen telemetry or diagnostics")
                     let afterOfflineEdit = commands().count
                     model.setValue("health", value: 100, target: HadesHeroTarget(heroId: "run:hero:2")); pump()
                     check(commands().count == afterOfflineEdit, "offline intent enabled a live mutation")
+                    model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 0))
+                    check(model.health == nil && model.resources.isEmpty
+                          && model.statusTitle.key != "hades.status.restartRequiredLastObserved",
+                          "target exit retained last-known measurements")
                     session.targetLifetimeChanged()
+                    try modifyState { $0["fixtureFrozen"] = nil }
                     try setConnection(true, heroReady: true)
                 } else {
                     model.setFeature(.invincibility, value: true)
@@ -715,6 +813,60 @@ func pump(_ seconds: TimeInterval = 0.05) {
             session.targetLifetimeChanged()
             model.connectFromHost(reason: .manual)
             wait("reconnect after queued unknown-outcome burst") { model.connected && !model.busy && model.canSpawnReward }
+
+            // Search and the management button must agree with command admission.
+            let ownershipLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            func disableAllSearch(for model: HadesTrainerModel) -> TrainerWorkbenchSearchCatalog.Result? {
+                HadesGameModule.workbenchSearch(model: model)?
+                    .search("disable", ownershipLocalization).first { $0.id == "shortcut.disableAll" }
+            }
+            func disableAllAction(for model: HadesTrainerModel) -> TrainerManagementAction? {
+                HadesManagementCatalog.make(model: model, localization: ownershipLocalization).disableAll
+            }
+            check(model.canDisableAll && disableAllAction(for: model)?.isEnabled == true
+                  && disableAllSearch(for: model)?.isAvailable == true,
+                  "the owner lost Disable All")
+            var occupiedFeedback: [TrainerHotkeyFeedback] = []
+            let occupiedSession = TrainerBackendSession(
+                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
+                acquireTargetOwnership: { .occupied(ownerPID: 100) }
+            )
+            let occupied = makeFixtureModel(HadesGameModule.self, session: occupiedSession,
+                logSink: TrainerLogSink(url: folder.appendingPathComponent("occupied.log")),
+                backendScriptURL: folder.appendingPathComponent("worker.py")) {
+                HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { occupiedFeedback.append($0) })
+            }
+            wait("non-owner backend idle") { occupied.backendAvailable && !occupied.busy && occupied.hostActionsEnabled }
+            let disableAllSent = { commands().filter { $0["command"] as? String == "disable_all" }.count }
+            let beforeOccupied = disableAllSent()
+            let occupancy = TrainerTextToken(key: "host.liveSession.occupied")
+            // A positive observation from a different PID is not a lease.
+            // Clearing that observation must not grant offline reset either.
+            for connected in [true, false] {
+                occupied.applyBackendPayload(["connected": connected, "pid": 77, "heroReady": false])
+                check(occupied.connected == connected && occupied.pid == 77 && occupied.hostActionsEnabled,
+                      "the non-owner fixture did not reach idle for the synthetic observation")
+                let occupiedAction = disableAllAction(for: occupied)
+                check(!occupied.canDisableAll && occupiedAction?.isEnabled == false, "a non-owner offered Disable All")
+                for language in TrainerPresentationLanguage.allCases {
+                    ownershipLocalization.language = language
+                    let reason = ownershipLocalization.string(occupancy)
+                    let found = disableAllSearch(for: occupied)
+                    check(reason != occupancy.key && found?.isAvailable == false && found?.unavailableReason == reason,
+                          "Disable All search failed to explain the missing lease in \(language.rawValue)")
+                }
+                var occupiedResult: Bool?
+                occupiedFeedback.removeAll()
+                occupiedAction?.perform()
+                occupied.disableAll { occupiedResult = $0 }
+                occupied.performShortcut(HadesShortcutAction.disableAll.rawValue)
+                pump(0.2)
+                check(occupiedResult == false && occupiedFeedback == [.rejected] && disableAllSent() == beforeOccupied,
+                      "a non-owner sent or claimed Disable All: \(String(describing: occupiedResult)) \(occupiedFeedback)")
+                check(occupied.feedback?.text == occupancy && occupied.feedback?.tone == .warning,
+                      "the rejected Disable All shortcut did not explain target ownership")
+            }
+            occupiedSession.stop()
             stopBackend()
             print("hades_runtime_interlock_journey_ok")
             return
@@ -773,6 +925,230 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try setConnection(true, heroReady: true)
             model.refreshFromHost()
             wait("restored hero status") { !model.busy && model.canMutate }
+
+            // 1b. A native reset, room load or return to the main menu retires the
+            // observed Hero, room and loaded save until a status reply verifies them.
+            for (logLine, scene) in [("World.cpp:1526 INFO| World::Begin() -> RoomOpening", "loading"),
+                                     ("App.cpp:1488 DBG| App.Reset Start", "loading"),
+                                     ("UnixFileSystem.cpp:94 ERR| Error opening file: .../Content/Game/MainMenuScreen.sjson", "main_menu")] {
+                check(model.canMutate && model.canMutateResources && model.world?.canFish == true
+                      && model.canAcceptRuntimeAction && model.target?.heroId == "run:hero:1",
+                      "fixture did not start from a ready Hero, room and loaded save")
+                let heroTarget = model.target
+                let ownerGeneration = model.runtimeOwnerGeneration
+                let sentBefore = commands().count
+                let feedbackBefore = resetFeedback.count
+                try appendRunLog(logLine)
+                wait("native log event withdrew readiness: \(scene)") {
+                    model.status == "waiting" && model.scene == scene && !model.heroReady
+                }
+                check(!model.canMutate && !model.canMutateResources && !model.canOpenSellTraitsAction
+                      && !model.canSpawnReward && !model.canAcquireExactTrait,
+                      "a native reset left the retired Hero, room or save actionable (\(scene))")
+                var rejections: [String] = []
+                let heroText = model.completeTextEdit(.value(.money), text: "999", changed: true, target: heroTarget,
+                                                      runtimeOwnerGeneration: ownerGeneration) {
+                    rejections.append($0)
+                }
+                let resourceText = model.completeTextEdit(.resource("Gems"), text: "99", changed: true, target: heroTarget,
+                                                      runtimeOwnerGeneration: ownerGeneration) {
+                    rejections.append($0)
+                }
+                check(heroText == "25" && resourceText == "12"
+                      && rejections == ["hades.input.unavailable", "hades.input.unavailable"],
+                      "a draft from before the reset was accepted (\(scene))")
+                check(!model.generateFishing(), "Generate Fishing stayed available after a reset (\(scene))")
+                model.performShortcut(HadesShortcutAction.generateFishing.rawValue)
+                pump(0.2)
+                check(commands().count == sentBefore && resetFeedback.count == feedbackBefore + 1
+                      && resetFeedback.last == .rejected,
+                      "a pre-reset control reached the game or claimed success (\(scene))")
+                model.refreshFromHost()
+                wait("status reply verified the Hero and loaded save again (\(scene))") {
+                    !model.busy && model.canMutate && model.canMutateResources
+                }
+            }
+            // Capture a known healthy reply before the reset, then make it
+            // arrive after the actual log watcher withdrew those owners.
+            let statusCaptured = folder.appendingPathComponent("pre-reset-receipt-captured")
+            let releaseStatus = folder.appendingPathComponent("release-pre-reset-receipt")
+            let retiredTarget = model.target
+            let retiredGeneration = model.runtimeOwnerGeneration
+
+            // Exercise the actual Hades page's native editors and SwiftUI bindings
+            // without presenting a window or waiting for a real game.
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            model.numericControlsExpanded = true
+            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+            draftWindow.isReleasedWhenClosed = false
+            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            draftWindow.contentView = draftHost
+            func textFields(in view: NSView) -> [NSTextField] {
+                let current = (view as? NSTextField).map { [$0] } ?? []
+                return current + view.subviews.flatMap { textFields(in: $0) }
+            }
+            func draftField(_ description: String, matching matches: (NSTextField) -> Bool) -> NSTextField {
+                wait("native Hades draft field: " + description) {
+                    draftHost.layoutSubtreeIfNeeded()
+                    return textFields(in: draftHost).contains(where: matches)
+                }
+                return textFields(in: draftHost).first(where: matches)!
+            }
+            @discardableResult
+            func typeDraft(_ text: String, in field: NSTextField) -> NSTextView {
+                field.selectText(nil)
+                guard let editor = field.currentEditor() as? NSTextView else {
+                    fatalError("native Hades draft field did not acquire its editor")
+                }
+                editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                check(editor.string == text, "the native Hades field did not receive the draft")
+                return editor
+            }
+            let moneyField = draftField("Money") {
+                $0.accessibilityLabel() == localization.string("hades.money") && $0.stringValue == "25"
+            }
+            typeDraft("987", in: moneyField)
+            let beforeHeld = commands().count
+            try modifyState { $0["holdRuntimeReply"] = "status" }
+            model.refreshFromHost()
+            wait("worker captured pre-reset ready state") {
+                FileManager.default.fileExists(atPath: statusCaptured.path)
+            }
+            var queuedEdit: Bool?
+            session.send("set_resource", params: ["resource": "Gems", "value": 99], operation: "fixture.queuedEdit",
+                         completion: { queuedEdit = $0 })
+            try appendRunLog("App.cpp:1488 DBG| App.Reset Start")
+            wait("native reset while old status is in flight") {
+                model.status == "waiting" && model.scene == "loading" && !model.heroReady && !model.resourcesReady
+            }
+            try modifyState { $0["holdRuntimeReply"] = nil }
+            try Data().write(to: releaseStatus)
+            wait("in-flight old status and queued edit completed") { !model.busy && queuedEdit != nil }
+            check(!model.canMutate && !model.canMutateResources && !model.generateFishing()
+                  && queuedEdit == false && commands().count == beforeHeld + 1,
+                  "an old observation or a queued native edit crossed the reset")
+            try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
+            wait("fresh same-process status after room load restored owners") {
+                !model.busy && model.canMutate && model.canMutateResources && model.target == retiredTarget
+            }
+            wait("native Money editor showed the equal fresh observation, not its retired draft") {
+                draftHost.layoutSubtreeIfNeeded()
+                return moneyField.currentEditor() == nil && moneyField.stringValue == "25"
+            }
+            var staleRejections: [String] = []
+            let moneyAfter = model.completeTextEdit(.value(.money), text: "999", changed: true, target: retiredTarget,
+                                                   runtimeOwnerGeneration: retiredGeneration) {
+                staleRejections.append($0)
+            }
+            let gemsAfter = model.completeTextEdit(.resource("Gems"), text: "99", changed: true, target: nil,
+                                                  runtimeOwnerGeneration: retiredGeneration) {
+                staleRejections.append($0)
+            }
+            check(moneyAfter == "25" && gemsAfter == "12" && staleRejections.count == 2
+                  && commands().count == beforeHeld + 2,
+                  "a pre-reset draft became actionable again on a fresh same-Hero observation")
+
+            let resourceField = draftField("Gems") {
+                $0.placeholderString == localization.string("host.amount") && $0.stringValue == "12"
+            }
+            let multiplier = HadesTrainerModel.displayText(model.number(.damageMultiplier))
+            let durableField = draftField("Damage Multiplier") {
+                $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier
+            }
+            let beforeDraftResets = commands().count
+            typeDraft("3.75", in: durableField)
+            model.numericControlsExpanded = false
+            wait("disclosure suspended the dirty desired-feature draft without completing it") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !durableField.isEnabled && durableField.currentEditor() == nil && durableField.stringValue == "3.75"
+            }
+            typeDraft("654", in: resourceField)
+            try appendRunLog("App.cpp:1488 DBG| App.Reset Start")
+            wait("native reset retired the resource draft") {
+                model.status == "waiting" && !model.resourcesReady
+            }
+            try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
+            wait("same resource observation after the reset") {
+                !model.busy && model.canMutateResources && model.resources["Gems"] == 12
+            }
+            wait("native Gems editor showed the equal fresh observation, not its retired draft") {
+                draftHost.layoutSubtreeIfNeeded()
+                return resourceField.currentEditor() == nil && resourceField.stringValue == "12"
+            }
+            model.numericControlsExpanded = true
+            wait("disclosure reopened with the suspended desired-feature draft after reset") {
+                draftHost.layoutSubtreeIfNeeded()
+                return durableField.isEnabled && durableField.stringValue == "3.75"
+            }
+            durableField.selectText(nil)
+            let durableEditor = durableField.currentEditor() as! NSTextView
+            try appendRunLog("World.cpp:1526 INFO| World::Begin() -> RoomOpening")
+            wait("room transition while a desired feature was being edited") {
+                model.status == "waiting" && !model.heroReady
+            }
+            try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
+            wait("same observation after the room transition") { !model.busy && model.canMutate }
+            draftHost.layoutSubtreeIfNeeded()
+            check(durableField.currentEditor() === durableEditor && durableEditor.string == "3.75",
+                  "the native reset discarded or blurred the unrelated desired-feature draft")
+            model.numericControlsExpanded = false
+            wait("disclosure suspended the desired draft again before fixture teardown") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !durableField.isEnabled && durableField.currentEditor() == nil
+            }
+            draftWindow.close()
+            check(commands().dropFirst(beforeDraftResets).map { $0["command"] as? String } == ["status", "status"],
+                  "the retired resource draft or the unrelated feature draft was committed")
+
+            // Dropping stale observation fields does not drop the unknown
+            // receipt for the already-issued operation in this OS lifetime.
+            try FileManager.default.removeItem(at: statusCaptured)
+            try FileManager.default.removeItem(at: releaseStatus)
+            let beforeUnknown = commands().count
+            try setFixtureError("hades.error.outcomeUnknown", code: "outcome_unknown")
+            try modifyState { $0["holdRuntimeReply"] = "status" }
+            model.refreshFromHost()
+            wait("worker captured pre-reset unknown receipt") {
+                FileManager.default.fileExists(atPath: statusCaptured.path)
+            }
+            try appendRunLog("App.cpp:1488 DBG| App.Reset Start")
+            wait("native reset while the unknown receipt was in flight") { !model.heroReady && !model.resourcesReady }
+            try setFixtureError(nil)
+            try modifyState { $0["holdRuntimeReply"] = nil }
+            try Data().write(to: releaseStatus)
+            wait("late unknown receipt preserved the same process trust gate") {
+                !model.busy && session.currentStatus.requiresTargetRestart
+            }
+            check(!model.generateFishing() && commands().count == beforeUnknown + 1,
+                  "the native reset released uncertainty or replayed the old command")
+            session.targetLifetimeChanged()  // The fixture moves to a proved new lifetime.
+            model.refreshFromHost()
+            wait("new target lifetime restored the model-control fixture") {
+                !model.busy && model.canMutate && model.canMutateResources
+            }
+            // An explicit Disconnect's receipt is not authority to act on
+            // an old Hero; it still has to finish the player's same-process detach.
+            try FileManager.default.removeItem(at: statusCaptured)
+            try FileManager.default.removeItem(at: releaseStatus)
+            try modifyState { $0["holdRuntimeReply"] = "disconnect" }
+            model.disconnectFromHost()
+            wait("worker captured explicit disconnect") { FileManager.default.fileExists(atPath: statusCaptured.path) }
+            try appendRunLog("World.cpp:1526 INFO| World::Begin() -> DeathArea")
+            wait("native reset before the disconnect acknowledgment") { !model.heroReady && !model.resourcesReady }
+            try modifyState { $0["holdRuntimeReply"] = nil }
+            try Data().write(to: releaseStatus)
+            wait("explicit disconnect reply completed") { !model.busy }
+            check(!model.connected && model.status == "disconnected"
+                  && model.features[HadesFeature.gameSpeed.rawValue] == .gameSpeed(
+                    desired: 1, actual: 1, active: false, errorPresentation: nil, errorArguments: []
+                  ),
+                  "the native reset discarded the player's verified Disconnect or its reset acknowledgment: " +
+                  "connected=\(model.connected), status=\(model.status), " +
+                  "speed=\(String(describing: model.features[HadesFeature.gameSpeed.rawValue]))")
+            model.refreshFromHost()
+            wait("restore model-control fixture after disconnect") { !model.busy && model.canMutate }
             try setFixtureError("host.timeWarp.error.verifyFailed", code: "time_warp_verify_failed")
             model.refreshFromHost()
             wait("known Time Warp verification failure") { !model.busy && model.backendStatus.errorCode == "time_warp_verify_failed" }
@@ -878,16 +1254,16 @@ func pump(_ seconds: TimeInterval = 0.05) {
             var store = HadesShortcutStore(defaults: defaults)
             check(defaults.object(forKey: "hades.shortcut.heal") == nil, "retired Heal shortcut preference was not removed")
             let clash = store.chord(.infiniteHealth)
-            check(store.set(.invincibility, chord: HotkeyChord(keyCode: clash.keyCode, modifiers: clash.modifiers, keyLabel: "different")) == .infiniteHealth,
+            check(store.set(.invincibility, chord: HotkeyChord(keyCode: clash.keyCode, modifiers: clash.modifiers, keyLabel: "different")) == .conflict(.infiniteHealth),
                   "physical shortcut conflict depended on display label")
             let custom = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.controlModifier | HotkeyChord.commandModifier, keyLabel: "F3")
-            check(store.set(.invincibility, chord: custom) == nil && HadesShortcutStore(defaults: defaults).chord(.invincibility) == custom,
+            check(store.set(.invincibility, chord: custom) == .applied && HadesShortcutStore(defaults: defaults).chord(.invincibility) == custom,
                   "shortcut override failed")
             let panic = TrainerHotkeyLayout.disableAllChord
-            check(store.chord(.disableAll) == panic && store.set(.disableAll, chord: custom) == .disableAll && store.set(.disableAll, chord: panic) == nil,
+            check(store.chord(.disableAll) == panic && store.set(.disableAll, chord: custom) == .conflict(.disableAll) && store.set(.disableAll, chord: panic) == .applied,
                   "Disable All panic chord reservation failed")
             let altPanic = HotkeyChord(keyCode: 51, modifiers: panic.modifiers, keyLabel: "Backspace")
-            check(store.set(.infiniteHealth, chord: altPanic) == .disableAll, "display-label change bypassed panic chord")
+            check(store.set(.infiniteHealth, chord: altPanic) == .conflict(.disableAll), "display-label change bypassed panic chord")
             let saved = InMemoryDefaults()
             saved.set(HotkeyChord(keyCode: 98, modifiers: HotkeyChord.commandModifier, keyLabel: "F4").payload, forKey: "hades.shortcut.disableAll")
             saved.set(altPanic.payload, forKey: "hades.shortcut.infiniteHealth")
@@ -1151,7 +1527,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
             // completeTextEdit: hero target capture, staleHero, resource survival across hero loss, invalid values.
             let liveHero = model.target!
             let beforeVal = commands().filter { $0["command"] as? String == "set_value" }.count
-            _ = model.completeTextEdit(.value(.money), text: "77", changed: true, target: liveHero) { _ in }
+            _ = model.completeTextEdit(.value(.money), text: "77", changed: true, target: liveHero,
+                                       runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
             wait("set money via completeTextEdit") { !model.busy && model.money == 77 && commands().filter { $0["command"] as? String == "set_value" }.count == beforeVal + 1 }
             let beforeInvalidDash = commands().count
             check(model.completeTextEdit(.feature(.dashBonus), text: "1.5", changed: true, target: nil) { _ in } == "0"
@@ -1168,12 +1545,14 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try updateStateWithoutHero(health: model.health ?? 50)
             model.refreshFromHost()
             wait("no-hero resourcesReady observed") { !model.busy && !model.heroReady && model.canMutateResources }
-            _ = model.completeTextEdit(.resource("Gems"), text: "42", changed: true, target: nil) { _ in }
+            _ = model.completeTextEdit(.resource("Gems"), text: "42", changed: true, target: nil,
+                                       runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
             wait("resource edit succeeds without Hero") { !model.busy && model.resources["Gems"] == 42 }
             check(commands().filter { $0["command"] as? String == "set_resource" }.count == beforeHeroLossRes + 1,
                   "resource edit dropped without Hero")
             let beforeStale = commands().filter { $0["command"] as? String == "set_value" }.count
-            check(model.completeTextEdit(.value(.health), text: "80", changed: true, target: liveHero) { _ in } == ""
+            check(model.completeTextEdit(.value(.health), text: "80", changed: true, target: liveHero,
+                                         runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in } == ""
                   && commands().filter { $0["command"] as? String == "set_value" }.count == beforeStale
                   && model.feedback?.text.key == "hades.error.staleHero",
                   "stale Hero value edit did not fail cleanly")

@@ -5,6 +5,7 @@ import Foundation
 /// command contract (`Modules/hades/backend/command_contract.py`).
 enum HadesRequest {
     case status
+    case observeStatus(diagnostics: Bool = false)
     case reloadPreferences
     case connect
     case disconnect
@@ -46,6 +47,7 @@ enum HadesRequest {
     var command: HadesCommand {
         switch self {
         case .status: return .status
+        case .observeStatus: return .observeStatus
         case .reloadPreferences: return .reloadPreferences
         case .connect: return .connect
         case .disconnect: return .disconnect
@@ -88,6 +90,8 @@ enum HadesRequest {
 
     var params: [String: Any] {
         switch self {
+        case .observeStatus(let diagnostics):
+            return diagnostics ? ["diagnostics": true] : [:]
         case .saveProfile(let name, let shortcuts):
             guard let shortcuts else { return ["name": name] }
             return ["name": name, "shortcuts": shortcuts]

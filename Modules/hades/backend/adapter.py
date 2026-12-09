@@ -5,6 +5,7 @@ from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.errors import PresentableError
+from core.runtime_recovery import ProcessLifetime
 from core.steam_install import launch_steam_app
 from core.structured_save_edit import SaveEditorWorkspaceRegistry
 from core.target_probe import (
@@ -83,6 +84,7 @@ class HadesAdapter(GameAdapter):
         self.locate_process = locate_process or partial(_locate_hades_target, context)
         self._connected = False
         self._last_observation = {}
+        self._last_runtime_observation = None
         self._connected_game_version = ''
         self._connected_release_metadata_warnings = []
         self.preferences = preferences or HadesPreferenceStore(context.data_dir / 'preferences.json')
@@ -166,24 +168,36 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(features)
             self._preferences_error = None
             self.features = features
-            state = {**self._offline(), 'features': self.features}
-            if self.connected:
-                runtime_features = to_runtime_features(features, DEFAULT_FEATURES)
-                try:
-                    state = self.runtime.command('configure', {'features': runtime_features})
-                    state = self._reconcile_locks(state)
-                    state = self._reconcile_rarity_and_occurrence(state)
-                except AdapterError as error:
-                    if error.code in ('outcome_unknown', 'restart_required') or not self.runtime.connected:
-                        self.connected = False
-                    raise
-                self._observe(state)
-                speed_error = self._reconcile_game_speed()
-                if speed_error:
-                    raise speed_error
-            observed = self._observe(state)
+            try:
+                if self.connected:
+                    runtime_features = to_runtime_features(features, DEFAULT_FEATURES)
+                    try:
+                        state = self.runtime.command('configure', {'features': runtime_features})
+                        state = self._reconcile_locks(state)
+                        state = self._reconcile_rarity_and_occurrence(state)
+                    except AdapterError as error:
+                        if error.code in ('outcome_unknown', 'restart_required') or not self.runtime.connected:
+                            self.connected = False
+                        raise
+                    self._observe(state)
+                    speed_error = self._reconcile_game_speed()
+                    if speed_error:
+                        raise speed_error
+                    observed = self._observe(state)
+                else:
+                    observed = self._observe_detached_intent()
+            except Exception as error:
+                # The Profile is stored. Its shortcuts go out with the failure;
+                # the live effect stays pending and is never retried here.
+                error.durable_state = {'shortcuts': profile['shortcuts']}
+                raise
             observed['shortcuts'] = profile['shortcuts']
             return observed
+        if command == 'observe_status':
+            state = self._observe_without_runtime()
+            if params.get('diagnostics'):
+                return {**state, 'diagnostics': build_diagnostics(self, state)}
+            return state
         if command == 'diagnostics':
             state = self.dispatch('status', {}, request_id)
             return {**state, 'diagnostics': build_diagnostics(self, state)}
@@ -250,8 +264,9 @@ class HadesAdapter(GameAdapter):
             self._game_speed_actual = getattr(self.runtime, 'game_speed_actual', 1.0)
             self._game_speed_error = None
             if not state.get('connected'):
+                self._last_runtime_observation = None
                 state = {**state, 'features': self.features}
-            return self._observe(state)
+            return self._observe(state, confirmed_speed_reset=True)
         if command == 'set_boon_rarity':
             self._require_known_desired_state()
             target = preference_value('boonRarityTarget', params.get('target'))
@@ -266,7 +281,7 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(candidate)
             self.features = candidate
             if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
             return self._observe(self.runtime.command('set_boon_rarity', _rarity_params(self.features)))
         if command in ('set_fishing_chance', 'set_chaos_gate_chance'):
             self._require_known_desired_state()
@@ -278,7 +293,7 @@ class HadesAdapter(GameAdapter):
             self.preferences.save(candidate)
             self.features = candidate
             if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
             return self._observe(self.runtime.command(command, {'chance': value}))
         if command == 'set_feature':
             self._require_known_desired_state()
@@ -295,11 +310,12 @@ class HadesAdapter(GameAdapter):
                 candidate['rerollsLock'] = None
             self.preferences.save(candidate)
             self.features = candidate
-            if name == 'gameSpeed':
-                if not self.connected:
+            if not self.connected:
+                if name == 'gameSpeed':
                     self._game_speed_actual = None
                     self._game_speed_error = None
-                    return self._observe({**self._offline(), 'features': self.features})
+                return self._observe_detached_intent()
+            if name == 'gameSpeed':
                 try:
                     self._game_speed_actual = self.runtime.set_game_speed(value)
                     self._game_speed_error = None
@@ -307,8 +323,6 @@ class HadesAdapter(GameAdapter):
                     self._record_game_speed_error(error)
                     raise
                 return self._observe(self.runtime.status())
-            if not self.connected:
-                return self._observe({**self._offline(), 'features': self.features})
             return self._observe(self.runtime.command(command, {'feature': to_runtime_feature(name), 'value': value}))
         if command in ('lock_vital', 'lock_resource', 'lock_rerolls'):
             if not self.connected:
@@ -381,7 +395,8 @@ class HadesAdapter(GameAdapter):
             runtime_error = None
             speed_error = None
             state = {**self._offline(), 'features': self.features}
-            if self.connected:
+            started_connected = self.connected
+            if started_connected:
                 try:
                     state = self.runtime.command('disable_all', {})
                 except AdapterError as error:
@@ -405,7 +420,7 @@ class HadesAdapter(GameAdapter):
                 raise runtime_error
             if speed_error:
                 raise speed_error
-            return self._observe(state)
+            return self._observe(state) if started_connected else self._observe_detached_intent()
         if command in ONE_SHOT_COMMANDS:
             if not self.connected:
                 raise AdapterError('not_connected', 'hades.error.notConnected')
@@ -424,6 +439,19 @@ class HadesAdapter(GameAdapter):
             values['requestId'] = request_id
             previous = {**self.features, 'resourceLocks': dict(self.features.get('resourceLocks') or {})}
             state = self.runtime.command(command, values)
+            gained = state.pop('gained', None)
+            unchanged = isinstance(gained, (int, float)) and not isinstance(gained, bool) and gained <= 0
+            if command == 'gain_resource' and unchanged:
+                # The native gain ran and the game kept the count: a lock of
+                # ours, or the game's own effect (such as BlockMoney) for Obol.
+                resource = values.get('resource')
+                locked = (
+                    state.get('moneyLocked') is True
+                    if resource == 'Money'
+                    else resource in (state.get('resourceLocks') or {})
+                )
+                self._observe(state)
+                raise AdapterError('gain_unchanged', 'hades.error.gainLocked' if locked else 'hades.error.gainBlocked')
             if command == 'set_resource':
                 res_name = values.get('resource')
                 if res_name in previous.get('resourceLocks', {}):
@@ -663,14 +691,19 @@ class HadesAdapter(GameAdapter):
             'errorArguments': [str(value) for value in error.get('arguments', ())],
         }
 
-    def _project_features(self, state):
+    def _project_features(self, state, *, confirmed_speed_reset=False):
         observed = state.get('features')
         features = from_runtime_feature_map(observed, DEFAULT_FEATURES) if isinstance(observed, dict) else {}
-        features['gameSpeed'] = self._game_speed_projection()
+        live = state.get('connected') is True
+        speed = self._game_speed_projection()
+        # Only a live observation or this disconnect's confirmed reset can
+        # attest to actual native speed. Desired speed remains independently editable.
+        if not live and not confirmed_speed_reset:
+            speed.update(actual=None, active=None)
+        features['gameSpeed'] = speed
         state['features'] = features
         # A live resident reply reports what it actually enforces; only a
         # detached projection shows durable desired state.
-        live = state.get('connected') is True
         active = state.get('activeFeatures')
         if isinstance(active, dict):
             state['activeFeatures'] = from_runtime_feature_map(active, DEFAULT_FEATURES) if live else {}
@@ -704,11 +737,10 @@ class HadesAdapter(GameAdapter):
                 state[key] = self.features.get(key)
         return state
 
-    def _observe(self, state):
+    def _observe(self, state, *, confirmed_speed_reset=False):
         self.connected = state['connected']
-        self._project_features(state)
-        pending_recovery = self._describe_recovery()
-        state['recovery'] = pending_recovery
+        recovery = self._describe_recovery()
+        self._project_features(state, confirmed_speed_reset=confirmed_speed_reset)
         if state['connected']:
             state['version'] = self._connected_game_version
             state['releaseMetadataWarnings'] = self._connected_release_metadata_warnings
@@ -718,40 +750,100 @@ class HadesAdapter(GameAdapter):
             raw_scene = state.get('scene')
             if not isinstance(raw_scene, str) or not raw_scene:
                 state['scene'] = 'unknown'
+            pid = state.get('pid')
+            identity = getattr(self.runtime, 'process_identity', None)
+            if pid is not None and identity is not None:
+                self._last_runtime_observation = (
+                    ProcessLifetime(pid, identity),
+                    {
+                        key: state[key]
+                        for key in (
+                            'scene',
+                            'roomName',
+                            'runtimeRevision',
+                            'heroReady',
+                            'target',
+                            'health',
+                            'maxHealth',
+                            'money',
+                            'rerolls',
+                            'godGauge',
+                            'maxGodGauge',
+                            'resourcesReady',
+                            'resources',
+                        )
+                        if key in state
+                    },
+                )
         else:
-            located = None
-            locate_error = None
-            try:
-                located = self.locate_process()
-            except (AdapterError, BoundedCommandTimeoutError) as error:
-                locate_error = error
-            located_exe = Path(located[1]) if located is not None and len(located) > 1 and located[1] else None
-            if located_exe is not None and located_exe.is_file():
-                install = config.inspect_install(located_exe)
-                installed, compatible = install['installed'], install['compatible']
-                state['version'] = install['version']
-                state['releaseMetadataWarnings'] = install['releaseMetadataWarnings']
-            else:
-                game_app, executable, _ = config.resolve_game_install()
-                installed = game_app.is_dir() and executable.is_file()
-                compatible = True
-                state['version'] = config.read_build_version(game_app) if installed else ''
-            observed_pid = located[0] if located is not None else state.get('pid')
-            state['pid'] = observed_pid
-            state['scene'] = 'unknown'
-            state['roomName'] = None
-            state['runtimeRevision'] = None
-            if self._recovery_matches(pending_recovery, observed_pid):
-                state['status'] = 'restart_required'
-            elif located is not None:
-                if not compatible:
-                    state['status'] = 'incompatible'
-                else:
-                    state['status'] = 'disconnected'
-            elif locate_error is not None and getattr(locate_error, 'code', None) == 'ambiguous_target':
-                state['status'] = 'disconnected'
-            else:
-                state['status'] = 'not_running' if installed else 'not_installed'
+            located, locate_error = self._locate_for_observation()
+            self._project_offline(state, recovery, located, locate_error)
+        state['recovery'] = recovery
+        self._last_observation = state.copy()
+        return state
+
+    def _locate_for_observation(self):
+        try:
+            return self.locate_process(), None
+        except (AdapterError, BoundedCommandTimeoutError) as error:
+            return None, error
+
+    def _project_offline(self, state, recovery, located, locate_error):
+        located_exe = Path(located[1]) if located is not None and len(located) > 1 and located[1] else None
+        if located_exe is not None and located_exe.is_file():
+            install = config.inspect_install(located_exe)
+            installed, compatible = install['installed'], install['compatible']
+            state['version'] = install['version']
+            state['releaseMetadataWarnings'] = install['releaseMetadataWarnings']
+        else:
+            game_app, executable, _ = config.resolve_game_install()
+            installed = game_app.is_dir() and executable.is_file()
+            compatible = True
+            state['version'] = config.read_build_version(game_app) if installed else ''
+        observed_pid = located[0] if located is not None else state.get('pid')
+        state['pid'] = observed_pid
+        state['scene'] = 'unknown'
+        state['roomName'] = None
+        state['runtimeRevision'] = None
+        if self._recovery_matches(recovery, observed_pid):
+            state['status'] = 'restart_required'
+        elif located is not None:
+            state['status'] = 'disconnected' if compatible else 'incompatible'
+        elif locate_error is not None and getattr(locate_error, 'code', None) == 'ambiguous_target':
+            state['status'] = 'disconnected'
+        else:
+            state['status'] = 'not_running' if installed else 'not_installed'
+
+    def _observe_without_runtime(self):
+        """Read OS presence and same-lifetime telemetry, without changing attachment state."""
+        located, locate_error = self._locate_for_observation()
+        lifetime = None
+        if located is not None:
+            identify = getattr(self.runtime, 'identity', None)
+            if callable(identify):
+                try:
+                    lifetime = ProcessLifetime(located[0], identify(located[0]))
+                except BoundedCommandTimeoutError:
+                    pass
+        recovery = self._describe_recovery(lifetime)
+        state = self._project_features({**self._offline(), 'features': self.features})
+        self._project_offline(state, recovery, located, locate_error)
+        state['recovery'] = recovery
+        cached = self._last_runtime_observation
+        if lifetime is not None and cached is not None and lifetime.same(cached[0]):
+            # This remains a detached observation. Old capabilities and action
+            # receipts must not come back with the last known telemetry.
+            state['lastRuntimeObservation'] = cached[1]
+        return state
+
+    def _observe_detached_intent(self):
+        # A local edit changes desired settings, not the last verified runtime values.
+        if self._last_runtime_observation is None:
+            return self._observe({**self._offline(), 'features': self.features})
+        state = self._observe_without_runtime()
+        if state['status'] != 'restart_required':
+            state.pop('lastRuntimeObservation', None)
+        self.connected = False
         self._last_observation = state.copy()
         return state
 
@@ -761,11 +853,11 @@ class HadesAdapter(GameAdapter):
             recovery.get('outcome') == 'unavailable' or pid is None or recovery.get('pid') == pid
         )
 
-    def _describe_recovery(self):
+    def _describe_recovery(self, lifetime=None):
         if self.recovery is None or not callable(getattr(self.recovery, 'describe', None)):
             return None
         try:
-            return self.recovery.describe()
+            return self.recovery.describe() if lifetime is None else self.recovery.describe(lifetime)
         except AdapterError as error:
             return {'outcome': 'unavailable', 'presentation': error.presentation}
 
@@ -804,8 +896,6 @@ class HadesAdapter(GameAdapter):
                 'releaseMetadataWarnings': observed.get('releaseMetadataWarnings', []),
             }
         )
-        if observed.get('connected'):
-            state['features']['gameSpeed'].update(actual=None, active=None)
         return state
 
     @staticmethod

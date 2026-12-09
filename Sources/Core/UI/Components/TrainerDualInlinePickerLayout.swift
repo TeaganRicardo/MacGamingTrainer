@@ -7,8 +7,10 @@ package struct TrainerDualInlinePickerLayout: Layout {
     let maximumPickerWidth: CGFloat
     let minimumShortcutWidth: CGFloat
     let minimumActionWidth: CGFloat
-    let spacing: CGFloat = 8
-    let trailingSpacing: CGFloat = 16
+    private let pairSpacing = TrainerTheme.inlinePairSpacing
+    private let groupSpacing = TrainerTheme.inlineGroupSpacing
+    // Match the badge/action lane of the single-picker rows.
+    private let trailingSpacing = TrainerTheme.standard.rowContentSpacing
 
     package init(minimumPickerWidth: CGFloat, maximumPickerWidth: CGFloat, minimumShortcutWidth: CGFloat, minimumActionWidth: CGFloat) {
         self.minimumPickerWidth = minimumPickerWidth
@@ -40,7 +42,7 @@ package struct TrainerDualInlinePickerLayout: Layout {
         let trailing = trailingIndices(in: sizes)
         let labelsWidth = sizes[0].width + sizes[2].width
         let trailingWidth = trailing.reduce(CGFloat.zero) { $0 + sizes[$1].width }
-        let inlineGaps = 3 * spacing
+        let inlineGaps = 2 * pairSpacing + groupSpacing
         let trailingGaps = CGFloat(trailing.count) * trailingSpacing
         let available = width - labelsWidth - trailingWidth - inlineGaps - trailingGaps
         let pickerWidth = max(minimumPickerWidth, min(maximumPickerWidth, available / 2))
@@ -71,13 +73,13 @@ package struct TrainerDualInlinePickerLayout: Layout {
         var x = bounds.minX
         subviews[0].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
                           proposal: ProposedViewSize(width: sizes[0].width, height: nil))
-        x += sizes[0].width + spacing
+        x += sizes[0].width + pairSpacing
         subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
                           proposal: ProposedViewSize(width: allocated.picker, height: nil))
-        x += allocated.picker + spacing
+        x += allocated.picker + groupSpacing
         subviews[2].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
                           proposal: ProposedViewSize(width: sizes[2].width, height: nil))
-        x += sizes[2].width + spacing
+        x += sizes[2].width + pairSpacing
         subviews[3].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
                           proposal: ProposedViewSize(width: allocated.picker, height: nil))
         x += allocated.picker + trailingExtra

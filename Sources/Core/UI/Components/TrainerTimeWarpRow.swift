@@ -74,16 +74,18 @@ package struct TrainerTimeWarpRow: View {
             emphasized: emphasized,
             helpText: helpText
         ) {
-            TrainerNumberField(
-                text: $input,
-                placeholder: placeholder,
-                accessibilityLabel: accessibilityLabel,
-                width: theme.inlineFieldWidth,
-                enabled: enabled,
-                onEditingChanged: onEditingChanged,
-                onCommit: onCommit
-            )
-            Text("×").foregroundStyle(.secondary)
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                TrainerNumberField(
+                    text: $input,
+                    placeholder: placeholder,
+                    accessibilityLabel: accessibilityLabel,
+                    width: theme.inlineFieldWidth,
+                    enabled: enabled,
+                    onEditingChanged: onEditingChanged,
+                    onCommit: onCommit
+                )
+                Text("×").foregroundStyle(.secondary)
+            }
             TrainerShortcutBadgeSlot(text: decreaseShortcut)
             TrainerGamePageVisibilityGate { pageVisible in
                 TrainerMappedSlider(

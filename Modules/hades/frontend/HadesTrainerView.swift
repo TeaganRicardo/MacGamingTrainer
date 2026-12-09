@@ -7,6 +7,13 @@ struct HadesTrainerView: View {
         case value(HadesHeroValue)
         case feature(HadesFeature)
         case resource(String)
+
+        var isRuntimeOwned: Bool {
+            switch self {
+            case .value, .resource: true
+            case .feature: false
+            }
+        }
     }
 
     @ObservedObject var model: HadesTrainerModel
@@ -57,32 +64,46 @@ struct HadesTrainerView: View {
                 }
             }
         }
-        // Drafts are owned through edit completion: an observation refreshes
-        // every unfocused value and never replaces the focused draft.
-        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedObservation)
+        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: focusedRuntimeDraft)
+        .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
+        .onChange(of: model.runtimeOwnerGeneration) { _, _ in
+            // Native retirement ends the editor, not the text it already wrote
+            // to its binding. Reproject live text even if the observation is equal.
+            var next = observedRuntimeDrafts
+            for (field, text) in drafts.values where !field.isRuntimeOwned {
+                next[field] = text
+            }
+            drafts.reset(to: next)
+            if focusedField?.isRuntimeOwned == true { focusedField = nil }
+        }
     }
 
-    private var focusedObservation: EditField? {
+    private var focusedRuntimeDraft: EditField? {
         switch focusedField {
         case .value:
             return model.connected && model.heroReady ? focusedField : nil
         case .resource:
             return model.connected && model.resourcesReady ? focusedField : nil
         case .feature, nil:
-            return focusedField
+            return nil
         }
     }
 
-    private var observedDrafts: [EditField: String] {
+    private var observedRuntimeDrafts: [EditField: String] {
         var observed: [EditField: String] = [:]
         for value in Self.heroValues {
             observed[.value(value)] = model.observed(value).map(HadesTrainerModel.displayText) ?? ""
         }
-        for feature in HadesFeature.allCases where !feature.isToggle && feature != .gameSpeed {
-            observed[.feature(feature)] = HadesTrainerModel.displayText(model.number(feature))
-        }
         if !selectedResource.isEmpty {
             observed[.resource(selectedResource)] = model.resources[selectedResource].map(HadesTrainerModel.displayText) ?? ""
+        }
+        return observed
+    }
+
+    private var observedFeatureDrafts: [EditField: String] {
+        var observed: [EditField: String] = [:]
+        for feature in HadesFeature.allCases where !feature.isToggle && feature != .gameSpeed {
+            observed[.feature(feature)] = HadesTrainerModel.displayText(model.number(feature))
         }
         return observed
     }
@@ -92,11 +113,14 @@ struct HadesTrainerView: View {
     }
 
     /// Hero-owned value edits retain the Hero observed when editing began.
-    /// Permanent resource edits commit against the loaded save and carry no Hero identity.
+    /// Permanent resource edits commit against the loaded save. Both kinds of
+    /// live draft expire when the runtime retires those owners, even at the same PID.
     private func completing(_ edit: HadesTextEdit) -> (TrainerTextField.Completion) -> String {
         let target = model.target
+        let generation = model.runtimeOwnerGeneration
         return { draft in
-            model.completeTextEdit(edit, text: draft.text, changed: draft.changed, target: target) { key in
+            model.completeTextEdit(edit, text: draft.text, changed: draft.changed, target: target,
+                                   runtimeOwnerGeneration: generation) { key in
                 _ = draft.rejected(message: text(key))
             }
         }
@@ -146,6 +170,7 @@ struct HadesTrainerView: View {
                         detail: nil, onCommit: completing(.value(.godGauge)), editable: model.canMutate
                     )
                 }
+                .environment(\.trainerDraftGeneration, model.runtimeOwnerGeneration)
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
@@ -436,6 +461,7 @@ struct HadesTrainerView: View {
                 ),
                 onCommit: completing(.resource(selectedResource))
             )
+            .environment(\.trainerDraftGeneration, model.runtimeOwnerGeneration)
             .trainerPanel()
             .onAppear { repairSelectedResource() }
             .onChange(of: resourceSearch) { _, _ in repairSelectedResource() }
@@ -555,43 +581,47 @@ private struct HadesCatalogView: View {
     }
 
     private var acquisitionSettingsRow: some View {
-        HStack(spacing: 6) {
-            Text(text("hades.level"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            TrainerNumberField(
-                text: $model.acquisitionLevel,
-                accessibilityLabel: text("hades.level"),
-                accessibilityIdentifier: "hades.acquisition.level",
-                width: theme.inlineFieldWidth,
-                enabled: model.acquisitionSupportsLevel,
-                onCommit: { completion in
-                    guard let level = Int(completion.text), (1...100).contains(level) else {
-                        return completion.rejected(message: text("hades.error.invalidValue"))
+        HStack(spacing: TrainerTheme.inlineGroupSpacing) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                Text(text("hades.level"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                TrainerNumberField(
+                    text: $model.acquisitionLevel,
+                    accessibilityLabel: text("hades.level"),
+                    accessibilityIdentifier: "hades.acquisition.level",
+                    width: theme.inlineFieldWidth,
+                    enabled: model.acquisitionSupportsLevel,
+                    onCommit: { completion in
+                        guard let level = Int(completion.text), (1...100).contains(level) else {
+                            return completion.rejected(message: text("hades.error.invalidValue"))
+                        }
+                        return String(level)
                     }
-                    return String(level)
-                }
-            )
-            .id(model.acquisitionTarget.rawValue + "|" +
-                (model.acquisitionTarget == .exact ? model.selectedExactTrait : model.selectedChaosBlessing))
-
-            Text(text("hades.rarity"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
-            Picker(text("hades.rarity"), selection: Binding(
-                get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
-                set: { model.selectAcquisitionRarity($0) }
-            )) {
-                if !model.acquisitionAllowsCallerRarity {
-                    Text(text("hades.acquisition.gameControlled")).tag("")
-                }
-                ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
-                    Text(text("hades.rarity.\(rarity)")).tag(rarity)
-                }
+                )
+                .id(model.acquisitionTarget.rawValue + "|" +
+                    (model.acquisitionTarget == .exact ? model.selectedExactTrait : model.selectedChaosBlessing))
             }
-            .labelsHidden()
-            .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
-            .help(acquisitionRarityAdjustmentHelp)
+
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                Text(text("hades.rarity"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                Picker(text("hades.rarity"), selection: Binding(
+                    get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
+                    set: { model.selectAcquisitionRarity($0) }
+                )) {
+                    if !model.acquisitionAllowsCallerRarity {
+                        Text(text("hades.acquisition.gameControlled")).tag("")
+                    }
+                    ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
+                        Text(text("hades.rarity.\(rarity)")).tag(rarity)
+                    }
+                }
+                .labelsHidden()
+                .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
+                .help(acquisitionRarityAdjustmentHelp)
+            }
         }
     }
 
@@ -634,7 +664,7 @@ private struct HadesCatalogView: View {
     }
 
     private var chaosRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
             TrainerDualInlinePickerLayout(
             minimumPickerWidth: 144,
             maximumPickerWidth: theme.pickerActionMaxWidth,
@@ -660,7 +690,7 @@ private struct HadesCatalogView: View {
             }
 
             if model.acquisitionTarget == .chaos {
-                HStack(spacing: 6) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades.chaosEncounters"))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: true, vertical: false)
@@ -734,7 +764,7 @@ private struct HadesCatalogView: View {
         ) {
             acquisitionSettingsRow
         } rows: {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 chaosRow
                 exactRow
             }
@@ -888,7 +918,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
 
     var body: some View {
         HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades.level"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -917,7 +947,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                 alignment: .trailing
             )
 
-            HStack(spacing: 6) {
+            HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades.rarity"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1031,7 +1061,7 @@ private struct HadesCurrentTraitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-                HStack(spacing: 6) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades.level"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1071,7 +1101,7 @@ private struct HadesCurrentTraitRow: View {
                     alignment: .trailing
                 )
 
-                HStack(spacing: 6) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades.rarity"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1195,6 +1225,7 @@ private struct HadesShortcutSettingsView: View {
                 )
             },
             registrationFailure: model.shortcutRegistrationFailure,
+            editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,
             onAssign: { actionID, chord in

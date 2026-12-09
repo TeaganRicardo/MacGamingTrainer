@@ -7,6 +7,10 @@ package enum TrainerMetricTint {
 }
 
 package struct TrainerTheme {
+    /// Inline label/control and field/unit groups share the same rhythm in every game.
+    package static let inlinePairSpacing: CGFloat = 6
+    package static let inlineGroupSpacing: CGFloat = 12
+
     let background: Color
     package let accent: Color
     let panel: Color
@@ -349,9 +353,19 @@ private struct TrainerPanelModifier: ViewModifier {
     let padding: CGFloat?
     let cornerRadius: CGFloat?
 
+    @ViewBuilder
+    private func padded(_ content: Content) -> some View {
+        if let padding {
+            content.padding(padding)
+        } else {
+            content
+                .padding(.horizontal, theme.rowHorizontalPadding)
+                .padding(.vertical, theme.panelPadding)
+        }
+    }
+
     func body(content: Content) -> some View {
-        content
-            .padding(padding ?? theme.panelPadding)
+        padded(content)
             .trainerSurface(.panel, cornerRadius: cornerRadius ?? theme.panelCornerRadius)
     }
 }
