@@ -2,20 +2,22 @@
 MGT_PLATFORM = "macos"
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from build_module_native import build_libraries
 from games.hades.mailbox import HadesCommandMailbox
 from games.hades.native_mailbox import CPU_TYPE_ARM64, CPU_TYPE_X86_64, slice_uuid
+from macos_fixture_policy import read_fixture_line
 
 clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
 clangxx = shutil.which("clang++") or subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
@@ -154,34 +156,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
     ], check=True)
     subprocess.run(["xcrun", "lipo", str(host_bin), "-verify_arch", "x86_64"], check=True)
 
-    # Pre-create the mailbox with a placeholder pid, spawn Rosetta host, or set target_pid after fork:
-    # Actually allocate shared file, spawn x86_64 child paused? Even simpler: let Mailbox init with os.getpid()
-    # or check MGTMailboxValidate accepts any valid pid != 0! Wait: parent initializes mailbox with child pid,
-    # so let's open via ctypes only AFTER knowing child's pid, or wait for host via FIFO/pipe before init?
-    # Simpler: create empty file via tempfile, start host? No, host checks MGTMailboxSlot on mmap, or just
-    # spawn via os.fork() where child waits on a pipe for "GO\n" and parent passes child.pid to HadesCommandMailbox!
-    fifo = tmp / "start.fifo"
-    os.mkfifo(fifo)
-    args_file = tmp / "args.json"
+    # Exec preserves the child's PID while we initialize its shared slot.
     proc = subprocess.Popen(
         [
             "arch", "-x86_64", "/bin/sh", "-c",
-            f"read _ < '{fifo}' && set -- $(cat '{args_file}') && exec '{host_bin}' \"$@\"",
+            'IFS= read -r dylib && IFS= read -r slot && IFS= read -r hi && IFS= read -r lo && '
+            'exec "$1" "$dylib" "$slot" "$hi" "$lo"',
+            "mailbox-fixture", str(host_bin),
         ],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
     try:
         mb = HadesCommandMailbox(dylib_path, proc.pid, alive=lambda: proc.poll() is None)
-        args_file.write_text(
-            f"{dylib_path} {mb.path} {mb.generation_hi:x} {mb.generation_lo:x}",
-            encoding="utf-8",
-        )
-        with open(fifo, "w", encoding="utf-8") as wake:
-            wake.write("go\n")
-        ready_line = proc.stdout.readline().strip()
-        assert ready_line == "READY", f"Rosetta host failed: {ready_line!r} stderr={proc.stderr.read()}"
+        with proc.stdin as arguments:
+            arguments.write(f"{dylib_path}\n{mb.path}\n{mb.generation_hi:x}\n{mb.generation_lo:x}\n")
+        ready_line = read_fixture_line(
+            proc.stdout, deadline=time.monotonic() + 5.0, description="Rosetta mailbox readiness",
+        ).strip()
+        assert ready_line == "READY", f"Unexpected Rosetta mailbox readiness: {ready_line!r}"
         mb.installed_in_target()
 
         for index in range(1, 201):

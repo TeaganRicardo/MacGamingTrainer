@@ -1,6 +1,7 @@
 """Hades I sidecar extension for game-wide sgg::App::TimeScale control."""
 
 import sys
+import uuid
 
 from core.adapter import AdapterError
 from core.sidecar import serve_jsonl_requests
@@ -12,10 +13,40 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
     def __init__(self, transport=None, time_warp_factory=None):
         super().__init__(transport)
         self.time_warp = (time_warp_factory or HadesSimulationTimeWarp)(self.transport)
+        self._speed_only = False
+        self._pending_speed_receipt = None
+        self._speed_cleanup_owned = False
 
     def dispatch(self, method, params):
         if not isinstance(params, dict):
             raise ValueError('Hades worker params must be an object')
+        if self._speed_only and method == 'time_warp.acknowledge_speed':
+            receipt = params.get('receipt')
+            if self._pending_speed_receipt is None or receipt != self._pending_speed_receipt:
+                raise AdapterError('restart_required', 'hades.error.commandResultConnectionLost')
+            self._pending_speed_receipt = None
+            self._speed_cleanup_owned = True
+            return {'acknowledged': True}
+        if self._pending_speed_receipt is not None:
+            raise AdapterError('restart_required', 'hades.error.commandResultConnectionLost')
+        if method in ('bootstrap_mailbox', 'attach_time_warp'):
+            pid = params.get('pid')
+            executable = params.get('executable')
+            if type(pid) is not int or pid <= 0 or not isinstance(executable, str) or not executable:
+                raise ValueError(f'{method} requires a target pid and executable path')
+            if method == 'attach_time_warp':
+                if self.transport.pid != pid:
+                    if self._speed_cleanup_owned and self.transport.alive() and not self.transport.tainted:
+                        self.time_warp.reset()
+                    self._speed_cleanup_owned = False
+                self.transport.attach(pid, executable, prepare_mailbox=False)
+                self._speed_only = True
+                return {'attached': True}
+            path = params.get('socketPath')
+            if not isinstance(path, str) or not path:
+                raise ValueError('bootstrap_mailbox requires a rendezvous socket path')
+            self.transport.bootstrap_mailbox(pid, executable, path)
+            return {'bootstrapped': True}
         if method in ('time_warp.current_speed', 'time_warp.set_speed'):
             if self._has_pending_acknowledgement():
                 raise AdapterError(
@@ -32,8 +63,20 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
             else:
                 value = params.get('value')
                 reset = type(value) in (int, float) and value == 1
-                speed = self.time_warp.reset() if reset else self.time_warp.set_speed(value)
-            return {'connected': True, 'pid': self.transport.pid, 'gameSpeed': speed}
+                if self._speed_only:
+                    # The Backend may close the pipe before accepting this reply.
+                    # Reserve the receipt before writing so EOF cannot replay it.
+                    self._pending_speed_receipt = uuid.uuid4().hex
+                try:
+                    speed = self.time_warp.reset() if reset else self.time_warp.set_speed(value)
+                except AdapterError as error:
+                    if error.code != 'outcome_unknown' and not getattr(self.transport, 'tainted', False):
+                        self._pending_speed_receipt = None
+                    raise
+            result = {'connected': True, 'pid': self.transport.pid, 'gameSpeed': speed}
+            if self._pending_speed_receipt is not None:
+                result['speedReceipt'] = self._pending_speed_receipt
+            return result
         if (
             method == 'disconnect'
             and self.transport.alive()
@@ -53,13 +96,20 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
         # clock lease before detach. This is verified stopped-process cleanup,
         # not replay of the uncertain Lua/one-shot mutation. An interrupted VM
         # instead follows transport.close()'s existing forced-termination path.
+        # The speed-only worker has no Lua commands. Its taint or unacknowledged
+        # receipt can concern the clock itself, so release without another write.
+        tainted = getattr(self.transport, 'tainted', False)
         if (
             self.transport.alive()
             and not getattr(self.transport, 'cleanup_pending', False)
             and not getattr(self.transport, 'vm_interrupted', False)
+            and not (
+                self._speed_only
+                and (not self._speed_cleanup_owned or tainted or self._pending_speed_receipt is not None)
+            )
         ):
             try:
-                if getattr(self.transport, 'tainted', False):
+                if tainted:
                     self.time_warp.reset_for_close()
                 else:
                     self.time_warp.reset()

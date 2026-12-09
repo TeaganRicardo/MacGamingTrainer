@@ -7,16 +7,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from core.adapter import AdapterError
+from core.mailbox_rendezvous import MGT_RDV_OK
 from core.protocol import JsonlRequestRouter
+from core.sidecar import SidecarTerminalError
 from core.target_probe import AmbiguousTargetError, LocatedTarget
 from games.hades2.adapter import Hades2Adapter, ProcessLifetime
+from games.hades2 import transport_client
 from games.hades2.resident_session import ResidentConnectionError
 from games.hades2.preferences import Hades2PreferenceStore
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
@@ -113,6 +116,126 @@ class DurableRecoveryTests(unittest.TestCase):
         self.assertEqual(restarted.calls, [], 'backend restart submitted a mutation after unknown outcome')
         self.assertEqual(adapter.state['status'], 'restart_required')
         self.assertEqual(adapter.state['recovery']['method'], 'spawn_reward')
+
+    def test_mailbox_bootstrap_listener_failure_falls_back_after_release(self):
+        pid = os.getpid()
+        target = LocatedTarget(pid, Path('/synthetic/game'), Path('/synthetic'))
+        identity = Mock(return_value='birth-A')
+        journal = self.context.data_dir / 'runtime-recovery.json'
+        rendezvous = Mock()
+        rendezvous.ping.return_value = None
+        rendezvous.socket_path = self.context.data_dir / 'rendezvous.sock'
+        released = {'pid': None, 'cleanupPending': False, 'pendingResumePid': None, 'tainted': False}
+
+        def request(method, params, **options):
+            if method == 'hello':
+                return {'result': {'protocolVersion': 1}}
+            if method == 'transport.bootstrap_mailbox':
+                self.assertTrue(journal.exists(), 'bootstrap was not journaled')
+                self.assertTrue(options['outcome_unknown_on_loss'])
+                return {
+                    'error': {'code': 'rendezvous_unavailable', 'diagnostic': 'could not bind socket'},
+                    'state': released,
+                }
+            self.assertEqual(method, 'transport.attach')
+            self.assertEqual(params, {'pid': pid})
+            self.assertFalse(journal.exists(), 'legacy attach preceded retirement of the known error')
+            return {'result': True, 'state': {**released, 'pid': pid}}
+
+        sidecar = Mock(started=True, terminal=False, request=Mock(side_effect=request))
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch('games.hades2.adapter.preparation.compatibility',
+                  return_value={'version': 'test', 'steam_build': 'fixture'}),
+            patch.object(transport_client, 'process_identity', identity),
+            patch.object(transport_client.Hades2LuaTransport, '_rendezvous_client', return_value=rendezvous),
+            patch.object(transport_client._LLDBWorkerClient, '_make_sidecar', return_value=sidecar),
+        ):
+            transport = transport_client.Hades2LuaTransport()
+            adapter = self.adapter(transport, identity=identity)
+            reply = adapter.dispatch('connect', {'probeRuntime': False}, 'connect-legacy')
+        self.assertTrue(reply['connected'])
+        self.assertEqual(transport.pid, pid)
+        self.assertFalse(transport.tainted)
+        self.assertFalse(journal.exists())
+        self.assertEqual([call.args[0] for call in sidecar.request.call_args_list], [
+            'hello', 'transport.bootstrap_mailbox', 'transport.attach',
+        ])
+        rendezvous.install_slot.assert_not_called()
+
+    def test_mailbox_bootstrap_receipt_loss_blocks_connect_until_new_process_identity(self):
+        pid = os.getpid()
+        target = LocatedTarget(pid, Path('/synthetic/game'), Path('/synthetic'))
+        identity = Mock(return_value='birth-A')
+        journal = self.context.data_dir / 'runtime-recovery.json'
+        rendezvous = Mock(socket_path=self.context.data_dir / 'rendezvous.sock')
+        rendezvous.ping.return_value = None
+        rendezvous.install_slot.return_value = (MGT_RDV_OK, '')
+        attempts = []
+
+        def make_sidecar(lose_reply):
+            def request(method, params, **options):
+                if method == 'hello':
+                    return {'result': {'protocolVersion': 1}}
+                self.assertEqual(method, 'transport.bootstrap_mailbox')
+                self.assertEqual(params['pid'], pid)
+                self.assertEqual(params['processIdentity'], identity.return_value)
+                self.assertTrue(options['outcome_unknown_on_loss'])
+                pending = json.loads(journal.read_text())
+                self.assertEqual(pending['identity'], identity.return_value)
+                self.assertEqual([(row['method'], row['outcome']) for row in pending['requests']],
+                                 [(method, 'unknown')])
+                attempts.append(identity.return_value)
+                if lose_reply:
+                    raise SidecarTerminalError('bootstrap reply lost', outcome_unknown=True)
+                return {'result': True, 'state': {'pid': None, 'cleanupPending': False, 'pendingResumePid': None, 'tainted': False}}
+
+            return Mock(started=True, terminal=False, request=Mock(side_effect=request))
+
+        failed, fresh = make_sidecar(lose_reply=True), make_sidecar(lose_reply=False)
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch('games.hades2.adapter.preparation.compatibility',
+                  return_value={'version': 'test', 'steam_build': 'fixture'}),
+            patch.object(transport_client, 'process_identity', identity),
+            patch.object(transport_client.Hades2LuaTransport, '_rendezvous_client', return_value=rendezvous),
+            patch.object(transport_client._LLDBWorkerClient, '_make_sidecar', side_effect=[failed, fresh]),
+            patch.object(transport_client, 'Hades2CommandMailbox') as mailbox,
+        ):
+            adapter = self.adapter(transport_client.Hades2LuaTransport(), identity=identity)
+            connect = {'probeRuntime': False, 'recoverLostAttach': True}
+            # The target can change between adapter admission and the direct
+            # transport's birth-token probe. No request may cross that gap.
+            with patch.object(transport_client, 'process_identity', return_value='raced-birth'):
+                with self.assertRaises(AdapterError) as raced:
+                    adapter.dispatch('connect', connect, 'changed-before-bootstrap')
+            self.assertEqual(raced.exception.code, 'disconnected')
+            self.assertFalse(journal.exists())
+            failed.request.assert_not_called()
+
+            with self.assertRaises(AdapterError) as lost:
+                adapter.dispatch('connect', connect, 'lost')
+            self.assertEqual(lost.exception.code, 'outcome_unknown')
+            self.assertEqual(adapter.state['status'], 'restart_required')
+            stored = journal.read_bytes()
+
+            restarted = self.adapter(transport_client.Hades2LuaTransport(), identity=identity)
+            with self.assertRaises(AdapterError) as blocked:
+                restarted.dispatch('connect', connect, 'same-process')
+            self.assertEqual(blocked.exception.code, 'restart_required')
+            self.assertEqual(attempts, ['birth-A'])
+            self.assertEqual(journal.read_bytes(), stored)
+            fresh.request.assert_not_called()
+            rendezvous.install_slot.assert_not_called()
+
+            # Reuse the numeric PID to demonstrate that the birth token is
+            # what retires uncertainty from the previous game lifetime.
+            identity.return_value = 'birth-B'
+            reply = restarted.dispatch('connect', connect, 'new-process')
+            self.assertTrue(reply['connected'])
+            self.assertEqual(attempts, ['birth-A', 'birth-B'])
+            self.assertFalse(journal.exists())
+            rendezvous.install_slot.assert_called_once_with(mailbox.return_value)
 
     def test_host_observation_keeps_unknown_receipt_without_runtime_work(self):
         transport = FixtureTransport(observation(health=37))

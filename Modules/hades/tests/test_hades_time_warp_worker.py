@@ -1,12 +1,22 @@
 """Hades I Time Warp uses engine-global sgg::App::TimeScale and resets before detach."""
 
+from io import StringIO
+import json
 from pathlib import Path
 import struct
 import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import AdapterError
+from core.sidecar import SidecarTerminalError
+from games.hades import time_warp_worker
+from games.hades.client import HadesRuntimeClient
+from games.hades.direct_mailbox import DirectHadesSidecar, _SidecarTimeWarp
+from games.hades.recovery import HadesRecoveryJournal
 from games.hades.time_warp_worker import HadesTimeWarpWorker, error_payload
 from games.hades.simulation_time_warp import (
     APP_ACCUMULATOR_OFFSET,
@@ -114,6 +124,200 @@ class MemoryTransport:
 
     def close(self):
         self.detach()
+
+
+class SpeedOnlyMemoryTransport(MemoryTransport):
+    def attach(self, pid, executable, *, prepare_mailbox):
+        assert (pid, executable, prepare_mailbox) == (self.pid, '/fixture/Hades', False)
+
+    def write_memory(self, address, data):
+        super().write_memory(address, data)
+        if address == self.APP_PTR + APP_TIME_SCALE_OFFSET and data == struct.pack('<f', 3.0):
+            raise OSError('fixture lost verification after writing the clock')
+
+    def detach(self):
+        self.speed_at_detach = struct.unpack('<f', self.memory[self.APP_PTR + APP_TIME_SCALE_OFFSET])[0]
+        super().detach()
+
+
+def run_speed_only_worker_until_eof(transport, requests, *, vm_interrupted=False):
+    requests = [('attach_time_warp', {'pid': transport.pid, 'executable': '/fixture/Hades'}), *requests]
+    replies = StringIO()
+
+    def request_lines():
+        for index, (method, params) in enumerate(requests):
+            if params is None:
+                result = json.loads(replies.getvalue().splitlines()[-1])['result']
+                params = {'receipt': result['speedReceipt']}
+            yield json.dumps({'id': str(index), 'method': method, 'params': params}) + '\n'
+        transport.vm_interrupted = vm_interrupted
+
+    lines = request_lines()
+    inputs = SimpleNamespace(readline=lambda _limit: next(lines, ''))
+    worker = HadesTimeWarpWorker(transport=transport)
+    with (
+        patch.object(time_warp_worker, 'HadesTimeWarpWorker', return_value=worker),
+        patch.object(sys, 'stdin', inputs),
+        patch.object(sys, 'stdout', replies),
+    ):
+        assert time_warp_worker.main() == 0
+    return [json.loads(line) for line in replies.getvalue().splitlines()]
+
+
+def test_speed_only_worker_restores_confirmed_speed_on_eof():
+    target = SpeedOnlyMemoryTransport()
+    replies = run_speed_only_worker_until_eof(target, [
+        ('time_warp.set_speed', {'value': 2.5}),
+        ('time_warp.acknowledge_speed', None),
+    ])
+    assert replies[1]['result']['gameSpeed'] == 2.5
+    assert replies[2]['result'] == {'acknowledged': True}
+    scale_address = target.APP_PTR + APP_TIME_SCALE_OFFSET
+    assert (scale_address, struct.pack('<f', 2.5)) in target.writes
+    assert target.speed_at_detach == 1.0
+    assert target.detaches == 1
+
+
+def test_speed_only_worker_skips_eof_reset_without_owning_the_clock():
+    target = SpeedOnlyMemoryTransport()
+    scale_address = target.APP_PTR + APP_TIME_SCALE_OFFSET
+    target.memory[scale_address] = struct.pack('<f', 2.5)
+    target.memory[target.addresses[AUTO_RESET_SYMBOL]] = b'\x01'
+    replies = run_speed_only_worker_until_eof(target, [('time_warp.current_speed', {})])
+    assert replies[1]['result']['gameSpeed'] == 2.5
+    assert not target.writes
+    assert target.detaches == 1 and target.speed_at_detach == 2.5
+
+
+def test_speed_only_worker_skips_eof_reset_after_lost_speed_receipt():
+    target = SpeedOnlyMemoryTransport()
+    replies = run_speed_only_worker_until_eof(target, [
+        ('time_warp.set_speed', {'value': 2.5}),
+    ])
+    assert replies[1]['result']['gameSpeed'] == 2.5
+    assert not target.tainted and target.detaches == 1
+    assert target.speed_at_detach == 2.5
+
+
+def test_speed_only_worker_skips_eof_reset_after_unknown_write():
+    target = SpeedOnlyMemoryTransport()
+    replies = run_speed_only_worker_until_eof(target, [
+        ('time_warp.set_speed', {'value': 2.5}),
+        ('time_warp.acknowledge_speed', None),
+        ('time_warp.set_speed', {'value': 3.0}),
+    ])
+    assert replies[1]['result']['gameSpeed'] == 2.5
+    assert replies[3]['error']['code'] == 'outcome_unknown'
+    assert target.tainted and target.detaches == 1
+    assert target.speed_at_detach == 3.0
+
+
+def test_speed_only_worker_skips_eof_reset_after_vm_interruption():
+    target = SpeedOnlyMemoryTransport()
+    replies = run_speed_only_worker_until_eof(target, [
+        ('time_warp.set_speed', {'value': 2.5}),
+        ('time_warp.acknowledge_speed', None),
+    ], vm_interrupted=True)
+    assert replies[2]['result'] == {'acknowledged': True}
+    assert target.detaches == 1 and target.speed_at_detach == 2.5
+
+
+def test_backend_acknowledges_only_a_valid_speed_receipt():
+    target = SimpleNamespace(pid=42, executable='/fixture/Hades')
+    receipt = {'connected': True, 'pid': target.pid, 'gameSpeed': 2.5, 'speedReceipt': 'verified-operation'}
+    for valid in (True, False):
+        if not valid:
+            receipt = {**receipt, 'pid': target.pid + 1}
+        child = Mock(started=True)
+        child.request.side_effect = [
+            {'result': {'attached': True}},
+            {'result': receipt},
+            {'result': {'acknowledged': True}},
+        ]
+        warp = _SidecarTimeWarp(target, lambda: child)
+        if valid:
+            assert warp.set_speed(2.5) == 2.5
+            assert warp.pending_ack('time_warp.set_speed') == {
+                'sequence': 1, 'ackId': 'verified-operation', 'method': 'time_warp.set_speed',
+            }
+            assert child.request.call_args.args[0] == 'time_warp.set_speed'
+            warp.acknowledge()
+            assert warp.pending_ack('time_warp.set_speed') is None
+            assert child.request.call_args.args[:2] == (
+                'time_warp.acknowledge_speed', {'receipt': 'verified-operation'}
+            )
+        else:
+            try:
+                warp.set_speed(2.5)
+            except SidecarTerminalError as error:
+                assert error.outcome_unknown
+            else:
+                raise AssertionError('The Backend accepted a speed receipt from another PID')
+            assert [call.args[0] for call in child.request.call_args_list] == [
+                'attach_time_warp', 'time_warp.set_speed',
+            ]
+
+
+
+def test_direct_speed_acknowledgement_follows_durable_confirmation():
+    for fail_confirmation in (False, True):
+        with TemporaryDirectory(prefix='hades-speed-receipt-') as directory:
+            target = SpeedOnlyMemoryTransport()
+            worker = HadesTimeWarpWorker(transport=target)
+            recovery = HadesRecoveryJournal(Path(directory) / 'recovery.json')
+            children_calls = []
+
+            def request(method, params, **_options):
+                children_calls.append(method)
+                if method == 'time_warp.acknowledge_speed':
+                    stored = json.loads(recovery.path.read_text())
+                    assert stored['method'] == 'time_warp.set_speed'
+                    assert stored['outcome'] == 'confirmed'
+                    assert stored['receipt']['ackId'] == params['receipt']
+                return {'result': worker.dispatch(method, params)}
+
+            child = Mock(started=True)
+            child.request.side_effect = request
+            child.close.side_effect = worker.close
+            sidecar = DirectHadesSidecar(lambda: child)
+            sidecar.started = True
+            sidecar._transport.pid = target.pid
+            sidecar._transport.executable = '/fixture/Hades'
+            runtime = HadesRuntimeClient(sidecar=sidecar, recovery=recovery)
+            runtime.connected = True
+            runtime.pid = target.pid
+            runtime.process_identity = 'fixture-birth'
+            with (
+                patch.object(sidecar._transport, 'alive', return_value=True),
+                patch.object(
+                    recovery, 'confirm', wraps=recovery.confirm,
+                    side_effect=OSError('fixture could not record the result') if fail_confirmation else None,
+                ),
+            ):
+                if fail_confirmation:
+                    try:
+                        runtime.set_game_speed(2.5)
+                    except AdapterError as error:
+                        assert error.code == 'outcome_unknown'
+                    else:
+                        raise AssertionError('Speed confirmation unexpectedly succeeded')
+                    assert target.speed_at_detach == 2.5
+                    assert json.loads(recovery.path.read_text())['method'] == 'time_warp.set_speed'
+                else:
+                    assert runtime.set_game_speed(2.5) == 2.5
+                    assert not recovery.path.exists()
+                    sidecar.close()
+                    assert target.speed_at_detach == 1.0
+            assert children_calls[:2] == ['attach_time_warp', 'time_warp.set_speed']
+            assert children_calls[2:] == ([] if fail_confirmation else ['time_warp.acknowledge_speed'])
+
+test_speed_only_worker_restores_confirmed_speed_on_eof()
+test_speed_only_worker_skips_eof_reset_without_owning_the_clock()
+test_speed_only_worker_skips_eof_reset_after_lost_speed_receipt()
+test_speed_only_worker_skips_eof_reset_after_unknown_write()
+test_speed_only_worker_skips_eof_reset_after_vm_interruption()
+test_backend_acknowledges_only_a_valid_speed_receipt()
+test_direct_speed_acknowledgement_follows_durable_confirmation()
 
 
 transport = FakeTransport()

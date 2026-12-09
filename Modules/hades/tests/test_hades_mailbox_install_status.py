@@ -25,6 +25,7 @@ from games.hades.native_mailbox import (
     MH_MAGIC_64,
     _check_install_status,
     _raise_install_unreturned,
+    bootstrap_command_mailbox,
     install_command_mailbox,
     slice_uuid,
 )
@@ -197,8 +198,8 @@ def make_installer_transport(*, eval_fails=False, phase_byte=b"\x01"):
         def alive(self):
             return alive_flag[0]
 
-        def _boundary(self, *, entry_address=None, touch_focus=True):
-            events.append(("boundary", entry_address, touch_focus))
+        def _boundary(self, *, entry_address=None, touch_focus=True, require_lua=True):
+            events.append(("boundary", entry_address, touch_focus, require_lua))
             frame = types.SimpleNamespace(
                 EvaluateExpression=lambda *args: types.SimpleNamespace(
                     GetError=lambda: FakeError(eval_fails, "interrupted" if eval_fails else ""),
@@ -239,7 +240,7 @@ mb_ok = types.SimpleNamespace(path=Path("/tmp/slot"), generation_hi=1, generatio
                               poison=lambda: None, installed_in_target=lambda: ev_ok.append("installed"))
 install_command_mailbox(t_ok, fake_lldb, mb_ok, lib)
 assert ev_ok == [
-    ("boundary", 0x2c4b91, False),
+    ("boundary", 0x2c4b91, False, True),
     "installed",
     "stop",
     "delete_bp",
@@ -257,6 +258,14 @@ except AdapterError as error:
     assert error.code == "outcome_unknown" and error.presentation == "hades.error.luaInterrupted"
 else:
     raise AssertionError("interrupted install with phase=1 succeeded")
-assert t_int.vm_interrupted and ev_int == [("boundary", 0x2c4b91, False), "poison", "kill"], ev_int
+assert t_int.vm_interrupted and ev_int == [("boundary", 0x2c4b91, False, True), "poison", "kill"], ev_int
+
+
+t_cold, ev_cold = make_installer_transport()
+cold_lib = CommandMailboxLibrary(lib.path, lib.target_header_base, lib.installer, lib.main_update, 0x300100)
+bootstrap_command_mailbox(t_cold, fake_lldb, cold_lib, "/tmp/fixture/hades.sock")
+assert ev_cold == [
+    ("boundary", 0x2c4b91, False, False), "stop", "delete_bp", "restore_focus", "free",
+], ev_cold
 
 print("hades_mailbox_install_status_contract_ok")

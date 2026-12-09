@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import select
 import shlex
 import signal
 import subprocess
@@ -52,6 +53,22 @@ PROVISIONAL_BUDGET_SECONDS = LOCAL_MINIMUM_SECONDS
 GROUP_TERMINATION_GRACE_SECONDS = 2.0
 DIAGNOSTIC_TAIL_CHARACTERS = 4096
 DIAGNOSTIC_LINE_COUNT = 12
+
+
+def read_fixture_line(stream, *, deadline: float, description: str) -> str:
+    """Read an unbuffered line from a fixture pipe within its semantic deadline."""
+    line = bytearray()
+    fd = stream.fileno()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise AssertionError(f"{description} timed out. Partial output: {bytes(line)!r}")
+        byte = os.read(fd, 1)
+        if byte == b"\n":
+            return line.decode("utf-8")
+        if not byte:
+            raise AssertionError(f"{description} reached EOF. Partial output: {bytes(line)!r}")
+        line.extend(byte)
 
 
 class FixturePolicyError(RuntimeError):

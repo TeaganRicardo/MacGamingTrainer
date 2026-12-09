@@ -40,8 +40,9 @@ class JsonLineSidecarClient:
     Method names and payload semantics remain caller-owned. Core owns only
     process lifetime, request identity, bounded framing, reply timeout and the
     terminal distinction between known failure and outcome-unknown loss.
-    A child that owns native cleanup receives EOF on close/loss and must finish
-    that cleanup itself; the parent must not terminate it mid-cleanup.
+    A child that may own native cleanup after close/loss receives EOF and is
+    quarantined until exit. Callers with authoritative attachment state can
+    opt into bounded termination while no cleanup is pending.
     """
 
     def __init__(
@@ -54,6 +55,7 @@ class JsonLineSidecarClient:
         max_line_bytes=DEFAULT_MAX_LINE_BYTES,
         process_factory=subprocess.Popen,
         child_owns_cleanup=False,
+        child_cleanup_pending=None,
     ):
         if not command or any(not isinstance(part, str) or not part for part in command):
             raise ValueError("sidecar command must contain non-empty strings")
@@ -68,7 +70,12 @@ class JsonLineSidecarClient:
         self.max_line_bytes = max_line_bytes
         self._process_factory = process_factory
         self.child_owns_cleanup = child_owns_cleanup
+        # Existing cleanup-owning callers protect the whole child lifetime.
+        # An explicit initial state enables attachment tracking per worker.
+        self._initial_child_cleanup_pending = child_cleanup_pending
+        self._child_cleanup_pending = child_cleanup_pending is not False
         self._process = None
+        self._quarantined_process = None
         self._next_id = 1
         self._terminal_error = None
 
@@ -80,9 +87,28 @@ class JsonLineSidecarClient:
     def terminal(self):
         return self._terminal_error is not None
 
+    @property
+    def cleanup_quarantined(self):
+        """Whether the EOF-retired child could still hold native ownership."""
+        process = self._quarantined_process
+        if process is not None and process.poll() is None:
+            return True
+        self._quarantined_process = None
+        return False
+
+    def protect_child_cleanup(self):
+        """Before publishing a request that may acquire native ownership."""
+        self._child_cleanup_pending = True
+
+    def confirm_child_cleanup(self):
+        """After a trusted reply confirms release and no pending cleanup."""
+        self._child_cleanup_pending = False
+
     def start(self):
         if self._terminal_error is not None:
             raise self._terminal_error
+        if self._initial_child_cleanup_pending is not None and self.cleanup_quarantined:
+            raise SidecarStartError("sidecar is still releasing native ownership")
         if self.started:
             return
         if self._process is not None:
@@ -90,6 +116,7 @@ class JsonLineSidecarClient:
             # is in doubt. Reap it and allow a fresh process to be started.
             self._terminate_process()
         try:
+            self._child_cleanup_pending = self._initial_child_cleanup_pending is not False
             self._process = self._process_factory(
                 list(self.command),
                 cwd=self.cwd,
@@ -114,22 +141,25 @@ class JsonLineSidecarClient:
                 process.stdin.close()
         except (AttributeError, OSError):
             pass
-        if not self.child_owns_cleanup and process.poll() is None:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            if self.child_owns_cleanup and self._child_cleanup_pending:
+                self._quarantined_process = process
+            else:
                 try:
-                    process.kill()
+                    process.terminate()
                 except ProcessLookupError:
                     pass
                 try:
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    pass
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        process.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
         try:
             if process.stdout is not None:
                 process.stdout.close()
