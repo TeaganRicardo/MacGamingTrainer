@@ -2601,16 +2601,19 @@ final class Hades2TrainerModel: TrainerHostModel {
             return
         }
 
-        // Durable reset is transport-free. Resident teardown can reattach, so
-        // it belongs only to the verified target that still owns this quit.
+        // Reset durable intent even when the game is disconnected. Native
+        // teardown retains the attachment that was observed when quit began.
         let targetAtQuit = terminationTargetObservation ?? services.targetObservation
+        let pidAtQuit = pid
         sendBarrier(.resetDesired, title: "hades2.op.exitReset", announceSuccess: false) { [weak self] _ in
             guard let self else { completion(); return }
-            guard self.connected, self.services.targetObservation == targetAtQuit else {
+            guard self.connected, let pidAtQuit, self.pid == pidAtQuit,
+                  self.services.targetObservation == targetAtQuit else {
                 self.detachForTermination(completion: completion)
                 return
             }
-            self.sendBarrier(.disableAll, title: "hades2.op.exitCleanup", announceSuccess: false) { [weak self] _ in
+            self.sendBarrier(.disableAllOnQuit(attachedPID: pidAtQuit),
+                             title: "hades2.op.exitCleanup", announceSuccess: false) { [weak self] _ in
                 guard let self else { completion(); return }
                 self.detachForTermination(completion: completion)
             }

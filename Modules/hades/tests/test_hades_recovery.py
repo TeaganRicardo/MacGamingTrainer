@@ -652,3 +652,53 @@ with tempfile.TemporaryDirectory(prefix='hades-rejected-request-') as directory:
     assert request('same-lifetime', 'connect')['error']['code'] == 'restart_required'
     assert len(sidecar.calls) == before and journal.path.is_file()
 print('hades_request_errors_preserve_observed_connection_ok')
+
+# Quit cleanup keeps the attached Hades worker. It never discovers a
+# replacement when the old connection is lost, and an unknown result blocks
+# even a subsequent sidecar call to that process.
+for outcome in ('trusted', 'lost', 'unknown'):
+    with tempfile.TemporaryDirectory(prefix='hades-quit-owner-') as directory:
+        root = Path(directory)
+        journal = HadesRecoveryJournal(root / 'journal.json')
+
+        class QuitSidecar(Sidecar):
+            def request(self, method, params, **options):
+                if method == 'disable_all' and outcome == 'lost':
+                    self.calls.append((method, params))
+                    return {'error': {'code': 'not_connected', 'presentation': 'hades.error.notConnected'}}
+                if method in ('time_warp.current_speed', 'time_warp.set_speed'):
+                    self.calls.append((method, params))
+                    return {'result': {'connected': True, 'pid': 42, 'gameSpeed': params.get('value', 1.0)}}
+                return super().request(method, params, **options)
+
+        sidecar = QuitSidecar()
+        client = HadesRuntimeClient(sidecar, recovery=journal, identity=lambda _pid: 'birth-A')
+        context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {}, home=root)
+        install = root / 'Game.macOS'
+        adapter = HadesAdapter(context, runtime=client, locate_process=lambda: (42, str(install)))
+        assert adapter.dispatch('connect', {}, 'connect')['connected']
+        sidecar.calls.clear()
+        adapter.locate_process = lambda: (43, str(install))
+        sidecar.lose = outcome == 'unknown'
+
+        try:
+            adapter.dispatch('disable_all', {}, 'quit-cleanup')
+        except AdapterError as error:
+            assert error.code == ('not_connected' if outcome == 'lost' else 'outcome_unknown')
+        else:
+            assert outcome == 'trusted'
+        try:
+            assert adapter.dispatch('disconnect', {}, 'quit-detach')['connected'] is False
+        except AdapterError as error:
+            assert outcome == 'unknown' and error.code == 'restart_required'
+        else:
+            assert outcome != 'unknown'
+
+        expected = {
+            'trusted': ['disable_all', 'time_warp.set_speed', 'disconnect'],
+            'lost': ['disable_all', 'disconnect'],
+            'unknown': ['disable_all'],
+        }
+        assert [method for method, _ in sidecar.calls] == expected[outcome]
+        assert journal.path.exists() == (outcome == 'unknown')
+print('hades_quit_cleanup_owner_ok')

@@ -6,6 +6,7 @@ import TrainerCore
 /// domain request shapes and JSON parameter construction stay type-safe here.
 enum Hades2Request {
     case scan, status, observeStatus, reloadPreferences, disconnect, launch, disableAll, runtimeReset, resetDesired
+    case disableAllOnQuit(attachedPID: Int)
     case catalog(generation: String)
     case connect(probeRuntime: Bool, recoverLostAttach: Bool)
     case setDesired(feature: String, value: Any)
@@ -71,7 +72,7 @@ enum Hades2Request {
         case .connect(_, _): return .connect
         case .disconnect: return .disconnect
         case .launch: return .launch
-        case .disableAll: return .disableAll
+        case .disableAll, .disableAllOnQuit: return .disableAll
         case .runtimeReset: return .runtimeReset
         case .resetDesired: return .resetDesired
         case .setDesired: return .setDesired
@@ -149,6 +150,7 @@ enum Hades2Request {
 
     var params: [String: Any] {
         switch self {
+        case .disableAllOnQuit(let attachedPID): return ["attachedPid": attachedPID]
         case .catalog(let generation): return ["generation": generation]
         case .connect(let probeRuntime, let recoverLostAttach):
             return ["probeRuntime": probeRuntime, "recoverLostAttach": recoverLostAttach]

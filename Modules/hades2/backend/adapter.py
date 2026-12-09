@@ -1406,18 +1406,27 @@ class Hades2Adapter(GameAdapter):
             except PersistenceError as error:
                 teardown_persistence_error = error
                 logging.warning('Durable teardown reset failed; continuing runtime cleanup: %s', error)
-        if command in ('disable_all', 'cleanup') and not self.runtime.alive():
-            # Explicit teardown must never be faked. Reattach to the same live
-            # process so app exit / “全部关闭” can really clear resident hooks.
-            self.scan()
-            if not self.state.get('pid'):
-                clear_active(self.state)
-                self.state.update(connected=False, status='not_running')
-                if teardown_persistence_error is not None:
-                    raise teardown_persistence_error
-                return dict(self.state)
-            self._attach_runtime(self.state['pid'])
-            self.state['connected'] = True
+        runtime_params = dict(params or {})
+        if teardown:
+            runtime_alive = self.runtime.alive()
+            if command == 'disable_all' and 'attachedPid' in runtime_params:
+                # Quit owns the existing debugger attachment. Losing it after
+                # reset_desired must never trigger discovery and a new attach.
+                attached_pid = runtime_params.pop('attachedPid')
+                if type(attached_pid) is not int or self.runtime.pid != attached_pid or not runtime_alive:
+                    raise AdapterError('disconnected', 'hades2.error.notConnected')
+            if not runtime_alive:
+                # An explicit Disable All can clear resident hooks after a
+                # manual detach. The normal attach path verifies the target.
+                self.scan()
+                if not self.state.get('pid'):
+                    clear_active(self.state)
+                    self.state.update(connected=False, status='not_running')
+                    if teardown_persistence_error is not None:
+                        raise teardown_persistence_error
+                    return dict(self.state)
+                self._attach_runtime(self.state['pid'])
+                self.state['connected'] = True
         teardown_speed_error = None
         if teardown:
             try:
@@ -1427,7 +1436,6 @@ class Hades2Adapter(GameAdapter):
                 logging.warning('Time Warp teardown failed; continuing Lua cleanup: %s', error)
         reply = None
         try:
-            runtime_params = dict(params or {})
             if command == 'status':
                 self._last_status_boundary_duration = 0.0
                 self._last_status_json_duration = 0.0
