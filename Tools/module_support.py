@@ -18,7 +18,7 @@ from core.protocol import HOST_PROTOCOL_VERSION
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
-from build_inputs import runtime_source_files
+from build_inputs import runtime_source_files, source_tree_entries
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -65,6 +65,7 @@ class BuildRequirements:
     test_prerequisites: tuple = ()
     process_time_warp: bool = False
     lua_scripts: tuple = ()
+    python_runtime_stage: str = ''
 
 
 @dataclass(frozen=True)
@@ -369,6 +370,19 @@ def load_manifest(game_id: str) -> BuildManifest:
         if not entitlement_path.is_file() or module_dir not in entitlement_path.parents:
             raise ManifestError('entitlements must exist inside the selected game module.')
         entitlements = entitlement_path.relative_to(resolved_root).as_posix()
+    python_stage = ''
+    if 'pythonRuntimeStage' in req:
+        field = 'buildRequirements.pythonRuntimeStage'
+        relative = Path(_safe_relative_path(req['pythonRuntimeStage'], field))
+        candidate = module_dir / relative
+        tools = module_dir / 'tools'
+        if candidate.suffix != '.py' or tools not in candidate.parents:
+            raise ManifestError(f'{field} must be a Python script under the module tools directory.')
+        if candidate.resolve() != candidate or not candidate.is_file():
+            raise ManifestError(f'{field} must be a regular file without symlinks.')
+        if candidate not in source_tree_entries(resolved_root, tools):
+            raise ManifestError(f'{field} must be in the module build inputs.')
+        python_stage = candidate.relative_to(resolved_root).as_posix()
     requirements = BuildRequirements(
         lldb_python,
         debugger_entitlement,
@@ -376,6 +390,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         tuple(test_prerequisites),
         process_time_warp=process_time_warp,
         lua_scripts=tuple(lua_scripts),
+        python_runtime_stage=python_stage,
     )
 
     native_libraries = []
@@ -488,6 +503,8 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
             'entitlements': manifest.requirements.entitlements,
             **({'luaScripts': list(manifest.requirements.lua_scripts)} if manifest.requirements.lua_scripts else {}),
+            **({'pythonRuntimeStage': manifest.requirements.python_runtime_stage}
+               if manifest.requirements.python_runtime_stage else {}),
         },
         'appResources': [
             {'source': resource.source, 'destination': resource.destination}

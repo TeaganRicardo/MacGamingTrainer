@@ -1,0 +1,51 @@
+--- a/lldb/source/Plugins/InstrumentationRuntime/CMakeLists.txt
++++ b/lldb/source/Plugins/InstrumentationRuntime/CMakeLists.txt
+@@ -2,7 +2,10 @@
+
+ add_subdirectory(ASan)
+ add_subdirectory(ASanLibsanitizers)
+-add_subdirectory(BoundsSafety)
++option(LLDB_ENABLE_BOUNDS_SAFETY_RUNTIME "Probe loaded modules for Bounds Safety runtime symbols" ON)
++if(LLDB_ENABLE_BOUNDS_SAFETY_RUNTIME)
++  add_subdirectory(BoundsSafety)
++endif()
+ add_subdirectory(MainThreadChecker)
+ add_subdirectory(TSan)
+ add_subdirectory(UBSan)
+--- a/lldb/source/Plugins/Process/gdb-remote/GDBRemoteCommunicationClient.cpp
++++ b/lldb/source/Plugins/Process/gdb-remote/GDBRemoteCommunicationClient.cpp
+@@ -15,6 +15,7 @@
+ #include <optional>
+ #include <sstream>
+
++#include "lldb/Core/Module.h"
+ #include "lldb/Core/ModuleSpec.h"
+ #include "lldb/Host/HostInfo.h"
+ #include "lldb/Host/SafeMachO.h"
+@@ -4252,8 +4253,24 @@
+
+               addr_t symbol_load_addr = LLDB_INVALID_ADDRESS;
+               lldb_private::SymbolContextList sc_list;
+-              process->GetTarget().GetImages().FindSymbolsWithNameAndType(
+-                  ConstString(symbol_name), eSymbolTypeAny, sc_list);
++              Target &target = process->GetTarget();
++              if (symbol_name == "dispatch_queue_offsets" &&
++                  target.GetArchitecture().GetTriple().isOSDarwin()) {
++                // debugserver asks for a known libdispatch symbol. Avoid
++                // materializing unrelated symbol tables to resolve it.
++                ModuleSpec dispatch_spec(
++                    FileSpec("/usr/lib/system/libdispatch.dylib"));
++                if (ModuleSP dispatch =
++                        target.GetImages().FindFirstModule(dispatch_spec)) {
++                  if (const Symbol *offsets =
++                          dispatch->FindFirstSymbolWithNameAndType(
++                              ConstString(symbol_name), eSymbolTypeData))
++                    symbol_load_addr = offsets->GetLoadAddress(&target);
++                }
++              }
++              if (symbol_load_addr == LLDB_INVALID_ADDRESS)
++                target.GetImages().FindSymbolsWithNameAndType(
++                    ConstString(symbol_name), eSymbolTypeAny, sc_list);
+               for (const SymbolContext &sc : sc_list) {
+                 if (symbol_load_addr != LLDB_INVALID_ADDRESS)
+                   break;

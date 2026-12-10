@@ -452,7 +452,7 @@ while IFS= read -r runtime_code; do
     if file "$runtime_code" | grep -q 'Mach-O'; then
         codesign --force --sign - --timestamp=none "$runtime_code"
     fi
-done < <(find "$PYTHON_RESOURCES" -type f \( -name 'python3*' -o -name '*.so' -o -name '*.dylib' \) | sort)
+done < <(find "$PYTHON_RESOURCES" -type f \( -perm -0100 -o -name '*.so' -o -name '*.dylib' \) | sort)
 
 if [[ -n "$ENTITLEMENTS_REL" ]]; then
     ENTITLEMENTS="$GENERATED_DIR/product-entitlements.plist"

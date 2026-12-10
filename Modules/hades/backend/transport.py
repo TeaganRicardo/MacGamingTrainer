@@ -9,7 +9,7 @@ import time
 
 from core.adapter import AdapterError
 from . import config
-from .debugger_toolchain import import_hades_lldb
+from .debugger_toolchain import import_hades_lldb, packaged_hades_lldb
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
 from .native_mailbox import bootstrap_command_mailbox, install_command_mailbox, prepare_command_mailbox
@@ -36,14 +36,17 @@ class HadesLuaTransport:
         lldb.SBDebugger.Initialize()
         self.debugger = lldb.SBDebugger.Create()
         self.debugger.SetAsync(True)
-        for setting, value in (
+        settings = (
             ('symbols.enable-external-lookup', 'false'),
             ('target.preload-symbols', 'false'),
             # Rosetta's shared-cache fallback needs fewer remote reads with 4 KiB lines.
             ('target.process.memory-cache-line-size', '4096'),
             ('target.load-script-from-symbol-file', 'false'),
             ('symbols.load-on-demand', 'true'),
-        ):
+        )
+        if packaged_hades_lldb() is not None:
+            settings += (('script-lang', 'none'),)
+        for setting, value in settings:
             result = lldb.SBCommandReturnObject()
             self.debugger.GetCommandInterpreter().HandleCommand('settings set ' + setting + ' ' + value, result)
             if not result.Succeeded():
@@ -123,8 +126,17 @@ class HadesLuaTransport:
         self.detach()
         self.target = self.debugger.CreateTarget('')
         error = lldb.SBError()
+        started = time.monotonic()
         self.process = self.target.AttachToProcessWithID(self.listener, pid, error)
-        if error.Fail():
+        attach_ms = (time.monotonic() - started) * 1000
+        failed = error.Fail()
+        print(
+            f'HadesConnectTiming phase=debugger_attach pid={pid} elapsed_ms={attach_ms:.3f} '
+            f'outcome={"failed" if failed else "attached"}',
+            file=sys.stderr,
+            flush=True,
+        )
+        if failed:
             self.process = None
             raise failure('attach_denied', 'attachDenied', str(error))
         self.pid = pid

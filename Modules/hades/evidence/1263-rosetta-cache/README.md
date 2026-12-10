@@ -1,17 +1,37 @@
-# Optional Rosetta shared-cache lookup for Hades I (#1263)
+# Hades I fast Rosetta attach (#1263)
 
-The default Hades I worker still uses Xcode LLDB and the 4 KiB memory cache setting from #1262. Hades II is unchanged. This is an opt-in source preview for the owner's current Mac, not a new required toolchain.
+A Hades I or product build bundles the local Apple Silicon debugger when installed. The resulting App selects it in the standard Connect button. No launcher, environment variable, or checkout path is used at runtime. The build reports whether it bundled LLDB 23.1.7 or used Xcode LLDB. Hades II-only builds never include this runtime. The existing `MGT_HADES_LLDB_PYTHON` override remains available for debugger development.
 
-## What to build
+The debugger uses the normal LLDB attach API with Apple's installed Rosetta debugserver. The local cache patch indexes only a matching cache UUID; the attach-latency patch tries the known libdispatch symbol in its owning image before ordinary symbol resolution. The Hades I bundled worker also disables debugger script discovery. The transport, image loader, and game bootstrap are unchanged.
 
-[llvm-23.1.7-rosetta-cache.patch](llvm-23.1.7-rosetta-cache.patch) is the shared-cache portion of the local diagnostic against LLVM 23.1.7. When the standard local Rosetta debugger reports a cache UUID without a path, LLDB may look for the locally installed Rosetta cache and use it only after its existing cache indexer verifies that UUID. Remote targets and explicitly reported paths retain their ordinary handling. No alternate game loader, bootstrap modifications, runtime-library binaries, or special entitlement changes are included.
+## Provision once on Apple Silicon
 
-Apply the patch from the LLVM source root using git apply (first with --check) and build LLDB with its standard Python bindings; use the same Python executable/ABI configured for those bindings. Verify the source archive against the digest on the [LLVM release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7). Use your own trusted local build and install the LLDB module into that interpreter's normal site-packages. Verify that the interpreter can import lldb and create/destroy an SBDebugger before running the App. A binding import failure is reported as a debugger error; there is no silent change of toolchain in an already-started worker.
+The paired local LLVM 23.1.7 build targets current macOS on the owner's Mac. Use the upstream LLVM source archive and check its SHA-256 against the [release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7) (`dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c` for the source used here). Prepare arm64 dependency prefixes under `$DEPS` named `llvm` (23.1.7), `lldb` (upstream license), `zstd` (1.6.0), `z3` (5.5.0), and `xz` (5.8.5). Use a compatible Python 3.15, CMake, Ninja, and SWIG 4.5.1 with its library path available. `$MGT_REPO`, `$LLVM_SOURCE`, and `$LLDB_BUILD` are absolute paths to the checkout, extracted source root, and a separate build directory.
 
-## Select the preview
+```bash
+patchdir="$MGT_REPO/Modules/hades/evidence/1263-rosetta-cache"
+patches=("$patchdir/llvm-23.1.7-rosetta-cache.patch" "$patchdir/llvm-23.1.7-attach-latency.patch")
+(cd "$LLVM_SOURCE" && git apply --check "${patches[@]}" && git apply "${patches[@]}")
 
-Set MGT_HADES_LLDB_PYTHON to the absolute path of that local interpreter in the App's launch environment. Launch the App's executable from that environment. Leave it unset to use Xcode LLDB as usual. The selection is read once when a Hades I debugger worker is started, and does not affect Hades II or warm mailbox reconnect.
+cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+  -DLLVM_DIR="$DEPS/llvm/lib/cmake/llvm" -DClang_DIR="$DEPS/llvm/lib/cmake/clang" \
+  -DCMAKE_PREFIX_PATH="$DEPS/zstd;$DEPS/z3;$DEPS/xz" \
+  -DLLVM_LINK_LLVM_DYLIB=ON -DCLANG_LINK_CLANG_DYLIB=ON \
+  -DPython3_EXECUTABLE="$(command -v python3.15)" -DLLDB_PYTHON_EXE_RELATIVE_PATH=bin/python \
+  -DLLDB_ENABLE_PYTHON=ON -DLLDB_ENABLE_PYTHON_LIMITED_API=ON \
+  -DLLDB_ENABLE_DYNAMIC_SCRIPTINTERPRETERS=ON -DLLDB_ENABLE_BOUNDS_SAFETY_RUNTIME=OFF \
+  -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LUA=OFF
+cmake --build "$LLDB_BUILD" --target lldb lldb-python-scripts lldbPluginScriptInterpreterPython lldb-argdumper
 
-## Evidence boundaries
+cd "$MGT_REPO"
+python3.15 Modules/hades/tools/hades_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
+./build.sh --all
+```
 
-The combined diagnostic in [#1263](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1263) included additional symbol and expression changes and recorded successful 1.4–1.7 s live Connects. The numbers are not attributed to this cache-only PR. The current-Mac stock comparison was about 27.2 s to ready. First-reply crashes are tracked separately in #1267. Compare cache hit and cold attach to the 4 KiB baseline on the same host and keep Connect-to-ready separate from the debugger-only timing. Continue to treat a lost reply as unknown.
+The preparation command installs only relocatable libraries, bindings, and notices in `~/Library/Application Support/MacGamingTrainer/Toolchains/hades-lldb-23.1.7-arm64`. Later builds reuse that directory. They import and construct the debugger with the staged App's Python before publication. They sign the copied runtime along with the App. No LLVM build or network lookup is added to ordinary CI. To rebuild the toolchain, move the installed directory out of the way and rerun preparation.
+
+## Timing
+
+Measure fresh-process debugger attach and Connect-to-ready separately. The combined experimental App in [#1263](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1263) reported 0.811–0.833 s attach and 1.418–1.715 s to ready; it also tried changes to image loading and bootstrap that are not part of this default.
