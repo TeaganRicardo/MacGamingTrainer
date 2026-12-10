@@ -51,24 +51,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var pendingBlockingRequests = 0
     private var activeMaterialStatusRequestID: UUID?
     private var pendingRepeatableSpawns = 0
-    // A request that never reached the worker cannot replace acknowledged
-    // intent or the latest earlier request still in the queue.
-    private struct DesiredIntents<Value: Equatable>: Equatable {
-        struct Entry: Equatable {
-            let id: UUID
-            let value: Value
-        }
-        var acknowledged: Value
-        var pending: [Entry] = []
-        var visible: Value { pending.last?.value ?? acknowledged }
-
-        mutating func settle(_ id: UUID) -> Bool {
-            guard let index = pending.firstIndex(where: { $0.id == id }) else { return false }
-            pending.remove(at: index)
-            return true
-        }
-    }
-
     private struct BoonRarityIntent: Equatable {
         var target: String
         var forceLegendary: Bool
@@ -80,8 +62,8 @@ final class Hades2TrainerModel: TrainerHostModel {
             forceDuo = observed.forceDuo ?? forceDuo
         }
     }
-    private var pendingFeatureIntents: [Hades2FeatureKey: DesiredIntents<Bool>] = [:]
-    @ObservationIgnored private var pendingBoonRarity: DesiredIntents<BoonRarityIntent>?
+    private var pendingFeatureIntents: [Hades2FeatureKey: TrainerDesiredIntents<Bool>] = [:]
+    @ObservationIgnored private var pendingBoonRarity: TrainerDesiredIntents<BoonRarityIntent>?
     private struct PendingGameSpeedIntent {
         let requestID: UUID
         let value: Double
@@ -1591,7 +1573,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         // Desired state belongs to the trainer profile, not to the debugger
         // connection. Keep the UI intent editable while detached and let the
         // backend apply/replay it whenever the required resident owner becomes available.
-        let entry = DesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
         var completed = false
         send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature",
              completion: { [weak self] success in
@@ -1605,7 +1587,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         // Like speed, do not stage a request that was synchronously rejected.
         guard !completed else { return }
         var intents = pendingFeatureIntents[key] ?? .init(acknowledged: self[keyPath: key.modelKeyPath])
-        intents.pending.append(entry)
+        intents.enqueue(entry)
         pendingFeatureIntents[key] = intents
         self[keyPath: key.modelKeyPath] = intents.visible
     }
@@ -1957,7 +1939,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        let entry = DesiredIntents<BoonRarityIntent>.Entry(id: UUID(), value: .init(
+        let entry = TrainerDesiredIntents<BoonRarityIntent>.Entry(id: UUID(), value: .init(
             target: target, forceLegendary: forceLegendary, forceDuo: forceDuo
         ))
         var completed = false
@@ -1974,7 +1956,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         }
         guard !completed else { return }
         var intents = pendingBoonRarity ?? .init(acknowledged: boonRarityIntent)
-        intents.pending.append(entry)
+        intents.enqueue(entry)
         pendingBoonRarity = intents
         boonRarityIntent = intents.visible
     }
