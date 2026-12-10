@@ -392,6 +392,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             // but an explicit verified detach still settles for the same process.
             guard let self, self.connected, self.services.targetObservation == targetAtRequest,
                   reply.success, let result = reply.result, result["connected"] as? Bool == false else { return }
+            if let detachedPID = result["pid"] as? Int,
+               let expectedPID = targetAtRequest.processIdentifier, detachedPID != Int(expectedPID) { return }
             self.applyBackendPayload(result)
         }, operation: "host.disconnectGame")
     }
@@ -1536,8 +1538,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             }
             return .lifetime
         }
+        // Detached status and error snapshots can still describe a specific
+        // process. The request's current lifetime cannot attest to that PID.
+        if let identifier = payload["pid"] as? Int { return .process(identifier: identifier) }
         return connected || payload["lastRuntimeObservation"] != nil
-            ? .process(identifier: payload["pid"] as? Int) : .lifetime
+            ? .process(identifier: nil) : .lifetime
     }
 
     func applyStaleBackendPayload(_ payload: [String: Any]) {

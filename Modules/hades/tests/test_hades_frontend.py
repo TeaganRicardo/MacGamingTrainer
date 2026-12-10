@@ -410,6 +410,14 @@ for line in sys.stdin:
         state.update(fishingChance=30.0, chaosGateChance=25.0)
         (folder / "state.json").write_text(json.dumps(state))
         result = {**state, "profiles": profiles}
+    elif command == "save_profile" and params.get("name") == "__detached_pid_attribution_failure__":
+        emit({
+            "type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+            "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": False,
+            "error": {"code": "profile_write_failed", "presentation": "hades.error.profileWriteFailed"},
+            "state": {**state, "pid": 43},
+        })
+        continue
     elif command in ("list_profiles", "load_profile", "save_profile", "delete_profile"):
         if command == "save_profile" and params.get("name") == "Closing while saving":
             time.sleep(0.25)
@@ -1364,6 +1372,30 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.number(.gameSpeed))")
             }
             check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
+            // Begin the profile request after the monitor has found PID 44.
+            // The worker still holds a detached error snapshot about PID 43.
+            try modifyState {
+                $0["connected"] = false
+                $0["heroReady"] = false
+                $0["status"] = "disconnected"
+                $0["target"] = nil
+            }
+            model.refreshFromHost()
+            wait("detached status still identified PID 43") { !model.connected && !model.busy && model.pid == 43 }
+            try modifyState { $0["pid"] = 44 }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 2, processIdentifier: 44)
+            context!.targetMonitor.refresh()
+            check(model.pid == 44, "monitor did not install the replacement target")
+            var failedProfile: Bool?
+            model.saveProfile("__detached_pid_attribution_failure__") { failedProfile = $0 }
+            wait("profile refusal settled under PID 44") { failedProfile != nil && !model.busy }
+            check(failedProfile == false && model.pid == 44,
+                  "an old detached profile error installed PID \(String(describing: model.pid))")
+            var freshProfile: Bool?
+            model.saveProfile("Independent Profile") { freshProfile = $0 }
+            wait("independent profile reply settled") {
+                freshProfile == true && model.profiles.contains { $0.name == "Independent Profile" }
+            }
             print("hades_speed_drag_transition_ok")
             stopBackend()
             return
