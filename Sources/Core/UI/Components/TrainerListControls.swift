@@ -86,6 +86,8 @@ package struct TrainerSectionButton: View {
 package enum TrainerActionWidthRole {
     case automatic
     case compactRow
+    // Keep enough room for an item-specific or multi-item destructive action.
+    case managedRow
     case connection
     case sheet
 }
@@ -93,12 +95,13 @@ package enum TrainerActionWidthRole {
 private struct TrainerActionButtonLabel: View {
     let title: String
     let fillsWidth: Bool
+    var lineLimit: Int = 1
 
     // Labeled actions already describe their purpose. Core renders verb
     // buttons as text only; section icons and icon-only commands stay distinct.
     var body: some View {
         Text(title)
-            .lineLimit(1)
+            .lineLimit(lineLimit)
             .allowsTightening(true)
             .minimumScaleFactor(0.78)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
@@ -121,6 +124,8 @@ private struct TrainerActionWidthModifier: ViewModifier {
             }
         case .compactRow:
             content.frame(width: theme.compactActionWidth)
+        case .managedRow:
+            content.frame(width: TrainerManagedRowLayout.trailingActionWidth)
         case .connection:
             content.frame(width: theme.connectionActionWidth)
         case .sheet:
@@ -175,6 +180,7 @@ package struct TrainerSecondaryActionButton: View {
     let widthRole: TrainerActionWidthRole
     let helpText: String?
     let accessibilityLabel: String?
+    let role: ButtonRole?
     let action: () -> Void
 
     package init(
@@ -185,6 +191,7 @@ package struct TrainerSecondaryActionButton: View {
         widthRole: TrainerActionWidthRole = .automatic,
         helpText: String? = nil,
         accessibilityLabel: String? = nil,
+        role: ButtonRole? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -194,12 +201,17 @@ package struct TrainerSecondaryActionButton: View {
         self.widthRole = widthRole
         self.helpText = helpText
         self.accessibilityLabel = accessibilityLabel
+        self.role = role
         self.action = action
     }
 
     private var button: some View {
-        Button(action: action) {
-            TrainerActionButtonLabel(title: title, fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil))
+        Button(role: role, action: action) {
+            TrainerActionButtonLabel(
+                title: title,
+                fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil),
+                lineLimit: widthRole == .managedRow ? 2 : 1
+            )
         }
     }
 
