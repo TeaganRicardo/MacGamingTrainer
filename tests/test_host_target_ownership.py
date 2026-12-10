@@ -52,7 +52,6 @@ import SwiftUI
     }
     func disconnectFromHost() { fatalError("the fixture never connects to a process") }
     func refreshFromHost() { session.send("status", operation: "fixture.status") }
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
 }
 
 enum FixtureModule: TrainerGameModule {

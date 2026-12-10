@@ -212,38 +212,27 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             try session.start(
                 descriptor: services.descriptor,
                 backendScriptURL: backendScriptURL,
-                applyPayload: { [weak self] in self?.applyBackendPayload($0) },
+                applyPayload: { [weak model] in model?.applyBackendPayload($0) },
                 resetGameState: { [weak model, feedback = services.feedback] in
                     feedback.clearNotice()
                     model?.backendDidStop()
                 },
                 log: { logSink.append($0) },
-                backendLog: { logSink.append($0, source: "BACKEND") }
+                backendLog: { logSink.append($0, source: "BACKEND") },
+                unscopedBackendLog: { logSink.appendUnscopedBackend($0) },
+                targetPresence: { [weak services] in
+                    guard let observed = services?.targetObservation else { return (false, nil) }
+                    return (observed.isRunning, observed.processIdentifier.map(Int.init))
+                },
+                applyStalePayload: { [weak self] payload, isProcess in
+                    if isProcess { self?.connectionPolicy.retainTargetExitRefresh() }
+                    self?.model.applyStaleBackendPayload(payload)
+                }
             )
             return true
         } catch {
             // The session publishes the startup failure and records diagnostics.
             return false
-        }
-    }
-
-    private func applyBackendPayload(_ payload: [String: Any]) {
-        let current = services.targetObservation
-        let isCurrent: Bool
-        switch model.backendPayloadTarget(payload) {
-        case .independent:
-            isCurrent = true
-        case .lifetime:
-            isCurrent = session.activeRequestHasCurrentTargetObservation
-        case .process(let identifier):
-            isCurrent = session.activeRequestHasCurrentTargetObservation && current.isRunning
-                && (current.processIdentifier == nil || identifier == current.processIdentifier.map(Int.init))
-            if !isCurrent { connectionPolicy.retainTargetExitRefresh() }
-        }
-        if isCurrent {
-            model.applyBackendPayload(payload)
-        } else {
-            model.applyStaleBackendPayload(payload)
         }
     }
 
@@ -460,6 +449,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private func targetChanged(_ observed: TrainerTargetObservation) {
         let previous = services.targetObservation
         guard previous != observed else { return }
+        // Bytes already waiting in the worker pipe still belong to the old
+        // observation. Flush before rotating the sink; later retired bytes
+        // carry their request ID and stay out of the new bundle.
+        session.flushDiagnostics()
         services.targetObservation = observed
         // Already-admitted replies still settle during quit. Keep validating
         // their observations without scheduling any new lifecycle work.

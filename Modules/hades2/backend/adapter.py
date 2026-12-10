@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
+from core.reply_target import ScopedReply, reply_target
 from core.process_time_warp import ProcessTimeWarpError, time_warp_helper_path
 from core.runtime_recovery import ProcessLifetime
 from core.save_resolution import SaveProviderContext
@@ -1666,7 +1667,7 @@ class Hades2Adapter(GameAdapter):
             # A failed read-only probe cannot certify the live snapshot or
             # publish a receipt left over from a previous operation.
             return None
-        return self.state
+        return ScopedReply(self.state, reply_target(self.state, fallback="observation"))
 
     def install_path(self) -> Path:
         resolved = getattr(self, '_game_path', None)

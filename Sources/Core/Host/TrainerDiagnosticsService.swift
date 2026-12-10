@@ -110,10 +110,12 @@ package final class TrainerDiagnosticsService {
         )
     }
 
-    package func buildExportData(report: [String: Any]) throws -> Data {
+    package func buildExportData(
+        report: [String: Any], expectedTarget: (running: Bool, pid: Int?)? = nil
+    ) throws -> Data {
         session.flushDiagnostics()
         var payload = report
-        let snapshot = logSink.exportSnapshot()
+        let snapshot = logSink.exportSnapshot(expectedTarget: expectedTarget)
         payload["logs"] = snapshot.logs
         if !snapshot.warnings.isEmpty { payload["logWarnings"] = snapshot.warnings }
         if payload["gameID"] == nil { payload["gameID"] = descriptor.id }
@@ -127,10 +129,11 @@ package final class TrainerDiagnosticsService {
     package func exportReport(
         _ report: [String: Any],
         defaultFilename: String? = nil,
+        expectedTarget: (running: Bool, pid: Int?)? = nil,
         saveHandler: ExportSaveHandler? = nil
     ) {
         do {
-            let data = try buildExportData(report: report)
+            let data = try buildExportData(report: report, expectedTarget: expectedTarget)
             let filename = defaultFilename ?? self.defaultFilename
             let handler = saveHandler ?? Self.defaultSaveHandler
             handler(data, filename) { [feedback] outcome in

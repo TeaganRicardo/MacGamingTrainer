@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from core.diagnostics import DiagnosticReportBuilder
+from core.reply_target import ScopedReply, reply_target
 from core.target_probe import bounded_run
 from debugger.lldb_python import probe_worker_lldb
 
@@ -255,7 +256,8 @@ def build_diagnostics(adapter):
             add(key, f'hades2.diagnostics.check.{key}', True, json.dumps(observed, ensure_ascii=False, default=str))
         else:
             add(key, f'hades2.diagnostics.check.{key}', False, unavailable, status='unknown')
-    return report.build(
+    report_payload = report.build(
         module_protocol_version=adapter.module_protocol_version,
         state=dict(state),
     )
+    return ScopedReply(report_payload, reply_target(state, fallback="observation"))

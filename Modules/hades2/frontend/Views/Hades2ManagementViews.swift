@@ -53,7 +53,7 @@ struct Hades2DiagnosticsView: View {
             },
             busy: model.busy, canRefresh: enabled, canExport: enabled,
             error: hades2ManagementError(model, localization: localization),
-            actions: .init(refresh: model.runDiagnostics, export: model.exportDiagnostics,
+            actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
                 dismiss: { isPresented = false })
         )
     }

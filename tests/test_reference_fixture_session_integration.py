@@ -568,10 +568,10 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     fixtureMonitor.refresh()
     do { try FileManager.default.removeItem(at: gate) } catch { fail("could not release diagnostics reply") }
     guard waitUntil(2.0, { !model.busy
-        && context.feedback.notice?.text.key == "host.error.diagnosticsExport" }) else {
+        && context.feedback.notice?.text.key == "host.diagnostics.targetChanged" }) else {
         fail("rejected diagnostics export did not report failure (\(stage))")
     }
-    if savedStaleReport { fail("rejected diagnostics export reused an earlier report (\(stage))") }
+    if savedStaleReport || !model.diagnostics.isEmpty { fail("rejected diagnostics export reused an earlier report (\(stage))") }
 }
 rejectStaleDiagnosticsExport("before any report")
 model.runDiagnostics()
