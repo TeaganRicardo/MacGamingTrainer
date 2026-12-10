@@ -7,7 +7,7 @@ import sys
 from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
-from .debugger_toolchain import hades_debugger_python
+from .debugger_toolchain import hades_debugger_python, launch_hades_debugger_worker
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import (
     SIDECAR_CONNECT_TIMEOUT_SECONDS,
@@ -74,6 +74,7 @@ class HadesRuntimeClient:
             cwd=backend,
             env=environment,
             reply_timeout_seconds=SIDECAR_CONNECT_TIMEOUT_SECONDS,
+            process_factory=launch_hades_debugger_worker,
             child_owns_cleanup=True,
         )
 

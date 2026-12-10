@@ -5,9 +5,11 @@ from collections.abc import Mapping
 import importlib
 import os
 from pathlib import Path
+import subprocess
 import sys
 from types import ModuleType
 
+from core.adapter import AdapterError
 from debugger.lldb_python import import_sidecar_lldb
 
 _HADES_LLDB_PYTHON = 'MGT_HADES_LLDB_PYTHON'
@@ -18,14 +20,28 @@ def hades_debugger_python(environment: Mapping[str, str]) -> str | None:
     executable = environment.get(_HADES_LLDB_PYTHON)
     if not executable or sys.platform != 'darwin':
         return None
-    if not Path(executable).is_absolute():
-        raise ValueError(f'{_HADES_LLDB_PYTHON} must be an absolute path to a Python executable')
-    # Keep venv executables as named: resolving symlinks can leave their venv.
     return executable
+
+
+def launch_hades_debugger_worker(command, **options):
+    # Validate only when a worker is needed. Keep venv executables as named.
+    if not Path(command[0]).is_absolute():
+        raise OSError(f'{_HADES_LLDB_PYTHON} must be an absolute path to a Python executable')
+    return subprocess.Popen(command, **options)
 
 
 def import_hades_lldb(timeout: float) -> ModuleType:
     if hades_debugger_python(os.environ) is None:
         return import_sidecar_lldb(timeout)
     # The explicitly selected interpreter owns the version and ABI of this binding.
-    return importlib.import_module('lldb')
+    try:
+        binding = importlib.import_module('lldb')
+        if not hasattr(binding, 'SBDebugger'):
+            raise ImportError('the selected lldb module has no SBDebugger')
+    except Exception as error:
+        raise AdapterError(
+            'debugger_configuration',
+            'hades.error.debuggerStart',
+            diagnostic=f'{_HADES_LLDB_PYTHON}: {error}',
+        ) from error
+    return binding
