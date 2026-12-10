@@ -324,7 +324,7 @@ print('hades_transport_focus_ownership_ok')
 
 # The termination harness imports only Foundation, so it runs in the portable
 # lane; the macOS lanes execute tests marked MGT_PLATFORM = "macos".
-model = (ROOT / 'Modules/hades/frontend/HadesModule.swift').read_text()
+model = (ROOT / 'Modules/hades/frontend/HadesTrainerModel.swift').read_text()
 start = model.index('    func prepareForTermination(')
 termination = model[start:model.index('\n    private func send(', start)]
 swift = r'''

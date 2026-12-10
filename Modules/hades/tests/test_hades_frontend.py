@@ -569,6 +569,7 @@ for line in sys.stdin:
 HARNESS = r"""
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
@@ -1384,7 +1385,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let mapping = TrainerTimeWarpRow.defaultMapping
             let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
             func holdDrag(to position: Double) -> () -> Void {
-                let binding = HadesTrainerView(model: model).gameSpeedSliderValue
+                let binding = HadesCommonControlsSection(model: model).gameSpeedSliderValue
                 var drag = TrainerSliderDrag()
                 let current = mapping.position(for: model.number(.gameSpeed))
                 let pointer = geometry.x(at: position)
@@ -1745,10 +1746,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let stateBeforeExit = try Data(contentsOf: stateURL)
             let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
             let release = folder.appendingPathComponent("release-pre-reset-receipt")
-            var restoredOldRecovery = false
-            let recoveryChanges = model.$recoveryText.sink { token in
-                if token != nil { restoredOldRecovery = true }
-            }
             try setConnection(false, heroReady: false)
             model.refreshFromHost()
             wait("detached before the replacement connect") { !model.connected && !model.busy }
@@ -1771,13 +1768,19 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 $0["pid"] = nil
                 $0["status"] = "not_running"
             }
+            @MainActor final class RecoveryProbe { var changed = false }
+            let recoveryProbe = RecoveryProbe()
+            // The initial value is already nil; any observed transition would
+            // mean a stale recovery surfaced, even if it cleared immediately.
+            withObservationTracking {
+                _ = model.recoveryText
+            } onChange: {
+                MainActor.assumeIsolated { recoveryProbe.changed = true }
+            }
             try Data().write(to: release)
             wait("retired error and the automatic exit refresh settled") { !model.busy }
-            withExtendedLifetime(recoveryChanges) {
-                check(!restoredOldRecovery && model.recoveryText == nil,
-                      "a recovery-only error from the exited target restored Restart Required")
-            }
-            recoveryChanges.cancel()
+            check(!recoveryProbe.changed && model.recoveryText == nil,
+                  "a recovery-only error from the exited target restored Restart Required")
             try FileManager.default.removeItem(at: captured)
             try FileManager.default.removeItem(at: release)
             try stateBeforeExit.write(to: stateURL, options: .atomic)

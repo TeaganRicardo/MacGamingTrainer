@@ -11,7 +11,7 @@ struct HadesManagementUtilities: View {
 }
 
 struct HadesProfileManagerView: View {
-    @ObservedObject var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String {
@@ -37,7 +37,7 @@ struct HadesProfileManagerView: View {
 }
 
 struct HadesDiagnosticsView: View {
-    @ObservedObject var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String {
@@ -66,4 +66,34 @@ private func hadesManagementError(_ model: HadesTrainerModel, localization: Trai
     let token = model.observationIssue
         ?? TrainerTextToken(key: model.backendStatus.error, arguments: model.backendStatus.errorArguments)
     return token.key.isEmpty ? "" : localization.string(token)
+}
+
+struct HadesShortcutSettingsView: View {
+    @Bindable var model: HadesTrainerModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        TrainerShortcutSettingsView(
+            isPresented: $model.shortcutSettingsPresented,
+            entries: HadesWorkbenchCatalog.orderedShortcutActions.map { action in
+                TrainerShortcutSettingsEntry(
+                    id: action.rawValue,
+                    title: localization.string(action.key),
+                    icon: action.icon,
+                    chordText: model.shortcutText(action),
+                    isEditable: action != .disableAll
+                )
+            },
+            registrationFailure: model.shortcutRegistrationFailure,
+            editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
+            resetTitle: localization.localized("host.hotkeys.resetDefaults"),
+            onReset: model.resetShortcuts,
+            onAssign: { actionID, chord in
+                guard let action = HadesShortcutAction(rawValue: actionID) else {
+                    return .rejected(messageKey: "host.hotkeys.unrecognized")
+                }
+                return model.setShortcut(action, chord: chord)
+            }
+        )
+    }
 }

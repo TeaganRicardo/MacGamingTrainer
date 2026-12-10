@@ -1,0 +1,124 @@
+import SwiftUI
+import TrainerCore
+
+struct HadesValuesSection: View {
+    @Bindable var model: HadesTrainerModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    private enum EditField: Hashable {
+        case value(HadesHeroValue), feature(HadesFeature)
+    }
+
+    @State private var focusedField: EditField?
+    @State private var drafts = TrainerObservedDrafts<EditField>()
+
+    private static let heroValues: [HadesHeroValue] = [.health, .maxHealth, .money, .rerolls, .godGauge]
+    private static let multipliers = HadesFeature.allCases.filter {
+        !$0.isToggle && $0 != .gameSpeed && $0 != .moneyMultiplier && $0 != .resourceMultiplier
+    }
+
+    private func text(_ key: String) -> String { localization.string(key) }
+
+    var body: some View {
+        TrainerSection(
+            title: text(HadesWorkbenchSection.values.titleKey),
+            icon: HadesWorkbenchSection.values.icon
+        ) {
+            TrainerDisclosureButton(isExpanded: $model.numericControlsExpanded,
+                expandTitle: text("hades.section.expand"), collapseTitle: text("hades.section.collapse"))
+                .accessibilityIdentifier("hades.numericDisclosure")
+        } content: {
+            let observesHero = model.connected && model.heroReady
+            VStack(spacing: 0) {
+                TrainerMetricGrid {
+                    TrainerVitalMetricCard(
+                        title: text("hades.health"), icon: TrainerSemanticIcon.Concept.vitality, tint: .pink,
+                        current: draft(.value(.health)), maximum: draft(.value(.maxHealth)),
+                        focus: $focusedField, currentField: .value(.health),
+                        onCurrentCommit: model.workbenchCompletion(.value(.health), localization: localization),
+                        onMaximumCommit: model.workbenchCompletion(.value(.maxHealth), localization: localization),
+                        maximumField: .value(.maxHealth),
+                        locked: observesHero && model.healthLocked, editable: model.canMutate,
+                        onLock: { model.lockHealth(!model.healthLocked) }
+                    )
+                    TrainerAmountMetricCard(
+                        title: text("hades.money"), icon: TrainerSemanticIcon.Concept.currency, tint: .yellow,
+                        text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
+                        locked: observesHero && model.moneyLocked, editable: model.canMutate,
+                        lockEnabled: !model.isEnabled(.infiniteMoney),
+                        onLock: { model.lockMoney(!model.moneyLocked) },
+                        onCommit: model.workbenchCompletion(.value(.money), localization: localization)
+                    )
+                    TrainerAmountMetricCard(
+                        title: text("hades.rerolls"), icon: TrainerSemanticIcon.Concept.randomize, tint: theme.accent,
+                        text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
+                        locked: observesHero && model.rerollsLocked, editable: model.canMutate,
+                        lockEnabled: !model.isEnabled(.infiniteRerolls),
+                        onLock: { model.lockRerolls(!model.rerollsLocked) },
+                        onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
+                    )
+                    // God Gauge has no fixed lock: Full God Gauge covers it.
+                    TrainerCounterMetricCard(
+                        title: text("hades.godGauge"), icon: HadesWorkbenchIcon.godGauge, tint: theme.accent,
+                        text: draft(.value(.godGauge)), focus: $focusedField, focusValue: .value(.godGauge),
+                        detail: nil, onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
+                    )
+                }
+                .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
+                .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
+                TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+                    TrainerMetricGrid {
+                        ForEach(Self.multipliers) { feature in
+                            // Native units: multipliers are ×, additional dashes a count.
+                            TrainerCheatMultiplierCard(
+                                definition: feature.cheatDefinition,
+                                text: draft(.feature(feature)), focus: $focusedField, focusValue: .feature(feature),
+                                suffix: feature == .dashBonus ? "" : "×", editable: model.canEditIntent,
+                                onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
+                            )
+                            .environment(\.trainerUnavailableFieldHelp,
+                                model.intentUnavailableReason.map { localization.string($0) })
+                        }
+                    }
+                    .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
+                    .padding(.top, 12)
+                }
+            }
+        }
+        .trainerSectionTarget(HadesWorkbenchSection.values.id)
+        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.heroReady ? focusedField : nil)
+        .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
+        .onChange(of: model.runtimeOwnerGeneration) { _, _ in
+            var next = observedRuntimeDrafts
+            for (field, text) in drafts.values {
+                if case .feature = field { next[field] = text }
+            }
+            drafts.reset(to: next)
+            if case .some(.value(_)) = focusedField { focusedField = nil }
+        }
+        .onChange(of: model.profileDraftGeneration) { _, _ in
+            drafts.reset(to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature })
+            focusedField = nil
+        }
+    }
+
+    private var observedRuntimeDrafts: [EditField: String] {
+        Dictionary(uniqueKeysWithValues: Self.heroValues.map { value in
+            (.value(value), model.observed(value).map(HadesTrainerModel.displayText) ?? "")
+        })
+    }
+
+    private var observedFeatureDrafts: [EditField: String] {
+        Dictionary(uniqueKeysWithValues: Self.multipliers.map { feature in
+            (.feature(feature), HadesTrainerModel.displayText(model.number(feature)))
+        })
+    }
+
+    private var runtimeDraftGeneration: UInt64 {
+        model.runtimeOwnerGeneration &+ model.profileDraftGeneration
+    }
+
+    private func draft(_ field: EditField) -> Binding<String> {
+        $drafts.binding(field)
+    }
+}
