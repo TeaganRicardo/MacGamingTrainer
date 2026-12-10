@@ -459,7 +459,6 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             status = "waiting"
             scene = "main_menu"
             roomName = nil
-            activeFeatures = [:]
         case .runtimeReset:
             cancelPendingRunLogSettle()
             pendingRunReadySignal = false
@@ -469,7 +468,6 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             status = "waiting"
             scene = "loading"
             roomName = nil
-            activeFeatures = [:]
         case .roomTransitionStarted:
             cancelPendingRunLogSettle()
             pendingRunReadySignal = false
@@ -493,6 +491,9 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         runtimeOwnerGeneration &+= 1
         heroReady = false
         resourcesReady = false
+        // This map describes Hero, run and save-owned activity. Process Time
+        // Warp reports separately through the gameSpeed feature value.
+        activeFeatures = [:]
         canOpenSellTraits = false
     }
 

@@ -1733,8 +1733,14 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 check(model.feedback == nil, "feedback dismissal did not clear overlay")
             }
             try setConnection(true, heroReady: true)
+            try modifyState {
+                var desired = $0["features"] as? [String: Any] ?? [:]
+                desired["invincibility"] = true
+                $0["features"] = desired
+                $0["activeFeatures"] = ["invincibility": true]
+            }
             model.refreshFromHost()
-            wait("restored hero status") { !model.busy && model.canMutate }
+            wait("restored hero status") { !model.busy && model.canMutate && model.isActive(.invincibility) }
 
             // 1b. A native reset, room load or return to the main menu retires the
             // observed Hero, room and loaded save until a status reply verifies them.
@@ -1755,6 +1761,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 check(!model.canMutate && !model.canMutateResources && !model.canOpenSellTraitsAction
                       && !model.canSpawnReward && !model.canAcquireExactTrait,
                       "a native reset left the retired Hero, room or save actionable (\(scene))")
+                check(model.isEnabled(.invincibility) && !model.isActive(.invincibility),
+                      "a retired Hero's active effect survived or its desired setting was lost (\(scene))")
                 var rejections: [String] = []
                 let heroText = model.completeTextEdit(.value(.money), text: "999", changed: true, target: heroTarget,
                                                       runtimeOwnerGeneration: ownerGeneration) {
@@ -1775,7 +1783,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                       "a pre-reset control reached the game or claimed success (\(scene))")
                 model.refreshFromHost()
                 wait("status reply verified the Hero and loaded save again (\(scene))") {
-                    !model.busy && model.canMutate && model.canMutateResources
+                    !model.busy && model.canMutate && model.canMutateResources && model.isActive(.invincibility)
                 }
             }
             // Capture a known healthy reply before the reset, then make it
