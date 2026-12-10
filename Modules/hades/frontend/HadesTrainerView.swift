@@ -387,13 +387,14 @@ struct HadesTrainerView: View {
                        icon: HadesWorkbenchSection.boons.icon) {
             boonRarityPanel
             HadesCurrentTraitsPanel(model: model)
-            TrainerLabeledControlRow(
-                title: text("hades.purgingPool"),
-                icon: HadesWorkbenchIcon.purge,
+            let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
+            TrainerCheatOneShotRow(
+                definition: definition,
                 tint: model.canOpenSellTraitsAction ? theme.accent : theme.inactive,
                 emphasized: model.canOpenSellTraitsAction
             ) {
-                TrainerShortcutBadgeSlot(text: model.shortcutText(.openSellTraits))
+                TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(HadesShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
+            } actionButton: {
                 TrainerSecondaryActionButton(
                     title: text("hades.open"),
                     enabled: model.canOpenSellTraitsAction,
@@ -1012,17 +1013,15 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                 alignment: .trailing
             )
 
-            Button(role: .destructive) {
-            } label: {
-                Label(text("hades.remove"), systemImage: TrainerSemanticIcon.Action.remove)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .frame(width: TrainerManagedRowLayout.trailingActionWidth)
-            .disabled(true)
-            .help(unavailableHelp ?? "")
+            TrainerSecondaryActionButton(
+                title: text("hades.remove"),
+                enabled: false,
+                widthRole: .managedRow,
+                helpText: unavailableHelp,
+                role: .destructive,
+                action: {}
+            )
+            .accessibilityIdentifier("hades.currentTrait.remove")
         }
         .frame(
             width: TrainerManagedRowLayout.trailingControlsWidth(
@@ -1119,6 +1118,7 @@ private struct HadesCurrentTraitRow: View {
                         enabled: model.canMutate && trait.canEdit && entry?.supportsLevel != false,
                         onEditingChanged: { active in if active { owner = model.target } },
                         onCommit: { completion in
+                            guard completion.changed else { return completion.text }
                             guard let amount = Int(completion.text), (1...100).contains(amount) else {
                                 return completion.rejected(message: text("hades.error.invalidValue"))
                             }
@@ -1179,22 +1179,16 @@ private struct HadesCurrentTraitRow: View {
                     alignment: .trailing
                 )
 
-                Button(role: .destructive) {
+                TrainerSecondaryActionButton(
+                    title: removalLabel,
+                    enabled: model.canMutate && trait.canRemove,
+                    widthRole: .managedRow,
+                    helpText: unavailableHelp,
+                    role: .destructive
+                ) {
                     model.removeTrait(trait)
-                } label: {
-                    Label {
-                        Text(removalLabel)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
-                    } icon: {
-                        Image(systemName: TrainerSemanticIcon.Action.remove)
-                    }
                 }
-                .buttonStyle(.bordered)
-                .frame(width: TrainerManagedRowLayout.trailingActionWidth)
-                .disabled(!model.canMutate || !trait.canRemove)
-                .help(unavailableHelp ?? "")
+                .accessibilityIdentifier("hades.currentTrait.remove")
             }
             .frame(
                 width: TrainerManagedRowLayout.trailingControlsWidth(

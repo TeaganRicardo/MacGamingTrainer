@@ -534,10 +534,9 @@ struct Main {
                 .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
             window.contentView = host
             defer { window.close() }
-            func currentPopup(_ view: NSView) -> NSPopUpButton? {
-                if let button = view as? NSPopUpButton,
-                   button.accessibilityIdentifier() == "hades2.worldActions.currentExit" { return button }
-                return view.subviews.lazy.compactMap(currentPopup).first
+            func exitPopup(_ view: NSView, id: String) -> NSPopUpButton? {
+                if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
+                return view.subviews.lazy.compactMap { exitPopup($0, id: id) }.first
             }
             func checkLabel(_ label: NSAttributedString?, prefix: String, reward: String) {
                 guard let label, label.string.hasPrefix(prefix + " · "), label.string.hasSuffix(" · " + reward),
@@ -553,9 +552,10 @@ struct Main {
             let before = loggedCommands(at: logURL).count
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
+                model.selectedWorldExitTarget = "combat>RoomMoneyDrop"
                 host.layoutSubtreeIfNeeded()
                 pump(0.10)
-                guard let popup = currentPopup(host), popup.isEnabled, !popup.pullsDown,
+                guard let popup = exitPopup(host, id: "hades2.worldActions.currentExit"), popup.isEnabled, !popup.pullsDown,
                       let first = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:1" }),
                       let second = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:2" }),
                       let action = second.action else {
@@ -565,6 +565,13 @@ struct Main {
                 let reward = localization.string("hades2.reward.RoomMoneyDrop")
                 checkLabel(first.attributedTitle, prefix: name, reward: reward)
                 checkLabel((popup.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle, prefix: name, reward: reward)
+                let target = exitPopup(host, id: "hades2.worldActions.target")
+                let room = localization.string("hades2.worldActions.route.combat")
+                let warning = localization.string("hades2.worldActions.unavailable.reward_not_available")
+                let targetTitle = (target?.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle
+                checkLabel(targetTitle, prefix: room, reward: reward + " · ⚠︎ " + warning)
+                check(target?.accessibilityValue() as? String == targetTitle?.string,
+                      "closed Target lost its complete accessible title")
                 check(first.state == .on && popup.accessibilityValue() as? String == first.title,
                       "Current Exit did not preserve selection and accessible full text")
                 check(NSApp.sendAction(action, to: second.target, from: second)
