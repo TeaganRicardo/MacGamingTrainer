@@ -43,7 +43,12 @@ struct Hades2ChaosGatePanel: View {
                     ? text("hades2.chaosGate.unavailable.scene")
                     : text("hades2.chaosGate.generateHelp")),
             canGenerate: model.canGenerateChaosGate,
-            onGenerate: { _ = model.generateChaosGate() }
+            onGenerate: { _ = model.generateChaosGate() },
+            currentActionOwner: {
+                model.chaosGateTarget?.scopeToken.map {
+                    .init(scopeToken: $0, editGeneration: model.editGeneration)
+                }
+            }
         )
         .trainerGroupedRows()
         .environment(\.trainerDraftGeneration, generation)

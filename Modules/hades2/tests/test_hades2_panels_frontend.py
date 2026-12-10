@@ -37,7 +37,10 @@ for line in sys.stdin:
   assert set(req['params']) == {'probability'}
   probability = req['params']['probability']
  state = {'connected': True, 'status': 'ready', 'scene': 'run',
-          'chaosGateProbability': probability, 'gatheringProbabilities': {'mining': 25}}
+          'chaosGateProbability': probability, 'gatheringProbabilities': {'mining': 25},
+          'chaosGateTarget': {'available': True, 'scopeToken': 'observed-chaos'}}
+ if req['command'] == 'generate_chaos_gate':
+  assert req['params'] == {'scopeToken': 'observed-chaos'}
  if req['command'] == 'status': state.pop('chaosGateProbability')
  if req['command'] == 'reset_desired': probability = None; state['chaosGateProbability'] = None
  print(json.dumps({'type': 'result', 'id': req['id'], 'protocolVersion': 6, 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__,
@@ -107,10 +110,12 @@ for raw in sys.stdin:
   if value is None: probabilities.pop(family, None)
   else: probabilities[family] = value
  elif req['command'] == 'generate_gathering':
-  assert req['params'] == {'family': 'flora', 'scopeToken': 'observed-flora'}
-  generated = req['id']
-  state['gatheringTargets']['flora'] = {'available': False, 'reason': 'hades2.gathering.unavailable.existing'}
-  state['lastAction'] = {'requestId': generated, 'command': 'generate_gathering', 'outcome': 'completed'}
+  family = req['params']['family']
+  assert family in ('flora', 'mining') and req['params']['scopeToken'] == 'observed-' + family
+  if family == 'flora':
+   generated = req['id']
+   state['gatheringTargets']['flora'] = {'available': False, 'reason': 'hades2.gathering.unavailable.existing'}
+  state['lastAction'] = {'requestId': req['id'], 'command': 'generate_gathering', 'outcome': 'completed'}
  elif req['command'] == 'status' and generated:
   state['status'] = 'restart_required'
   state['gatheringTargets'] = {}
@@ -170,6 +175,103 @@ private func wait(_ predicate: () -> Bool) {
     check(predicate(), "worker/model did not reach expected state")
 }
 
+@MainActor
+func verifyPairedOccurrence<Panel: View>(
+    _ panel: Panel, worker: URL, localization: TrainerLocalizationStore,
+    fieldLabel: String, generateLabel: String, editCommand: String, generateCommand: String,
+    idle: () -> Bool
+) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    app.finishLaunching()
+    let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 1000, height: 440),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: panel.environmentObject(localization)
+        .trainerTheme(.standard).trainerDismissTextEditingOnClickAway())
+    window.contentView = host
+    defer { window.close() }
+    window.orderBack(nil)
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    enableNativeAccessibility()
+
+    func inputField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityLabel() == fieldLabel { return field }
+        return view.subviews.lazy.compactMap(inputField).first
+    }
+    func generateButton() -> NativeAccessibilityControl? {
+        host.layoutSubtreeIfNeeded()
+        return namedNativeControl(host, role: "AXButton", name: generateLabel)
+    }
+    wait { generateButton()?.enabled == true && inputField(host)?.isEnabled == true }
+    let input = inputField(host)!
+    var eventNumber = 0
+    func click(releaseOutside: Bool = false) {
+        guard let control = generateButton(), control.enabled, !control.frame.isEmpty else {
+            fatalError("Generate missing from native panel")
+        }
+        eventNumber += 1
+        let start = window.convertPoint(fromScreen: NSPoint(x: control.frame.midX, y: control.frame.midY))
+        let now = ProcessInfo.processInfo.systemUptime
+        func send(_ type: NSEvent.EventType, _ point: CGPoint) {
+            app.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1, pressure: 1)!)
+        }
+        send(.leftMouseDown, start)
+        let end = releaseOutside ? NSPoint(x: 2, y: 2) : start
+        if releaseOutside { send(.leftMouseDragged, end) }
+        send(.leftMouseUp, end)
+        pump()
+    }
+    func fieldEditor() -> NSTextView {
+        if input.currentEditor() == nil {
+            check(window.makeFirstResponder(input), "could not focus probability input")
+        }
+        return input.currentEditor() as! NSTextView
+    }
+    func enter(_ value: String) {
+        let editor = fieldEditor()
+        editor.insertText(value, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        check(editor.string == value, "native probability field did not retain input")
+        pump()
+    }
+    let trace = worker.deletingPathExtension().appendingPathExtension("trace")
+    func wire() -> [[String: Any]] {
+        let logged = (try? String(contentsOf: trace, encoding: .utf8)) ?? ""
+        return logged.split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+    }
+    let before = wire().count
+    enter("101")
+    click()
+    check(input.accessibilityHelp() == localization.string("hades2.input.invalid"),
+          "invalid paired edit did not report validation")
+    check(wire().count == before && idle(), "invalid probability still generated")
+
+    enter("27")
+    click(releaseOutside: true)
+    check(wire().count == before && idle() && input.currentEditor()?.string == "27",
+          "pointer release outside the paired action committed or generated")
+    let editor = fieldEditor()
+    editor.setMarkedText("28", selectedRange: NSRange(location: 2, length: 0),
+                         replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    check(editor.hasMarkedText(), "fixture could not mark probability composition")
+    click()
+    check(wire().count == before && idle() && editor.hasMarkedText(),
+          "Generate committed or interrupted marked probability text")
+    editor.unmarkText()
+
+    enter("26")
+    click()
+    wait { idle() && wire().count == before + 2 }
+    let commands = Array(wire().dropFirst(before))
+    check(commands.compactMap { $0["command"] as? String } == [editCommand, generateCommand],
+          "one native click did not edit then generate exactly once")
+    check((commands[0]["params"] as? [String: Any])?["probability"] as? Double == 26,
+          "Generate used the wrong probability draft")
+}
+
 enum ChaosGateJourney {
     @MainActor static func run(_ args: [String]) throws {
         let python = URL(fileURLWithPath: args[1])
@@ -227,6 +329,11 @@ enum ChaosGateJourney {
         for invalid: Any in [true, -1, 101, Double.nan, Double.infinity, "25"] {
             check(Hades2StatePatch(["chaosGateProbability": invalid]).chaosGateProbability.value == nil, "invalid probability decoded")
         }
+        verifyPairedOccurrence(Hades2ChaosGatePanel(model: model), worker: worker, localization: localization,
+            fieldLabel: localization.string("hades2.chaosGate.probability") + " " + localization.string("hades2.gathering.percent"),
+            generateLabel: localization.string("hades2.chaosGate.probability") + " " + localization.string("hades2.chaosGate.generate"),
+            editCommand: "set_chaos_gate_desired", generateCommand: "generate_chaos_gate",
+            idle: { !model.busy && model.canAcceptRuntimeAction })
         session.stop(suppressTerminationError: true)
         print("hades2_chaos_gate_frontend_ok")
     }
@@ -410,6 +517,12 @@ enum GatheringJourney {
         check(!Hades2StatePatch([:]).gatheringTargets.isPresent, "sparse envelope cleared observation")
         check(Hades2StatePatch(["gatheringTargets": ["flora": ["available": true, "scopeToken": ""]]]).gatheringTargets.value?[.flora] == nil, "invalid scope became actionable")
         check(Hades2StatePatch(["gatheringProbabilities": ["flora": 101]]).gatheringProbabilities.value == nil, "invalid probability decoded")
+        let title = localization.string(Hades2GatheringFamily.mining.titleKey)
+        verifyPairedOccurrence(Hades2GatheringPanel(model: model), worker: worker, localization: localization,
+            fieldLabel: title + " " + localization.string("hades2.gathering.percent"),
+            generateLabel: title + " " + localization.string("hades2.gathering.generate"),
+            editCommand: "set_gathering_desired", generateCommand: "generate_gathering",
+            idle: { !model.busy && model.canAcceptRuntimeAction })
         model.refreshFromHost()
         wait { !model.busy && model.status == "restart_required" }
         check(model.errorText.key == "hades2.receipt.outcomeUnknown" && !model.canGenerateGathering(.flora), "uncertain generation lost restart instruction or stayed actionable")
@@ -535,6 +648,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             *sources,
         ],
         output=binary,
