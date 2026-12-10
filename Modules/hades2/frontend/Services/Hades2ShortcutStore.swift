@@ -149,11 +149,13 @@ struct Hades2ShortcutStore {
         return result
     }
 
-    private static func compatibleVersions(in defaults: UserDefaults) -> (stored: Int, legacy: Int)? {
+    private static func compatibleVersions(in defaults: UserDefaults) -> (stored: Int, legacy: Int?)? {
         guard let stored = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: layoutVersionKey),
-              stored <= currentLayoutVersion,
-              let legacy = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: legacyLayoutVersionKey),
-              legacy <= lastLegacyLayoutVersion else { return nil }
+              stored <= currentLayoutVersion else { return nil }
+        let legacy = TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: legacyLayoutVersionKey)
+            .flatMap { $0 <= lastLegacyLayoutVersion ? $0 : nil }
+        // The current namespace needs no migration from an obsolete store.
+        guard stored == currentLayoutVersion || legacy != nil else { return nil }
         return (stored, legacy)
     }
 
@@ -162,12 +164,13 @@ struct Hades2ShortcutStore {
         if versions.stored < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
-        removeLegacyAndRetiredKeys(defaults)
+        if versions.legacy != nil { removeLegacyAndRetiredKeys(defaults) }
     }
 
     private static func migrateHistoricalOverrides(_ defaults: UserDefaults) -> [ShortcutAction: HotkeyChord]? {
-        guard let (storedVersion, legacyVersion) = compatibleVersions(in: defaults),
-              storedVersion < currentLayoutVersion else { return nil }
+        guard let versions = compatibleVersions(in: defaults),
+              versions.stored < currentLayoutVersion, let legacyVersion = versions.legacy else { return nil }
+        let storedVersion = versions.stored
         if storedVersion >= 7 {
             // Version 7+ already promoted overrides to `hades2.shortcut.action.*`. Never let
             // leftover unprefixed keys or stale v1-v5 markers overwrite or wipe committed v7+ bindings.
