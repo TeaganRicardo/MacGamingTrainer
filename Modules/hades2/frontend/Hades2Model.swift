@@ -51,12 +51,37 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var pendingBlockingRequests = 0
     private var activeMaterialStatusRequestID: UUID?
     private var pendingRepeatableSpawns = 0
-    private struct PendingFeatureIntent: Equatable {
-        let requestID: UUID
-        let enabled: Bool
+    // A request that never reached the worker cannot replace acknowledged
+    // intent or the latest earlier request still in the queue.
+    private struct DesiredIntents<Value: Equatable>: Equatable {
+        struct Entry: Equatable {
+            let id: UUID
+            let value: Value
+        }
+        var acknowledged: Value
+        var pending: [Entry] = []
+        var visible: Value { pending.last?.value ?? acknowledged }
+
+        mutating func settle(_ id: UUID) -> Bool {
+            guard let index = pending.firstIndex(where: { $0.id == id }) else { return false }
+            pending.remove(at: index)
+            return true
+        }
     }
-    private var pendingFeatureIntents: [Hades2FeatureKey: PendingFeatureIntent] = [:]
-    @ObservationIgnored private var pendingBoonRarityRequestID: UUID?
+
+    private struct BoonRarityIntent: Equatable {
+        var target: String
+        var forceLegendary: Bool
+        var forceDuo: Bool
+
+        mutating func apply(_ observed: Hades2BoonRaritySnapshot) {
+            target = observed.target ?? target
+            forceLegendary = observed.forceLegendary ?? forceLegendary
+            forceDuo = observed.forceDuo ?? forceDuo
+        }
+    }
+    private var pendingFeatureIntents: [Hades2FeatureKey: DesiredIntents<Bool>] = [:]
+    @ObservationIgnored private var pendingBoonRarity: DesiredIntents<BoonRarityIntent>?
     private struct PendingGameSpeedIntent {
         let requestID: UUID
         let value: Double
@@ -916,8 +941,12 @@ final class Hades2TrainerModel: TrainerHostModel {
     func backendDidStop() {
         resetTargetObservation()
         services.feedback.clearNotice()
+        for (key, intents) in pendingFeatureIntents {
+            self[keyPath: key.modelKeyPath] = intents.acknowledged
+        }
         pendingFeatureIntents.removeAll()
-        pendingBoonRarityRequestID = nil
+        if let pendingBoonRarity { boonRarityIntent = pendingBoonRarity.acknowledged }
+        pendingBoonRarity = nil
         pendingGameSpeedIntents.removeAll()
         pendingRunReadySignal = false
         noticeToken = nil
@@ -1250,16 +1279,28 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let locks = patch.desiredLocks { desiredLocks = locks }
         if let desired = patch.desiredFeatures {
             for (key, value) in desired {
-                // A reply for an earlier hotkey must not overwrite a newer
-                // locally accepted target while it is still queued.
-                self[keyPath: key.modelKeyPath] = pendingFeatureIntents[key]?.enabled ?? value
+                if var intents = pendingFeatureIntents[key] {
+                    intents.acknowledged = value
+                    pendingFeatureIntents[key] = intents
+                } else {
+                    self[keyPath: key.modelKeyPath] = value
+                }
             }
         }
         if let value = patch.gameSpeed { acknowledgedGameSpeed = value }
         if let value = patch.damageMultiplier { damageMultiplier = value }
         if let value = patch.moneyMultiplier { moneyMultiplier = value }
         if let value = patch.resourceMultiplier { resourceMultiplier = value }
-        if let rarity = patch.boonRarity, pendingBoonRarityRequestID == nil { applyBoonRarity(rarity) }
+        if let rarity = patch.boonRarity {
+            if var intents = pendingBoonRarity {
+                intents.acknowledged.apply(rarity)
+                pendingBoonRarity = intents
+            } else {
+                var observed = boonRarityIntent
+                observed.apply(rarity)
+                boonRarityIntent = observed
+            }
+        }
         if patch.chaosGateProbability.isPresent { chaosGateProbability = patch.chaosGateProbability.value }
         if patch.gatheringProbabilities.isPresent { gatheringProbabilities = patch.gatheringProbabilities.value ?? [:] }
     }
@@ -1416,10 +1457,15 @@ final class Hades2TrainerModel: TrainerHostModel {
         services.feedback.closeDetails()
     }
 
-    private func applyBoonRarity(_ rarity: Hades2BoonRaritySnapshot) {
-        if let value = rarity.target { boonRarityTarget = value }
-        if let value = rarity.forceLegendary { boonForceLegendary = value }
-        if let value = rarity.forceDuo { boonForceDuo = value }
+    private var boonRarityIntent: BoonRarityIntent {
+        get {
+            BoonRarityIntent(target: boonRarityTarget, forceLegendary: boonForceLegendary, forceDuo: boonForceDuo)
+        }
+        set {
+            boonRarityTarget = newValue.target
+            boonForceLegendary = newValue.forceLegendary
+            boonForceDuo = newValue.forceDuo
+        }
     }
 
     private func applyStat(
@@ -1538,28 +1584,22 @@ final class Hades2TrainerModel: TrainerHostModel {
         // Desired state belongs to the trainer profile, not to the debugger
         // connection. Keep the UI intent editable while detached and let the
         // backend apply/replay it whenever the required resident owner becomes available.
-        self[keyPath: key.modelKeyPath] = value
-        let requestID = UUID()
-        pendingFeatureIntents[key] = PendingFeatureIntent(requestID: requestID, enabled: value)
-        var rejectedObservedValue: Bool?
-        send(.setDesired(feature: key.rawValue, value: value),
-             title: "hades2.op.updateFeature",
-             onReply: { reply in
-                 if !reply.success, let state = reply.state {
-                     rejectedObservedValue = Hades2StatePatch(state).desiredFeatures?[key]
-                 }
-             }) { [weak self] success in
-            if let self, self.pendingFeatureIntents[key]?.requestID == requestID {
-                self.pendingFeatureIntents.removeValue(forKey: key)
-                // The failure-state payload has already been projected while
-                // the optimistic intent was protected. Use its confirmed value
-                // only for this failed request; never rollback a newer intent.
-                if !success, let observed = rejectedObservedValue {
-                    self[keyPath: key.modelKeyPath] = observed
-                }
+        let entry = DesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        var completed = false
+        send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature") { [weak self] success in
+            completed = true
+            if let self, var intents = self.pendingFeatureIntents[key], intents.settle(entry.id) {
+                self[keyPath: key.modelKeyPath] = intents.visible
+                self.pendingFeatureIntents[key] = intents.pending.isEmpty ? nil : intents
             }
             completion?(success)
         }
+        // Like speed, do not stage a request that was synchronously rejected.
+        guard !completed else { return }
+        var intents = pendingFeatureIntents[key] ?? .init(acknowledged: self[keyPath: key.modelKeyPath])
+        intents.pending.append(entry)
+        pendingFeatureIntents[key] = intents
+        self[keyPath: key.modelKeyPath] = intents.visible
     }
 
     func setGameSpeed(_ text: String) {
@@ -1909,27 +1949,26 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        boonRarityTarget = target; boonForceLegendary = forceLegendary; boonForceDuo = forceDuo
-        let requestID = UUID()
-        pendingBoonRarityRequestID = requestID
-        var rejectedObservedRarity: Hades2BoonRaritySnapshot?
+        let entry = DesiredIntents<BoonRarityIntent>.Entry(id: UUID(), value: .init(
+            target: target, forceLegendary: forceLegendary, forceDuo: forceDuo
+        ))
+        var completed = false
         sendEdit(
             request: .setBoonRarity(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo),
-            title: "hades2.op.updateBoonRarity",
-            onReply: { reply in
-                if !reply.success, let state = reply.state {
-                    rejectedObservedRarity = Hades2StatePatch(state).boonRarity
-                }
-            }
+            title: "hades2.op.updateBoonRarity"
         ) { [weak self] success in
-            if let self, self.pendingBoonRarityRequestID == requestID {
-                self.pendingBoonRarityRequestID = nil
-                if !success, let rarity = rejectedObservedRarity {
-                    self.applyBoonRarity(rarity)
-                }
+            completed = true
+            if let self, var intents = self.pendingBoonRarity, intents.settle(entry.id) {
+                self.boonRarityIntent = intents.visible
+                self.pendingBoonRarity = intents.pending.isEmpty ? nil : intents
             }
             completion?(success)
         }
+        guard !completed else { return }
+        var intents = pendingBoonRarity ?? .init(acknowledged: boonRarityIntent)
+        intents.pending.append(entry)
+        pendingBoonRarity = intents
+        boonRarityIntent = intents.visible
     }
 
 

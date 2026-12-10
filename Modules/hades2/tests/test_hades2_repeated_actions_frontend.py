@@ -188,8 +188,8 @@ for line in sys.stdin:
         observed["desiredFeatures"] = {"invincibility": False}
         observed["gameSpeed"] = 1.0
     if request["command"] == "set_boon_rarity_desired":
-        success = False
-        observed["boonRarity"] = {
+        success = request["params"]["target"] == "Rare"
+        observed["boonRarity"] = request["params"] if success else {
             "target": "Epic", "multiplier": 100,
             "forceLegendary": False, "forceDuo": False,
         }
@@ -437,6 +437,25 @@ struct Main {
         check(abs(model.gameSpeed - 1.4) < 0.0001,
               "queue-full speed shortcut left \(model.gameSpeed) visible instead of 1.4")
 
+        // Queue-full has no reply payload. Do not show a different button
+        // state or rarity after Core reports the request was never sent.
+        var rejectedToggle: Bool?
+        model.feature(.infiniteMana, value: true) { rejectedToggle = $0 }
+        check(rejectedToggle == false && !model.infiniteMana && !model.isFeatureActivationPending(.infiniteMana),
+              "unsent toggle changed the acknowledged value or left pending state")
+        var rejectedRarity: Bool?
+        model.setBoonRarity(target: "Common", forceLegendary: true, forceDuo: true) { rejectedRarity = $0 }
+        check(rejectedRarity == false && model.boonRarityTarget == "Epic"
+              && !model.boonForceLegendary && !model.boonForceDuo,
+              "unsent rarity changed one of the acknowledged controls")
+        // Multiplier text is only submitted through the completion path,
+        // which does not issue the edit while the transport queue is busy.
+        let oldMultiplier = model.moneyMultiplier
+        let rejectedMultiplier = model.completeTextEdit(.multiplier("moneyMultiplier"),
+            text: "9", generation: model.editGeneration)
+        check(Double(rejectedMultiplier) == oldMultiplier && model.moneyMultiplier == oldMultiplier,
+              "a busy multiplier completion accepted a new value")
+
         // The first reply arrives and the second dispatch frees a queue slot.
         // Hold that reply so the next key must use the newest queued value.
         let speedDispatchDeadline = Date().addingTimeInterval(5)
@@ -453,6 +472,35 @@ struct Main {
         let saturatedSpeedValues = loggedSpeedValues().dropFirst(speedValues.count)
         check(Array(saturatedSpeedValues) == [1.2, 1.3, 1.4, 1.5],
               "queue-full speed request dispatched or changed the next value: \(saturatedSpeedValues)")
+
+        // Reject newer changes to the same controls while two earlier
+        // edits wait in the full queue. Continue showing those earlier
+        // admitted values, including the toggle's pending marker.
+        let holdIntent = logURL.deletingPathExtension().appendingPathExtension("hold_refresh")
+        let releaseIntent = logURL.deletingPathExtension().appendingPathExtension("release_refresh")
+        let beforeHeldIntents = loggedCommands(at: logURL).count
+        try Data().write(to: holdIntent)
+        model.refreshFromHost()
+        model.feature(.infiniteMana, value: true)
+        model.setBoonRarity(target: "Rare", forceLegendary: true, forceDuo: false)
+        rejectedToggle = nil
+        rejectedRarity = nil
+        model.feature(.infiniteMana, value: false) { rejectedToggle = $0 }
+        model.setBoonRarity(target: "Common", forceLegendary: false, forceDuo: true) { rejectedRarity = $0 }
+        check(rejectedToggle == false && model.infiniteMana && model.isFeatureActivationPending(.infiniteMana),
+              "rejected replacement removed an earlier admitted toggle")
+        check(rejectedRarity == false && model.boonRarityTarget == "Rare"
+              && model.boonForceLegendary && !model.boonForceDuo,
+              "rejected replacement changed an earlier admitted rarity")
+        try Data().write(to: releaseIntent)
+        waitForIdle(model, logURL: logURL, phase: "held desired edits")
+        let heldCommands = Array(loggedCommands(at: logURL).dropFirst(beforeHeldIntents))
+        check(heldCommands.map { $0["command"] as? String ?? "" } ==
+              ["status", "set_desired", "set_boon_rarity_desired"],
+              "rejected desired edits reached the worker")
+        check(model.infiniteMana && !model.isFeatureActivationPending(.infiniteMana)
+              && model.boonRarityTarget == "Rare" && model.boonForceLegendary && !model.boonForceDuo,
+              "admitted desired edits did not settle to their acknowledged values")
 
         // Row 1 now owns one exact generated exit. Rapid shortcut repetition
         // must not create a second lease while the first Apply is in flight.
