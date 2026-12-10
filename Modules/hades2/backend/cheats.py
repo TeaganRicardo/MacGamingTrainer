@@ -12,7 +12,7 @@ from core.cheats import (
     CheatLabel,
 )
 
-from .config import BACKEND_ROOT, MODULE_MANIFEST
+from .config import MODULE_MANIFEST
 from .terminology import TerminologyRegistry, load_hades2_terminology
 
 _TERM_PATTERN = re.compile(r"\{term:([^}]+)\}")
@@ -22,19 +22,6 @@ def _load_entries(language: str) -> dict[str, str]:
     path = MODULE_MANIFEST.module_resource_path(f"hades2.{language}.json")
     payload = json.loads(path.read_text(encoding="utf-8"))
     return dict(payload["entries"])
-
-
-def _disable_all_label(language: str) -> str:
-    root = BACKEND_ROOT.parent
-    # A checkout keeps the Host tables in Resources/Localization; the App keeps them at its Resources root.
-    path = root / "Resources" / "Localization" / f"{language}.lproj" / "Host.strings"
-    if not path.is_file():
-        path = root / f"{language}.lproj" / "Host.strings"
-    source = path.read_text(encoding="utf-8")
-    match = re.search(r'^"host\.disableAll"\s*=\s*("(?:[^"\\]|\\.)*");$', source, re.MULTILINE)
-    if match is None:
-        raise ValueError(f"Host.strings is missing host.disableAll for {language}.")
-    return str(json.loads(match[1]))
 
 
 def _resolve_terms(template: str, language: str, terminology: TerminologyRegistry) -> str:
@@ -445,7 +432,7 @@ def _build_catalog() -> CheatCatalog:
         CheatDefinition(
             id="disableAll",
             kind="one_shot",
-            label=CheatLabel(zh_cn=_disable_all_label("zh-CN"), en=_disable_all_label("en")),
+            label=CheatLabel.from_host("host.disableAll"),
             action=CheatBackendAction("disable_all"),
             shortcut_id="disableAll",
         ),
