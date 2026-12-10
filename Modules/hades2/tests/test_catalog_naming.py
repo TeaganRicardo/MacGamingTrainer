@@ -321,15 +321,22 @@ assert (raven['displayName'], raven['englishName']) == ('锐眼', 'Sharp Eye')
 assert (raven['sourceName'], raven['sourceEnglishName']) == ('拉奇', 'Raki')
 assert (arcana['displayName'], arcana['englishName']) == ('猎手', 'The Huntress')
 assert (arcana['sourceName'], arcana['sourceEnglishName']) == ('猎手', 'The Huntress')
-assert (echo_owned['displayName'], echo_owned['englishName']) == ('InternalEchoEffect', 'InternalEchoEffect')
+assert (echo_owned['displayName'], echo_owned['englishName']) == ('', '')
+assert echo_owned['name'] == 'InternalEchoEffect' and echo_owned['sourceName'] == '回声'
 assert (keepsake['displayName'], keepsake['englishName']) == ('更幸运的牙齿', 'Luckier Tooth')
 assert (keepsake['sourceName'], keepsake['sourceEnglishName']) == ('更幸运的牙齿', 'Luckier Tooth')
 unknown_temporary = localized({'currentRunTraits': [
     {'name': 'UnknownTemporaryTrait', 'family': 'other'},
 ]}, {}, {})['currentRunTraits'][0]
-assert (unknown_temporary['displayName'], unknown_temporary['englishName']) == (
-    'UnknownTemporaryTrait', 'UnknownTemporaryTrait')
-assert unknown_temporary['sourceGroup'] is None
+assert (unknown_temporary['displayName'], unknown_temporary['englishName']) == ('', '')
+assert unknown_temporary['name'] == 'UnknownTemporaryTrait' and unknown_temporary['sourceGroup'] is None
+
+zh_mounted, en_mounted = localized({'currentRunTraits': [
+    {'name': 'ChineseOnlyMounted', 'family': 'other'},
+    {'name': 'EnglishOnlyMounted', 'family': 'other'},
+]}, {'ChineseOnlyMounted': '中文原名'}, {'EnglishOnlyMounted': 'Native English Name'})['currentRunTraits']
+assert (zh_mounted['displayName'], zh_mounted['englishName']) == ('中文原名', '')
+assert (en_mounted['displayName'], en_mounted['englishName']) == ('', 'Native English Name')
 
 # A native display title names an otherwise internal trait; linked Chaos
 # phases resolve both halves through official text.
