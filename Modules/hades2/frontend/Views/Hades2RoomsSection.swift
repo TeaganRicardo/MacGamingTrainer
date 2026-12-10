@@ -212,19 +212,19 @@ struct Hades2RoomsSection: View {
 
     private func worldExitChoiceLabel(_ choice: Hades2WorldExitChoice, in exit: Hades2WorldExit) -> TrainerPopupLabel {
         let room = worldActionRoomLabel(choice.room)
-        let label: String
-        if let reward = choice.reward {
-            label = "\(room) · \(worldActionRewardLabel(reward))"
+        let reward: String?
+        if let chosen = choice.reward {
+            reward = worldActionRewardLabel(chosen)
         } else {
             let acceptsReward = exit.roomTargets.first { $0.id == choice.room }?.acceptsReward ?? false
-            label = acceptsReward ? "\(room) · \(text("hades2.worldActions.anyReward"))" : room
+            reward = acceptsReward ? text("hades2.worldActions.anyReward") : nil
         }
-        return worldExitChoiceItemLabel(label, choice: choice, in: exit)
+        return worldExitChoiceItemLabel(room, choice: choice, in: exit, metadata: reward.map { [" · " + $0] } ?? [])
     }
 
     private func worldExitChoiceItemLabel(_ label: String, choice: Hades2WorldExitChoice,
                                           in exit: Hades2WorldExit, enabled: Bool = true,
-                                          reason: String? = nil) -> TrainerPopupLabel {
+                                          reason: String? = nil, metadata: [String] = []) -> TrainerPopupLabel {
         guard enabled else { return worldActionPopupLabel(label, enabled: false, reason: reason) }
         let room = exit.roomTargets.first { $0.id == choice.room }
         let reward = exit.rewardTargets.first { $0.id == choice.reward }
@@ -235,7 +235,7 @@ struct Hades2RoomsSection: View {
             .compactMap { $0 }
             .filter { seen.insert($0).inserted }
             .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: suffixes)
+        return TrainerPopupLabel(primary: label, mutedSuffixes: metadata + suffixes)
     }
 
     private func worldRewardDescription(_ identity: String) -> String? {
