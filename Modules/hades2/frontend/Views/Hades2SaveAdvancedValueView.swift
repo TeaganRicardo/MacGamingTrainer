@@ -37,7 +37,10 @@ struct Hades2SaveAdvancedValueView: View {
         localization.string(key)
     }
     private var mutations: [String] { detail?.mutationKinds ?? entry.mutationKinds }
-    private var editable: Bool { lifetime.isActive && loaded && (detail?.editable ?? entry.editable) && !model.busy && entry.baselineGeneration == model.baselineGeneration }
+    private var ownsEntry: Bool { model.ownsEntry(entry) }
+    private var editable: Bool {
+        lifetime.isActive && loaded && (detail?.editable ?? entry.editable) && !model.busy && ownsEntry
+    }
 
     private var impactNotice: String {
         detail?.warning ?? entry.warning ?? text("hades2.saveEditor.advanced.unknownImpact")
@@ -75,7 +78,7 @@ struct Hades2SaveAdvancedValueView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             TrainerSecondaryActionButton(
                                 title: text("hades2.saveEditor.advanced.retry"),
-                                enabled: lifetime.isActive && !model.busy,
+                                enabled: lifetime.isActive && !model.busy && ownsEntry,
                                 widthRole: .sheet
                             ) {
                                 guard lifetime.accepts(presentationID) else { return }
@@ -215,7 +218,7 @@ struct Hades2SaveAdvancedValueView: View {
             typedStage = .idle
             // A failed or unconfirmed stage retains its draft. Only the
             // acknowledgement for the current entry may complete Done.
-            guard requestedDone, model.documentCurrent, entry.baselineGeneration == model.baselineGeneration,
+            guard requestedDone, ownsEntry,
                   model.typedDrafts[entry.id] == nil else { return }
             finishSheet()
         }
@@ -227,6 +230,9 @@ struct Hades2SaveAdvancedValueView: View {
             lifetime.invalidate()
             activeLoadID = UUID()
         }
+        .onChange(of: ownsEntry) { _, owns in
+            if !owns { expireLoad() }
+        }
         .onChange(of: localization.language) { _, _ in load(preservingDraft: loaded) }
         .onChange(of: model.editRevision) { _, _ in
             guard model.reconciledEntryIDs == nil || model.reconciledEntryIDs?.contains(entry.id) == true else { return }
@@ -236,6 +242,10 @@ struct Hades2SaveAdvancedValueView: View {
 
     private func finishSheet() {
         guard lifetime.isActive else { return }
+        if !ownsEntry {
+            closeSheet()
+            return
+        }
         // Pointer and keyboard gestures normally resign the editor first;
         // a footer accessibility action can invoke Done directly.
         if let window = nativeSheet.cancel?.window, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
@@ -261,7 +271,15 @@ struct Hades2SaveAdvancedValueView: View {
         dismiss()
     }
 
+    private func expireLoad() {
+        activeLoadID = UUID()
+        loading = false
+        typedStage = .idle
+        failure = TrainerTextToken(key: "host.save.error.workspaceExpired")
+    }
+
     private func load(preservingDraft: Bool) {
+        guard ownsEntry else { expireLoad(); return }
         let presentationID = lifetime.id
         if !preservingDraft, let retained = model.typedDrafts[entry.id] {
             valueDraft = retained

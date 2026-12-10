@@ -386,7 +386,15 @@ for raw in sys.stdin:
                 'constraints': {'min': 0, 'integer': False},
             }]
         elif domain == 'advanced':
-            if path == ['GameState', 'UnknownFutureField']:
+            if req['params']['search'] == 'expiry-fixture':
+                items = [{
+                    'id': 'advanced:expiry-fixture', 'domain': 'advanced',
+                    'rawId': 'ExpiryTable', 'path': ['ExpiryTable'],
+                    'name': 'Expiry Table', 'englishName': 'Expiry Table',
+                    'value': None, 'valueType': 'table', 'childCount': 0,
+                    'editable': True, 'mutationKinds': ['set'],
+                }]
+            elif path == ['GameState', 'UnknownFutureField']:
                 items = [{
                     'id': 'advanced:unknown/MysteryCounter',
                     'domain': 'advanced',
@@ -531,7 +539,13 @@ for raw in sys.stdin:
         if domain == 'entities':
             result['scope'] = req['params']['scope']
     elif command == 'save_editor_detail':
-        if req['params']['entryId'] == 'advanced:retire-typed':
+        if req['params']['entryId'] == 'advanced:expiry-fixture':
+            # The fixture replaces this worker while the detail is pending.
+            time.sleep(8)
+            result = {'domain': 'advanced', 'entryId': 'advanced:expiry-fixture',
+                      'typedValue': {'luaType': 'table', 'entries': []},
+                      'editable': True, 'mutationKinds': ['set']}
+        elif req['params']['entryId'] == 'advanced:retire-typed':
             result = {'domain': 'advanced', 'entryId': 'advanced:retire-typed',
                       'typedValue': {'luaType': 'table', 'entries': []},
                       'editable': True, 'mutationKinds': ['set']}
@@ -2575,22 +2589,74 @@ struct Main {
         let fixtureGeneration = session.lifecycleID
         session.restart()
         pumpUntil { session.currentStatus.backendAvailable && !session.currentStatus.busy && session.lifecycleID != fixtureGeneration }
+        func expiredWorkbench(_ document: Hades2SaveEditorModel, id: String) -> NSWindow {
+            toolWindows.open(id: id, title: id, localization: localization, theme: .standard) {
+                TrainerToolWindowContent(canClose: { !document.busy }, onClose: document.close) {
+                    Hades2SaveEditorView(model: document)
+                }
+            }
+        }
         let firstDocument = Hades2SaveEditorModel(session: session)
         let secondDocument = Hades2SaveEditorModel(session: session)
-        firstDocument.open(language: .en)
+        let thirdDocument = Hades2SaveEditorModel(session: session)
+        let enumWindow = expiredWorkbench(firstDocument, id: "expiry-enum")
         pumpUntil { firstDocument.documentCurrent && !firstDocument.busy && !firstDocument.querying &&
             !firstDocument.items.isEmpty }
         firstDocument.stage(entryID: "resource:MetaCurrency", operation: "set", value: 875, baseline: firstDocument.baselineGeneration!)
         pumpUntil { !firstDocument.busy && firstDocument.pendingCount == 1 }
         firstDocument.apply(baseline: firstDocument.baselineGeneration)
         pumpUntil { !firstDocument.busy && firstDocument.lastApplyReceipt != nil && !firstDocument.querying }
-        secondDocument.open(language: .en)
-        pumpUntil { secondDocument.documentCurrent && !secondDocument.busy && !secondDocument.querying &&
-            !secondDocument.items.isEmpty }
         let confirmed = firstDocument.lastApplyReceipt
         let retainedSource = firstDocument.sourceSHA256
-        let retainedEntry = secondDocument.items.first!
+        firstDocument.selectDomain(.weapons)
+        pumpUntil { !firstDocument.querying && firstDocument.items.first?.valueType == "enum" }
+        let enumName = firstDocument.items[0].displayName
+
+        let toggleWindow = expiredWorkbench(secondDocument, id: "expiry-toggle")
+        pumpUntil { secondDocument.documentCurrent && !secondDocument.busy && !secondDocument.querying
+            && !secondDocument.items.isEmpty }
+        let retainedEntry = secondDocument.items[0]
         secondDocument.retainTextDraft("unfinished document draft", for: retainedEntry)
+        secondDocument.search = "Sorceress"
+        secondDocument.selectScope("growth")
+        pumpUntil { !secondDocument.querying && secondDocument.items.contains { $0.valueType == "boolean" } }
+        let toggleName = secondDocument.items.first { $0.valueType == "boolean" }!.displayName
+
+        let editWindow = expiredWorkbench(thirdDocument, id: "expiry-advanced")
+        pumpUntil { thirdDocument.documentCurrent && !thirdDocument.busy && !thirdDocument.querying }
+        thirdDocument.selectDomain(.advanced)
+        pumpUntil { !thirdDocument.querying && thirdDocument.items.first?.rawID == "GameState" }
+        thirdDocument.search = "expiry-fixture"
+        thirdDocument.submitSearch()
+        pumpUntil { !thirdDocument.querying && thirdDocument.items.first?.id == "advanced:expiry-fixture" }
+        let advancedEntry = thirdDocument.items[0]
+        let editName = localization.string("hades2.saveEditor.advanced.editValueNamed", arguments: [advancedEntry.displayName])
+        func control(_ window: NSWindow, _ role: String, _ name: String) -> NativeAccessibilityControl? {
+            guard let host = window.contentView else { return nil }
+            host.layoutSubtreeIfNeeded()
+            return namedNativeControl(host, role: role, name: name)
+        }
+        pumpUntil {
+            control(enumWindow, "AXPopUpButton", enumName)?.enabled == true
+                && control(toggleWindow, "AXCheckBox", toggleName)?.enabled == true
+                && control(editWindow, "AXButton", editName)?.enabled == true
+        }
+        let expiredSheetHost = NSHostingView(rootView:
+            Hades2SaveAdvancedValueView(model: thirdDocument, entry: advancedEntry)
+                .environmentObject(localization).trainerTheme(.standard))
+        let expiredSheetWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 620),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        expiredSheetWindow.isReleasedWhenClosed = false
+        expiredSheetWindow.contentView = expiredSheetHost
+        pumpUntil {
+            expiredSheetHost.layoutSubtreeIfNeeded()
+            return commands(at: commandLog).contains {
+                $0["command"] as? String == "save_editor_detail"
+                    && ($0["params"] as? [String: Any])?["entryId"] as? String == advancedEntry.id
+            }
+        }
         let oldGeneration = session.lifecycleID
         session.restart()
         pumpUntil { session.currentStatus.backendAvailable && !session.currentStatus.busy && session.lifecycleID != oldGeneration }
@@ -2601,11 +2667,27 @@ struct Main {
             || secondDocument.textDrafts[retainedEntry.id] != "unfinished document draft" {
             fail("worker replacement lost document evidence or retained stale writing authority")
         }
+        let expiredMessage = localization.string("host.save.error.workspaceExpired")
+        pumpUntil {
+            control(expiredSheetWindow, "AXStaticText", expiredMessage) != nil
+                && control(enumWindow, "AXPopUpButton", enumName)?.enabled == false
+                && control(toggleWindow, "AXCheckBox", toggleName)?.enabled == false
+                && control(editWindow, "AXButton", editName)?.enabled == false
+        }
+        let stillLoading = nativeAccessibilityControls(expiredSheetHost).contains {
+            $0.label == localization.string("host.operation.inProgress")
+        }
+        if stillLoading { fail("the retired advanced detail still shows progress") }
+
         let beforeExpiredRequests = commands(at: commandLog).count
+        _ = control(toggleWindow, "AXCheckBox", toggleName)?.press()
+        _ = control(editWindow, "AXButton", editName)?.press()
         secondDocument.stage(entryID: retainedEntry.id, operation: "set", value: 900, baseline: retainedEntry.baselineGeneration)
-        secondDocument.close()
+        toggleWindow.close()
+        expiredSheetWindow.close()
+        editWindow.close()
         pump(0.05)
-        if commands(at: commandLog).count != beforeExpiredRequests { fail("expired stage or close reached a new worker") }
+        if commands(at: commandLog).count != beforeExpiredRequests { fail("expired entry or close reached a new worker") }
         firstDocument.openSelection()
         pumpUntil { firstDocument.documentCurrent && !firstDocument.busy && !firstDocument.querying }
         firstDocument.stage(entryID: "resource:MetaCurrency", operation: "set", value: 876, baseline: firstDocument.baselineGeneration!)
@@ -2617,7 +2699,7 @@ struct Main {
         let installedEvidence = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("applied-evidence"), encoding: .utf8)
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
-        firstDocument.close()
+        enumWindow.close()
 
         recordPhase("no source files")
         do {
