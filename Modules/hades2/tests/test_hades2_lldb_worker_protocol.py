@@ -31,6 +31,10 @@ class FakeTransport:
         self.pid = pid
         self.last_attach_profile = {"attachProcess": 0.01}
 
+    def prewarm(self, executable):
+        self.prewarmed = executable
+        return True
+
     def detach(self):
         self.pid = None
         self.tainted = False
@@ -139,6 +143,15 @@ assert replies[7]["error"] == {
     "arguments": ["fake"],
 }
 assert replies[7]["state"]["tainted"] is True
+
+assert worker.dispatch("transport.prewarm", {"executable": "/Games/Hades II"}) is True
+assert fake_transport.prewarmed == "/Games/Hades II"
+try:
+    worker.dispatch("transport.prewarm", {})
+except ValueError:
+    pass
+else:
+    raise AssertionError("prewarm accepted a missing executable path")
 
 
 class FakeSidecar:

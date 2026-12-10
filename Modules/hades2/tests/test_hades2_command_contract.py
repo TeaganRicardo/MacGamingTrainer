@@ -33,8 +33,8 @@ class ProbeAdapter:
         self.calls.append((name, *copy.deepcopy(args)))
         return {"route": name, "args": copy.deepcopy(args)}
 
-    def scan(self):
-        return self._record("scan")
+    def scan(self, *, schedule_prewarm=False):
+        return self._record("scan", True) if schedule_prewarm else self._record("scan")
 
     def connect(self, probe_runtime=True, recover_lost_attach=False):
         return self._record("connect", probe_runtime, recover_lost_attach)
@@ -148,7 +148,7 @@ assert names == [
 # Direct routing is contract-owned.
 probe.calls.clear()
 assert contract.dispatch("scan", {}, "scan-request")["route"] == "scan"
-assert probe.calls == [("scan",)]
+assert probe.calls == [("scan", True)]
 probe.calls.clear()
 assert contract.dispatch("catalog", {"generation": "catalog-generation"}, "catalog-request")["route"] == "catalog"
 assert probe.calls == [("catalog", "catalog-generation")]
@@ -628,7 +628,7 @@ try:
     probe.calls.clear()
     contract.dispatch("launch", {}, "launch")
     assert system_events[-1][0] == ["/usr/bin/open", "steam://run/2300"]
-    assert probe.calls == [("scan",)]
+    assert probe.calls == [("scan", True)]
 
     probe.runtime.live = False
     probe.calls.clear()

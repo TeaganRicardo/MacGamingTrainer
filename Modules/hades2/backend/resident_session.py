@@ -150,6 +150,11 @@ class Hades2ResidentSession:
     def set_game_path(self, game_path):
         self._game_path = Path(game_path) if game_path is not None else None
 
+    def prewarm(self, pid, executable):
+        prewarm = getattr(self._transport, "prewarm", None)
+        if prewarm is not None:
+            prewarm(pid, executable)
+
     @property
     def pid(self):
         return self._transport.pid

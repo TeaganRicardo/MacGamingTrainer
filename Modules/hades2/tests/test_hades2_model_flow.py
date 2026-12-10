@@ -931,12 +931,24 @@ struct Main {
         waitFor("fresh detached step did not settle") { !observedModel.busy && !detachedSpeedWrites().isEmpty }
         check(detachedSpeedWrites() == [expectedDetachedSpeed] && observedModel.gameSpeed == expectedDetachedSpeed,
               "the canceled speed step changed the first detached input: \(detachedSpeedWrites())")
-        try writeObservation(speed: expectedDetachedSpeed, pid: 5151)
+        try JSONSerialization.data(withJSONObject: ["connected": false, "status": "disconnected",
+                                                   "pid": 5151, "gameSpeed": expectedDetachedSpeed]).write(to: observation)
+        let discoveryBaseline = commands(at: commandLog).count
         target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 5151)
         monitor.refresh()
+        waitFor("newly running game was not discovered before Connect") {
+            observedModel.pid == 5151 && !observedModel.connected && !observedModel.busy
+        }
+        let discoveryCommands = commands(at: commandLog).dropFirst(discoveryBaseline)
+        check(discoveryCommands.compactMap { $0["command"] as? String } == ["scan"],
+              "discovering a newly running game did not send a detached scan")
+        try writeObservation(speed: expectedDetachedSpeed, pid: 5151)
+        context.performConnectionAction()
         waitFor("speed owner fixture did not regain a verified target") {
             observedModel.connected && observedModel.pid == 5151 && !observedModel.busy
         }
+        check(commands(at: commandLog).dropFirst(discoveryBaseline).compactMap { $0["command"] as? String }
+                == ["scan", "connect"], "the ordinary Host Connect skipped its separate discovery")
 
         // Quit freezes automatic work while the already-admitted request
         // settles. The process can exit and be replaced during that drain.

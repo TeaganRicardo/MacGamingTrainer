@@ -673,7 +673,7 @@ def _launch(adapter, params):
         timeout=LAUNCH_TIMEOUT_SECONDS,
         shell=False,
     )
-    return adapter.scan()
+    return adapter.scan(schedule_prewarm=True)
 
 
 def _stopped_operation(name):
@@ -718,7 +718,7 @@ _COMMAND_SPECS = (
         "scan",
         timeout=POST_PREPARATION_SCAN_BUDGET_SECONDS + 5.0,
         inner=POST_PREPARATION_SCAN_BUDGET_SECONDS,
-        invoke=_direct("scan"),
+        invoke=lambda adapter, params: adapter.scan(schedule_prewarm=True),
         reply_kind="snapshot",
         trusted=False,
     ),
