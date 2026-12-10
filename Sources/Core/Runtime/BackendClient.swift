@@ -550,6 +550,9 @@ final class BackendClient {
     }
 
     private func terminated(_ status: Int32) {
+        // BackendProcess drains the pipe before termination is delivered.
+        // EOF terminates a final fragment even if the worker omitted LF.
+        if !scopedStderrLine.isEmpty { receiveStderr("\n") }
         let activeID = current?.id
         let failure = reportInterruptedRequest()
         terminalFailureReported = true

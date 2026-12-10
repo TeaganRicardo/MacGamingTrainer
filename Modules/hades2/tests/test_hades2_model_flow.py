@@ -74,6 +74,22 @@ for raw in sys.stdin:
         result = {'connected': False, 'status': 'disconnected', 'pid': result['pid']}
     if req['command'] == 'connect':
         attached = True
+    if req['command'] == 'fixture.log-burst-b':
+        print(f"MGT-REQUEST {req['id']} same-target-marker-B", file=sys.stderr, flush=True)
+    if req['command'] == 'fixture.wrong-pid-failure':
+        pid = req['params'].get('pid')
+        print(json.dumps({
+            'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+            'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
+            'state': {'connected': True, 'pid': pid} if pid is not None else {'profiles': []},
+            'targetScope': {'kind': 'process', 'pid': pid} if pid is not None else {'kind': 'independent'},
+            'error': {'code': 'fixture_failure', 'presentation': 'fixture.failure',
+                      'diagnostic': 'wrong-PID-failure-marker' if pid is not None else 'retired-independent-marker'},
+        }), flush=True)
+        continue
+    if req['command'] == 'fixture.log-unterminated':
+        print(f"MGT-REQUEST {req['id']} final-unterminated-marker", file=sys.stderr, end='', flush=True)
+        break
     if req['command'] == 'diagnostics':
         hold = pathlib.Path(__file__).with_suffix('.hold_diagnostics')
         if hold.exists():
@@ -130,6 +146,14 @@ for raw in sys.stdin:
         'moduleProtocolVersion':__MGT_MODULE_PROTOCOL__,'gameID':args.game,'ok':True,
         'result':result,'targetScope':scope,
     }), flush=True)
+    if req['command'] == 'fixture.log-burst-a':
+        release = pathlib.Path(__file__).with_suffix('.release_burst_a')
+        deadline = time.monotonic() + 5
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert release.exists(), 'Host did not enter the first reply callback'
+        print(f"MGT-REQUEST {req['id']} same-target-marker-A", file=sys.stderr, flush=True)
+        pathlib.Path(__file__).with_suffix('.burst_a_written').touch()
 '''
 
 FEEDBACK_AND_EDIT_WORKER = r'''
@@ -1124,10 +1148,62 @@ struct Main {
               && !String(describing: targetLogs).contains("request-A-")
               && !String(describing: targetLogs).contains("worker-unscoped-marker"),
               "retired or unscoped worker bytes leaked into B’s diagnostic export")
-        let unscoped = try String(contentsOf: oldBundle.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("trainer-host.log"), encoding: .utf8)
+        let unscopedURL = oldBundle.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("trainer-host.log")
+        let unscoped = try String(contentsOf: unscopedURL, encoding: .utf8)
         check(unscoped.contains("request-A-late") && unscoped.contains("worker-unscoped-marker"),
               "late and unscoped worker output should remain available outside the target bundle")
+
+        // The worker writes A's marker while the main queue is still in A's
+        // receipt callback. B dispatches synchronously before A's queued
+        // stderr callback can run. The physical PID/observation stays fixed.
+        let releaseBurst = discoveryStem.appendingPathExtension("release_burst_a")
+        let burstWritten = discoveryStem.appendingPathExtension("burst_a_written")
+        var bDone = false
+        discoverySession.send("fixture.log-burst-a", operation: "fixture.burstA", requiresTrustedTarget: false,
+                              reply: { _ in
+            try! Data().write(to: releaseBurst)
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while !FileManager.default.fileExists(atPath: burstWritten.path), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            check(FileManager.default.fileExists(atPath: burstWritten.path), "A's pipe marker was not written")
+        })
+        discoverySession.send("fixture.log-burst-b", operation: "fixture.burstB", requiresTrustedTarget: false,
+                              completion: { bDone = $0 })
+        waitFor("queued request B did not settle") { bDone }
+        func currentBackendLog() -> String {
+            discoverySession.flushDiagnostics()
+            return discoveryLogSink.exportSnapshot().logs["backend.log"] ?? ""
+        }
+        let burstLog = currentBackendLog()
+        check(burstLog.contains("same-target-marker-A") && burstLog.contains("same-target-marker-B"),
+              "the next request demoted the preceding same-observation stderr marker")
+
+        var wrongPIDDone: Bool?
+        discoverySession.send("fixture.wrong-pid-failure", params: ["pid": 6161],
+                              operation: "fixture.wrongPID", requiresTrustedTarget: false,
+                              completion: { wrongPIDDone = $0 })
+        waitFor("the wrong-PID refusal did not settle") { wrongPIDDone != nil }
+        var independentDone: Bool?
+        discoverySession.send("fixture.wrong-pid-failure", operation: "fixture.independentFailure",
+                              requiresTrustedTarget: false,
+                              started: { discoverySession.invalidateTargetObservation() },
+                              completion: { independentDone = $0 })
+        waitFor("the retired independent refusal did not settle") { independentDone != nil }
+        let failures = currentBackendLog()
+        let unscopedFailures = try String(contentsOf: unscopedURL, encoding: .utf8)
+        check(wrongPIDDone == false && independentDone == false
+              && !failures.contains("wrong-PID-failure-marker") && !failures.contains("retired-independent-marker")
+              && unscopedFailures.contains("wrong-PID-failure-marker") && unscopedFailures.contains("retired-independent-marker"),
+              "a wrong-PID or retired failure contaminated the current target's report logs")
+
+        var eofDone: Bool?
+        discoverySession.send("fixture.log-unterminated", operation: "fixture.unterminated",
+                              requiresTrustedTarget: false, completion: { eofDone = $0 })
+        waitFor("worker did not terminate after emitting its final stderr fragment") { eofDone != nil }
+        let eofLog = currentBackendLog()
+        check(eofLog.contains("final-unterminated-marker"), "worker termination dropped the final stderr fragment")
         discoverySession.stop(suppressTerminationError: true)
 
         // Headless feedback receipts, unknown-outcome non-replay, ACK loss,

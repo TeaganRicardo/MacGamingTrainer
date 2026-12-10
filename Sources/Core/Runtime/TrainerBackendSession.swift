@@ -89,6 +89,11 @@ package final class TrainerBackendSession {
     private var activeRequestTargetLifetimeID: UUID?
     private var targetObservationID = UUID()
     private var activeRequestTargetObservationID: UUID?
+    // Stderr and receipts use separate pipes. B can dispatch before A's
+    // already-written lines reach the main queue. Keep a bounded window
+    // of IDs from this observation, not just the most recent dispatch.
+    private static let scopedLogRequestLimit = 128
+    private var scopedLogRequestIDs: [String] = []
     private var activeRequestRequiresTrustedTarget = true
     private var uncertainFailure: BackendFailure?
     private var untrustedTargetLifetimeID: UUID?
@@ -145,7 +150,17 @@ package final class TrainerBackendSession {
 
     /// A target exit or module-observed native reset retires pending
     /// observations and queued runtime work, not the process trust gate.
-    package func invalidateTargetObservation() { targetObservationID = UUID() }
+    package func invalidateTargetObservation() {
+        targetObservationID = UUID()
+        scopedLogRequestIDs.removeAll(keepingCapacity: true)
+    }
+
+    private func rememberScopedLogRequest(admittedObservation: UUID) {
+        guard configuration?.unscopedBackendLog != nil, admittedObservation == targetObservationID,
+              let requestID = client.lastDispatchedRequestID else { return }
+        if scopedLogRequestIDs.count == Self.scopedLogRequestLimit { scopedLogRequestIDs.removeFirst() }
+        scopedLogRequestIDs.append(requestID)
+    }
 
     func acceptsDiagnosticReply(_ reply: BackendReply) -> Bool {
         reply.targetAccepted && reply.admittedObservation == targetObservationID
@@ -283,9 +298,12 @@ package final class TrainerBackendSession {
                     || admittedTargetObservationID == self.targetObservationID
             },
             started: { [weak self] in
-                self?.activeRequestTargetLifetimeID = admittedTargetLifetimeID
-                self?.activeRequestTargetObservationID = admittedTargetObservationID
-                self?.activeRequestRequiresTrustedTarget = requiresTrustedTarget
+                if let self {
+                    self.activeRequestTargetLifetimeID = admittedTargetLifetimeID
+                    self.activeRequestTargetObservationID = admittedTargetObservationID
+                    self.activeRequestRequiresTrustedTarget = requiresTrustedTarget
+                    self.rememberScopedLogRequest(admittedObservation: admittedTargetObservationID)
+                }
                 started?()
             },
             reply: reply,
@@ -427,11 +445,11 @@ package final class TrainerBackendSession {
         guard !terminationRequested, !client.isStarted else { return }
         suppressTerminationError = false
         if clearStatus { setStatus(TrainerBackendStatus()) }
+        scopedLogRequestIDs.removeAll(keepingCapacity: true)
 
         let routeStderr: ((String, String?) -> Void)? = configuration.unscopedBackendLog.map { unscoped in
             { [weak self] text, requestID in
-                if let self, let requestID, self.client.lastDispatchedRequestID == requestID,
-                   self.activeRequestTargetObservationID == self.targetObservationID {
+                if let requestID, self?.scopedLogRequestIDs.contains(requestID) == true {
                     configuration.backendLog(text)
                 } else {
                     unscoped(text)
@@ -511,7 +529,7 @@ package final class TrainerBackendSession {
                         }
                     }
                     let diagnostic = failure.diagnostic ?? failure.presentation
-                    let write = epochMatches ? configuration.backendLog
+                    let write = epochMatches && accepted ? configuration.backendLog
                         : (configuration.unscopedBackendLog ?? configuration.backendLog)
                     write("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
                 }
