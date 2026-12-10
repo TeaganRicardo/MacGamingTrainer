@@ -48,7 +48,6 @@ GAME_APP_NAME = 'Hades II.app'
 GAME_APP = STEAMAPPS / 'common' / GAME_APP_DIRNAME / GAME_APP_NAME
 GAME_EXECUTABLE_NAME = 'Hades II'
 GAME_EXECUTABLE = GAME_APP / 'Contents' / 'MacOS' / GAME_EXECUTABLE_NAME
-GAME_SAVES = HOME / 'Library/Application Support/Supergiant Games/Hades II'
 GAME_ARCHITECTURE = SUPPORTED_BUILD['architecture']
 STEAM_MANIFEST = STEAMAPPS / f'appmanifest_{STEAM_APP_ID}.acf'
 
