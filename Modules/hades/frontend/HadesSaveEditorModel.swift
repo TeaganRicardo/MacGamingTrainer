@@ -361,7 +361,7 @@ final class HadesSaveEditorModel: ObservableObject {
         }
     }
     private var canMutateDocument: Bool {
-        client.documentCurrent && readyGeneration == baselineGeneration && !applying
+        client.documentCurrent && readyGeneration == baselineGeneration && !applying && !client.hasWorkspaceLock
     }
     var canSelectTarget: Bool { canMutateDocument && !busy && source != nil }
     var canEditRows: Bool { canMutateDocument }
@@ -493,7 +493,7 @@ final class HadesSaveEditorModel: ObservableObject {
             "query": search, "offset": pageOffset, "limit": Self.pageSize]
         if let parentID { params["parentId"] = parentID }
         queryLoading = true
-        perform("query", params: params, scope: "query", workspace: workspaceID, blocking: false,
+        perform("query", params: params, scope: "query", workspace: workspaceID, lock: .none,
                 lane: .query,
                 finished: { [weak self] in self?.queryLoading = false }) { [weak self] result in
             guard let self, let query: Query = self.decode(result, scope: "query") else { return }
@@ -574,7 +574,7 @@ final class HadesSaveEditorModel: ObservableObject {
         guard ownsMutation(captured, baseline), let workspaceID else { stale(id); accepted(false); return }
         var params: [String: Any] = ["entryId": id, "operation": operation, "language": language.rawValue]
         if let value { params["value"] = value }
-        perform("stage", params: params, scope: id, workspace: workspaceID, baseline: baseline,
+        perform("stage", params: params, scope: id, workspace: workspaceID, baseline: baseline, lock: .entry(id),
                 failed: { [weak self] _ in
                     guard let self else { return }; self.failedDrafts.insert(self.draftKey(id, baseline)); accepted(false)
                 }) { [weak self] result in
@@ -590,7 +590,7 @@ final class HadesSaveEditorModel: ObservableObject {
     }
     func unstage(_ id: String, baseline: String, accepted: @escaping (Bool) -> Void = { _ in }) {
         guard ownsMutation(workspaceID, baseline), let workspaceID else { return }
-        perform("unstage", params: ["entryId": id, "language": language.rawValue], scope: id, workspace: workspaceID, baseline: baseline,
+        perform("unstage", params: ["entryId": id, "language": language.rawValue], scope: id, workspace: workspaceID, baseline: baseline, lock: .entry(id),
                 failed: { _ in accepted(false) }) { [weak self] result in
             guard let self else { return }
             guard self.applyReview(result, scope: id) else { accepted(false); return }
@@ -608,7 +608,7 @@ final class HadesSaveEditorModel: ObservableObject {
     private func refreshReview() {
         guard !applying, let workspaceID, baselineGeneration != nil else { return }
         perform("review", params: ["language": language.rawValue], scope: "review", workspace: workspaceID,
-                blocking: false, lane: .review) { [weak self] result in
+                lock: .none, lane: .review) { [weak self] result in
             _ = self?.applyReview(result, scope: "review")
         }
     }
@@ -686,7 +686,8 @@ final class HadesSaveEditorModel: ObservableObject {
         return decoded
     }
     private func perform(_ suffix: String, params: [String: Any] = [:], scope: String, workspace: String?, baseline: String? = nil,
-                         blocking: Bool = true, lane: TrainerSaveEditorReplyCoordinator.Lane? = nil,
+                         lock: TrainerStructuredSaveEditorClient.LockKind = .workspace,
+                         lane: TrainerSaveEditorReplyCoordinator.Lane? = nil,
                          failed: @escaping (BackendFailure?) -> Void = { _ in }, finished: @escaping () -> Void = {},
                          receive: @escaping ([String: Any]) -> Void) {
         failures.removeValue(forKey: scope)
@@ -704,7 +705,7 @@ final class HadesSaveEditorModel: ObservableObject {
             explicitWorkspaceID: workspace,
             sendBaseline: baseline != nil,
             explicitBaseline: baseline,
-            lock: blocking ? .workspace : .none,
+            lock: lock,
             lane: lane,
             isOpenCommand: suffix == "open",
             isApplyCommand: suffix == "apply",
