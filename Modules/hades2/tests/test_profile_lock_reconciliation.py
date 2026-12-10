@@ -11,7 +11,7 @@ from core.adapter import AdapterError
 from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.preferences import Hades2PreferenceStore
-from games.hades2.resident_session import ResidentMetrics, ResidentReply
+from games.hades2.resident_session import ResidentMetrics, ResidentReply, ResidentSessionError
 from games.hades2.schema import MULTIPLIERS, TOGGLES, default_boon_rarity
 from hades2_resident_session_fakes import FakeResidentSession
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
@@ -99,6 +99,7 @@ class ProfileSession(FakeResidentSession):
         self.state = self.payload
         self.live = live
         self.fail_once = False
+        self.fail_observation_once = False
 
     def _reply_state(self):
         return ResidentReply(
@@ -122,6 +123,9 @@ class ProfileSession(FakeResidentSession):
             'params': copy.deepcopy(params or {}),
             'batch': None,
         })
+        if self.fail_observation_once:
+            self.fail_observation_once = False
+            raise ResidentSessionError('waiting', 'hades2.error.waiting', ResidentMetrics())
         return self._reply_state()
 
     def reconcile(self, calls):
@@ -377,3 +381,33 @@ assert [call['kind'] for call in retry_session.calls] == [
 ]
 
 print('profile_lock_reconciliation_retry_ok')
+
+# The preliminary observation can fail before reconciliation even starts.
+# Keep the admitted choice durable, including shortcuts, without claiming
+# its inactive settings are live or trying a mutation on a failed read.
+preflight_state = default_runtime_state()
+seed_stale_locks(preflight_state)
+preflight_session = ProfileSession(preflight_state)
+preflight_adapter = make_adapter('mgt-profile-reconcile-preflight-', preflight_session)
+preflight_adapter.preference_store.save(Hades2PreferenceStore.defaults())
+preflight_adapter.profile_service.save(
+    'preflight', dict(Hades2PreferenceStore.defaults(), invincibility=True), retry_shortcuts
+)
+preflight_session.fail_observation_once = True
+preflight_router = JsonlRequestRouter(preflight_adapter, target_running_probe=lambda: False)
+failed = preflight_router.handle({'id': 'load-preflight', 'command': 'load_profile', 'params': {'name': 'preflight'}})
+assert failed['ok'] is False and failed['error']['code'] == 'waiting', failed
+assert preflight_adapter.preference_store.load()[0]['invincibility'] is True
+assert preflight_adapter.preference_dirty is True
+assert failed['state']['shortcuts'] == retry_shortcuts, failed.get('state')
+assert failed['state']['desiredFeatures']['invincibility'] is True, failed.get('state')
+assert failed['state']['activeFeatures']['invincibility'] is False
+assert [call['kind'] for call in preflight_session.calls] == ['observe']
+assert not locks_are_clear(preflight_session.state)
+
+preflight_adapter.execute('status', {})
+assert [call['kind'] for call in preflight_session.calls] == ['observe', 'status', 'reconcile']
+assert preflight_session.state['desiredFeatures']['invincibility'] is True
+assert locks_are_clear(preflight_session.state)
+assert preflight_adapter.preference_dirty is False
+print('profile_lock_reconciliation_preflight_ok')
