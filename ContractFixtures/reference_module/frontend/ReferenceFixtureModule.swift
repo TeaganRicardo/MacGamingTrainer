@@ -196,7 +196,6 @@ final class ReferenceFixtureModel: TrainerHostModel {
     private let services: TrainerModuleServices
     @ObservationIgnored private var statusObserver: UUID?
     private var shortcuts: ReferenceFixtureShortcutStore
-    @ObservationIgnored private var diagnosticsGeneration: UInt = 0
     @ObservationIgnored private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
         self?.shortcutRegistrationFailure = failure
     }) { [weak self] action in
@@ -361,24 +360,13 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
-        backendSession.flushDiagnostics()
-        services.logSink.flush()
-        var generationAtStart: UInt?
         send(
             .diagnostics,
             operation: "referenceFixture.diagnostics.export",
             announceSuccess: false,
-            started: { [weak self] in generationAtStart = self?.diagnosticsGeneration },
             reply: { [weak self] reply in
-                guard reply.success, let self else { return }
-                // The session applies this reply before its request callback;
-                // only an accepted diagnostics payload advances the generation.
-                guard let generationAtStart, self.diagnosticsGeneration != generationAtStart,
-                      let report = reply.result?["diagnostics"] as? [String: Any] else {
-                    self.services.feedback.present("host.error.diagnosticsExport", tone: .warning)
-                    return
-                }
-                self.services.diagnostics.exportReport(report, saveHandler: saveHandler)
+                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                                                     saveHandler: saveHandler)
             }
         )
     }
@@ -462,7 +450,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         )
     }
 
-   /// The rejected reply described an earlier target. Read the state again
+    /// The rejected reply described an earlier target. Read the state again
     /// under the current one rather than keep showing what it replaced.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         applyProfileMetadata(payload)
@@ -500,7 +488,6 @@ final class ReferenceFixtureModel: TrainerHostModel {
            let checks = report["checks"] as? [[String: Any]]
         {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
-            diagnosticsGeneration &+= 1
         }
         if let connected = payload["connected"] as? Bool {
             self.connected = connected
@@ -510,7 +497,10 @@ final class ReferenceFixtureModel: TrainerHostModel {
         }
     }
 
+    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }
+
     func backendDidStop() {
+        diagnostics = []
         connected = false
         enabled = false
     }

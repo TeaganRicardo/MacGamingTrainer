@@ -2,6 +2,7 @@ import json
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
+from core.reply_target import ScopedReply
 from core.save_editor import CatalogSaveWorkspace
 
 from .cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
@@ -71,8 +72,8 @@ class ReferenceFixtureAdapter(GameAdapter):
             write_error=_write_failed,
         )
 
-    def _state_payload(self):
-        return {'connected': self.connected, 'enabled': self.enabled}
+    def _state_payload(self, **extra):
+        return ScopedReply({'connected': self.connected, 'enabled': self.enabled, **extra}, {'kind': 'observation'})
 
     def dispatch(self, command, params, request_id):
         if command.startswith('save_editor_'):
@@ -107,11 +108,7 @@ class ReferenceFixtureAdapter(GameAdapter):
             if isinstance(shortcuts, dict):
                 # Saved profiles may name a shortcut by an alias the catalog has since renamed.
                 shortcuts = REFERENCE_FIXTURE_CHEAT_CATALOG.migrate_shortcut_payload(shortcuts)
-            return {
-                **self._state_payload(),
-                'shortcuts': shortcuts,
-                'profiles': self.profiles.list(),
-            }
+            return self._state_payload(shortcuts=shortcuts, profiles=self.profiles.list())
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
@@ -132,10 +129,7 @@ class ReferenceFixtureAdapter(GameAdapter):
                 'referenceFixture.diagnostics.profileStore.detail',
                 detail_arguments=[str(saved_count)],
             )
-            return {
-                **self._state_payload(),
-                'diagnostics': report.build(include_counts=False, state=self._state_payload()),
-            }
+            return self._state_payload(diagnostics=report.build(include_counts=False, state=self._state_payload()))
         if command == 'fail':
             # Exercises the host envelope end to end: a stable presentation
             # key, its arguments, and technical detail that stays diagnostic.
