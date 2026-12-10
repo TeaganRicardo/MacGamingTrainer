@@ -305,6 +305,12 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         self.runLogSettleInterval = runLogSettleInterval
         self.playHotkeyFeedback = hotkeyFeedback
         self.shortcuts = HadesShortcutStore(defaults: defaults)
+        switch HadesResourceDefinition.shipped {
+        case .success(let definitions):
+            resourceCatalog = definitions
+        case .failure(let error):
+            services.logSink.append("HadesResourceCatalog load_failed file=resource_catalog.json detail=\(error)")
+        }
         services.backendStatusTransitions
             .sink { [weak self] previous, current in
                 guard let self else { return }
@@ -1602,7 +1608,14 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)
             catalog = decoded.catalog
-            resourceCatalog = decoded.resourceCatalog
+            let received = decoded.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) {
+                $0[$1.id] = $1
+            }
+            if case .success(let shipped) = HadesResourceDefinition.shipped {
+                resourceCatalog = shipped.map { received[$0.id] ?? $0 }
+            } else {
+                resourceCatalog = decoded.resourceCatalog
+            }
             resolvedAcquisitionSignature = nil
             if !catalog.contains(where: { $0.id == selectedChaosBlessing && $0.kind == "chaos" }) {
                 selectedChaosBlessing = catalog.first { $0.kind == "chaos" }?.id ?? ""
