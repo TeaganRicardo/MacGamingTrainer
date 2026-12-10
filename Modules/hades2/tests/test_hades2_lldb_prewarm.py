@@ -1,6 +1,7 @@
 """Exercise discovery, prewarm and Connect with no real debugger or game."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from queue import SimpleQueue
 import subprocess
 import sys
 import tempfile
@@ -137,8 +138,21 @@ def wait_until(condition):
     assert condition()
 
 
+class TestTargetExit:
+    def __init__(self, _pid):
+        self.events = SimpleQueue()
+        self.stopped = False
+
+    def wait(self):
+        return self.events.get()
+
+    def stop(self):
+        self.stopped = True
+        self.events.put(False)
+
+
 @contextmanager
-def app_fixture(*, stall="", native_mailbox=False):
+def app_fixture(*, stall="", native_mailbox=False, pid=PID, target_exit=TestTargetExit):
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-prewarm-") as directory:
         root = Path(directory)
         warm_log = root / "warm.jsonl"
@@ -165,10 +179,12 @@ def app_fixture(*, stall="", native_mailbox=False):
                 child_cleanup_pending=False,
             )
 
+        watcher = patch.object(transport_client, "_PrewarmTargetExit", side_effect=target_exit) if target_exit else nullcontext()
         with (
+            watcher,
             patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=make_sidecar),
             patch.object(transport_client, "rendezvous_socket_path", return_value=socket_path),
-            patch.object(adapter_module, "locate_target", return_value=LocatedTarget(PID, EXECUTABLE, BUNDLE)),
+            patch.object(adapter_module, "locate_target", return_value=LocatedTarget(pid, EXECUTABLE, BUNDLE)),
             patch.object(adapter_module.preparation, "compatibility", return_value={"version": "1.0", "steam_build": "test"}),
         ):
             transport = Hades2LuaTransport()
@@ -185,11 +201,11 @@ def methods(log):
     return log.read_text().splitlines() if log.exists() else []
 
 
-def discover(adapter):
+def discover(adapter, pid=PID):
     started = time.monotonic()
     state = adapter.dispatch("scan", {}, "app-discovery")
     assert time.monotonic() - started < 4, "discovery waited for the LLDB worker"
-    assert state["pid"] == PID and state["connected"] is False
+    assert state["pid"] == pid and state["connected"] is False
 
 
 def connect(adapter):
@@ -210,7 +226,9 @@ with app_fixture() as (adapter, transport, warm_log, cold_log, processes):
     adapter.dispatch("scan", {}, "app-refresh")
     assert methods(warm_log) == ["hello", "transport.prewarm"]
     assert not methods(cold_log) and transport.pid is None
+    watched = transport._prewarm._target_exit
     connect(adapter)
+    assert watched.stopped and processes["warm"].poll() is None
     assert methods(warm_log) == ["hello", "transport.prewarm", "transport.attach"]
     assert not methods(cold_log)
 
@@ -248,6 +266,56 @@ with app_fixture(stall="transport.prewarm") as (adapter, transport, warm_log, co
     adapter.close()
     assert processes["warm"].wait(timeout=5) != 0
     assert methods(warm_log) == ["hello", "transport.prewarm"] and not methods(cold_log)
+
+# Exit is independent of the Host session, including disconnected games that
+# never sent Connect or another scan. Exercise both an idle and a parsing child.
+for stall in ("", "transport.prewarm"):
+    with app_fixture(stall=stall) as (adapter, transport, warm_log, cold_log, processes):
+        discover(adapter)
+        if stall:
+            wait_until(lambda: stall in methods(warm_log))
+        else:
+            wait_until(lambda: transport._prewarm._ready_worker is not None)
+        transport._prewarm._target_exit.events.put(True)
+        assert processes["warm"].wait(timeout=5) != 0
+        assert methods(warm_log) == ["hello", "transport.prewarm"] and not methods(cold_log)
+        assert transport._prewarm._ready_worker is None
+
+with app_fixture() as (adapter, transport, warm_log, cold_log, processes):
+    discover(adapter)
+    wait_until(lambda: transport._prewarm._ready_worker is not None)
+    old_child = processes["warm"]
+    with patch.object(adapter_module, "locate_target", return_value=LocatedTarget(PID + 1, EXECUTABLE, BUNDLE)):
+        discover(adapter, PID + 1)
+        assert old_child.wait(timeout=5) != 0
+        wait_until(lambda: transport._prewarm._ready_worker is not None)
+        assert transport._prewarm.pid == PID + 1 and processes["warm"] is not old_child
+
+
+def vanished_before_registration(_pid):
+    raise ProcessLookupError("game exited before registering the watcher")
+
+
+with app_fixture(target_exit=vanished_before_registration) as (adapter, transport, warm_log, cold_log, processes):
+    discover(adapter)
+    assert transport._prewarm is None and not processes
+    connect(adapter)
+    assert not methods(warm_log) and methods(cold_log) == ["hello", "transport.attach"]
+
+# Use the actual Darwin exit notification on an owned non-game process.
+if sys.platform == "darwin":
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as target:
+        try:
+            with app_fixture(pid=target.pid, target_exit=None) as (adapter, transport, warm_log, cold_log, processes):
+                discover(adapter, target.pid)
+                wait_until(lambda: transport._prewarm._ready_worker is not None)
+                target.stdin.close()
+                assert target.wait(timeout=5) == 0
+                assert processes["warm"].wait(timeout=5) != 0
+                assert not methods(cold_log)
+        finally:
+            if target.poll() is None:
+                target.kill()
 
 # Discovery can skip a process that already carries a native rendezvous socket.
 with app_fixture(native_mailbox=True) as (adapter, transport, warm_log, cold_log, processes):
