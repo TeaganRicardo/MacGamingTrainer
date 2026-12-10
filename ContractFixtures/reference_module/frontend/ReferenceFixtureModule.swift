@@ -241,11 +241,13 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     /// Core answers from the command contract for the backend, target
     /// ownership and an unknown outcome. The module adds its own request lane.
-    /// The toggle, its shortcut and its search result all read this.
-    var featureUnavailableReason: TrainerTextToken? {
-        backendStatus.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: connected)
+    /// A control, its shortcut and its search result all read this.
+    func unavailableReason(_ command: ReferenceFixtureCommand) -> TrainerTextToken? {
+        backendStatus.admissionIssue(for: command, connected: connected)
             ?? (busy ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
     }
+
+    var featureUnavailableReason: TrainerTextToken? { unavailableReason(.setEnabled) }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
         guard let sampleIssueArgument else { return [] }
@@ -318,7 +320,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func disableAll() {
-        guard hostActionsEnabled else { return }
+        guard unavailableReason(.disableAll) == nil else { return }
         send(.disableAll, operation: "host.disableAll")
     }
 
@@ -335,6 +337,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func loadProfile(_ name: String) {
+        guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
         send(.loadProfile(name: name), operation: "referenceFixture.profile.load")
     }
@@ -695,6 +698,7 @@ private struct ReferenceFixtureProfileManagerView: View {
             entries: model.profiles,
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
+            loadEnabled: model.unavailableReason(.loadProfile) == nil,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: errorText,
             actions: .init(
@@ -844,7 +848,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             disableAll: .init(
                 .disableAll,
                 localization: localization,
-                enabled: canStartBackendAction,
+                enabled: { model.unavailableReason(.disableAll) == nil },
                 action: model.disableAll
             ),
             profiles: .init(
