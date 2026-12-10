@@ -28,6 +28,7 @@ import sys
 import games.reference_fixture as package
 from games.reference_fixture import adapter as module, config
 from core.registry import create_adapter
+from core.save_resolution import load_save_provider
 
 expected_package = Path(sys.argv[2])
 expected_resource = Path(sys.argv[3])
@@ -44,7 +45,9 @@ try:
     assert type(adapter) is module.ReferenceFixtureAdapter
     assert adapter.metadata()['id'] == 'reference_fixture'
     assert adapter.context.module_resource_path('reference_fixture.en.json') == expected_resource.resolve()
-    assert adapter.context.save_management is not None
+    spec = adapter.context.save_management
+    assert spec is not None and spec.provider is not None
+    assert load_save_provider(spec.provider).context.module_dir == expected_manifest.parent
     assert adapter.save_workspaces is not None
 finally:
     adapter.close()
@@ -67,6 +70,7 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     package_dir.parent.mkdir()
     (module / "backend").rename(package_dir)
     manifest["backend"]["sourceDirectory"] = "python/runtime"
+    manifest["saveManagement"]["provider"] = "games.reference_fixture.save_provider:FixtureSaveProvider"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with (package_dir / "__init__.py").open("a", encoding="utf-8") as stream:
         stream.write(
@@ -77,6 +81,13 @@ with TemporaryDirectory(prefix="mgt-source-import-") as temporary:
     (package_dir / "config.py").write_text(
         "from core.module_manifest import module_manifest_path\n"
         "MODULE_MANIFEST_PATH = module_manifest_path(__package__)\n",
+        encoding="utf-8",
+    )
+
+    (package_dir / "save_provider.py").write_text(
+        "from core.save_resolution import DefaultSaveProvider\n\n"
+        "class FixtureSaveProvider(DefaultSaveProvider):\n"
+        "    pass\n",
         encoding="utf-8",
     )
 
