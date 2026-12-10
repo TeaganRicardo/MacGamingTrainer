@@ -182,6 +182,9 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 6. **Strict `backendPayloadTarget(_:)` Classification** `[Hard review rule]`
    - Every module MUST classify replies accurately in [`backendPayloadTarget(_:)`](../../Sources/Core/Host/TrainerGameModule.swift#L224-L233): return `.process(identifier:)` for PID-tagged live target payloads, `.lifetime` for target-session state (`connected`, live scene/run status), and `.independent` **ONLY** for pure offline/profile/static metadata — **never return `.independent` for `status`, `connect`, or `disconnect`**.
 
+7. **Command Admission Comes From the Contract** `[Regression-tested]`
+   - Declare what a command needs in `command_contract.py` (`trusted`, `offline`, `owner`; an offline intent always needs target ownership) and send it with [`TrainerBackendSession.send(_:connected:)`](../../Sources/Core/Runtime/TrainerBackendSession.swift). A control, its shortcut and its search result read [`TrainerBackendStatus.admissionIssue(for:connected:)`](../../Sources/Core/Runtime/TrainerBackendSession.swift) for the same reason, then add the module's own request lane and game readiness.
+
 ---
 
 ## 7. Process Discovery, Log Watching & Multi-Instance Target Ownership

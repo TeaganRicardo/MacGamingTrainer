@@ -15,6 +15,7 @@ class CommandSpec:
     worst_case_inner_seconds: float
     requires_trusted_target: bool = True
     supports_offline_intent: bool = False
+    requires_target_ownership: bool = False
     requires_request_id: bool = False
     reply_kind: str = "state"
     validate: Optional[Callable[[Any], Any]] = None
@@ -28,18 +29,25 @@ def command_spec(
     inner: float = 0.0,
     trusted: bool = True,
     offline: bool = False,
+    owner: bool = False,
     request_id: bool = False,
     reply_kind: str = "state",
     validate: Optional[Callable[[Any], Any]] = None,
     invoke: Optional[Callable[[Any, Any], Any]] = None,
 ) -> CommandSpec:
-    """Build a normalized `CommandSpec` with explicit types."""
+    """Build a normalized `CommandSpec` with explicit types.
+
+    `owner` marks a command that only the Host owning the target may send, such
+    as launching it. An offline intent always needs that ownership: it writes
+    durable settings shared with the owning Host.
+    """
     return CommandSpec(
         name=name,
         timeout_seconds=float(timeout),
         worst_case_inner_seconds=float(inner),
         requires_trusted_target=bool(trusted),
         supports_offline_intent=bool(offline),
+        requires_target_ownership=bool(owner) or bool(offline),
         requires_request_id=bool(request_id),
         reply_kind=reply_kind,
         validate=validate,
@@ -55,6 +63,7 @@ def command_metadata(specs: Sequence[CommandSpec]) -> tuple[dict[str, object], .
             "timeoutSeconds": spec.timeout_seconds,
             "requiresTrustedTarget": spec.requires_trusted_target,
             "supportsOfflineIntent": spec.supports_offline_intent,
+            "requiresTargetOwnership": spec.requires_target_ownership,
         }
         for spec in specs
     )

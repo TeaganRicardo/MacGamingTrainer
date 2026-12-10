@@ -239,13 +239,12 @@ final class ReferenceFixtureModel: TrainerHostModel {
         return nil
     }
 
-    var featureUnavailableKey: String? {
-        if let backendActionUnavailableKey { return backendActionUnavailableKey }
-        if backendStatus.requiresTargetRestart,
-           ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: connected) {
-            return "host.backend.error.targetRestartRequired"
-        }
-        return nil
+    /// Core answers from the command contract for the backend, target
+    /// ownership and an unknown outcome. The module adds its own request lane.
+    /// The toggle, its shortcut and its search result all read this.
+    var featureUnavailableReason: TrainerTextToken? {
+        backendStatus.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: connected)
+            ?? (busy ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
     }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
@@ -299,7 +298,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
         let supported = cheat.id == ReferenceFixtureCheats.sampleFeature.id
         let observedEnabled = supported && enabled
-        let unavailableReason = featureUnavailableKey.map { TrainerTextToken(key: $0) }
+        let unavailableReason = featureUnavailableReason
         return TrainerFeaturePresentation(
             enabled: observedEnabled,
             supported: supported,
@@ -433,7 +432,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         }
         switch action {
         case .toggleFeature:
-            guard featureUnavailableKey == nil else { return }
+            guard featureUnavailableReason == nil else { return }
             setEnabled(!enabled)
         case .disableAll:
             disableAll()
@@ -449,12 +448,11 @@ final class ReferenceFixtureModel: TrainerHostModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         backendSession.send(
-            request.command.rawValue,
+            request.command,
+            connected: connected,
             params: request.params,
             operation: operation,
             announceSuccess: announceSuccess,
-            timeout: request.command.timeout,
-            requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
             started: started,
             reply: reply,
             completion: completion
@@ -770,7 +768,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             emptyLabelKey: "referenceFixture.search.empty"
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let featureUnavailableKey = model.featureUnavailableKey
+            let featureUnavailableReason = model.featureUnavailableReason
             let diagnosticsUnavailableKey = model.backendActionUnavailableKey
             let values = ReferenceFixtureWorkbenchSection.values
             let common = ReferenceFixtureWorkbenchSection.common
@@ -793,8 +791,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     detail: localization.string(common.titleKey),
                     icon: cheat.icon,
                     sectionID: common.id,
-                    isAvailable: featureUnavailableKey == nil,
-                    unavailableReason: featureUnavailableKey.map { localization.string($0) },
+                    isAvailable: featureUnavailableReason == nil,
+                    unavailableReason: featureUnavailableReason.map { localization.string($0) },
                     onNavigate: {}
                 )
             }

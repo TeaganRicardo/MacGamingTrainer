@@ -85,9 +85,24 @@ def test_command_contract_helpers() -> None:
     )
     meta = command_metadata(specs)
     assert meta == (
-        {"name": "connect", "timeoutSeconds": 12.0, "requiresTrustedTarget": False, "supportsOfflineIntent": True},
-        {"name": "apply", "timeoutSeconds": 4.0, "requiresTrustedTarget": True, "supportsOfflineIntent": False},
+        {
+            "name": "connect",
+            "timeoutSeconds": 12.0,
+            "requiresTrustedTarget": False,
+            "supportsOfflineIntent": True,
+            "requiresTargetOwnership": True,
+        },
+        {
+            "name": "apply",
+            "timeoutSeconds": 4.0,
+            "requiresTrustedTarget": True,
+            "supportsOfflineIntent": False,
+            "requiresTargetOwnership": False,
+        },
     )
+    assert command_metadata((command_spec("launch", timeout=5, trusted=False, owner=True),))[0][
+        "requiresTargetOwnership"
+    ]
     audit = command_budget_audit(specs)
     assert audit == (
         {"name": "connect", "timeoutSeconds": 12.0, "worstCaseInnerSeconds": 6.0},

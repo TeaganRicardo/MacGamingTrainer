@@ -34,6 +34,7 @@ def _spec(
     inner: float = SIDECAR_DEFAULT_TIMEOUT_SECONDS,
     trusted: bool = True,
     offline: bool = False,
+    owner: bool = False,
 ) -> HadesCommandSpec:
     return _core_spec(
         name,
@@ -41,13 +42,14 @@ def _spec(
         inner=inner,
         trusted=trusted,
         offline=offline,
+        owner=owner,
     )
 
 
 _COMMAND_SPECS = (
     _spec("status"),
     _spec("observe_status", inner=0.0, trusted=False),
-    _spec("reload_preferences", inner=0.0, trusted=False),
+    _spec("reload_preferences", inner=0.0, trusted=False, owner=True),
     _spec(
         "connect",
         timeout=CONNECT_COMMAND_TIMEOUT_SECONDS,
@@ -59,6 +61,7 @@ _COMMAND_SPECS = (
         timeout=LAUNCH_COMMAND_TIMEOUT_SECONDS,
         inner=LAUNCH_OPERATION_BUDGET_SECONDS,
         trusted=False,
+        owner=True,
     ),
     _spec("catalog", inner=0.0, trusted=False),
     _spec("diagnostics"),
