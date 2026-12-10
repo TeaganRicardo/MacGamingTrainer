@@ -37,6 +37,11 @@ for raw in sys.stdin:
         handle.write(json.dumps(req, sort_keys=True) + '\n')
     observation = pathlib.Path(__file__).with_suffix('.observation.json')
     result = json.loads(observation.read_text()) if observation.exists() else {'connected':True}
+    if req['command'] == 'scan':
+        hold = pathlib.Path(__file__).with_suffix('.hold_discovery_scan')
+        deadline = time.monotonic() + 5
+        while hold.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
     if req['command'] == 'status' and pathlib.Path(__file__).with_suffix('.hold_status').exists():
         result['money'] = 999
         release = pathlib.Path(__file__).with_suffix('.release_status')
@@ -933,22 +938,14 @@ struct Main {
               "the canceled speed step changed the first detached input: \(detachedSpeedWrites())")
         try JSONSerialization.data(withJSONObject: ["connected": false, "status": "disconnected",
                                                    "pid": 5151, "gameSpeed": expectedDetachedSpeed]).write(to: observation)
-        let discoveryBaseline = commands(at: commandLog).count
         target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 5151)
         monitor.refresh()
-        waitFor("newly running game was not discovered before Connect") {
-            observedModel.pid == 5151 && !observedModel.connected && !observedModel.busy
-        }
-        let discoveryCommands = commands(at: commandLog).dropFirst(discoveryBaseline)
-        check(discoveryCommands.compactMap { $0["command"] as? String } == ["scan"],
-              "discovering a newly running game did not send a detached scan")
+        waitFor("replacement lifetime did not settle") { !observedModel.busy && observedModel.hostActionsEnabled }
         try writeObservation(speed: expectedDetachedSpeed, pid: 5151)
         context.performConnectionAction()
         waitFor("speed owner fixture did not regain a verified target") {
             observedModel.connected && observedModel.pid == 5151 && !observedModel.busy
         }
-        check(commands(at: commandLog).dropFirst(discoveryBaseline).compactMap { $0["command"] as? String }
-                == ["scan", "connect"], "the ordinary Host Connect skipped its separate discovery")
 
         // Quit freezes automatic work while the already-admitted request
         // settles. The process can exit and be replaced during that drain.
@@ -978,6 +975,47 @@ struct Main {
             check(model.canEditDesired, "detached edits require ownership, not a connection")
             model.feature(.invincibility, value: true)
         }
+
+        // Start a clean detached Host with no retained exit refresh. Block
+        // any redundant discovery scan to exercise the first manual click.
+        let discoveryWorker = folder.appendingPathComponent("external_discovery_worker.py")
+        try FileManager.default.copyItem(at: worker, to: discoveryWorker)
+        let discoveryStem = discoveryWorker.deletingPathExtension()
+        let discoveryObservation = discoveryStem.appendingPathExtension("observation.json")
+        let discoveryCommandLog = discoveryStem.appendingPathExtension("commands.jsonl")
+        let holdDiscoveryScan = discoveryStem.appendingPathExtension("hold_discovery_scan")
+        try Data(#"{"connected":false,"status":"disconnected"}"#.utf8).write(to: discoveryObservation)
+        var discoveryTarget = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+        let discoveryMonitor = TrainerTargetProcessMonitor(snapshot: { discoveryTarget })
+        let discoverySession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+        let discoveryContext = TrainerGameContext<Hades2GameModule>(session: discoverySession, backendScriptURL: discoveryWorker,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("external-discovery.log")),
+            targetMonitor: discoveryMonitor) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: runLogFolder, shortcutDefaults: InMemoryDefaults())
+        }
+        let discoveryModel = discoveryContext.model
+        waitFor("detached discovery fixture did not complete startup") {
+            discoveryModel.backendAvailable && !discoveryModel.busy && discoveryModel.hostActionsEnabled
+                && commands(at: discoveryCommandLog).contains { $0["command"] as? String == "scan" }
+        }
+        let discoveryBaseline = commands(at: discoveryCommandLog).count
+        try Data().write(to: holdDiscoveryScan)
+        try Data(#"{"connected":true,"status":"ready","pid":6161}"#.utf8).write(to: discoveryObservation)
+        discoveryTarget = .init(isRunning: true, launchGeneration: 0, processIdentifier: 6161)
+        discoveryMonitor.refresh()
+        var discoveryNotificationDrained = false
+        DispatchQueue.main.async { discoveryNotificationDrained = true }
+        waitFor("target observation did not settle") { discoveryNotificationDrained }
+        check(discoveryModel.hostActionsEnabled,
+              "external game discovery submitted a blocking scan before Connect")
+        discoveryContext.performConnectionAction()
+        waitFor("the first manual Connect after discovery did not complete") {
+            discoveryModel.connected && discoveryModel.pid == 6161 && !discoveryModel.busy
+        }
+        let discoveryCommands = commands(at: discoveryCommandLog).dropFirst(discoveryBaseline)
+        check(discoveryCommands.compactMap { $0["command"] as? String } == ["connect"],
+              "manual Connect was not the first request after external discovery")
+        discoverySession.stop(suppressTerminationError: true)
 
         // Headless feedback receipts, unknown-outcome non-replay, ACK loss,
         // observation failure, and structured currentIssues projection.

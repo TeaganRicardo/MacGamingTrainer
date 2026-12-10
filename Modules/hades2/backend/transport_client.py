@@ -8,9 +8,12 @@ all LLDB methods, failure meaning and runtime state remain Hades-owned here.
 
 from __future__ import annotations
 
+from contextlib import ExitStack, closing
 import math
 import os
 from pathlib import Path
+import select
+import socket
 import struct
 import subprocess
 import sys
@@ -349,6 +352,43 @@ class _LLDBWorkerClient:
 _DEFAULT_MAKE_SIDECAR = _LLDBWorkerClient._make_sidecar
 
 
+class _PrewarmTargetExit:
+    """Watch only the speculative target, until it exits or ownership settles."""
+
+    def __init__(self, pid):
+        if not hasattr(select, "kqueue"):
+            raise OSError("Process exit notifications are unavailable")
+        with ExitStack() as setup:
+            self.queue = setup.enter_context(closing(select.kqueue()))
+            reader, writer = socket.socketpair()
+            self.reader = setup.enter_context(reader)
+            self.writer = setup.enter_context(writer)
+            self.queue.control(
+                [
+                    select.kevent(pid, filter=select.KQ_FILTER_PROC, fflags=select.KQ_NOTE_EXIT),
+                    select.kevent(self.reader.fileno(), filter=select.KQ_FILTER_READ),
+                ],
+                0,
+                0,
+            )
+            setup.pop_all()
+
+    def wait(self):
+        with closing(self.queue), self.reader:
+            (event,) = self.queue.control(None, 1, None)
+            return event.filter == select.KQ_FILTER_PROC
+
+    def stop(self):
+        # Closing the socket wakes the reader even if it has not waited yet.
+        self.writer.close()
+
+    def close(self):
+        # Only needed when the watcher thread could not start.
+        self.stop()
+        self.reader.close()
+        self.queue.close()
+
+
 class _LLDBPrewarm:
     """Own the speculative worker until its prewarm reply has arrived."""
 
@@ -361,9 +401,27 @@ class _LLDBPrewarm:
         self._process = None
         self._ready_worker = None
         worker = _LLDBWorkerClient(process_factory=self._start_process)
-        threading.Thread(
-            target=self._run, args=(worker, str(executable)), name="hades2-prewarm-client", daemon=True
-        ).start()
+        self._target_exit = _PrewarmTargetExit(pid)
+        try:
+            threading.Thread(target=self._watch_target, name="hades2-prewarm-exit", daemon=True).start()
+        except RuntimeError:
+            self._target_exit.close()
+            raise
+        try:
+            threading.Thread(
+                target=self._run, args=(worker, str(executable)), name="hades2-prewarm-client", daemon=True
+            ).start()
+        except RuntimeError:
+            self.finish()
+            raise
+
+    def _watch_target(self):
+        try:
+            exited = self._target_exit.wait()
+        except OSError:
+            exited = True  # Do not retain a speculative child without its exit monitor.
+        if exited:
+            self.finish()
 
     def _start_process(self, *args, **kwargs):
         with self._lock:
@@ -388,6 +446,7 @@ class _LLDBPrewarm:
         except AdapterError:
             pass  # A speculative failure cannot affect connection or recovery state.
         finally:
+            self._target_exit.stop()
             # Only this thread closes the pipes while it owns the worker.
             if not self._adopted:
                 worker.close_without_request()
@@ -396,6 +455,8 @@ class _LLDBPrewarm:
 
     def finish(self, *, reuse=False):
         with self._lock:
+            if self._adopted or self._cancelled:
+                return None
             worker, self._ready_worker = self._ready_worker, None
             if reuse and worker is not None and worker.available:
                 self._adopted = True
@@ -406,6 +467,7 @@ class _LLDBPrewarm:
                     # The speculative worker never owns a game attachment.
                     self._process.kill()
             self._decision.set()
+            self._target_exit.stop()
             return worker if self._adopted else None
 
 
@@ -459,8 +521,8 @@ class Hades2LuaTransport:
             return  # The game already carries the native mailbox, so Connect will not attach LLDB.
         try:
             self._prewarm = _LLDBPrewarm(pid, executable)
-        except RuntimeError:
-            pass  # Connect can still start its ordinary worker if thread creation fails.
+        except (OSError, RuntimeError):
+            pass  # Exited target or unavailable watcher; Connect still takes the normal path.
 
     def _finish_prewarm(self, pid=None):
         prewarm, self._prewarm = self._prewarm, None
