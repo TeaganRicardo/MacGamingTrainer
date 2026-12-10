@@ -882,6 +882,8 @@
     "hades2.worldActions.unavailable.source_next_room_set": "即将进入下一区域",
     "hades2.worldActions.unavailable.source_persistent_door_rooms": "该出口保持原有路线",
     "hades2.worldActions.unavailable.source_uses_previous_room_set": "该出口返回上一区域",
+    "hades2.worldActions.boonReward": "祝福",
+    "hades2.worldActions.unknownReward": "未知奖励",
     "hades2.worldActions.unknownTarget": "当前目标"
   },
   "language": "zh-CN"

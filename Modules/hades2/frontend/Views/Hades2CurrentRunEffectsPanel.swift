@@ -60,13 +60,14 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private func currentRunTraitName(_ trait: CurrentRunTrait) -> String {
-        localization.language == .en ? trait.englishName : trait.displayName
+        Hades2Presentation.catalogName(zhCN: trait.displayName, en: trait.englishName,
+                                       language: localization.language, fallback: text("hades2.spawn.unnamedEffect"))
     }
 
     private var filteredCurrentRunTraits: [CurrentRunTrait] {
         let rows = traitSearch.isEmpty ? model.currentRunTraits : model.currentRunTraits.filter { trait in
             [
-                trait.displayName, trait.englishName,
+                trait.name, trait.linkedTrait, currentRunTraitName(trait), trait.displayName, trait.englishName,
                 trait.linkedDisplayName, trait.linkedEnglishName,
                 trait.sourceName, trait.sourceEnglishName,
                 trait.sourceGroup?.title ?? "", trait.sourceGroup?.englishTitle ?? "",

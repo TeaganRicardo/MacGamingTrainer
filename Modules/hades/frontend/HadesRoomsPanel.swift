@@ -186,7 +186,7 @@ struct HadesRoomsPanel: View {
         case "combat", "miniboss", "story", "shop", "reprieve":
             return text("hades.worldActions.route.\(id)")
         default:
-            return id
+            return text("hades.worldActions.unknownRoom")
         }
     }
     private func worldDescription(_ id: String?) -> String? {
@@ -207,7 +207,8 @@ struct HadesRoomsPanel: View {
         switch id {
         case "Story": return text("hades.worldActions.route.story")
         case "Shop": return text("hades.worldActions.route.shop")
-        default: return id
+        case "Boon": return text("hades.worldActions.boonReward")
+        default: return text("hades.worldActions.unknownReward")
         }
     }
     private func worldActionPopupLabel(_ label: String, enabled: Bool = true,

@@ -145,6 +145,7 @@ struct Hades2RoomsSection: View {
         switch id {
         case "Story": localized = text("hades2.worldActions.route.story")
         case "Shop": localized = text("hades2.worldActions.route.shop")
+        case "Boon": localized = text("hades2.worldActions.boonReward")
         case "RoomMoneyDrop": localized = rewardLabel("RoomMoneyDrop")
         case "MetaCardPointsCommonDrop": localized = rewardLabel("MetaCardPointsCommonDrop")
         case "MemPointsCommonDrop": localized = rewardLabel("MemPointsCommonDrop")
@@ -157,8 +158,11 @@ struct Hades2RoomsSection: View {
         default: localized = nil
         }
         if let localized { return localized }
-        if let option = model.boons.first(where: { $0.id == id }) { return Hades2Presentation.boonName(option, using: localization) }
-        return id
+        if let option = model.boons.first(where: { $0.id == id }) {
+            let name = Hades2Presentation.boonName(option, using: localization)
+            if name != id { return name }
+        }
+        return text("hades2.worldActions.unknownReward")
     }
 
     /// A refused item names why; an allowed item names the game rule it breaks.

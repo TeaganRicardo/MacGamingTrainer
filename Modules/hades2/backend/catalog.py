@@ -716,16 +716,17 @@ def localize_catalog(decoded, game_path=None):
             # native title or (for Arcana) an inherited card title. Card/source
             # identity is retained separately and composed below.
             display_zh, display_en = derived_name
-        elif isinstance(official_zh, str) and official_zh:
-            display_zh = official_zh
+        elif official_zh or official_en:
+            display_zh = official_zh or ''
             display_en = official_en or ''
-        elif isinstance(official_en, str) and official_en:
-            display_zh = official_en
-            display_en = official_en
         else:
-            display_zh, _, display_en, _ = _fallback_names(
+            display_zh, origin_zh, display_en, origin_en = _fallback_names(
                 {'kind': 'trait', 'name': identifier}, identifier, None, zh, en
             )
+            if origin_zh in ('identifier', 'trainer_generic_zh'):
+                display_zh = ''
+            if origin_en in ('identifier', 'trainer_generic_en'):
+                display_en = ''
 
         source_zh = item['sourceName']
         source_en = item['sourceEnglishName']
@@ -735,15 +736,13 @@ def localize_catalog(decoded, game_path=None):
             display_zh = source_zh
         elif family == 'familiar' and derived_name and source_zh:
             display_zh = f'{source_zh} · {display_zh}'
-        elif display_zh == '未命名效果' or not display_zh:
-            display_zh = identifier
+
 
         if family == 'arcana' and source_en:
             display_en = source_en
         elif family == 'familiar' and derived_name and source_en:
             display_en = f'{source_en} · {display_en}'
-        elif display_en == 'Unnamed Effect' or not display_en:
-            display_en = identifier
+
 
         item['displayName'] = display_zh
         item['englishName'] = display_en
