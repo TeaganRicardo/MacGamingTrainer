@@ -50,7 +50,12 @@ struct Hades2GatheringPanel: View {
                             ? text("hades2.gathering.unavailable.scene")
                             : text("hades2.gathering.generateHelp")),
                     canGenerate: model.canGenerateGathering(family),
-                    onGenerate: { _ = model.generateGathering(family) }
+                    onGenerate: { _ = model.generateGathering(family) },
+                    currentActionOwner: {
+                        model.gatheringTargets[family]?.scopeToken.map {
+                            .init(scopeToken: $0, editGeneration: model.editGeneration)
+                        }
+                    }
                 )
             }
         }

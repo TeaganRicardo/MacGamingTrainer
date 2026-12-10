@@ -7,9 +7,10 @@ struct Hades2CommonControlsSection: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        TrainerSection(title: text("hades2.section.common"), icon: Hades2WorkbenchSection.common.icon) {
+        let toggles = Hades2CheatCatalog.commonToggleDefinitions
+        return TrainerSection(title: text("hades2.section.common"), icon: Hades2WorkbenchSection.common.icon) {
             VStack(spacing: 1) {
-                ForEach(Hades2CheatCatalog.commonToggleDefinitions) { definition in
+                ForEach(toggles) { definition in
                     if let key = Hades2FeatureKey(rawValue: definition.id) {
                         let enabled = model.isFeatureEnabled(key)
                         let shortcut = ShortcutAction(rawValue: definition.shortcutID ?? definition.id)
@@ -24,6 +25,9 @@ struct Hades2CommonControlsSection: View {
                     }
                 }
             }
+            .trainerShortcutBadgeLane(toggles.map { definition in
+                ShortcutAction(rawValue: definition.shortcutID ?? definition.id).map(model.shortcutText)
+            })
             .trainerGroupedRows()
             Hades2GameSpeedPanel(model: model)
         }

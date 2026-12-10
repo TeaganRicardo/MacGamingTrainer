@@ -1,9 +1,11 @@
-"""Main-backend client for the Hades II Xcode-Python LLDB sidecar.
+"""Main-backend client for the Hades II LLDB sidecar.
 
-The application backend runs on bundled CPython. Only the game-owned debugger
-sidecar runs under Xcode's Python so the LLDB extension ABI cannot constrain the
-rest of the backend runtime. Core owns generic child-process/JSONL mechanics;
-all LLDB methods, failure meaning and runtime state remain Hades-owned here.
+The application backend runs on bundled CPython. The game-owned debugger
+sidecar runs on that Python with the App's bundled LLDB when the build carries
+one, otherwise under Xcode's Python, so the LLDB extension ABI cannot constrain
+the rest of the backend runtime. Core owns generic child-process/JSONL mechanics
+and the interpreter choice; all LLDB methods, failure meaning and runtime state
+remain Hades-owned here.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from core.process_time_warp import ProcessTimeWarpController, ProcessTimeWarpErr
 from core.runtime_recovery import ProcessLifetime, identified_start
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
 from core.target_probe import BoundedCommandTimeoutError
+from debugger.lldb_python import lldb_worker_interpreter
 
 from .config import (
     BACKEND_ROOT,
@@ -105,14 +108,9 @@ class _LLDBWorkerClient:
         )
         environment["PYTHONUNBUFFERED"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        interpreter = lldb_worker_interpreter(environment, backend_root)
         return JsonLineSidecarClient(
-            [
-                "/usr/bin/xcrun",
-                "python3",
-                "-u",
-                "-m",
-                "games.hades2.lldb_worker",
-            ],
+            [*interpreter, "-u", "-m", "games.hades2.lldb_worker"],
             cwd=backend_root,
             env=environment,
             process_factory=process_factory,

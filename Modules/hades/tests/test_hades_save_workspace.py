@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
@@ -14,6 +15,7 @@ from hades_save import Entries, build_save, environment, root_state, sized
 from core.adapter import GameAdapterContext
 from core.errors import PresentableError
 from core.protocol import JsonlRequestRouter
+from core.save_resolution import SaveResolutionError
 from games.hades.adapter import HadesAdapter
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.save_document import HadesSaveDocument
@@ -65,6 +67,19 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     assert inventory['defaultSource'] == source
     assert not any(row['relativePath'].endswith('.v.sav') for row in inventory['sources'])
     assert any(row['relativePath'] == 'Profile1_Temp.sav' for row in inventory['sources'])
+    # activeProfile is only advisory. An explicitly selected slot remains
+    # readable if the optional marker is replaced during a live read.
+    read_source = service.read_source_file
+    def read_while_marker_rotates(root_id, relative_path, snapshot_id=None):
+        if relative_path == 'activeProfile':
+            raise SaveResolutionError('activeProfile was replaced during inventory')
+        return read_source(root_id, relative_path, snapshot_id)
+    with patch.object(service, 'read_source_file', side_effect=read_while_marker_rotates):
+        assert HadesSaveWorkspace.open(service, source=source).summary()['source']['relativePath'] == 'Profile1.sav'
+        partial = HadesSaveWorkspace.inventory(service)
+        assert partial['defaultSource'] is None
+        assert partial['sources'] == inventory['sources']
+
     workspace = HadesSaveWorkspace.open(service, source=source)
     assert workspace.summary()['target'] is None
     rejects(ValueError, lambda: apply(workspace))

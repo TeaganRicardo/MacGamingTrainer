@@ -5,6 +5,7 @@ import Foundation
 package enum TrainerShortcutProfileApplyResult: Equatable {
     case applied
     case unsupportedLayoutVersion(Int)
+    case invalidLayoutVersion
     /// The stored layout is unreadable or newer, so it stays untouched.
     case storageUnavailable
 }
@@ -23,6 +24,10 @@ extension TrainerHotkeyLayout {
     /// unreadable, so it never passes as an older layout to migrate.
     package static func storedLayoutVersion(in defaults: UserDefaults, forKey key: String) -> Int? {
         guard let value = defaults.object(forKey: key) else { return 0 }
+        return parseLayoutVersion(value)
+    }
+
+    fileprivate static func parseLayoutVersion(_ value: Any) -> Int? {
         if value is NSDecimalNumber { return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let type = String(cString: number.objCType)
@@ -178,11 +183,16 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         legacyActionAliases: [String: Action] = [:]
     ) -> TrainerShortcutProfileApplyResult {
         guard canEdit else { return .storageUnavailable }
-        let importedLayoutVersion = values[Self.profileLayoutVersionKey] as? Int
-        if let importedLayoutVersion, importedLayoutVersion != Self.currentProfileLayoutVersion {
-            return .unsupportedLayoutVersion(importedLayoutVersion)
+        let isCurrentPayload: Bool
+        if let rawVersion = values[Self.profileLayoutVersionKey] {
+            guard let version = TrainerHotkeyLayout.parseLayoutVersion(rawVersion), version > 0 else {
+                return .invalidLayoutVersion
+            }
+            guard version == Self.currentProfileLayoutVersion else { return .unsupportedLayoutVersion(version) }
+            isCurrentPayload = true
+        } else {
+            isCurrentPayload = false
         }
-        let isCurrentPayload = importedLayoutVersion == Self.currentProfileLayoutVersion
         var legacyKeysByAction: [Action: [String]] = [:]
         for (legacyKey, canonicalAction) in legacyActionAliases {
             legacyKeysByAction[canonicalAction, default: []].append(legacyKey)

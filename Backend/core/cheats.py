@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
+import json
+import re
 from typing import Any, Literal
+
+from .module_location import current_module_location
 
 CheatKind = Literal["toggle", "value", "lock", "one_shot"]
 
@@ -19,6 +23,24 @@ class CheatLabel:
     def __post_init__(self) -> None:
         if not self.zh_cn.strip() or not self.en.strip():
             raise ValueError("CheatLabel requires non-empty zh_cn and en strings")
+
+    @classmethod
+    def from_host(cls, key: str) -> CheatLabel:
+        """Use the Host-owned bilingual copy in source and the staged App."""
+        location = current_module_location()
+        resources = location.root.parent
+        if location.layout == "source":
+            resources /= "Resources/Localization"
+        entry = re.compile(rf'^"{re.escape(key)}"\s*=\s*("(?:[^"\\]|\\.)*");$', re.MULTILINE)
+
+        def label(language: str) -> str:
+            table = resources / f"{language}.lproj/Host.strings"
+            match = entry.search(table.read_text(encoding="utf-8"))
+            if match is None:
+                raise ValueError(f"{table} is missing {key}.")
+            return str(json.loads(match[1]))
+
+        return cls(zh_cn=label("zh-CN"), en=label("en"))
 
     def resolve(self, language: str = "zh-CN") -> str:
         return self.en if language == "en" else self.zh_cn

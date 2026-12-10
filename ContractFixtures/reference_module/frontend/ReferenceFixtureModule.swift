@@ -493,6 +493,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
                     key: "referenceFixture.error.profileShortcutLayoutUnsupported",
                     arguments: [String(version)]
                 )
+            case .invalidLayoutVersion:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
             case .storageUnavailable:
                 profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }

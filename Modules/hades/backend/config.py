@@ -49,17 +49,6 @@ def _effective_home(home: Optional[Path] = None) -> Path:
     return Path.home()
 
 
-def saves_dir(home: Optional[Path] = None) -> Path:
-    """Resolve the primary save directory declared in module.json."""
-    roots = (_RAW_MODULE.get('saveManagement') or {}).get('roots') or ()
-    raw = roots[0].get('path') if roots and isinstance(roots[0], dict) else None
-    if isinstance(raw, str) and raw.startswith('~/'):
-        return _effective_home(home) / raw[2:]
-    if isinstance(raw, str) and raw:
-        return Path(raw)
-    return _effective_home(home) / 'Library/Application Support/Supergiant Games/Hades'
-
-
 def _steam_library_entries(home: Path) -> list[tuple[Path, set[str]]]:
     return _core_steam_library_entries(home, STEAM_APP_ID)
 

@@ -19,7 +19,6 @@ from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_contex
 base = Path(tempfile.mkdtemp(prefix="mgt-time-warp-hades-"))
 context = hades2_adapter_context(base)
 prep.GAME = base / "Hades II.app"
-prep.SAVES = base / "Saves"
 prep.official_display_names = lambda ids, language="zh-CN": {}
 
 assert Hades2PreferenceStore.normalize({"gameSpeed": 0.0})["gameSpeed"] == 0.0

@@ -160,4 +160,36 @@ with tempfile.TemporaryDirectory() as temp, patch.object(loader, 'machine', retu
         else:
             raise AssertionError('fallback received a new timeout after the lookup deadline')
 
+# A build's bundled binding belongs to the App's Python and wins over Xcode's.
+with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'platform', 'darwin'):
+    root = Path(temp)
+    tool, _, _ = xcode(root / 'Xcode.app', 'selected = "xcode"')
+    prefix = root / 'Python'
+    packages = prefix / f'BundledLLDB/lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages'
+    (packages / 'lldb').mkdir(parents=True)
+    (packages / 'lldb/__init__.py').write_text('selected = "bundled"')
+    backend = root / 'Backend'
+    debugserver = root / 'Xcode.app/Contents/SharedFrameworks/LLDB.framework/Resources/debugserver'
+
+    environment = {'PYTHONPATH': '/other', 'PYTHONHOME': '/other/home'}
+    assert loader.lldb_worker_interpreter(environment, backend) == ['/usr/bin/xcrun', 'python3']
+    assert environment == {'PYTHONPATH': '/other', 'PYTHONHOME': '/other/home'}
+
+    with patch.object(sys, 'prefix', str(prefix)):
+        assert loader.bundled_lldb_packages() == packages
+        assert loader.lldb_worker_interpreter(environment, backend) == [sys.executable]
+        assert environment == {'PYTHONPATH': os.pathsep.join((str(packages), str(backend))), 'PYTHONNOUSERSITE': '1'}
+
+        with isolated_imports(), patch.dict(os.environ, clear=True):
+            loaded, calls = get_module(tool, None)
+            assert loaded.selected == 'bundled' and calls == [FIND]
+            assert os.environ['LLDB_DEBUGSERVER_PATH'] == str(debugserver.resolve())
+        with isolated_imports(), patch.dict(os.environ, {'LLDB_DEBUGSERVER_PATH': '/selected/debugserver'}, clear=True):
+            loaded, calls = get_module(tool, None)
+            assert loaded.selected == 'bundled' and calls == []
+            assert os.environ['LLDB_DEBUGSERVER_PATH'] == '/selected/debugserver'
+
+        with patch.object(sys, 'platform', 'linux'):
+            assert loader.bundled_lldb_packages() is None
+
 print('lldb_python_loader_ok')

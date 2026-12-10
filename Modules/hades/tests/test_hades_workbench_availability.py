@@ -84,6 +84,24 @@ func wait(_ reason: String, _ test: () -> Bool) {
                                               resolver: HadesGameModule.presentationText)
         localization.language = .en
         let search = HadesGameModule.workbenchSearch(model: model)!
+        let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(),
+            logSink: TrainerLogSink(url: hostLog)) {
+            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                runLogDirectoryURL: worker.deletingLastPathComponent())
+        }
+        let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
+        check(coldModel.resourceCatalog.count == 7 && !coldModel.backendAvailable,
+              "packaged permanent resource count with no worker: \(coldModel.resourceCatalog.count)")
+        for (language, query, title) in [
+            (TrainerPresentationLanguage.en, "宝石", "Gemstones"),
+            (.zhCN, "Gemstones", "宝石"),
+        ] {
+            localization.language = language
+            let matching = coldSearch.search(query, localization).first { $0.id == "resource.Gems" }
+            check(matching?.title == title && matching?.isAvailable == false,
+                  "cold search did not find the packaged resource under its active-language label")
+        }
+        localization.language = .en
         func result(_ id: String) -> TrainerWorkbenchSearchCatalog.Result {
             guard let entry = HadesWorkbenchCatalog.entries.first(where: { $0.id == id }),
                   let result = search.search(localization.string(entry.titleKey), localization).first(where: { $0.id == id })
@@ -481,6 +499,88 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(!result("hades.health").isAvailable && result("hades.resources").isAvailable,
                   "save-owned balances became unavailable when only the Hero retired")
             checkNativeCatalogNames()
+
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            NSApp.finishLaunching()
+            enableNativeAccessibility()
+            model.applyBackendPayload([
+                "catalog": [], "resourceCatalog": [],
+                "traitNames": ["FixtureTrait": ["en": "An Unusually Long Boon Name", "zh-CN": "测试长名字祝福"]],
+                "worldRewards": [[
+                    "id": "FixtureReward", "kind": "consumable", "names": ["en": "Fixture Reward", "zh-CN": "测试奖励"],
+                    "doorAllowed": true, "group": "pickup", "section": "pickup",
+                ]],
+            ])
+            model.applyBackendPayload([
+                "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true, "scene": "run",
+                "target": ["heroId": "run:hero:1"], "resources": ["Gems": 12],
+                "traits": [["instanceId": "fixture-trait", "name": "FixtureTrait", "rarity": "Common",
+                            "level": 2, "canEdit": true, "canRemove": true, "limitation": ""]],
+                "world": [
+                    "roomId": "room:1", "objects": [], "canFish": false, "canChaos": false,
+                    "doors": [["id": "fixture:door", "number": 1, "roomKind": "combat", "reward": "FixtureReward",
+                               "targets": [["id": "combat", "kind": "roomCategory", "acceptsReward": true],
+                                           ["id": "FixtureReward", "kind": "reward"]]]],
+                ] as [String: Any],
+            ])
+            model.selectedWorldExitTarget = "combat>FixtureReward"
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 2400),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: HadesTrainerView(model: model).frame(width: 760)
+                .environmentObject(localization).trainerTheme(.standard))
+            window.contentView = host
+            defer { window.close() }
+            func popup(_ view: NSView, id: String) -> NSPopUpButton? {
+                if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
+                return view.subviews.lazy.compactMap { popup($0, id: id) }.first
+            }
+            func checkMuted(_ title: NSAttributedString?, primary: String, metadata: String) {
+                guard let title, title.string == primary + " · " + metadata else {
+                    fatalError("wrong door/target title: \(title?.string ?? "(missing)")")
+                }
+                let start = primary.utf16.count
+                check(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor != .secondaryLabelColor,
+                      "door/target primary title should remain prominent")
+                check((start..<title.length).allSatisfy {
+                    title.attribute(.foregroundColor, at: $0, effectiveRange: nil) as? NSColor == .secondaryLabelColor
+                }, "door/target secondary text was not muted")
+            }
+            let beforeLabels = commands()
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                let doorTitle = localization.string("hades.worldActions.exitNumber", arguments: ["1"])
+                let room = localization.string("hades.worldActions.route.combat")
+                let reward = language == .en ? "Fixture Reward" : "测试奖励"
+                let name = language == .en ? "An Unusually Long Boon Name" : "测试长名字祝福"
+                let removeTitle = localization.string("hades.removeAllMatching", arguments: [name])
+                wait("localized door metadata and remove label") {
+                    host.layoutSubtreeIfNeeded()
+                    return popup(host, id: "hades.worldActions.currentExit")?.accessibilityValue() as? String == doorTitle + " · " + room + " · " + reward
+                        && nativeAccessibilityControls(host).contains {
+                            $0.identifier == "hades.currentTrait.remove" && $0.role == "AXButton" && $0.label == removeTitle && $0.enabled
+                        }
+                }
+                let door = popup(host, id: "hades.worldActions.currentExit")!
+                let target = popup(host, id: "hades.worldActions.target")!
+                let selectedDoor = door.menu?.items.first { $0.representedObject as? String == "fixture:door" }
+                checkMuted(selectedDoor?.attributedTitle, primary: doorTitle, metadata: room + " · " + reward)
+                checkMuted((door.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle,
+                           primary: doorTitle, metadata: room + " · " + reward)
+                checkMuted((target.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle, primary: room, metadata: reward)
+                let remove = nativeAccessibilityControls(host).first { $0.identifier == "hades.currentTrait.remove" }!
+                let available = window.convertToScreen(host.convert(host.bounds, to: nil)).insetBy(dx: -1, dy: -1)
+                check(remove.frame.width > 0 && remove.frame.minX >= available.minX && remove.frame.maxX <= available.maxX,
+                      "Remove spills outside the 760-point workbench: \(remove.frame)")
+            }
+            model.applyBackendPayload(["connected": false, "pid": 77, "heroReady": false, "resourcesReady": false])
+            wait("placeholder Remove remains mounted and disabled") {
+                host.layoutSubtreeIfNeeded()
+                return nativeAccessibilityControls(host).contains {
+                    $0.identifier == "hades.currentTrait.remove" && !$0.enabled
+                }
+            }
+            check(commands() == beforeLabels, "rendering door labels and Remove dispatched a runtime action")
         }
         print("hades_workbench_availability_ok")
     }

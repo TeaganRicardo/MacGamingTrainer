@@ -620,7 +620,8 @@ enum TrainerTextEditingDismissal {
         // A disclosure may retire its own draft; an opt-in paired button owns
         // the current edit during its action. Other clicks still commit on blur.
         if TrainerDisclosureClickIntent.contains(event)
-            || TrainerPairedTextActionIntent.contains(event, field: field) { return event }
+            || TrainerPairedTextActionIntent.contains(event, field: field)
+            || TrainerTextEditingCancelRegion.contains(event) { return event }
         let point = field.convert(event.locationInWindow, from: nil)
         if !field.bounds.contains(point) { window.makeFirstResponder(nil) }
         return event
@@ -650,8 +651,35 @@ private struct TrainerTextEditingClickObserver: NSViewRepresentable {
     static func dismantleNSView(_ view: Observer, coordinator: ()) { view.stop() }
 }
 
+/// A Cancel button owns draft disposal. Mouse-down alone is neither a commit
+/// nor cancellation; leave the editor intact until the button activates.
+private struct TrainerTextEditingCancelRegion: NSViewRepresentable {
+    final class Anchor: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+    private static let anchors = NSHashTable<Anchor>.weakObjects()
+
+    static func contains(_ event: NSEvent) -> Bool {
+        anchors.allObjects.contains { anchor in
+            guard anchor.window === event.window, !anchor.isHiddenOrHasHiddenAncestor else { return false }
+            let point = anchor.convert(event.locationInWindow, from: nil)
+            return anchor.bounds.contains(point) && anchor.visibleRect.contains(point)
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        Self.anchors.add(anchor)
+        return anchor
+    }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {}
+}
+
 extension View {
     package func trainerDismissTextEditingOnClickAway() -> some View {
         background(TrainerTextEditingClickObserver().allowsHitTesting(false))
+    }
+
+    package func trainerTextEditingCancelRegion() -> some View {
+        background(TrainerTextEditingCancelRegion().allowsHitTesting(false).accessibilityHidden(true))
     }
 }

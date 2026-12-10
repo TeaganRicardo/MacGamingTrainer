@@ -181,7 +181,6 @@ PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
 BACKEND="${CONTENTS}/Resources/Backend"
 MODULES="${CONTENTS}/Resources/Modules"
-LOCALIZATION_ROOT="${ROOT}/Resources/Localization"
 
 if [[ "$BUILD_MODE" == "full" && "$REQUIRES_LLDB" == "1" ]]; then
     LLDB="$(xcrun --find lldb 2>/dev/null || true)"
@@ -333,14 +332,6 @@ for arch in "${ARCHITECTURES[@]}"; do
     cp -R "$runtime_root/." "$destination/"
 done
 "$PYTHON" "$PACKAGE_APP" write-runtime-metadata "$PYTHON_RUNTIME_MANIFEST" "$PYTHON_RESOURCES/runtime.json" "${ARCHITECTURES[@]}"
-for language in en zh-CN; do
-    source="${LOCALIZATION_ROOT}/${language}.lproj/Host.strings"
-    [[ -f "$source" ]] || { echo "Missing Host localization table: $source" >&2; exit 1; }
-    destination="${CONTENTS}/Resources/${language}.lproj"
-    mkdir -p "$destination"
-    cp "$source" "${destination}/Host.strings"
-done
-"$PYTHON" "$PACKAGE_APP" verify-host-localization "$LOCALIZATION_ROOT" "${CONTENTS}/Resources"
 
 # The product purple is the application accent color. AppKit resolves popup
 # indicators, menu selection, focus rings and other native accent chrome from
