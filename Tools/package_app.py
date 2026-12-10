@@ -261,10 +261,9 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             _copy_runtime_file(_runtime_source(source, relative), package / relative)
         _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")
         _copy_directory_metadata(source, package)
-        python_stage = module["buildRequirements"].get("pythonRuntimeStage")
-        if python_stage and (resources / "Python").is_dir():
-            script = _runtime_source(root, python_stage)
-            subprocess.run([sys.executable, "-I", "-B", script, "stage", resources / "Python"], check=True)
+    if selection["buildRequirements"]["lldbPython"] and (resources / "Python").is_dir():
+        script = Path(__file__).with_name("bundled_lldb_runtime.py")
+        subprocess.run([sys.executable, "-I", "-B", script, "stage", resources / "Python"], check=True)
     _package_app_resources(selection, root, resources)
 
 

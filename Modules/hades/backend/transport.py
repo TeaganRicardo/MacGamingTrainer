@@ -8,8 +8,9 @@ import sys
 import time
 
 from core.adapter import AdapterError
+from debugger.lldb_python import bundled_lldb_packages
 from . import config
-from .debugger_toolchain import import_hades_lldb, packaged_hades_lldb
+from .debugger_toolchain import import_hades_lldb
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
 from .native_mailbox import bootstrap_command_mailbox, install_command_mailbox, prepare_command_mailbox
@@ -44,7 +45,7 @@ class HadesLuaTransport:
             ('target.load-script-from-symbol-file', 'false'),
             ('symbols.load-on-demand', 'true'),
         )
-        if packaged_hades_lldb() is not None:
+        if bundled_lldb_packages() is not None:
             settings += (('script-lang', 'none'),)
         for setting, value in settings:
             result = lldb.SBCommandReturnObject()

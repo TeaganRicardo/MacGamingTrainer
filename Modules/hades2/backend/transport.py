@@ -42,6 +42,8 @@ class Hades2LuaTransport:
         self.debugger.SetAsync(True)
         for setting, value in (
             ('symbols.enable-external-lookup', 'false'),
+            # Both Xcode's and the bundled LLDB need eager symbols: without them
+            # the first LoadImage resolves its loader across every image (#1238).
             ('target.preload-symbols', 'true'),
             # This worker calls the Python API directly and needs no target scripts.
             ('script-lang', 'none'),
