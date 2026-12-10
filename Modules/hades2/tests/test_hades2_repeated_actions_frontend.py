@@ -98,6 +98,10 @@ for line in sys.stdin:
             {"kind": "roomCategory", "id": "combat", "acceptsReward": True,
              "warning": "native_forced_room_present"},
             {"kind": "roomCategory", "id": "story", "warning": "max_creations_this_run"},
+            {"kind": "reward", "id": "FutureRewardA"},
+            {"kind": "reward", "id": "FutureRewardB"},
+            {"kind": "roomCategory", "id": "F_UnmappedWarden98", "acceptsReward": True},
+            {"kind": "roomCategory", "id": "F_UnmappedWarden99", "acceptsReward": True},
         ]
         exits_payload = [
             exit_row,
@@ -591,13 +595,19 @@ struct Main {
                 .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
             window.contentView = host
             defer { window.close() }
+            func findPopup(_ view: NSView, by matches: (NSPopUpButton) -> Bool) -> NSPopUpButton? {
+                if let button = view as? NSPopUpButton, matches(button) { return button }
+                for subview in view.subviews {
+                    if let match = findPopup(subview, by: matches) { return match }
+                }
+                return nil
+            }
             func exitPopup(_ view: NSView, id: String) -> NSPopUpButton? {
-                if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
-                return view.subviews.lazy.compactMap { exitPopup($0, id: id) }.first
+                findPopup(view) { $0.accessibilityIdentifier() == id }
             }
             func checkLabel(_ label: NSAttributedString?, prefix: String, reward: String) {
                 guard let label, label.string.hasPrefix(prefix + " · "), label.string.hasSuffix(" · " + reward),
-                      label.length > prefix.utf16.count else { fail("Current Exit lost primary door or secondary room/reward text") }
+                      label.length > prefix.utf16.count else { fail("popup summary plus metadata differ: actual=\(label?.string ?? "nil") expected=\(prefix) … \(reward)") }
                 let suffixStart = prefix.utf16.count
                 let primary = label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
                 check(primary != .secondaryLabelColor, "Current Exit door identity was muted")
@@ -639,13 +649,87 @@ struct Main {
                     && model.selectedWorldExitToken == "fixture-exit:2", "native Current Exit choice did not navigate locally")
                 host.layoutSubtreeIfNeeded()
                 pump(0.10)
-                check(currentPopup(host)?.accessibilityHelp() == nil, "closed help outlived its selected reward")
+                check(exitPopup(host, id: "hades2.worldActions.currentExit")?.accessibilityHelp() == nil, "closed help outlived its selected reward")
                 guard let firstAction = first.action else { fail("first Current Exit choice has no action") }
                 check(NSApp.sendAction(firstAction, to: first.target, from: first)
                     && model.selectedWorldExitToken == "fixture-exit:1", "first Current Exit choice could not be restored")
                 pump(0.10)
+
+                func replacementPopup() -> NSPopUpButton? {
+                    exitPopup(host, id: "hades2.worldActions.target")
+                }
+                guard let targetPopup = replacementPopup() else { fail("replacement picker is missing") }
+                let targetLeaves = targetPopup.itemArray.flatMap { $0.submenu?.items ?? [] }
+                let fallback = localization.string("hades2.worldActions.unknownReward")
+                let restoreTarget = model.selectedWorldExitTarget
+                for id in ["FutureRewardA", "FutureRewardB"] {
+                    guard let leaf = targetLeaves.first(where: { $0.representedObject as? String == "combat>" + id }),
+                          let action = leaf.action else { fail("unmapped reward is not selectable") }
+                    check(leaf.title == fallback + " · " + id
+                          && (leaf.attributedTitle?.attribute(.foregroundColor, at: fallback.utf16.count,
+                                                             effectiveRange: nil) as? NSColor) == .secondaryLabelColor,
+                          "unmapped sibling rewards were not distinguished with muted IDs")
+                    check(NSApp.sendAction(action, to: leaf.target, from: leaf)
+                        && model.selectedWorldExitTarget == "combat>" + id, "unmapped reward lost its exact selection")
+                    pump(0.10)
+                    let closed = replacementPopup()
+                    let title = (closed?.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle
+                    checkLabel(title, prefix: room, reward: fallback + " · " + id)
+                    check(closed?.accessibilityValue() as? String == title?.string,
+                          "closed selection discarded the unmapped reward's identifier")
+                }
+                let unnamedRooms = targetPopup.itemArray.filter { item in
+                    ["F_UnmappedWarden98", "F_UnmappedWarden99"].contains { item.title.hasSuffix(" · " + $0) }
+                }
+                check(unnamedRooms.count == 2, "unmapped room choices did not retain distinct summaries")
+                model.selectedWorldExitTarget = restoreTarget
             }
-            check(loggedCommands(at: logURL).count == before, "Current Exit selection dispatched a gameplay action")
+
+            let previousEffects = model.currentRunTraits
+            func effect(_ instance: String, id: String, english: String = "", chinese: String = "") -> [String: Any] {
+                [
+                    "generationId": "fixture-generation", "runId": "fixture-run", "instanceId": instance,
+                    "name": id, "englishName": english, "displayName": chinese,
+                    "sourceGroup": ["id": "fixture-source", "title": "来源", "englishTitle": "Source"],
+                ]
+            }
+            let unknownA = effect("1", id: "UnmappedEffectA")
+            let unknownB = effect("2", id: "UnmappedEffectA")
+            let unknownC = effect("3", id: "UnmappedEffectB")
+            let known = effect("4", id: "KnownInternalEffect", english: "Native Effect", chinese: "原有效果")
+            let varied = Hades2StatePatch(["currentRunTraits": [unknownA, unknownB, unknownC, known]]).currentRunTraits ?? []
+            model.currentRunTraits = varied
+            let effectsHost = NSHostingView(rootView: Hades2CurrentRunEffectsPanel(model: model)
+                .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
+            window.contentView = effectsHost
+            for (language, knownTitle) in [(TrainerPresentationLanguage.en, "Native Effect"), (.zhCN, "原有效果")] {
+                localization.language = language
+                effectsHost.layoutSubtreeIfNeeded()
+                pump(0.10)
+                guard let effects = findPopup(effectsHost, by: {
+                    $0.accessibilityLabel() == localization.string("hades2.traits.manager")
+                }) else { fail("Current Effects picker is missing") }
+                let leaves = effects.itemArray.filter { $0.representedObject is String }
+                let generic = localization.string("hades2.spawn.unnamedEffect")
+                check(leaves.count == 4 && Set(leaves.map(\.title)).count == 4,
+                      "unmapped effects or their same-name instances are indistinguishable")
+                for id in ["UnmappedEffectA · 1", "UnmappedEffectA · 2", "UnmappedEffectB"] {
+                    guard let leaf = leaves.first(where: { $0.title.hasPrefix(generic + " · " + id + " · ") })
+                    else { fail("the collision qualifier is missing for " + id) }
+                    check((leaf.attributedTitle?.attribute(.foregroundColor, at: generic.utf16.count,
+                                                           effectiveRange: nil) as? NSColor) == .secondaryLabelColor,
+                          "unknown effect qualifier is not muted")
+                }
+                check(leaves.contains { $0.title.hasPrefix(knownTitle) && !$0.title.contains("KnownInternalEffect") },
+                      "a known effect acquired a raw ID qualifier")
+                model.currentRunTraits = varied.filter { $0.instanceID == "1" }
+                pump(0.10)
+                check(effects.itemArray.allSatisfy { !$0.title.contains("UnmappedEffectA") },
+                      "a solitary unmapped effect acquired an unnecessary qualifier")
+                model.currentRunTraits = varied
+            }
+            model.currentRunTraits = previousEffects
+            check(loggedCommands(at: logURL).count == before, "browsing unmapped choices dispatched a gameplay action")
         }
 
         // #832: warned choices stay selectable; a refused reward does not.

@@ -882,6 +882,8 @@
     "hades2.worldActions.unavailable.source_next_room_set": "Transition to next region",
     "hades2.worldActions.unavailable.source_persistent_door_rooms": "Persistent exit route",
     "hades2.worldActions.unavailable.source_uses_previous_room_set": "Returning to previous region",
+    "hades2.worldActions.boonReward": "Boon",
+    "hades2.worldActions.unknownReward": "Unknown Reward",
     "hades2.worldActions.unknownTarget": "Current Target"
   },
   "language": "en"
