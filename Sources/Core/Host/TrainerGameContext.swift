@@ -228,21 +228,11 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private func applyBackendPayload(_ payload: [String: Any]) {
-        let current = services.targetObservation
-        let isCurrent: Bool
-        switch model.backendPayloadTarget(payload) {
-        case .independent:
-            isCurrent = true
-        case .lifetime:
-            isCurrent = session.activeRequestHasCurrentTargetObservation
-        case .process(let identifier):
-            isCurrent = session.activeRequestHasCurrentTargetObservation && current.isRunning
-                && (current.processIdentifier == nil || identifier == current.processIdentifier.map(Int.init))
-            if !isCurrent { connectionPolicy.retainTargetExitRefresh() }
-        }
-        if isCurrent {
+        let target = model.backendPayloadTarget(payload)
+        if services.backendPayloadIsCurrent(target) {
             model.applyBackendPayload(payload)
         } else {
+            if case .process = target { connectionPolicy.retainTargetExitRefresh() }
             model.applyStaleBackendPayload(payload)
         }
     }

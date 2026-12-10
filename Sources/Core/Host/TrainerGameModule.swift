@@ -84,6 +84,21 @@ package final class TrainerModuleServices: ObservableObject {
         if let statusObserver { session.removeStatusObserver(statusObserver) }
     }
 
+    /// The same scope check the Host uses to apply a reply. An explicit
+    /// export checks again while delivering that reply, before reading logs.
+    package func backendPayloadIsCurrent(_ target: TrainerBackendPayloadTarget) -> Bool {
+        switch target {
+        case .independent:
+            return true
+        case .lifetime:
+            return session.activeRequestHasCurrentTargetObservation
+        case .process(let identifier):
+            return session.activeRequestHasCurrentTargetObservation && targetObservation.isRunning
+                && (targetObservation.processIdentifier == nil
+                    || identifier == targetObservation.processIdentifier.map(Int.init))
+        }
+    }
+
     package func makeHotkeys(
         registrationChanged: @escaping @MainActor (TrainerHotkeyRegistrationFailure?) -> Void = { _ in },
         action: @escaping @MainActor (String) -> Void

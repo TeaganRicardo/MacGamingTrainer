@@ -475,7 +475,8 @@ enum GatheringJourney {
         check(offlineModel.status == "disconnected" && offlineModel.health == nil && offlineModel.biomeTime == nil
                 && offlineModel.dodgeValue == nil && offlineModel.gardenScopeToken == nil,
               "a durable acknowledgment restored runtime data from the prior observation")
-        check(offlineModel.diagnosticsPassed == 1 && offlineModel.diagnostics.first?.name.key == "Worker verified",
+        check(offlineModel.diagnostics.count == 1 && offlineModel.diagnostics.first?.status == .passed
+                && offlineModel.diagnostics.first?.name.key == "Worker verified",
               "a diagnostics reply was discarded while its worker had no verified target baseline")
         offlineModel.refreshFromHost()
         wait("a current full detached snapshot was rejected") {

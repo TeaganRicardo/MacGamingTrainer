@@ -450,8 +450,6 @@ struct Main {
             sortSection: 0, sortGroup: 0, sortOrder: 0
         )]
         model.diagnostics = [TrainerDiagnosticCheck(name: "check", ok: false, detail: "detail")]
-        model.diagnosticsPassed = 0
-        model.diagnosticsTotal = 1
         model.warning = "runtime warning"
         model.runtimeIssue = "runtime issue"
 
@@ -506,7 +504,7 @@ struct Main {
         check(model.elements.map(\.id) == ElementCount.ids && model.elements.allSatisfy { $0.count == nil && !$0.locked }
                 && model.resources.isEmpty && model.boons.isEmpty,
               "runtime collections survived termination")
-        check(model.diagnostics.isEmpty && model.diagnosticsPassed == 0 && model.diagnosticsTotal == 0,
+        check(model.diagnostics.isEmpty,
               "diagnostics survived termination")
         check(model.warning.isEmpty && model.runtimeIssue.isEmpty,
               "runtime messages survived termination")

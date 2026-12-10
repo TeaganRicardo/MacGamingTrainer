@@ -426,7 +426,7 @@ for line in sys.stdin:
         result = state.copy()
         if command == "diagnostics" or params.get("diagnostics"):
             checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
-            result["diagnostics"] = {"gameID": "hades", "checks": checks}
+            result["diagnostics"] = {"gameID": "hades", "checks": checks, "state": state}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)
@@ -635,7 +635,9 @@ func pump(_ seconds: TimeInterval = 0.05) {
         }
         // The reset journey drives the production Context's freshness gate,
         // through a fixed synthetic PID and an isolated fake worker.
-        let logSink = TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
+        let logSink = journey == "model_controls"
+            ? TrainerLogSink(gameID: HadesGameModule.descriptor.id, homeDirectory: folder.appendingPathComponent("diagnostics-home"))
+            : TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
         let script = folder.appendingPathComponent("worker.py")
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
@@ -1687,6 +1689,39 @@ func pump(_ seconds: TimeInterval = 0.05) {
             context!.targetMonitor.refresh()
             model.refreshFromHost()
             wait("fixture connected after the recovery-only error") { model.canMutate && !model.busy }
+
+            // A live diagnostic reports the request's target only; its JSON
+            // must never combine that observation with a successor's log scope.
+            var exportedDiagnostics: [[String: Any]] = []
+            let captureDiagnostics: TrainerDiagnosticsService.ExportSaveHandler = { data, _, finish in
+                exportedDiagnostics.append((try! JSONSerialization.jsonObject(with: data)) as! [String: Any])
+                finish(.cancelled)
+            }
+            try modifyState { $0["holdRuntimeReply"] = "diagnostics" }
+            model.exportDiagnostics(saveHandler: captureDiagnostics)
+            wait("worker captured diagnostics for PID 42") { FileManager.default.fileExists(atPath: captured.path) }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+            context!.targetMonitor.refresh()
+            logSink.append("replacement diagnostic scope H1")
+            try modifyState { $0["pid"] = 43; $0["holdRuntimeReply"] = nil }
+            try Data().write(to: release)
+            wait("retired diagnostic report settled") { !model.busy }
+            check(model.diagnostics.isEmpty && exportedDiagnostics.isEmpty,
+                  "diagnostics from a retired PID reached the current sheet or export")
+            try FileManager.default.removeItem(at: captured)
+            try FileManager.default.removeItem(at: release)
+            model.exportDiagnostics(saveHandler: captureDiagnostics)
+            wait("current diagnostics exported") { !model.busy && exportedDiagnostics.count == 1 }
+            let freshReport = exportedDiagnostics[0]
+            check((freshReport["state"] as? [String: Any])?["pid"] as? Int == 43
+                  && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H1") == true
+                  && !model.diagnostics.isEmpty,
+                  "the current diagnostic omitted its report or matching log scope")
+            try stateBeforeExit.write(to: stateURL, options: .atomic)
+            fixtureTarget = .init(isRunning: true, launchGeneration: 3, processIdentifier: 42)
+            context!.targetMonitor.refresh()
+            model.refreshFromHost()
+            wait("fixture restored original Hades target") { model.pid == 42 && model.canMutate && !model.busy }
 
             // 1. Feedback, currentIssues, Hero-less resourcesReady, recovery & scene status titles.
             for connected in [true, false] {

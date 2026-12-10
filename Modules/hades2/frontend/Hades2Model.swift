@@ -340,9 +340,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var elements = ElementCount.inDisplayOrder([])
     var profiles: [TrainerProfileEntry] = []
     var diagnostics: [TrainerDiagnosticCheck] = []
-    @ObservationIgnored var diagnosticsPassed = 0
-    @ObservationIgnored var diagnosticsTotal = 0
-    @ObservationIgnored private var diagnosticsReport: [String: Any]?
     var resources: [MaterialResource] = []
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -735,6 +732,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        diagnostics = []
         retireTargetBoundSpeedIntents()
         if connected || pid != nil || recoveryText != nil {
             resetTargetObservation()
@@ -807,6 +805,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             // catalog's live owner. Static definitions remain browseable.
             retireLiveBoonCatalog()
             invalidateTextEdits()
+            diagnostics = []
             status = "waiting"
             scene = event == .mainMenu ? "main_menu" : "loading"
             activeFeatures = [:]
@@ -925,9 +924,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         presentedActionReceipt = nil
         receivedActionResultText = nil
         diagnostics = []
-        diagnosticsPassed = 0
-        diagnosticsTotal = 0
-        diagnosticsReport = nil
         notice = ""
         status = "backend_stopped"
     }
@@ -1025,6 +1021,11 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
+        if payload["checks"] is [[String: Any]] {
+            let state = payload["state"] as? [String: Any]
+            if let identifier = state?["pid"] as? Int { return .process(identifier: identifier) }
+            return .lifetime
+        }
         if let identifier = payload["pid"] as? Int {
             return .process(identifier: identifier)
         }
@@ -1043,7 +1044,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         let patch = Hades2StatePatch(payload)
         applyDesiredPatch(patch)
         if let receipt = patch.lastAction { presentActionReceipt(receipt) }
-        if payload["checks"] != nil { diagnosticsReport = payload }
         applyManagementPatch(patch)
     }
 
@@ -1067,6 +1067,10 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        if let checks = payload["checks"] as? [[String: Any]] {
+            diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+            return
+        }
         let generation = payload["catalogGeneration"] as? String
         let isCatalog = generation != nil && payload["boons"] != nil
         if isCatalog, generation != observedCatalogGeneration { return }
@@ -1203,7 +1207,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let value = patch.statSupport { statSupport = value }
         if let value = patch.statAvailable { statAvailable = value }
 
-        if payload["checks"] != nil { diagnosticsReport = payload }
         applyManagementPatch(patch)
 
         applyLockProjection(patch)
@@ -1230,19 +1233,6 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     private func applyManagementPatch(_ patch: Hades2StatePatch) {
         if let value = patch.profiles { profiles = value }
-        if let value = patch.diagnostics {
-            diagnostics = value.map {
-                TrainerDiagnosticCheck(
-                    id: $0.id,
-                    name: TrainerTextToken(key: $0.name, arguments: $0.nameArguments),
-                    ok: $0.ok,
-                    detail: TrainerTextToken(key: $0.detail, arguments: $0.detailArguments),
-                    status: $0.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
-                )
-            }
-            diagnosticsPassed = diagnostics.filter(\.ok).count
-            diagnosticsTotal = diagnostics.count
-        }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }
 
@@ -2040,12 +2030,16 @@ final class Hades2TrainerModel: TrainerHostModel {
                                           timeout: command.timeout, completion: completion)
     }
     func runDiagnostics() { send(.diagnostics, title: "hades2.op.runDiagnostics") }
-    func exportDiagnostics() {
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         backendSession.flushDiagnostics()
         logSink.flush()
-        send(.diagnostics, title: "hades2.op.exportDiagnostics", announceSuccess: false, completion: { [weak self] ok in
-            guard ok, let self, let report = self.diagnosticsReport else { return }
-            self.services.diagnostics.exportReport(report)
+        send(.diagnostics, title: "hades2.op.exportDiagnostics", announceSuccess: false, onReply: { [weak self] reply in
+            guard reply.success, let self, let report = reply.result, report["checks"] is [[String: Any]] else { return }
+            guard self.services.backendPayloadIsCurrent(self.backendPayloadTarget(report)) else {
+                self.presentFeedback(TrainerTextToken(key: "host.diagnostics.targetChanged"), tone: .warning)
+                return
+            }
+            self.services.diagnostics.exportReport(report, saveHandler: saveHandler)
         })
     }
 

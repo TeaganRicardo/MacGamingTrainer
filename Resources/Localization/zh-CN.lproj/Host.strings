@@ -231,6 +231,7 @@
 "host.diagnostics.warning" = "警告";
 "host.diagnostics.failed" = "未通过";
 "host.diagnostics.unknown" = "未知";
+"host.diagnostics.targetChanged" = "游戏会话已变化。请重新运行诊断以导出当前报告。";
 "host.error.logOpen" = "无法打开日志目录，请检查文件访问权限。";
 "host.error.diagnosticsExport" = "无法导出诊断；请检查日志和目标文件的访问权限。";
 
