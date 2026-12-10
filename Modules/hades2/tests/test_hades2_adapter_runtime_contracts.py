@@ -146,12 +146,11 @@ def test_adapter_generation_recovery_and_dispatch() -> None:
                 metrics=ResidentMetrics(boundary_duration=0.001),
             )
 
-    old_game, old_saves, old_names = prep.GAME, prep.SAVES, prep.official_display_names
+    old_game, old_names = prep.GAME, prep.official_display_names
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-adapter-") as directory:
         base = Path(directory)
         context = hades2_adapter_context(base)
         prep.GAME = base / "Hades II.app"
-        prep.SAVES = base / "Saves"
         prep.official_display_names = lambda ids, language="zh-CN": {}
         try:
             transport = FakeTransport()
@@ -370,7 +369,7 @@ def test_adapter_generation_recovery_and_dispatch() -> None:
             else:
                 raise AssertionError("Adapter.execute still exposes replay implementation controls")
         finally:
-            prep.GAME, prep.SAVES, prep.official_display_names = old_game, old_saves, old_names
+            prep.GAME, prep.official_display_names = old_game, old_names
 
 
 def test_timeout_policy_and_boundary_ledger() -> None:

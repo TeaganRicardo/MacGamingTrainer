@@ -77,7 +77,7 @@ struct Hades2SaveEditorView: View {
                 search: $model.search,
                 searchPlaceholder: text("hades2.saveEditor.workbench.search"),
                 clearLabel: localization.localized("host.search.clear"),
-                searchEnabled: !model.busy && !model.profile.isEmpty,
+                searchEnabled: !model.busy && model.documentCurrent,
                 loading: model.querying,
                 onSubmit: model.submitSearch
             ) {
@@ -305,7 +305,7 @@ struct Hades2SaveEditorView: View {
                 model.selectScope(item.rawValue)
             }
         }
-        .trainerPicker(.rowValue, state: model.busy || model.profile.isEmpty ? .unavailable : .interactive)
+        .trainerPicker(.rowValue, state: model.busy || !model.documentCurrent ? .unavailable : .interactive)
     }
 
     private var saveScopeTrailing: some View {
@@ -313,7 +313,7 @@ struct Hades2SaveEditorView: View {
             if model.selectedDomain == .advanced && !model.advancedPath.isEmpty {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.up"),
-                    enabled: !model.busy,
+                    enabled: !model.busy && model.documentCurrent,
                     widthRole: .sheet
                 ) {
                     model.leaveAdvanced()
@@ -325,7 +325,7 @@ struct Hades2SaveEditorView: View {
                 Image(systemName: TrainerSemanticIcon.Concept.refresh)
             }
             .buttonStyle(.borderless)
-            .disabled(model.workspaceID == nil || model.busy)
+            .disabled(!model.documentCurrent || model.busy)
             .help(text("hades2.saveEditor.refreshRows"))
             .accessibilityLabel(text("hades2.saveEditor.refreshRows"))
         }
@@ -476,6 +476,7 @@ struct Hades2SaveEditorView: View {
     ) -> some View {
         let workspaceID = model.workspaceID
         let draft = draftBinding(for: entry)
+        let rowEnabled = model.canUseEntry(entry)
         if entry.domain == "advanced",
            let removed = model.pendingActions.first(where: { $0.entryID == entry.id }), !removed.afterPresent {
             Text(text("hades2.saveEditor.advanced.removed")).font(.caption).foregroundStyle(.secondary)
@@ -483,7 +484,7 @@ struct Hades2SaveEditorView: View {
             if let before = removed.typedBefore, removed.beforePresent {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.advanced.restore"),
-                    enabled: !model.busy,
+                    enabled: rowEnabled,
                     widthRole: .sheet,
                     helpText: warningHelp
                 ) {
@@ -494,18 +495,18 @@ struct Hades2SaveEditorView: View {
                     (entry.typedValue != nil || ["table", "binary", "nil"].contains(entry.valueType)) {
             TrainerSecondaryActionButton(
                 title: text("hades2.saveEditor.advanced.editValue"),
-                enabled: !model.busy,
+                enabled: rowEnabled,
                 widthRole: .sheet,
                 helpText: warningHelp
             ) {
-                advancedEditingEntry = entry
+                openAdvancedEditor(entry)
             }
             .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
             .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
         } else if entry.id.hasPrefix("dialogueReset:") {
             TrainerSecondaryActionButton(
                 title: entry.displayName,
-                enabled: !model.busy,
+                enabled: rowEnabled,
                 widthRole: .sheet,
                 helpText: warningHelp
             ) {
@@ -516,10 +517,10 @@ struct Hades2SaveEditorView: View {
             TrainerToggleControl(
                 title: entry.displayName,
                 isOn: stagedValue(for: entry)?.base as? Bool ?? false,
-                enabled: !model.busy,
+                enabled: rowEnabled,
                 helpText: warningHelp ?? entry.displayName,
                 onChange: { value in
-                    guard !model.busy, model.workspaceID == workspaceID && entry.baselineGeneration == model.baselineGeneration else { return }
+                    guard model.canUseEntry(entry), model.workspaceID == workspaceID else { return }
                     _ = model.completeTextEdit(entry, text: value ? "true" : "false")
                 }
             )
@@ -529,16 +530,16 @@ struct Hades2SaveEditorView: View {
                 title: TrainerPopupLabel(primary: entry.choiceNames[selected] ?? enumTitle(selected)),
                 entries: entry.choices.map { choice in
                     .item(id: choice, label: TrainerPopupLabel(primary: entry.choiceNames[choice] ?? enumTitle(choice)),
-                          enabled: !model.busy, selected: choice == selected,
+                          enabled: rowEnabled, selected: choice == selected,
                           toolTip: Hades2Presentation.description(entry.choiceDescriptions[choice] ?? [:],
                                                                    using: localization))
                 },
                 accessibilityLabel: entry.displayName
             ) { choice in
-                guard !model.busy, model.workspaceID == workspaceID, entry.baselineGeneration == model.baselineGeneration else { return }
+                guard model.canUseEntry(entry), model.workspaceID == workspaceID else { return }
                 _ = model.completeTextEdit(entry, text: choice)
             }
-            .trainerPicker(.rowValue, state: model.busy ? .unavailable : .interactive)
+            .trainerPicker(.rowValue, state: rowEnabled ? .interactive : .unavailable)
             .help(warningHelp ?? "")
         } else if entry.valueType == "enum" && !entry.choices.isEmpty {
             Picker(
@@ -546,7 +547,7 @@ struct Hades2SaveEditorView: View {
                 selection: Binding<String>(
                     get: { enumToken(stagedValue(for: entry)) },
                     set: { choice in
-                        guard !model.busy, model.workspaceID == workspaceID && entry.baselineGeneration == model.baselineGeneration else { return }
+                        guard model.canUseEntry(entry), model.workspaceID == workspaceID else { return }
                         _ = model.completeTextEdit(entry, text: choice)
                     }
                 )
@@ -556,7 +557,7 @@ struct Hades2SaveEditorView: View {
                 }
             }
             .labelsHidden()
-            .trainerPicker(.rowValue, state: model.busy ? .unavailable : .interactive)
+            .trainerPicker(.rowValue, state: rowEnabled ? .interactive : .unavailable)
             .help(warningHelp ?? "")
         } else {
             TrainerTextField(
@@ -577,10 +578,15 @@ struct Hades2SaveEditorView: View {
         }
     }
 
+    private func openAdvancedEditor(_ entry: Hades2SaveEditorEntry) {
+        guard model.canUseEntry(entry) else { return }
+        advancedEditingEntry = entry
+    }
+
     private func browseButton(for entry: Hades2SaveEditorEntry, helpText: String? = nil) -> some View {
         TrainerSecondaryActionButton(
             title: text("hades2.saveEditor.workbench.browse"),
-            enabled: !model.busy,
+            enabled: model.canUseEntry(entry),
             widthRole: .sheet,
             helpText: helpText
         ) {
@@ -628,11 +634,11 @@ struct Hades2SaveEditorView: View {
                 else if !["binary", "nil"].contains(entry.valueType) && entry.typedValue == nil {
                     TrainerSecondaryActionButton(
                         title: text("hades2.saveEditor.advanced.editValue"),
-                        enabled: !model.busy,
+                        enabled: model.canUseEntry(entry),
                         widthRole: .sheet,
                         helpText: rowHelp.isEmpty ? nil : rowHelp
                     ) {
-                        advancedEditingEntry = entry
+                        openAdvancedEditor(entry)
                     }
                     .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
                     .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
@@ -640,7 +646,7 @@ struct Hades2SaveEditorView: View {
                 if entry.mutationKinds.contains("unset") {
                     TrainerSecondaryActionButton(
                         title: text("hades2.saveEditor.advanced.removeField"),
-                        enabled: !model.busy,
+                        enabled: model.canUseEntry(entry),
                         widthRole: .sheet,
                         helpText: rowHelp.isEmpty ? nil : rowHelp
                     ) {
@@ -755,7 +761,7 @@ struct Hades2SaveEditorView: View {
                     .help(removeLabel)
                     .accessibilityLabel(removeLabel)
                     .accessibilityIdentifier("hades2.saveEditor.remove." + action.entryID)
-                    .disabled(model.busy)
+                    .disabled(!model.canUseEntry(action.editorEntry))
                 }
                 if let host = action.hostName, !action.content.contains(host) {
                     Text(host).font(.callout).textSelection(.enabled)

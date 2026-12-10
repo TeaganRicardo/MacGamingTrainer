@@ -22,7 +22,6 @@ assert DESIRED_STATE_SCHEMA_VERSION == 14
 base = Path(tempfile.mkdtemp(prefix='mgt-hades2-damage-intent-'))
 context = hades2_adapter_context(base)
 prep.GAME = base / 'Hades II.app'
-prep.SAVES = base / 'Saves'
 prep.official_display_names = lambda ids, language='zh-CN': {}
 
 

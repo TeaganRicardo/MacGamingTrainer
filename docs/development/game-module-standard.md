@@ -275,14 +275,12 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 ## 12. Current Hades I / II Drift & Forbidden Legacy Exceptions
 
-Do **NOT** treat `Hades` or `Hades2` source code as uniformly up to date with every rule above. Existing modules retain the historical differences below, all of which are **forbidden in Module #3+**:
+Start new games from [the reference fixture](../../ContractFixtures/reference_module), not a wholesale copy of either shipped game. [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) tracks the specific remaining gaps and delivered fixes. Native mechanics, vocabulary, and save formats are not drift.
 
 | Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
 | --- | --- | --- |
 | **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
-| **Save recovery & codec path** | Unified Core Save transactions + `copy_save_metadata` + raw `NaN` bit preservation | Historical Hades I exclusive recovery codec paths predate full unification |
-| **Shortcut & cheat-ID migration** | Versioned `TrainerShortcutStorage` (`canWrite`) + `CheatCatalog` `migrate_shortcut_payload` | Legacy unversioned shortcut migration tables |
-| **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Older flat `Picker` dropdowns in `Hades` / `Hades2` do not yet uniformly gray out levels, rarities, counts, caveats, or disabled reasons |
+| **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Hades II Current Exit metadata is already muted (#1247). Follow the [UI watchlist](hard-ui-specification.md#11-current-hades-i--ii-ui-drift-watchlist-do-not-copy-blindly) for the remaining menu and closed-value checks |
 | **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
 | **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
 | **Model observation & page shape** | `@Observable` model read by one view per workbench section ([§2.3](#2-architecture-module-boundaries--core-purity), `#1112`) | Hades I observes its `ObservableObject` model at the page level, so each publish redraws the whole page |

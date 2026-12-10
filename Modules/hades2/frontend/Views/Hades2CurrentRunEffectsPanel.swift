@@ -30,7 +30,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.spawn.open"),
                     enabled: model.canOpenSellTraits,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: model.openSellTraitsUnavailable.map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
             .trainerGroupedRows()
@@ -59,14 +60,19 @@ struct Hades2CurrentRunEffectsPanel: View {
         TrainerTextField.editingTracker($focusedField, equals: field)
     }
 
+    private func localizedTraitName(_ trait: CurrentRunTrait) -> String? {
+        let value = localization.language == .en ? trait.englishName : trait.displayName
+        return value.isEmpty ? nil : value
+    }
+
     private func currentRunTraitName(_ trait: CurrentRunTrait) -> String {
-        localization.language == .en ? trait.englishName : trait.displayName
+        localizedTraitName(trait) ?? text("hades2.spawn.unnamedEffect")
     }
 
     private var filteredCurrentRunTraits: [CurrentRunTrait] {
         let rows = traitSearch.isEmpty ? model.currentRunTraits : model.currentRunTraits.filter { trait in
             [
-                trait.displayName, trait.englishName,
+                trait.name, trait.linkedTrait, currentRunTraitName(trait), trait.displayName, trait.englishName,
                 trait.linkedDisplayName, trait.linkedEnglishName,
                 trait.sourceName, trait.sourceEnglishName,
                 trait.sourceGroup?.title ?? "", trait.sourceGroup?.englishTitle ?? "",
@@ -129,8 +135,9 @@ struct Hades2CurrentRunEffectsPanel: View {
         model.selectedManagedTrait
     }
 
-    private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait) -> TrainerPopupLabel {
-        var suffixes = [" · " + text("hades2.traits.level", arguments: [String(trait.level)])]
+    private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait, disambiguator: String?) -> TrainerPopupLabel {
+        var suffixes = disambiguator.map { [" · " + $0] } ?? []
+        suffixes.append(" · " + text("hades2.traits.level", arguments: [String(trait.level)]))
         if !trait.rarity.isEmpty {
             suffixes.append(" · " + Hades2Presentation.traitRarity(trait.rarity, using: localization))
         }
@@ -218,12 +225,22 @@ struct Hades2CurrentRunEffectsPanel: View {
                 .fixedSize()
 
                 let sections = currentRunTraitPickerSections
+                let unnamed = sections.flatMap(\.items).filter { localizedTraitName($0) == nil }
+                let unnamedByEffect = Dictionary(grouping: unnamed, by: \.name)
+                let qualifiers: [String: String] = unnamed.count > 1
+                    ? Dictionary(uniqueKeysWithValues: unnamed.map { trait in
+                        let qualifier = unnamedByEffect[trait.name, default: []].count > 1
+                            ? "\(trait.name) · \(trait.instanceID)" : trait.name
+                        return (trait.id, qualifier)
+                    }) : [:]
                 TrainerNestedPopupButton(
-                    title: managedCurrentRunTrait.map(currentRunTraitPickerLabel)
+                    title: managedCurrentRunTrait.map {
+                        currentRunTraitPickerLabel($0, disambiguator: qualifiers[$0.id])
+                    }
                         ?? TrainerPopupLabel(primary: text("hades2.traits.empty")),
                     entries: sections.flatMap { section in
                         [.sectionHeader(section.title)] + section.items.map { trait in
-                            .item(id: trait.id, label: currentRunTraitPickerLabel(trait),
+                            .item(id: trait.id, label: currentRunTraitPickerLabel(trait, disambiguator: qualifiers[trait.id]),
                                   enabled: true, selected: trait.id == model.selectedManagedTraitID,
                                   toolTip: Hades2Presentation.description(trait.officialDescription, using: localization))
                         }

@@ -1,4 +1,4 @@
-"""Select Hades I's packaged debugger, developer override, or Xcode."""
+"""Select Hades I's developer debugger override, else the shared LLDB selection."""
 
 from __future__ import annotations
 from collections.abc import Mapping
@@ -10,20 +10,9 @@ import sys
 from types import ModuleType
 
 from core.adapter import AdapterError
-from debugger.lldb_python import import_sidecar_lldb
+from debugger.lldb_python import bundled_lldb_packages, import_sidecar_lldb
 
 _HADES_LLDB_PYTHON = 'MGT_HADES_LLDB_PYTHON'
-
-
-def packaged_hades_lldb() -> Path | None:
-    if sys.platform != 'darwin':
-        return None
-    # The app's Python owns the in-bundle ABI and stays valid after a move.
-    root = Path(sys.prefix) / 'HadesLLDB'
-    if not root.is_dir():
-        return None
-    version = f'python{sys.version_info.major}.{sys.version_info.minor}'
-    return root / 'lib' / version / 'site-packages'
 
 
 def hades_debugger_python(environment: Mapping[str, str]) -> str | None:
@@ -42,7 +31,7 @@ def launch_hades_debugger_worker(command, **options):
 
 
 def import_hades_lldb(timeout: float) -> ModuleType:
-    if hades_debugger_python(os.environ) is None and packaged_hades_lldb() is None:
+    if hades_debugger_python(os.environ) is None and bundled_lldb_packages() is None:
         return import_sidecar_lldb(timeout)
     # The explicitly selected interpreter owns the version and ABI of this binding.
     try:

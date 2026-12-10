@@ -54,6 +54,20 @@ precondition(sampleStore.set(.beta, chord: TrainerHotkeyLayout.disableAllChord) 
              "locked disable-all chord must remain reserved")
 precondition(sampleStore.chord(.disableAll) == TrainerHotkeyLayout.disableAllChord)
 
+// A present malformed Profile marker is not an unversioned legacy layout.
+let alternate = HotkeyChord(keyCode: 11, modifiers: HotkeyChord.commandModifier, keyLabel: "B")
+precondition(sampleStore.set(.alpha, chord: custom) == .applied)
+for marker: Any in [NSNull(), NSNumber(value: true), NSNumber(value: 0), NSNumber(value: 1.5), "1"] {
+    precondition(sampleStore.applyProfile(["_layoutVersion": marker, "beta": alternate.payload]) != .applied,
+                 "an unreadable Profile marker imported shortcuts")
+    precondition(sampleStore.chord(.alpha) == custom)
+    precondition(samplePrefs.object(forKey: "sample.shortcut.beta") == nil)
+}
+precondition(sampleStore.applyProfile(["_layoutVersion": 2, "beta": alternate.payload]) == .unsupportedLayoutVersion(2))
+precondition(sampleStore.chord(.alpha) == custom)
+precondition(sampleStore.applyProfile(["beta": alternate.payload]) == .applied)
+precondition(sampleStore.chord(.alpha) == custom && sampleStore.chord(.beta) == alternate)
+
 // Only a non-negative integer is a layout version; absent reads as 0.
 let gatedPrefs = InMemoryDefaults()
 let gatedVersionKey = "gated.shortcut.layoutVersion"

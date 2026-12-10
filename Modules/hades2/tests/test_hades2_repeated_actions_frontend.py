@@ -98,6 +98,10 @@ for line in sys.stdin:
             {"kind": "roomCategory", "id": "combat", "acceptsReward": True,
              "warning": "native_forced_room_present"},
             {"kind": "roomCategory", "id": "story", "warning": "max_creations_this_run"},
+            {"kind": "reward", "id": "FutureRewardA"},
+            {"kind": "reward", "id": "FutureRewardB"},
+            {"kind": "roomCategory", "id": "F_UnmappedWarden98", "acceptsReward": True},
+            {"kind": "roomCategory", "id": "F_UnmappedWarden99", "acceptsReward": True},
         ]
         exits_payload = [
             exit_row,
@@ -150,6 +154,7 @@ for line in sys.stdin:
             "specialChoice": True,
             "acquireExactReward": True,
             "acquireChaosPair": True,
+            "sellTraits": True,
             "worldActions": world_mode != "no_world_cap",
         },
         "occurrenceTargets": [{"id": "charon", "kind": "shop", "sourceId": "charon"}],
@@ -188,8 +193,8 @@ for line in sys.stdin:
         observed["desiredFeatures"] = {"invincibility": False}
         observed["gameSpeed"] = 1.0
     if request["command"] == "set_boon_rarity_desired":
-        success = False
-        observed["boonRarity"] = {
+        success = request["params"]["target"] == "Rare"
+        observed["boonRarity"] = request["params"] if success else {
             "target": "Epic", "multiplier": 100,
             "forceLegendary": False, "forceDuo": False,
         }
@@ -437,6 +442,25 @@ struct Main {
         check(abs(model.gameSpeed - 1.4) < 0.0001,
               "queue-full speed shortcut left \(model.gameSpeed) visible instead of 1.4")
 
+        // Queue-full has no reply payload. Do not show a different button
+        // state or rarity after Core reports the request was never sent.
+        var rejectedToggle: Bool?
+        model.feature(.infiniteMana, value: true) { rejectedToggle = $0 }
+        check(rejectedToggle == false && !model.infiniteMana && !model.isFeatureActivationPending(.infiniteMana),
+              "unsent toggle changed the acknowledged value or left pending state")
+        var rejectedRarity: Bool?
+        model.setBoonRarity(target: "Common", forceLegendary: true, forceDuo: true) { rejectedRarity = $0 }
+        check(rejectedRarity == false && model.boonRarityTarget == "Epic"
+              && !model.boonForceLegendary && !model.boonForceDuo,
+              "unsent rarity changed one of the acknowledged controls")
+        // Multiplier text is only submitted through the completion path,
+        // which does not issue the edit while the transport queue is busy.
+        let oldMultiplier = model.moneyMultiplier
+        let rejectedMultiplier = model.completeTextEdit(.multiplier("moneyMultiplier"),
+            text: "9", generation: model.editGeneration)
+        check(Double(rejectedMultiplier) == oldMultiplier && model.moneyMultiplier == oldMultiplier,
+              "a busy multiplier completion accepted a new value")
+
         // The first reply arrives and the second dispatch frees a queue slot.
         // Hold that reply so the next key must use the newest queued value.
         let speedDispatchDeadline = Date().addingTimeInterval(5)
@@ -453,6 +477,35 @@ struct Main {
         let saturatedSpeedValues = loggedSpeedValues().dropFirst(speedValues.count)
         check(Array(saturatedSpeedValues) == [1.2, 1.3, 1.4, 1.5],
               "queue-full speed request dispatched or changed the next value: \(saturatedSpeedValues)")
+
+        // Reject newer changes to the same controls while two earlier
+        // edits wait in the full queue. Continue showing those earlier
+        // admitted values, including the toggle's pending marker.
+        let holdIntent = logURL.deletingPathExtension().appendingPathExtension("hold_refresh")
+        let releaseIntent = logURL.deletingPathExtension().appendingPathExtension("release_refresh")
+        let beforeHeldIntents = loggedCommands(at: logURL).count
+        try Data().write(to: holdIntent)
+        model.refreshFromHost()
+        model.feature(.infiniteMana, value: true)
+        model.setBoonRarity(target: "Rare", forceLegendary: true, forceDuo: false)
+        rejectedToggle = nil
+        rejectedRarity = nil
+        model.feature(.infiniteMana, value: false) { rejectedToggle = $0 }
+        model.setBoonRarity(target: "Common", forceLegendary: false, forceDuo: true) { rejectedRarity = $0 }
+        check(rejectedToggle == false && model.infiniteMana && model.isFeatureActivationPending(.infiniteMana),
+              "rejected replacement removed an earlier admitted toggle")
+        check(rejectedRarity == false && model.boonRarityTarget == "Rare"
+              && model.boonForceLegendary && !model.boonForceDuo,
+              "rejected replacement changed an earlier admitted rarity")
+        try Data().write(to: releaseIntent)
+        waitForIdle(model, logURL: logURL, phase: "held desired edits")
+        let heldCommands = Array(loggedCommands(at: logURL).dropFirst(beforeHeldIntents))
+        check(heldCommands.map { $0["command"] as? String ?? "" } ==
+              ["status", "set_desired", "set_boon_rarity_desired"],
+              "rejected desired edits reached the worker")
+        check(model.infiniteMana && !model.isFeatureActivationPending(.infiniteMana)
+              && model.boonRarityTarget == "Rare" && model.boonForceLegendary && !model.boonForceDuo,
+              "admitted desired edits did not settle to their acknowledged values")
 
         // Row 1 now owns one exact generated exit. Rapid shortcut repetition
         // must not create a second lease while the first Apply is in flight.
@@ -521,6 +574,14 @@ struct Main {
         // The current-door identity stays prominent; its room and reward
         // are secondary visual metadata in both the menu and the closed value.
         do {
+            let priorBoons = model.boons
+            var describedReward = makeReward("RoomMoneyDrop")
+            describedReward.officialDescription = [
+                "en": .init(text: "A pouch of Obol.", unavailableValues: false),
+                "zh-CN": .init(text: "一袋金币。", unavailableValues: false),
+            ]
+            model.boons = [describedReward]
+            defer { model.boons = priorBoons }
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
             app.finishLaunching()
@@ -534,14 +595,19 @@ struct Main {
                 .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
             window.contentView = host
             defer { window.close() }
-            func currentPopup(_ view: NSView) -> NSPopUpButton? {
-                if let button = view as? NSPopUpButton,
-                   button.accessibilityIdentifier() == "hades2.worldActions.currentExit" { return button }
-                return view.subviews.lazy.compactMap(currentPopup).first
+            func findPopup(_ view: NSView, by matches: (NSPopUpButton) -> Bool) -> NSPopUpButton? {
+                if let button = view as? NSPopUpButton, matches(button) { return button }
+                for subview in view.subviews {
+                    if let match = findPopup(subview, by: matches) { return match }
+                }
+                return nil
+            }
+            func exitPopup(_ view: NSView, id: String) -> NSPopUpButton? {
+                findPopup(view) { $0.accessibilityIdentifier() == id }
             }
             func checkLabel(_ label: NSAttributedString?, prefix: String, reward: String) {
                 guard let label, label.string.hasPrefix(prefix + " · "), label.string.hasSuffix(" · " + reward),
-                      label.length > prefix.utf16.count else { fail("Current Exit lost primary door or secondary room/reward text") }
+                      label.length > prefix.utf16.count else { fail("popup summary plus metadata differ: actual=\(label?.string ?? "nil") expected=\(prefix) … \(reward)") }
                 let suffixStart = prefix.utf16.count
                 let primary = label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
                 check(primary != .secondaryLabelColor, "Current Exit door identity was muted")
@@ -553,9 +619,10 @@ struct Main {
             let before = loggedCommands(at: logURL).count
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
+                model.selectedWorldExitTarget = "combat>RoomMoneyDrop"
                 host.layoutSubtreeIfNeeded()
                 pump(0.10)
-                guard let popup = currentPopup(host), popup.isEnabled, !popup.pullsDown,
+                guard let popup = exitPopup(host, id: "hades2.worldActions.currentExit"), popup.isEnabled, !popup.pullsDown,
                       let first = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:1" }),
                       let second = popup.menu?.items.first(where: { $0.representedObject as? String == "fixture-exit:2" }),
                       let action = second.action else {
@@ -565,16 +632,104 @@ struct Main {
                 let reward = localization.string("hades2.reward.RoomMoneyDrop")
                 checkLabel(first.attributedTitle, prefix: name, reward: reward)
                 checkLabel((popup.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle, prefix: name, reward: reward)
+                let target = exitPopup(host, id: "hades2.worldActions.target")
+                let room = localization.string("hades2.worldActions.route.combat")
+                let warning = localization.string("hades2.worldActions.unavailable.reward_not_available")
+                let targetTitle = (target?.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle
+                checkLabel(targetTitle, prefix: room, reward: reward + " · ⚠︎ " + warning)
+                check(target?.accessibilityValue() as? String == targetTitle?.string,
+                      "closed Target lost its complete accessible title")
                 check(first.state == .on && popup.accessibilityValue() as? String == first.title,
                       "Current Exit did not preserve selection and accessible full text")
+                let description = language == .en ? "A pouch of Obol." : "一袋金币。"
+                check(first.accessibilityHelp() == description && popup.accessibilityHelp() == description,
+                      "Current Exit did not expose the exact selected reward's description in both places")
+                check(second.accessibilityHelp() == nil, "an undescribed reward borrowed another exit's help")
                 check(NSApp.sendAction(action, to: second.target, from: second)
                     && model.selectedWorldExitToken == "fixture-exit:2", "native Current Exit choice did not navigate locally")
+                host.layoutSubtreeIfNeeded()
+                pump(0.10)
+                check(exitPopup(host, id: "hades2.worldActions.currentExit")?.accessibilityHelp() == nil, "closed help outlived its selected reward")
                 guard let firstAction = first.action else { fail("first Current Exit choice has no action") }
                 check(NSApp.sendAction(firstAction, to: first.target, from: first)
                     && model.selectedWorldExitToken == "fixture-exit:1", "first Current Exit choice could not be restored")
                 pump(0.10)
+
+                func replacementPopup() -> NSPopUpButton? {
+                    exitPopup(host, id: "hades2.worldActions.target")
+                }
+                guard let targetPopup = replacementPopup() else { fail("replacement picker is missing") }
+                let targetLeaves = targetPopup.itemArray.flatMap { $0.submenu?.items ?? [] }
+                let fallback = localization.string("hades2.worldActions.unknownReward")
+                let restoreTarget = model.selectedWorldExitTarget
+                for id in ["FutureRewardA", "FutureRewardB"] {
+                    guard let leaf = targetLeaves.first(where: { $0.representedObject as? String == "combat>" + id }),
+                          let action = leaf.action else { fail("unmapped reward is not selectable") }
+                    check(leaf.title == fallback + " · " + id
+                          && (leaf.attributedTitle?.attribute(.foregroundColor, at: fallback.utf16.count,
+                                                             effectiveRange: nil) as? NSColor) == .secondaryLabelColor,
+                          "unmapped sibling rewards were not distinguished with muted IDs")
+                    check(NSApp.sendAction(action, to: leaf.target, from: leaf)
+                        && model.selectedWorldExitTarget == "combat>" + id, "unmapped reward lost its exact selection")
+                    pump(0.10)
+                    let closed = replacementPopup()
+                    let title = (closed?.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle
+                    checkLabel(title, prefix: room, reward: fallback + " · " + id)
+                    check(closed?.accessibilityValue() as? String == title?.string,
+                          "closed selection discarded the unmapped reward's identifier")
+                }
+                let unnamedRooms = targetPopup.itemArray.filter { item in
+                    ["F_UnmappedWarden98", "F_UnmappedWarden99"].contains { item.title.hasSuffix(" · " + $0) }
+                }
+                check(unnamedRooms.count == 2, "unmapped room choices did not retain distinct summaries")
+                model.selectedWorldExitTarget = restoreTarget
             }
-            check(loggedCommands(at: logURL).count == before, "Current Exit selection dispatched a gameplay action")
+
+            let previousEffects = model.currentRunTraits
+            func effect(_ instance: String, id: String, english: String = "", chinese: String = "") -> [String: Any] {
+                [
+                    "generationId": "fixture-generation", "runId": "fixture-run", "instanceId": instance,
+                    "name": id, "englishName": english, "displayName": chinese,
+                    "sourceGroup": ["id": "fixture-source", "title": "来源", "englishTitle": "Source"],
+                ]
+            }
+            let unknownA = effect("1", id: "UnmappedEffectA")
+            let unknownB = effect("2", id: "UnmappedEffectA")
+            let unknownC = effect("3", id: "UnmappedEffectB")
+            let known = effect("4", id: "KnownInternalEffect", english: "Native Effect", chinese: "原有效果")
+            let varied = Hades2StatePatch(["currentRunTraits": [unknownA, unknownB, unknownC, known]]).currentRunTraits ?? []
+            model.currentRunTraits = varied
+            let effectsHost = NSHostingView(rootView: Hades2CurrentRunEffectsPanel(model: model)
+                .frame(width: 760).trainerTheme(.standard).environmentObject(localization))
+            window.contentView = effectsHost
+            for (language, knownTitle) in [(TrainerPresentationLanguage.en, "Native Effect"), (.zhCN, "原有效果")] {
+                localization.language = language
+                effectsHost.layoutSubtreeIfNeeded()
+                pump(0.10)
+                guard let effects = findPopup(effectsHost, by: {
+                    $0.accessibilityLabel() == localization.string("hades2.traits.manager")
+                }) else { fail("Current Effects picker is missing") }
+                let leaves = effects.itemArray.filter { $0.representedObject is String }
+                let generic = localization.string("hades2.spawn.unnamedEffect")
+                check(leaves.count == 4 && Set(leaves.map(\.title)).count == 4,
+                      "unmapped effects or their same-name instances are indistinguishable")
+                for id in ["UnmappedEffectA · 1", "UnmappedEffectA · 2", "UnmappedEffectB"] {
+                    guard let leaf = leaves.first(where: { $0.title.hasPrefix(generic + " · " + id + " · ") })
+                    else { fail("the collision qualifier is missing for " + id) }
+                    check((leaf.attributedTitle?.attribute(.foregroundColor, at: generic.utf16.count,
+                                                           effectiveRange: nil) as? NSColor) == .secondaryLabelColor,
+                          "unknown effect qualifier is not muted")
+                }
+                check(leaves.contains { $0.title.hasPrefix(knownTitle) && !$0.title.contains("KnownInternalEffect") },
+                      "a known effect acquired a raw ID qualifier")
+                model.currentRunTraits = varied.filter { $0.instanceID == "1" }
+                pump(0.10)
+                check(effects.itemArray.allSatisfy { !$0.title.contains("UnmappedEffectA") },
+                      "a solitary unmapped effect acquired an unnecessary qualifier")
+                model.currentRunTraits = varied
+            }
+            model.currentRunTraits = previousEffects
+            check(loggedCommands(at: logURL).count == before, "browsing unmapped choices dispatched a gameplay action")
         }
 
         // #832: warned choices stay selectable; a refused reward does not.
@@ -602,17 +757,46 @@ struct Main {
         model.boons = [reward, specialReward]
         model.selectedSpecialReward = specialReward.id
         check(model.canPerformSelectedSpecialReward, "ordinary special reward should be available")
+        let beforeSearchActions = loggedCommands(at: logURL).count
         model.performShortcut(.spawnSpecial)
         check(!model.canAcceptRuntimeAction
               && model.canSelectWorldExit
               && model.canSelectWorldExitTarget
               && !model.selectedWorldExitActionAvailable,
               "unrelated blocking request gated target picker or left Apply enabled")
+        let searchLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        searchLocalization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix,
+                                                        resolver: Hades2GameModule.presentationText)
+        let search = Hades2GameModule.workbenchSearch(model: model)!
+        let actionIDs = [ShortcutAction.applyWorldExit, .applyNextOccurrence, .openSellTraits]
+        func searchResult(_ action: ShortcutAction) -> TrainerWorkbenchSearchCatalog.Result {
+            let entry = Hades2WorkbenchCatalog.entries.first { $0.shortcut == action }!
+            return search.search(searchLocalization.string(entry.titleKey), searchLocalization)
+                .first { $0.id == entry.id }!
+        }
+        for action in actionIDs {
+            let result = searchResult(action)
+            check(!result.isAvailable && result.canNavigate,
+                  "search confused a browseable destination with an executable action: \(action)")
+            check(result.unavailableReason == searchLocalization.string("hades2.workbench.unavailable"),
+                  "search blamed missing live data during an unrelated in-flight request: \(action)")
+            result.onNavigate()
+        }
         model.selectedWorldExitTarget = "story"
         waitForIdle(model, logURL: logURL, phase: "slow special-reward spawn")
         check(model.selectedWorldExitTarget == "story"
               && model.selectedWorldExitActionAvailable,
               "completion of unrelated blocking request clobbered mid-flight target choice")
+        check(actionIDs.allSatisfy { searchResult($0).isAvailable }, "search kept stale disabled status after reply")
+        let occurrenceTargets = model.occurrenceTargets
+        model.occurrenceTargets = []
+        let missingOccurrence = searchResult(.applyNextOccurrence)
+        check(!missingOccurrence.isAvailable
+              && missingOccurrence.unavailableReason == searchLocalization.string("hades2.worldActions.noTarget"),
+              "a missing occurrence must explain why Apply is unavailable")
+        model.occurrenceTargets = occurrenceTargets
+        check(loggedCommands(at: logURL).dropFirst(beforeSearchActions).compactMap { $0["command"] as? String } == ["spawn_reward"],
+              "search navigation sent a runtime command")
 
         // Exercise the same feedback callback supplied by the Special
         // Rewards hotkey, with a real queued worker reply. The receipt, not

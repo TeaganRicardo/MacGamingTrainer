@@ -170,6 +170,17 @@ def _validate_file(root_id, root, relative, *, vanished_allowed=()):
     return ResolvedSaveFile(*key, candidate)
 
 
+def check_save_root(root: Path) -> bool:
+    """Return whether a declared root exists; reject links and non-directories."""
+    if root.is_symlink():
+        raise SaveResolutionError('存档根目录不能是符号链接。')
+    if not root.exists():
+        return False
+    if not root.is_dir():
+        raise SaveResolutionError('存档根路径不是目录。')
+    return True
+
+
 def resolve_save_files(
     spec: SaveManagementSpec,
     provider_loader: Optional[Callable[[str], SaveProvider]] = None,
@@ -184,13 +195,9 @@ def resolve_save_files(
 
     for root_spec in spec.roots:
         root = Path(root_spec.path).expanduser()
-        if root.is_symlink():
-            raise SaveResolutionError('存档根目录不能是符号链接。')
         roots[root_spec.id] = root
-        if not root.exists():
+        if not check_save_root(root):
             continue
-        if not root.is_dir():
-            raise SaveResolutionError('存档根路径不是目录。')
         for pattern in root_spec.include:
             for candidate in root.glob(pattern):
                 if _HOT_SAVE_HOLDING_NAME.fullmatch(candidate.name) or candidate.is_dir():

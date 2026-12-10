@@ -1,3 +1,4 @@
+from dataclasses import replace
 import sys
 import tempfile
 import json
@@ -9,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from core.module_manifest import SaveRootSpec
+from core.save_resolution import SaveResolutionError, resolve_save_files
 from games.hades2 import diagnostics, schema
 from games.hades2.config import DISPLAY_NAME
 from games.hades2.adapter import Hades2Adapter
@@ -40,13 +43,10 @@ def build(adapter, identity, command="diagnostics"):
     with tempfile.TemporaryDirectory(prefix="mgt-diagnostics-live-status-") as directory:
         root = Path(directory)
         game = root / "Hades II.app"
-        saves = root / "Saves"
         game.mkdir()
-        saves.mkdir()
         completed = SimpleNamespace(returncode=1, stdout="", stderr="not available")
         with (
             patch.object(diagnostics.preparation, "GAME", game),
-            patch.object(diagnostics.preparation, "SAVES", saves),
             patch.object(diagnostics.preparation, "compatibility", return_value=identity),
             patch.object(diagnostics.localization, "official_display_names", return_value={"WeaponUpgrade": "测试"}),
             patch("core.target_probe.subprocess.run", return_value=completed),
@@ -163,7 +163,56 @@ def test_public_diagnostics_read_is_read_only_for_each_connection_outcome():
         assert all(call['kind'] == 'observe' for call in adapter.runtime.calls)
 
 
+def test_diagnostics_uses_the_owned_copy_and_declared_save_root():
+    adapter = make_adapter(refresh_result={"connected": False, "pid": None, "status": "not_running"})
+    with tempfile.TemporaryDirectory(prefix="mgt-diagnostics-copy-") as directory:
+        root = Path(directory)
+        owned = root / "Selected Hades II.app"
+        other = root / "Default Hades II.app"
+        owned.mkdir()
+        other.mkdir()
+        invalid = root / "Save root is a regular file"
+        invalid.touch()
+        spec = replace(adapter.context.save_management, roots=(SaveRootSpec("main", str(invalid), ("Profile*.sav",)),))
+        adapter.context = replace(adapter.context, save_management=spec)
+
+        def compatibility(*, strict, game_path=None):
+            selected = other if game_path is None else game_path
+            return {"game": str(selected), "compatible": selected == owned}
+
+        completed = SimpleNamespace(returncode=1, stdout="", stderr="not available")
+        with (
+            patch.object(adapter, "install_path", return_value=owned),
+            patch.object(diagnostics.preparation, "compatibility", side_effect=compatibility),
+            patch.object(diagnostics.localization, "official_display_names", return_value={"WeaponUpgrade": "测试"}) as official,
+            patch("core.target_probe.subprocess.run", return_value=completed),
+        ):
+            try:
+                resolve_save_files(spec)
+            except SaveResolutionError:
+                pass
+            else:
+                raise AssertionError("Core Save accepted a regular file as the directory")
+            result = adapter.dispatch("diagnostics", {}, "diagnostics-two-copies")
+            checks = {check["id"]: check for check in result["checks"]}
+            assert checks["install"]["detail"] == str(owned), checks["install"]
+            assert checks["gameBuild"]["ok"], checks["gameBuild"]
+            assert official.call_args.kwargs["game_path"] == owned
+            assert checks["saves"]["detail"] == str(invalid), checks["saves"]
+            assert not checks["saves"]["ok"]
+
+            valid = root / "Declared saves"
+            valid.mkdir()
+            spec = replace(spec, roots=(SaveRootSpec("main", str(valid), ("Profile*.sav",)),))
+            adapter.context = replace(adapter.context, save_management=spec)
+            assert resolve_save_files(spec) == [], "The valid root does not need to contain slots"
+            result = adapter.dispatch("diagnostics", {}, "diagnostics-usable-root")
+            save = next(check for check in result["checks"] if check["id"] == "saves")
+            assert save["ok"] and save["detail"] == str(valid), save
+
+
 if __name__ == "__main__":
+    test_diagnostics_uses_the_owned_copy_and_declared_save_root()
     test_failed_live_refresh_does_not_report_stale_runtime_state_as_ok()
     test_feature_support_inventory_tracks_schema_without_a_mirror()
     test_incompatible_game_identity_reports_localizable_warning()

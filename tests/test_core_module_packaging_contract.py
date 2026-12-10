@@ -282,6 +282,41 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
     assert not checkout_module.exists()
 
 
+def test_host_copy_uses_the_explicit_runtime_layout() -> None:
+    with tempfile.TemporaryDirectory(prefix="mgt-host-copy-") as temporary:
+        base = Path(temporary)
+        project = base / "project"
+        create_project(project)
+        # Both shapes can physically exist; use the active layout rather than trying paths by presence.
+        for language in ("en", "zh-CN"):
+            relative = Path(f"{language}.lproj/Host.strings")
+            (project / "Resources/Localization" / relative).write_text(
+                f'"host.fixture.label" = "{language} source";\n', encoding="utf-8"
+            )
+        resources = base / "Reference.app/Contents/Resources"
+        staged_backend = stage_project(project, resources)
+        for language in ("en", "zh-CN"):
+            relative = Path(f"{language}.lproj/Host.strings")
+            assert (resources / relative).read_text(encoding="utf-8") == f'"host.fixture.label" = "{language} source";\n'
+            (resources / relative).write_text(
+                f'"host.fixture.label" = "{language} packaged";\n', encoding="utf-8"
+            )
+            for shadow in (project / relative, resources / "Resources/Localization" / relative):
+                shadow.parent.mkdir(parents=True)
+                shadow.write_text('"host.fixture.label" = "wrong layout";\n', encoding="utf-8")
+        for backend, layout in ((project / "Backend", "source"), (staged_backend, "packaged")):
+            subprocess.run(
+                [sys.executable, "-I", "-B", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+from core.cheats import CheatLabel
+layout = sys.argv[2]
+assert CheatLabel.from_host('host.fixture.label') == CheatLabel(zh_cn=f'zh-CN {layout}', en=f'en {layout}')
+""", str(backend), layout],
+                check=True,
+            )
+
+
 def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
     fixture = ROOT / "ContractFixtures/reference_module"
     runtime_source = json.loads((ROOT / "Tools/python_runtime.json").read_text())
@@ -487,4 +522,5 @@ assert 'lldb' not in sys.modules, 'Importing a packaged driver should not attach
 if __name__ == "__main__":
     test_reference_module_manifest_bindings_and_purity()
     test_packaged_module_runtime_staging_and_debugger_imports()
+    test_host_copy_uses_the_explicit_runtime_layout()
     print("core_module_packaging_contract_ok")

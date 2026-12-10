@@ -25,7 +25,7 @@ if not SWIFTC:
     raise SystemExit("swiftc required")
 
 WORKER = r'''
-import json, pathlib, sys
+import json, pathlib, sys, time
 
 log_path = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 state = {
@@ -34,6 +34,7 @@ state = {
     "apply_count": 0,
     "staged": [],
     "fail_query": False,
+    "target": {"rootId": "main", "relativePath": "Profile1.sav"},
 }
 
 def make_rows(offset, parent_id=None, domain="resources"):
@@ -105,11 +106,11 @@ def review_payload():
         name = "Boolean Switch" if entry_id == "row:bool" else "Container Row"
         actions.append({
             "id": entry_id,
-            "name": name,
+            "name": "Child Count" if entry_id == "row:child" else name,
             "before": "false" if entry_id == "row:bool" else "{}",
             "after": "true" if op == "set" and val == {"luaType": "boolean", "value": True} else "updated",
             "operation": op,
-            "valueType": "boolean" if entry_id == "row:bool" else "table",
+            "valueType": {"row:bool": "boolean", "row:child": "number"}.get(entry_id, "table"),
             "owner": "Fixture Owner",
             "group": "Fixture Group",
             "operations": ["set", "unset"] if entry_id == "row:bool" else ["set", "append", "unset"],
@@ -140,16 +141,38 @@ for raw in sys.stdin:
         file1 = {"rootId": "main", "relativePath": "Profile1.sav", "profile": "Profile 1", "variant": "main"}
         result = {
             "sources": [file1],
-            "targets": [file1],
+            "targets": [file1, dict(file1, relativePath="Profile2.sav", profile="Profile 2")],
             "defaultSource": {"rootId": "main", "relativePath": "Profile1.sav"},
         }
+        if pathlib.Path(__file__).with_suffix(".manual-sources").exists():
+            result["sources"].append(dict(file1, relativePath="Profile2_Archive.sav", profile="Profile 2"))
+            result["defaultSource"] = None
     elif cmd == "save_editor_open":
+        source = params["source"]
+        if source["relativePath"] == "Profile2_Archive.sav" and pathlib.Path(__file__).with_suffix(".reject-read").exists():
+            ok = False
+            failure = {"code": "source_missing", "presentation": "hades.saveEditor.error.operationFailed", "arguments": []}
+        result = {
+            "workspaceId": "ws-1",
+            "baselineGeneration": state["baseline"],
+            "source": {"kind": "currentFile", "snapshotId": None, **source},
+            "sourceSHA256": "abc123",
+            "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "domains": ["resources", "advanced"],
+            "review": review_payload(),
+        }
+    elif cmd == "save_editor_target":
+        state["target"] = params["target"]
+        hold = pathlib.Path(__file__).with_suffix(".hold-target")
+        deadline = time.monotonic() + 10
+        while hold.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
         result = {
             "workspaceId": "ws-1",
             "baselineGeneration": state["baseline"],
             "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
             "sourceSHA256": "abc123",
-            "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "target": state["target"],
             "domains": ["resources", "advanced"],
             "review": review_payload(),
         }
@@ -192,7 +215,7 @@ for raw in sys.stdin:
         state["staged"] = []
         result = review_payload()
     elif cmd == "save_editor_detail":
-        rows = make_rows(0)
+        rows = make_rows(0) + make_rows(0, parent_id="row:container")
         match = next((r for r in rows if r["id"] == params["entryId"]), rows[0])
         result = {"row": match}
     elif cmd == "save_editor_apply" and pathlib.Path(__file__).with_suffix(".running").exists() and not params.get("allowRunning", True):
@@ -213,7 +236,7 @@ for raw in sys.stdin:
             "hot": pathlib.Path(__file__).with_suffix(".running").exists(),
             "runtimeReloaded": False,
             "previousSnapshotId": "snap-1",
-            "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "target": state["target"],
             "maintenanceWarning": None,
             "namingWarning": None,
             "continuousDraftEntryIds": [item for item in draft_ids if item != "row:retired"],
@@ -452,6 +475,45 @@ func commands(at url: URL) -> [[String: Any]] {
         }
         wait("Revise sheet dismissed") { window.attachedSheet == nil }
 
+        // A real native mouse-down on Cancel must not stage the focused scalar
+        // first. Preserve the previously acknowledged review entry.
+        let scalarBaseline = editor.baselineGeneration!
+        editor.stage("row:child", operation: "set", value: HadesSaveValue.number(5).object,
+                     workspace: editor.workspaceID, baseline: scalarBaseline)
+        wait("scalar draft acknowledged") {
+            !editor.busy && editor.review.actions.contains { $0.id == "row:child" && $0.typedValue?.scalarText == "5" }
+        }
+        editor.detail("row:child", baseline: scalarBaseline)
+        wait("native scalar Revise sheet opened") { window.attachedSheet != nil }
+        let scalarSheet = window.attachedSheet!
+        let scalarContent = scalarSheet.contentView!
+        scalarContent.layoutSubtreeIfNeeded(); pump()
+        guard let scalar = findChildField(in: scalarContent),
+              scalarSheet.makeFirstResponder(scalar), let scalarEditor = scalar.currentEditor() as? NSTextView else {
+            fail("could not focus native scalar in Revise")
+        }
+        let beforeScalarCancel = commands(at: commandLog).count
+        scalarEditor.insertText("9", replacementRange: NSRange(location: 0, length: (scalarEditor.string as NSString).length))
+        check(scalarEditor.string == "9", "native scalar did not retain changed draft")
+        guard let nativeCancel = namedNativeControl(scalarContent, role: "AXButton", name: text("host.cancel")),
+              nativeCancel.enabled, !nativeCancel.frame.isEmpty else {
+            fail("native Cancel missing from scalar Revise")
+        }
+        let cancelPoint = scalarSheet.convertPoint(fromScreen: NSPoint(x: nativeCancel.frame.midX, y: nativeCancel.frame.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            app.sendEvent(NSEvent.mouseEvent(with: type, location: cancelPoint, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: scalarSheet.windowNumber,
+                context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!)
+        }
+        wait("physical scalar Cancel closed Revise without a stage") { window.attachedSheet == nil && !editor.busy }
+        check(commands(at: commandLog).dropFirst(beforeScalarCancel).allSatisfy {
+            !["save_editor_stage", "save_editor_apply"].contains($0["command"] as? String ?? "")
+        }, "Cancel staged or applied the focused scalar")
+        check(editor.review.actions.first { $0.id == "row:child" }?.typedValue?.scalarText == "5"
+              && editor.textDrafts["row:child"] == nil, "Cancel changed the previously acknowledged scalar")
+        editor.unstage("row:child", baseline: scalarBaseline)
+        wait("scalar fixture removed") { !editor.busy && editor.review.count == 1 }
+
         // The same Done path handles Return and a click on the blocked sheet parent.
         guard let reviseReturn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.revise")),
               reviseReturn.enabled, reviseReturn.press() else { fail("Revise not available for Return path") }
@@ -595,9 +657,9 @@ func commands(at url: URL) -> [[String: Any]] {
         wait("restaged switch before trash check") { !editor.busy && editor.review.count == 1 }
 
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
+            $0.identifier == "hades.saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
         }), removeBtn.enabled, removeBtn.press() else {
-            fail("saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
+            fail("hades.saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
         }
         wait("trash button unstaged row:bool") { !editor.busy && editor.review.count == 0 }
 
@@ -664,6 +726,44 @@ func commands(at url: URL) -> [[String: Any]] {
               "hot Apply sent more than one request")
         try? FileManager.default.removeItem(at: runningFlag)
 
+        // A target change owns the document controls until it settles. If a
+        // second Stage sneaks behind it, its discarded acknowledgement must
+        // not let Apply commit fields absent from the visible review.
+        wait("target fixture initial query settled") { !editor.busy && !editor.queryLoading }
+        editor.stage("row:container", operation: "set",
+                     value: ["luaType": "table", "arraySize": 0, "hashSize": 0, "entries": []],
+                     workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
+        wait("first change ready for review") { !editor.busy && editor.review.actions.map(\.id) == ["row:container"] }
+        let holdTarget = worker.deletingPathExtension().appendingPathExtension("hold-target")
+        FileManager.default.createFile(atPath: holdTarget.path, contents: Data())
+        let beforeTarget = commands(at: commandLog).count
+        editor.selectTarget("main/Profile2.sav", baseline: editor.baselineGeneration)
+        wait("held target reaches worker") {
+            editor.busy && commands(at: commandLog).dropFirst(beforeTarget).contains {
+                $0["command"] as? String == "save_editor_target"
+            }
+        }
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let toggleDuringTarget = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") else {
+            fail("inline toggle missing while target change is held")
+        }
+        let toggleWasEnabled = toggleDuringTarget.enabled
+        if toggleWasEnabled { _ = toggleDuringTarget.press(); pump() }
+        try FileManager.default.removeItem(at: holdTarget)
+        wait("target change and queued work settled") {
+            !editor.busy && editor.selectedTargetID == "main/Profile2.sav"
+        }
+        let reviewedChanges = editor.review.count
+        let hiddenStage = commands(at: commandLog).dropFirst(beforeTarget).contains {
+            $0["command"] as? String == "save_editor_stage"
+        }
+        let beforeRetargetedApply = editor.baselineGeneration
+        editor.apply(baseline: beforeRetargetedApply)
+        wait("retargeted Apply settled") { !editor.busy && editor.baselineGeneration != beforeRetargetedApply }
+        check(editor.receipt?.target.id == "main/Profile2.sav" && reviewedChanges == 1
+              && editor.receipt?.changeCount == 1 && !hiddenStage && !toggleWasEnabled,
+              "target change: enabled toggle=\(toggleWasEnabled), queued Stage=\(hiddenStage), reviewed=\(reviewedChanges), applied=\(String(describing: editor.receipt?.changeCount))")
+
         editor.search = "fail-query"
         editor.query()
         wait("query failure surfaced") { !editor.queryLoading && !editor.failures.isEmpty }
@@ -679,6 +779,38 @@ func commands(at url: URL) -> [[String: Any]] {
         }.count == beforeRejectedPaging, "failed search allowed a stale page request")
 
         window.performClose(nil); pump()
+
+        // Populated inventory is not a trustworthy default. Preserve the
+        // loaded source on refusal so reselecting the failed slot retries it.
+        let manualSources = worker.deletingPathExtension().appendingPathExtension("manual-sources")
+        FileManager.default.createFile(atPath: manualSources.path, contents: Data())
+        let beforeManual = commands(at: commandLog).count
+        let manualEditor = HadesSaveEditorModel(session: session)
+        let manualWindow = windows.open(id: "manual-hades-save", title: "Manual Save", localization: localization, theme: .standard) {
+            TrainerToolWindowContent(canClose: { !manualEditor.busy }, onClose: manualEditor.close) {
+                HadesSaveEditorView(model: manualEditor)
+            }
+        }
+        wait("two selectable sources loaded") { !manualEditor.busy && manualEditor.sources.count == 2 }
+        pump()
+        check(manualEditor.workspaceID == nil && manualEditor.selectedSourceID.isEmpty,
+              "inventory without an active default opened a source")
+        check(commands(at: commandLog).dropFirst(beforeManual).compactMap { $0["command"] as? String }
+              == ["save_editor_inventory"], "no-default inventory sent an unexpected source read")
+        manualEditor.selectedSourceID = "main/Profile1.sav"
+        wait("selected source A opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile1.sav" }
+        let refusal = worker.deletingPathExtension().appendingPathExtension("reject-read")
+        FileManager.default.createFile(atPath: refusal.path, contents: Data())
+        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        wait("source B refusal settled") { !manualEditor.busy && manualEditor.failures["open"] != nil }
+        check(manualEditor.selectedSourceID == "main/Profile1.sav" && manualEditor.source?.relativePath == "Profile1.sav",
+              "failed read left source selector and loaded document disagreeing")
+        try FileManager.default.removeItem(at: refusal)
+        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        wait("source B retry opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile2_Archive.sav" }
+        check(commands(at: commandLog).dropFirst(beforeManual).filter { $0["command"] as? String == "save_editor_open" }.count == 3,
+              "source reads were lost or duplicated")
+        manualWindow.performClose(nil); pump()
         session.stop(); pump()
         print("hades_save_editor_frontend_ok")
     }
