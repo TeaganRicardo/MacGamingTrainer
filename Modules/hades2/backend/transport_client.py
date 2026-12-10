@@ -372,6 +372,23 @@ class Hades2LuaTransport:
         self._direct_mailbox = None
         self._direct_lifetime = None
         self._bootstrap_guard = None
+        self._prewarm_requested = False
+
+    def prewarm(self, pid, executable):
+        """Start the LLDB worker early so it parses the game's images before Connect stops the game."""
+        if self._prewarm_requested or self._worker.started or self.pid is not None:
+            return
+        socket_path = rendezvous_socket_path("h2", pid)
+        if socket_path is not None and socket_path.exists():
+            return  # The game already carries the native mailbox, so Connect will not attach LLDB.
+        self._prewarm_requested = True
+        try:
+            self._call("transport.prewarm", {"executable": str(executable)})
+        except AdapterError:
+            # Nothing was attached. Connect starts a fresh worker and reports its own failure.
+            self._worker.close()
+            self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
+            raise
 
     def set_bootstrap_guard(self, guard):
         self._bootstrap_guard = guard

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .mailbox import Hades2CommandMailbox
 from .native_mailbox import bootstrap_command_mailbox, prepare_command_mailbox, install_command_mailbox
 from .operation_budgets import (
     LLDB_MODULE_PATH_TIMEOUT_SECONDS,
+    LLDB_PREWARM_WAIT_SECONDS,
     LUA_BOUNDARY_TIMEOUT_SECONDS,
     LUA_CLEANUP_TIMEOUT_SECONDS,
     LUA_EXPRESSION_TIMEOUT_SECONDS,
@@ -53,6 +55,8 @@ class Hades2LuaTransport:
             if not result.Succeeded():
                 raise TransportError('debugger_configuration', result.GetError())
         self.listener = self.debugger.GetListener()
+        self._prewarm = None
+        self.last_prewarm_profile = {}
         self.target = None
         self.process = None
         self.pid = None
@@ -87,6 +91,34 @@ class Hades2LuaTransport:
         if value and getattr(self, '_mailbox', None) is not None:
             self._mailbox.poison()
 
+    def prewarm(self, executable):
+        """Parse the game's linked images while it runs, so a later attach stops it briefly.
+
+        LLDB keeps parsed modules in its process-wide module cache and reuses
+        them by UUID when an attach reports the same images. This target is
+        never attached; the debugger keeps it, and its modules, until close.
+        Images that the game loads at runtime are still parsed during attach.
+        """
+        if self._prewarm is not None or self.process is not None:
+            return False
+        path = str(executable)
+        profile = {}
+        self.last_prewarm_profile = profile
+
+        def parse():
+            started = time.monotonic()
+            error = lldb.SBError()
+            # With target.preload-symbols, LLDB loads and parses the dependents on its thread pool.
+            target = self.debugger.CreateTarget(path, GAME_ARCHITECTURE + '-apple-macosx', None, True, error)
+            profile['modules'] = target.GetNumModules() if target.IsValid() else 0
+            profile['seconds'] = time.monotonic() - started
+            if error.Fail():
+                profile['error'] = str(error)
+
+        self._prewarm = threading.Thread(target=parse, name='hades2-lldb-prewarm', daemon=True)
+        self._prewarm.start()
+        return True
+
     def attach(self, pid, *, resume_process=True, expected_identity=None):
         if self.cleanup_pending:
             self.detach()
@@ -98,6 +130,15 @@ class Hades2LuaTransport:
         started = time.monotonic()
         profile = {}
         self.last_attach_profile = profile
+
+        prewarm = getattr(self, '_prewarm', None)
+        if prewarm is not None:
+            phase = time.monotonic()
+            # Waiting here does not pause the game; the attach below does.
+            prewarm.join(LLDB_PREWARM_WAIT_SECONDS)
+            profile['prewarmWait'] = time.monotonic() - phase
+            profile['prewarmModules'] = self.last_prewarm_profile.get('modules', 0)
+            profile['prewarmSeconds'] = self.last_prewarm_profile.get('seconds', 0.0)
 
         phase = time.monotonic()
         self.target = self.debugger.CreateTarget(
@@ -232,8 +273,11 @@ class Hades2LuaTransport:
             profile['resume'] = 0.0
         profile['total'] = time.monotonic() - started
         logging.info(
-            'LLDBAttachProfile outcome=ok total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
+            'LLDBAttachProfile outcome=ok total=%.3fs prewarmWait=%.3fs prewarmModules=%d createTarget=%.3fs '
+            'attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
             profile['total'],
+            profile.get('prewarmWait', 0.0),
+            profile.get('prewarmModules', 0),
             profile.get('createTarget', 0.0),
             profile.get('attachProcess', 0.0),
             profile.get('identity', 0.0),

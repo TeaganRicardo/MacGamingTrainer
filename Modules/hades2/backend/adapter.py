@@ -1096,9 +1096,18 @@ class Hades2Adapter(GameAdapter):
             ) from error
 
     def observe_status(self):
-        """Read process presence, cached observations and recovery without a resident call."""
+        """Read process presence, cached observations and recovery without a resident call.
+
+        A running, unattached game also starts the debugger's background symbol
+        parsing, so a later Connect stops the game only briefly.
+        """
         located = self._locate_target()
         pid = located.pid if located is not None else None
+        if pid is not None and self.runtime.pid is None:
+            try:
+                self.runtime.prewarm(pid, located.executable_path)
+            except AdapterError:
+                pass  # Connect reports debugger availability; the status probe does not.
         identity = None
         if pid is not None:
             try:
