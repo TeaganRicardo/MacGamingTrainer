@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 from core.cheats import (
     CheatBackendAction,
@@ -13,9 +12,6 @@ from core.cheats import (
 )
 
 from .config import MODULE_MANIFEST
-from .terminology import TerminologyRegistry, load_hades2_terminology
-
-_TERM_PATTERN = re.compile(r"\{term:([^}]+)\}")
 
 
 def _load_entries(language: str) -> dict[str, str]:
@@ -24,23 +20,14 @@ def _load_entries(language: str) -> dict[str, str]:
     return dict(payload["entries"])
 
 
-def _resolve_terms(template: str, language: str, terminology: TerminologyRegistry) -> str:
-    def replace(match: re.Match[str]) -> str:
-        term = terminology.get(match.group(1))
-        return term.english if language == "en" else term.zh_cn
-
-    return _TERM_PATTERN.sub(replace, template)
-
-
 def _build_catalog() -> CheatCatalog:
     zh_entries = _load_entries("zh-CN")
     en_entries = _load_entries("en")
-    terminology = load_hades2_terminology()
 
     def label(key: str) -> CheatLabel:
         return CheatLabel(
-            zh_cn=_resolve_terms(zh_entries[key], "zh-CN", terminology),
-            en=_resolve_terms(en_entries[key], "en", terminology),
+            zh_cn=zh_entries[key],
+            en=en_entries[key],
         )
 
     common_toggles = (

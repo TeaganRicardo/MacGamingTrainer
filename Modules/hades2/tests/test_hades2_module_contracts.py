@@ -7,14 +7,13 @@ from functools import lru_cache
 import inspect
 import json
 from pathlib import Path
-import re
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from games.hades2 import error_presentation, localization, operation_budgets as budgets, preparation, terminology  # noqa: E402
+from games.hades2 import error_presentation, localization, operation_budgets as budgets, preparation  # noqa: E402
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
@@ -58,12 +57,11 @@ for symbol in ("bundleVersion", "steamBuildID", "uuid", "originalExecutableSHA25
 assert hades2_supported["originalExecutableSHA256"] not in prep_source
 assert hades2_supported["uuid"] not in prep_source
 
-# 3. Localization completeness, {term:...} placeholders, backend error keys, and SJSON cleanup.
+# 3. Localization completeness, backend error keys, and SJSON cleanup.
 _, tables = check_module_localization(
     "hades2",
     expected_namespace="hades2",
     check_swift_cjk=True,
-    allow_term_placeholders=True,
 )
 assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-CN", "en")} == {
     "zh-CN": "游戏速度",
@@ -73,14 +71,6 @@ assert {lang: tables["hades2"][lang]["hades2.gameSpeed.a11y"] for lang in ("zh-C
     "zh-CN": "游戏速度",
     "en": "Game Speed",
 }
-registry = json.loads(terminology._reference_path().read_text(encoding="utf-8"))
-user_facing_terms = ("officialTerms", "nativeChoiceTitles", "officialSourceNames", "productTerms")
-for language, entries in tables["hades2"].items():
-    for key, value in entries.items():
-        for term in re.findall(r"\{term:([^}]+)\}", value):
-            group, _, name = term.partition(".")
-            entry = registry.get(group, {}).get(name, {}) if group in user_facing_terms else {}
-            assert entry.get("value") and entry.get("englishValue"), f"{language} {key}: unknown term {term}"
 
 hades2_keys = set(tables["hades2"]["en"])
 for key in {rule["key"] for rule in error_presentation.REGISTRY} | {error_presentation.RUNTIME_FALLBACK_KEY}:
