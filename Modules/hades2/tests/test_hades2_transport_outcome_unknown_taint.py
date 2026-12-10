@@ -374,11 +374,10 @@ class AsyncUnknownTransport:
 
 
 with tempfile.TemporaryDirectory(prefix='mgt-async-action-trust-') as temporary:
-    prior_game, prior_saves = preparation.GAME, preparation.SAVES
+    prior_game = preparation.GAME
     try:
         context = hades2_adapter_context(temporary)
         preparation.GAME = Path(temporary) / 'Hades II.app'
-        preparation.SAVES = Path(temporary) / 'Saves'
         async_transport = AsyncUnknownTransport()
         adapter = Hades2Adapter(context=context, transport=async_transport)
         try:
@@ -446,6 +445,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-async-action-trust-') as temporary:
             assert not known_transport.tainted and len(known_transport.calls) == 1
             assert result['lastAction']['outcome'] == outcome
     finally:
-        preparation.GAME, preparation.SAVES = prior_game, prior_saves
+        preparation.GAME = prior_game
 
 print('hades2_async_action_unknown_taint_ok')

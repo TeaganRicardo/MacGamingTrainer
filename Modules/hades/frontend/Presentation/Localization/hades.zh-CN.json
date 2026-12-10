@@ -349,7 +349,6 @@
     "hades.diagnostics.detail.gameBuild": "构建 {0} · Steam {1} · UUID {2}",
     "hades.diagnostics.detail.gameBuildMismatch": "版本不匹配：{0}",
     "hades.diagnostics.detail.symbolCount": "{0} 个已验证符号",
-    "hades.diagnostics.detail.saveDirectory": "共 {0} 个存档文件，位于 {1}",
     "hades.diagnostics.detail.processRunning": "PID {0} · {1}",
     "hades.diagnostics.detail.notRunning": "游戏未运行",
     "hades.diagnostics.detail.connectedPid": "已连接 · PID {0} · {1}",

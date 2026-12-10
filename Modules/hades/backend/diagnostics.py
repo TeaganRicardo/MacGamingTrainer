@@ -117,18 +117,7 @@ def build_diagnostics(adapter, state):
         name_arguments=[mailbox_mode],
     )
     # 7. saves
-    saves_path = config.saves_dir()
-    if saves_path.is_dir():
-        save_count = sum(1 for _ in saves_path.glob('Profile*.sav'))
-        report.add(
-            'saves',
-            'hades.diagnostics.check.saves',
-            True,
-            'hades.diagnostics.detail.saveDirectory',
-            detail_arguments=[save_count, str(saves_path)],
-        )
-    else:
-        report.add('saves', 'hades.diagnostics.check.saves', False, str(saves_path))
+    report.add_save_directory_check('hades.diagnostics.check.saves', adapter.context.save_management)
     # 8. lldb
     lldb_ok, lldb_detail = config.probe_lldb()
     report.add('lldb', 'hades.diagnostics.check.lldb', lldb_ok, lldb_detail)

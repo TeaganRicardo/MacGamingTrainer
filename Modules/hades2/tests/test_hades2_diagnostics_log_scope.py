@@ -52,7 +52,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-diagnostics-contract-") as t
 
     with (
         patch.object(diagnostics.preparation, "GAME", home / "MissingGame"),
-        patch.object(diagnostics.preparation, "SAVES", home / "MissingSaves"),
         patch.object(diagnostics.preparation, "compatibility", side_effect=RuntimeError("no game")),
         patch("core.target_probe.subprocess.run", return_value=SimpleNamespace(returncode=1, stdout="", stderr="missing")),
     ):
