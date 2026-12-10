@@ -158,7 +158,9 @@ class CoreSaveService:
             try:
                 contents[(row.root_id, row.relative_path)] = read_resolved_save_file(root, row)
             except SaveResolutionError as error:
-                logging.warning('Could not read live Save Editor source %s/%s: %s', row.root_id, row.relative_path, error)
+                logging.warning(
+                    'Could not read live Save Editor source %s/%s: %s', row.root_id, row.relative_path, error
+                )
         return files, contents
 
     def read_source_file(self, root_id, relative_path, snapshot_id=None):
