@@ -99,9 +99,7 @@ def build_diagnostics(adapter):
     identity = None
     identity_error = None
     try:
-        identity = preparation.compatibility(strict=False)
-        if isinstance(identity.get('game'), str) and identity['game']:
-            game_dir = Path(identity['game'])
+        identity = preparation.compatibility(strict=False, game_path=game_dir)
     except Exception as error:
         identity_error = error
     add(
@@ -113,7 +111,7 @@ def build_diagnostics(adapter):
     )
     symbols = Path(__file__).with_name('symbols.json')
     add('symbols', 'hades2.diagnostics.check.symbols', symbols.is_file(), symbols)
-    add('saves', 'hades2.diagnostics.check.saves', preparation.SAVES.exists(), preparation.SAVES)
+    report.add_save_directory_check('hades2.diagnostics.check.saves', adapter.context.save_management)
     if identity is not None:
         compatible = identity.get('compatible') is True
         if compatible:

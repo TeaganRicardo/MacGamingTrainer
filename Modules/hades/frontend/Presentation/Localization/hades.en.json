@@ -359,7 +359,6 @@
     "hades.diagnostics.detail.gameBuild": "Build {0} · Steam {1} · UUID {2}",
     "hades.diagnostics.detail.gameBuildMismatch": "Build mismatch: {0}",
     "hades.diagnostics.detail.symbolCount": "{0} verified symbols",
-    "hades.diagnostics.detail.saveDirectory": "{0} profile saves in {1}",
     "hades.diagnostics.detail.processRunning": "PID {0} · {1}",
     "hades.diagnostics.detail.notRunning": "Not running",
     "hades.diagnostics.detail.connectedPid": "Connected · PID {0} · {1}",

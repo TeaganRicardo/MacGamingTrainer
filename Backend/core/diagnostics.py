@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import platform
 import sys
 from typing import Any, Literal, Optional, Sequence
 
+from core.module_manifest import SaveManagementSpec
 from core.protocol import APP_BACKEND_VERSION, HOST_PROTOCOL_VERSION
+from core.save_resolution import SaveResolutionError, check_save_root
 
 
 class DiagnosticReportBuilder:
@@ -41,6 +44,18 @@ class DiagnosticReportBuilder:
             row["detailArguments"] = [str(arg) for arg in detail_arguments]
         self.checks.append(row)
         return row
+
+    def add_save_directory_check(self, name: str, spec: Optional[SaveManagementSpec]) -> None:
+        """Report declared directory presence without claiming there are usable save slots."""
+        if spec is None:
+            self.add("saves", name, False, status="unknown")
+            return
+        roots = [Path(row.path).expanduser() for row in spec.roots]
+        try:
+            present = all(check_save_root(root) for root in roots)
+        except (OSError, SaveResolutionError):
+            present = False
+        self.add("saves", name, present, " · ".join(map(str, roots)))
 
     def add_protocol_check(
         self,

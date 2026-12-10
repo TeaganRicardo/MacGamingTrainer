@@ -1,6 +1,7 @@
 """Hades feature-profile persistence, native reconciliation and diagnostic truth."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 import json
 import logging
 from pathlib import Path
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.adapter import AdapterError, GameAdapterContext
+from core.module_manifest import SaveRootSpec
 from core.protocol import JsonlRequestRouter
 from games.hades import config as hades_config
 from games.hades.adapter import HadesAdapter
@@ -45,7 +47,6 @@ def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, r
         'releaseMetadataWarnings': [],
     }
     stack.enter_context(patch.object(hades_config, 'inspect_install', return_value=install_report))
-    stack.enter_context(patch.object(hades_config, 'saves_dir', return_value=fake_saves))
     stack.enter_context(patch.object(hades_config, 'probe_lldb', return_value=(lldb_ok, '/usr/bin/lldb' if lldb_ok else 'missing')))
     stack.enter_context(patch.object(hades_config, 'probe_lldb_python', return_value=(python_ok, "<class 'lldb.SBDebugger'>" if python_ok else 'missing')))
     stack.enter_context(patch.object(hades_config, 'probe_rosetta', return_value=(rosetta_ok, 'x86_64')))
@@ -112,9 +113,11 @@ def rejected(code, action):
         raise AssertionError('Invalid profile operation succeeded')
 
 
-context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     root = Path(directory)
+    context = GameAdapterContext.from_manifest(hades_config.MODULE_MANIFEST, home=root)
+    spec = replace(context.save_management, roots=(SaveRootSpec('main', str(root / 'Saves'), ('Profile*.sav',)),))
+    context = replace(context, module_protocol_version=2, save_management=spec)
     preferences = HadesPreferenceStore(root / 'hades/preferences.json')
     runtime = Runtime()
     adapter = HadesAdapter(context, runtime=runtime, preferences=preferences,
@@ -163,6 +166,17 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         key: detached_checks[key] for key in unavailable
     }
     assert failed_check_ids(report) == set()
+    assert detached_checks['saves']['detail'] == str(root / 'Saves')
+    linked_root = root / 'Symlinked saves'
+    linked_root.symlink_to(root / 'Saves', target_is_directory=True)
+    linked_spec = replace(spec, roots=(SaveRootSpec('main', str(linked_root), ('Profile*.sav',)),))
+    with (
+        patched_environment(root),
+        patch.object(adapter, 'context', replace(context, save_management=linked_spec)),
+    ):
+        diagnostics = adapter.dispatch('diagnostics', {}, 'symlinked-saves')['diagnostics']
+    rejected_root = next(check for check in diagnostics['checks'] if check['id'] == 'saves')
+    assert not rejected_root['ok'] and rejected_root['detail'] == str(linked_root), rejected_root
     with patched_environment(root), patch.object(adapter, 'locate_process', return_value=None):
         no_process = adapter.dispatch('diagnostics', {}, 'no-running-game')['diagnostics']
     assert next(check for check in no_process['checks'] if check['id'] == 'process')['status'] == 'unknown'
