@@ -247,6 +247,12 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
         destination = backend / package
         stage_source_tree(root, source, destination)
 
+    host_localization = _runtime_source(root, "Resources/Localization")
+    for language in HOST_LANGUAGES:
+        relative = f"{language}.lproj/Host.strings"
+        _copy_runtime_file(_runtime_source(host_localization, relative), resources / relative)
+    verify_host_localization(host_localization, resources)
+
     (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
     games = backend / "games"
     _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
