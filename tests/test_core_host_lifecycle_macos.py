@@ -167,7 +167,6 @@ final class LifecycleStubModel: TrainerHostModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         targetLifetimeObservations.append(observation)
     }
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .lifetime }
     func applyStaleBackendPayload(_ payload: [String: Any]) { staleReplyCount += 1 }
     func backendWillRestart() { restartBackendCount += 1 }
     func prepareForTermination(completion: @escaping () -> Void) { completion() }
@@ -188,7 +187,6 @@ final class DefaultBehaviorStubModel: TrainerHostModel {
     }
     func disconnectFromHost() {}
     func refreshFromHost() { refreshCount += 1 }
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
     func backendWillRestart() { restartBackendCount += 1 }
     func prepareForTermination(completion: @escaping () -> Void) { completion() }
 }

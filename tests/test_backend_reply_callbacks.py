@@ -44,7 +44,7 @@ for raw in sys.stdin:
     if command == 'status' and previous_reply is not None:
         print(json.dumps(previous_reply), flush=True)
     result = {'snapshots':[{'id':'snap-1'}]} if command == 'core.save.list' else {'connected':True}
-    print(json.dumps({**envelope, 'ok':True, 'result':result}), flush=True)
+    print(json.dumps({**envelope, 'ok':True, 'result':result, 'targetScope': {'kind': 'observation'}}), flush=True)
 '''
 
 harness = r'''
@@ -87,12 +87,15 @@ struct Main {
         )
 
         var applied: [[String: Any]] = []
+        var retired: [([String: Any], Bool)] = []
         try session.start(
             descriptor: descriptor,
             backendScriptURL: URL(fileURLWithPath: args[2]),
             applyPayload: { applied.append($0) },
             resetGameState: {},
-            log: { _ in }
+            log: { _ in },
+            targetPresence: { (true, 42) },
+            applyStalePayload: { retired.append(($0, $1)) }
         )
 
         var events: [String] = []
@@ -141,6 +144,51 @@ struct Main {
         if !waitUntil(waitBudget, { gameDone && applied.count >= 2 }) { fail("game payload was not applied") }
         if applied.count != 2 || applied[1]["connected"] as? Bool != true {
             fail("a late receipt changed the game payload")
+        }
+
+        func scoped(_ name: String, _ evidence: [String: Any], _ payload: [String: Any],
+                    retireSamePID: Bool = false, success: Bool = true) -> BackendReply {
+            var outcome: BackendReply?
+            var completed: Bool?
+            let receipt: [String: Any] = success
+                ? ["ok": true, "result": payload, "targetScope": evidence]
+                : ["ok": false, "state": payload, "targetScope": evidence,
+                   "error": ["code": "refused", "presentation": "fixture.refused"]]
+            session.send("fixture.scope", params: ["receipt": receipt], operation: name,
+                         started: { if retireSamePID { session.invalidateTargetObservation() } },
+                         reply: { outcome = $0 }, completion: { completed = $0 })
+            if !waitUntil(waitBudget, { completed != nil }) || completed != success {
+                fail("\(name): an observation decision changed command settlement")
+            }
+            guard let outcome else { fail("\(name): missing exact reply callback") }
+            return outcome
+        }
+
+        let current = scoped("current sparse reply", ["kind": "process", "pid": 42], ["health": 81])
+        if !session.acceptsDiagnosticReply(current) || applied.last?["health"] as? Int != 81 {
+            fail("a verified sparse observation did not reach the current renderer/export")
+        }
+        let wrong = scoped("different process", ["kind": "process", "pid": 41], ["health": 10])
+        if session.acceptsDiagnosticReply(wrong) || retired.last?.0["health"] as? Int != 10 || retired.last?.1 != true {
+            fail("a prior PID was accepted")
+        }
+        let explicitNull = scoped("unproven process", ["kind": "process", "pid": NSNull()], ["health": 11])
+        if session.acceptsDiagnosticReply(explicitNull) || retired.last?.0["health"] as? Int != 11 {
+            fail("an explicitly unknown PID inherited current process evidence")
+        }
+        let reset = scoped("same-PID owner reset", ["kind": "process", "pid": 42], ["health": 1], retireSamePID: true)
+        if session.acceptsDiagnosticReply(reset) || retired.last?.0["health"] as? Int != 1 {
+            fail("a matching PID superseded the observation epoch")
+        }
+        let independent = scoped("independent profile", ["kind": "independent"], ["profile": "stored"], retireSamePID: true)
+        if applied.last?["profile"] as? String != "stored" || session.acceptsDiagnosticReply(independent) {
+            fail("an independent result was lost or reused as a diagnostic")
+        }
+        let staleError = scoped("retired error with committed receipt", ["kind": "process", "pid": 42],
+                                ["profile": "retained", "action": "completed"], retireSamePID: true, success: false)
+        if staleError.failure?.code != "refused" || retired.last?.0["profile"] as? String != "retained"
+            || retired.last?.0["action"] as? String != "completed" {
+            fail("stale projection lost the durable effect or exact failure receipt")
         }
 
         session.stop()

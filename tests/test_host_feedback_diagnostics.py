@@ -35,7 +35,6 @@ final class StubModuleModel: TrainerHostModel, ObservableObject {
     func connectFromHost(reason: TrainerHostConnectReason) {}
     func disconnectFromHost() {}
     func refreshFromHost() {}
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
 }
 
 struct StubModule: TrainerGameModule {
@@ -207,6 +206,12 @@ struct HostFeedbackDiagnosticsTest {
         let logs = exportedJSON["logs"] as! [String: String]
         precondition(logs["host.log"]?.isEmpty == false && logs["runtime.log"]?.contains("session runtime line") == true,
                      "Host export must bundle active TrainerLogSink session streams")
+        let unmatched = try diagnostics.buildExportData(report: report, expectedTarget: (true, 4243))
+        let unmatchedJSON = try JSONSerialization.jsonObject(with: unmatched) as! [String: Any]
+        precondition((unmatchedJSON["logs"] as? [String: String])?.isEmpty == true
+                     && (unmatchedJSON["logWarnings"] as? [String: String])?["scope"] == "target_log_unavailable"
+                     && (unmatchedJSON["checks"] as? [[String: Any]])?.count == 1,
+                     "export mixed a confirmed report with a different persisted log scope")
         let exportedChecks = exportedJSON["checks"] as! [[String: Any]]
         precondition((exportedChecks.first?["name"] as? String) == "stub.diagnostics.check")
         precondition(context.feedback.notice?.text.key == "host.backend.notice.completed" && context.feedback.notice?.tone == .success,

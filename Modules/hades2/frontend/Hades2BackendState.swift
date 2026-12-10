@@ -246,7 +246,6 @@ struct Hades2StatePatch {
     let statAvailable: [String: Bool]?
     let stats: [String: Hades2StatSnapshot]?
     let profiles: [TrainerProfileEntry]?
-    let diagnostics: [Hades2DiagnosticCheck]?
     let shortcuts: [String: Any]?
 
     let health: Hades2FieldPatch<Double>
@@ -406,7 +405,6 @@ struct Hades2StatePatch {
         } else { stats = nil }
 
         profiles = (payload["profiles"] as? [[String: Any]])?.compactMap(Self.decodeProfile)
-        diagnostics = (payload["checks"] as? [[String: Any]])?.compactMap(Hades2DiagnosticCheck.decode)
         shortcuts = payload["shortcuts"] as? [String: Any]
 
         health = Self.numberField(payload, "health")

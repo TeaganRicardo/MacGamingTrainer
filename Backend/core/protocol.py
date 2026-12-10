@@ -7,6 +7,7 @@ from pathlib import Path
 from core.operation_profile import operation, phase
 from core.adapter import GameAdapter
 from core.errors import PresentableError
+from core.reply_target import ScopedReply, reply_target
 from core.save_resolution import load_save_provider
 from core.save_restore import SaveBusyError as SaveBusyError
 from core.save_service import CoreSaveService
@@ -117,6 +118,7 @@ class JsonlRequestRouter:
             candidate = dict(state)
             if self._json_safe(candidate):
                 reply['state'] = candidate
+                reply['targetScope'] = reply_target(state)
         return reply
 
     def core_error_reply(self, request_id, code, diagnostic, state=None):
@@ -318,6 +320,7 @@ class JsonlRequestRouter:
                     raise TypeError('Game adapter dispatch() must return a JSON object.')
             reply = self._envelope(request_id, True)
             reply['result'] = result
+            reply['targetScope'] = reply_target(result)
             try:
                 reply_json = self.encode_reply(reply)
             except (TypeError, ValueError, RecursionError) as error:
@@ -328,7 +331,8 @@ class JsonlRequestRouter:
             state = self._state_for_error()
             durable = _durable_state(error)
             if durable:
-                state = {**(state or {}), **durable}
+                target = reply_target(state or {})
+                state = ScopedReply({**(state or {}), **durable}, target)
             if dispatch_returned:
                 reply = self.core_error_reply(request_id, 'outcome_unknown', str(error), state)
                 reply['error'].update(outcomeUnknown=True, terminal=True)

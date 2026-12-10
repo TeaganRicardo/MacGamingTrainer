@@ -156,7 +156,6 @@ struct LocalizationBehaviorTest {
                 func connectFromHost(reason: TrainerHostConnectReason) {}
                 func disconnectFromHost() {}
                 func refreshFromHost() {}
-                func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
             }
             static let descriptor = GameModuleDescriptor(
                 id: "alpha", displayName: "Alpha", targetProcessName: "MGTAlphaNone", targetBundleIdentifier: "test.alpha",
@@ -180,7 +179,6 @@ struct LocalizationBehaviorTest {
                 func connectFromHost(reason: TrainerHostConnectReason) {}
                 func disconnectFromHost() {}
                 func refreshFromHost() {}
-                func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
             }
             static let descriptor = GameModuleDescriptor(
                 id: "beta", displayName: "Beta", targetProcessName: "MGTBetaNone", targetBundleIdentifier: "test.beta",

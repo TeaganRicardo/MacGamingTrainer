@@ -117,7 +117,6 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var profiles: [TrainerProfileEntry] = []
     @Published private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     @Published private(set) var profileShortcutWarning: TrainerTextToken?
-    private var diagnosticsReport: [String: Any]?
 
     private let services: TrainerModuleServices
     private let runLogDirectoryURL: URL?
@@ -349,7 +348,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         send(.catalog, operation: "hades.catalog", announceSuccess: false)
     }
 
-    func backendDidStop() { resetObservation() }
+    func backendDidStop() {
+        diagnostics = []
+        resetObservation()
+    }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
         guard !connected, hostActionsEnabled else { return }
@@ -417,6 +419,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
     func targetOwnershipAcquiredFromHost() { send(.reloadPreferences, operation: "host.refreshStatus", announceSuccess: false) }
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        diagnostics = []
         speedTargetDraftGeneration &+= 1
         // Core invalidates the previous observation even when a launch
         // notification follows discovery of the same PID. Only detached
@@ -494,6 +497,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     /// A native reset or room load retires the observed Hero, room and loaded
     /// save. Their controls wait until a status reply verifies them again.
     private func withdrawRuntimeOwners() {
+        diagnostics = []
         session.invalidateTargetObservation()
         retireTargetBoundSpeedIntents()
         runtimeOwnerGeneration &+= 1
@@ -1178,16 +1182,13 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                                    timeout: command.timeout, completion: completion)
     }
     func runDiagnostics() { send(diagnosticsRequest, operation: "hades.manage.diagnostics", announceSuccess: false) }
-    func exportDiagnostics() {
-        session.flushDiagnostics()
-        logSink.flush()
-        // Export only the new report accepted for this request, not a previous one.
-        diagnosticsReport = nil
-        send(diagnosticsRequest, operation: "hades.diagnostics.export", announceSuccess: false) { [weak self] ok in
-            guard ok, let self, let report = self.diagnosticsReport else { return }
-            self.services.diagnostics.exportReport(report)
-        }
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+        send(diagnosticsRequest, reply: { [weak self] reply in
+            self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                                                  saveHandler: saveHandler)
+        }, operation: "hades.diagnostics.export", announceSuccess: false)
     }
+
     /// The originating field shows the same rejection inline; this is only the
     /// transient page notice, never retained as a current issue.
     func rejectInvalidValue() { presentFeedback(TrainerTextToken(key: "hades.error.invalidValue"), tone: .warning) }
@@ -1531,24 +1532,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         }
     }
 
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget {
-        guard let connected = payload["connected"] as? Bool else {
-            // An error can carry recovery without a connection snapshot.
-            // It still belongs to the observed target, even when clearing it.
-            guard let recovery = payload["recovery"] else { return .independent }
-            if let identifier = (recovery as? [String: Any])?["pid"] as? Int {
-                return .process(identifier: identifier)
-            }
-            return .lifetime
-        }
-        // Detached status and error snapshots can still describe a specific
-        // process. The request's current lifetime cannot attest to that PID.
-        if let identifier = payload["pid"] as? Int { return .process(identifier: identifier) }
-        return connected || payload["lastRuntimeObservation"] != nil
-            ? .process(identifier: nil) : .lifetime
-    }
-
-    func applyStaleBackendPayload(_ payload: [String: Any]) {
+   func applyStaleBackendPayload(_ payload: [String: Any]) {
         applyBackendPayload(payload, acceptsTargetObservation: false)
     }
 
@@ -1598,11 +1582,10 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                 profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }
         }
-        if (acceptsTargetObservation || payload["lastRuntimeObservation"] == nil),
+        if acceptsTargetObservation,
            let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]] {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
-            diagnosticsReport = report
         }
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)

@@ -157,6 +157,11 @@ for raw in sys.stdin:
    elif req['command'] == 'diagnostics':
     state = {'checks': [{'name': 'Worker verified', 'ok': True, 'detail': 'fixture'}], 'passed': 1, 'total': 1}
  reply = {'type': 'result', 'id': req['id'], 'protocolVersion': 6, 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': True, 'result': state}
+ if offline:
+  if req['command'] in ('scan', 'diagnostics'):
+   reply['targetScope'] = {'kind': 'process', 'pid': state['pid']} if 'pid' in state else {'kind': 'observation'}
+  else:
+   reply['targetScope'] = {'kind': 'process', 'pid': None}  # Prior unverified projection.
  print(json.dumps(reply), flush=True)
 '''.replace("__MGT_MODULE_PROTOCOL__", MODULE_PROTOCOL)
 
@@ -588,7 +593,7 @@ enum GatheringJourney {
         check(offlineModel.status == "disconnected" && offlineModel.health == nil && offlineModel.biomeTime == nil
                 && offlineModel.dodgeValue == nil && offlineModel.gardenScopeToken == nil,
               "a durable acknowledgment restored runtime data from the prior observation")
-        check(offlineModel.diagnosticsPassed == 1 && offlineModel.diagnostics.first?.name.key == "Worker verified",
+        check(offlineModel.diagnostics.filter(\.ok).count == 1 && offlineModel.diagnostics.first?.name.key == "Worker verified",
               "a diagnostics reply was discarded while its worker had no verified target baseline")
         offlineModel.refreshFromHost()
         wait("a current full detached snapshot was rejected") {

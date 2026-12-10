@@ -84,6 +84,25 @@ package final class TrainerModuleServices: ObservableObject {
         if let statusObserver { session.removeStatusObserver(statusObserver) }
     }
 
+    package func exportDiagnosticReply(
+        _ reply: BackendReply,
+        report: ([String: Any]) -> [String: Any]?,
+        saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil
+    ) {
+        guard reply.success, let payload = reply.result, let report = report(payload),
+              report["checks"] is [[String: Any]] else { return }
+        guard session.acceptsDiagnosticReply(reply) else {
+            feedback.present(TrainerTextToken(key: "host.diagnostics.targetChanged"), tone: .warning)
+            return
+        }
+        let observed = targetObservation
+        let reportedPID: Int?
+        if case .process(let pid) = reply.targetScope { reportedPID = pid } else { reportedPID = nil }
+        diagnostics.exportReport(report, expectedTarget: (
+            running: observed.isRunning, pid: reportedPID ?? observed.processIdentifier.map(Int.init)
+        ), saveHandler: saveHandler)
+    }
+
     package func makeHotkeys(
         registrationChanged: @escaping @MainActor (TrainerHotkeyRegistrationFailure?) -> Void = { _ in },
         action: @escaping @MainActor (String) -> Void
@@ -95,15 +114,6 @@ package final class TrainerModuleServices: ObservableObject {
 package enum TrainerHostConnectReason: Equatable {
     case manual
     case automatic(targetJustLaunched: Bool)
-}
-
-/// The module identifies target-bound payloads without exposing its wire
-/// vocabulary to Core. Sparse and disconnected state can still be bound to
-/// the lifetime in which the request started.
-package enum TrainerBackendPayloadTarget {
-    case independent
-    case lifetime
-    case process(identifier: Int?)
 }
 
 package struct TrainerWorkbenchSectionItem: Identifiable {
@@ -236,15 +246,6 @@ package protocol TrainerHostModel: ObservableObject {
     func backendDidStart()
     func backendWillRestart()
     func backendDidStop()
-    /// Every module declares which target a payload describes; there is no
-    /// default. `.independent` applies the payload whatever target is running,
-    /// so use it only for state that never depends on one. `.lifetime` drops a
-    /// reply whose request began under an earlier target observation, and
-    /// `.process` also drops one that reports another process identifier or
-    /// arrives while no target is running. Dropped payloads go to
-    /// `applyStaleBackendPayload`, which should re-read or keep only state
-    /// that does not depend on the target.
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget
     func applyBackendPayload(_ payload: [String: Any])
     func applyStaleBackendPayload(_ payload: [String: Any])
     func beginTerminationFromHost()

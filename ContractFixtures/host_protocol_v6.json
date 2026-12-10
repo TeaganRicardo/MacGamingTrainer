@@ -29,6 +29,9 @@
             "displayName": "Fixture Game",
             "protocolVersion": 7
           }
+        },
+        "targetScope": {
+          "kind": "independent"
         }
       }
     },
@@ -56,6 +59,9 @@
             "label": "测试"
           },
           "requestId": "echo-1"
+        },
+        "targetScope": {
+          "kind": "independent"
         }
       }
     },
@@ -83,6 +89,9 @@
             "label": "测试"
           },
           "requestId": "echo-1"
+        },
+        "targetScope": {
+          "kind": "independent"
         }
       }
     },
@@ -136,6 +145,9 @@
         "state": {
           "connected": false,
           "scene": "fixture"
+        },
+        "targetScope": {
+          "kind": "observation"
         }
       }
     },
@@ -161,6 +173,9 @@
         "state": {
           "connected": false,
           "scene": "fixture"
+        },
+        "targetScope": {
+          "kind": "observation"
         }
       }
     }

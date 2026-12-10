@@ -310,4 +310,15 @@ assert not check_single_module_production_isolation(ROOT, "hades2"), (
     check_single_module_production_isolation(ROOT, "hades2")
 )
 
+from core.reply_target import reply_target
+from games.hades2.reply_projection import Hades2ReplyProjection
+
+projection = Hades2ReplyProjection()
+projection.publish({"connected": True, "pid": 42, "health": 80}, "snapshot")
+sparse = projection.publish({"connected": True, "pid": 42, "health": 81}, "patch")
+assert sparse == {"health": 81} and reply_target(sparse) == {"kind": "process", "pid": 42}
+explicit_null = projection.publish({"connected": True, "pid": None, "health": 82}, "patch")
+assert "pid" in explicit_null and reply_target(explicit_null) == {"kind": "process", "pid": None}
+assert reply_target(projection.publish({"profiles": []}, "independent")) == {"kind": "independent"}
+
 print("hades2_module_contracts_ok")

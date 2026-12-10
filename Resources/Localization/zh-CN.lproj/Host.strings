@@ -272,3 +272,5 @@
 "host.saveEditor.staleBaseline" = "该控件属于较早的文档基线，请刷新后再编辑。";
 "host.saveEditor.targetChanged" = "本次写入未能核实所选存档槽。草稿已保留。请重新选择写入目标后重试。";
 "host.saveEditor.error" = "存档编辑器错误：{0}";
+
+"host.diagnostics.targetChanged" = "诊断期间游戏进程发生变化，请重新运行诊断。";

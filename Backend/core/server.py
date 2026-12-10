@@ -8,6 +8,7 @@ import signal
 import sys
 import time
 from pathlib import Path
+from contextvars import ContextVar
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 # Always put the worker's own backend first, even when PYTHONPATH already
@@ -23,6 +24,18 @@ from core.registry import available_games, create_adapter  # noqa: E402
 _LOG_FORMAT = '%(levelname)s %(message)s'
 
 
+_log_request = ContextVar("backend_log_request", default=None)
+
+
+class _RequestLogFormatter(logging.Formatter):
+    def format(self, record):
+        text = super().format(record)
+        request_id = _log_request.get()
+        if request_id is None:
+            return text
+        return "\n".join(f"MGT-REQUEST {request_id} {line}" for line in text.split("\n"))
+
+
 class _BackendLoggingSession:
     """Forward backend diagnostics through stderr; Host owns persistence/retention."""
 
@@ -31,7 +44,7 @@ class _BackendLoggingSession:
         self.original_level = self.root.level
         self.handler = logging.StreamHandler(sys.stderr)
         self.handler.setLevel(logging.INFO)
-        self.handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+        self.handler.setFormatter(_RequestLogFormatter(_LOG_FORMAT))
         self.root.addHandler(self.handler)
         if self.root.level > logging.INFO:
             self.root.setLevel(logging.INFO)
@@ -74,13 +87,24 @@ def process_line(router, line):
 def _process_request(router, request, decode_seconds, request_bytes):
     identity = request.get('id') if isinstance(request, dict) else None
     command = request.get('command', '') if isinstance(request, dict) else ''
-    with operation(identity, command):
-        if correlation() is not None:
-            record('backend.request_decode', decode_seconds, request_bytes=request_bytes)
-        encoded = router.handle_encoded(request)
-        if correlation() is not None:
-            record('backend.reply_ready', 0.0, reply_bytes=len(encoded.encode('utf-8')) + 1)
-        return encoded
+    token = _log_request.set(
+        identity
+        if isinstance(identity, str)
+        and identity.isascii()
+        and len(identity) == 36
+        and identity.replace("-", "").isalnum()
+        else None
+    )
+    try:
+        with operation(identity, command):
+            if correlation() is not None:
+                record('backend.request_decode', decode_seconds, request_bytes=request_bytes)
+            encoded = router.handle_encoded(request)
+            if correlation() is not None:
+                record('backend.reply_ready', 0.0, reply_bytes=len(encoded.encode('utf-8')) + 1)
+            return encoded
+    finally:
+        _log_request.reset(token)
 
 
 def main(argv=None):

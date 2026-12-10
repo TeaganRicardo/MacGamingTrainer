@@ -206,7 +206,6 @@ private final class StubHostModel: ObservableObject, TrainerHostModel {
     func connectFromHost(reason: TrainerHostConnectReason) {}
     func disconnectFromHost() {}
     func refreshFromHost() {}
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
     func prepareForTermination(completion: @escaping () -> Void) { completion() }
 }
 
@@ -1238,7 +1237,6 @@ private final class HostSaveStubModel: ObservableObject, TrainerHostModel {
     func connectFromHost(reason: TrainerHostConnectReason) {}
     func disconnectFromHost() {}
     func refreshFromHost() {}
-    func backendPayloadTarget(_ payload: [String: Any]) -> TrainerBackendPayloadTarget { .independent }
     func prepareForTermination(completion: @escaping () -> Void) { completion() }
 }
 
