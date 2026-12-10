@@ -2468,6 +2468,8 @@ final class Hades2TrainerModel: TrainerHostModel {
                 "hades2.error.profileShortcutLayoutUnsupported",
                 arguments: [String(version)]
             )
+        case .invalidLayoutVersion:
+            profileShortcutWarning = presentation("host.hotkeys.profileLayoutInvalid")
         case .storageUnavailable:
             profileShortcutWarning = presentation("host.hotkeys.layoutUnavailable")
         }

@@ -124,15 +124,27 @@ def read_schema_version(document, *, missing_version=0, error_factory=None):
     return value
 
 
+_PROFILE_SHORTCUT_VERSION_KEY = "_layoutVersion"
+
+
+def _profile_shortcut_layout_version(shortcuts: object) -> int | None:
+    if not isinstance(shortcuts, dict):
+        return None
+    version = shortcuts.get(_PROFILE_SHORTCUT_VERSION_KEY)
+    return version if type(version) is int and version > 0 else None
+
+
 def normalize_shortcut_map(raw, *, retired_actions: Iterable[str] = ()):
     """Validate serialized shortcut chord dictionaries and strip retired IDs."""
     if not isinstance(raw, dict):
         return {}
     retired = frozenset(retired_actions)
     result = {}
-    layout_version = raw.get("_layoutVersion")
-    if type(layout_version) is int and layout_version >= 1:
-        result["_layoutVersion"] = layout_version
+    if _PROFILE_SHORTCUT_VERSION_KEY in raw:
+        layout_version = _profile_shortcut_layout_version(raw)
+        if layout_version is None:
+            return {_PROFILE_SHORTCUT_VERSION_KEY: None}
+        result[_PROFILE_SHORTCUT_VERSION_KEY] = layout_version
     actions = sorted(
         action
         for action in raw
@@ -515,12 +527,23 @@ class ProfileStore:
                 self._quarantine(path, "Invalid profile envelope")
             raise self._corrupt_error("invalid_envelope", exc) from exc
 
+        raw_shortcuts = raw.get("shortcuts")
+        shortcuts = document.get("shortcuts")
+        # Preserve the nested format when a legacy envelope migration rebuilt
+        # the shortcut map without its marker. Migrations that keep it may
+        # still translate historical action aliases.
+        if (
+            isinstance(raw_shortcuts, dict)
+            and _PROFILE_SHORTCUT_VERSION_KEY in raw_shortcuts
+            and (not isinstance(shortcuts, dict) or _PROFILE_SHORTCUT_VERSION_KEY not in shortcuts)
+        ):
+            shortcuts = raw_shortcuts
         return {
             "name": name,
             "updatedAt": updated_at,
             self.payload_key: normalized_payload,
             "shortcuts": normalize_shortcut_map(
-                document.get("shortcuts"),
+                shortcuts,
                 retired_actions=self._retired_shortcut_actions,
             ),
         }
@@ -547,6 +570,17 @@ class ProfileStore:
             self._protect_future_payload(payload)
         except _UnsupportedProfileSchema as wrapper:
             raise wrapper.error
+        return payload
+
+    def _shortcut_payload_to_preserve(self, path: Path, replacement_version: int | None) -> dict[str, Any] | None:
+        current = self.protect_future_overwrite(path)
+        shortcuts = current.get("shortcuts") if current is not None else None
+        if not isinstance(shortcuts, dict) or _PROFILE_SHORTCUT_VERSION_KEY not in shortcuts:
+            return None
+        version = _profile_shortcut_layout_version(shortcuts)
+        if version is None or replacement_version is None or version > replacement_version:
+            return shortcuts
+        return None
 
     def _newer_format(self, raw: dict[str, Any]) -> dict[str, str]:
         version = raw.get("schemaVersion")
@@ -728,9 +762,18 @@ class ProfileStore:
             document[self.payload_version_key] = self.payload_schema_version
         if isinstance(shortcuts, dict):
             document["shortcuts"] = normalize_shortcut_map(shortcuts, retired_actions=self._retired_shortcut_actions)
-        text = self._serialize(document)
+        replacement_version = _profile_shortcut_layout_version(document.get("shortcuts"))
         with self._lock_writers():
-            atomic_write_text(path, text, before_replace=lambda: self.protect_future_overwrite(path))
+            preserved = self._shortcut_payload_to_preserve(path, replacement_version)
+            if preserved is not None:
+                document["shortcuts"] = preserved
+
+            def before_replace() -> None:
+                current = self._shortcut_payload_to_preserve(path, replacement_version)
+                if current is not None and json.dumps(current, sort_keys=True) != json.dumps(preserved, sort_keys=True):
+                    raise self._invalid_payload_input_error("shortcuts")
+
+            atomic_write_text(path, self._serialize(document), before_replace=before_replace)
         return self.list()
 
     def delete(self, name: str) -> tuple[str, list[dict[str, Any]]]:

@@ -1584,6 +1584,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
                     key: "hades.error.profileShortcutLayoutUnsupported",
                     arguments: [String(version)]
                 )
+            case .invalidLayoutVersion:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
             case .storageUnavailable:
                 profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }
