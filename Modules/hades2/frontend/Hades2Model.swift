@@ -369,6 +369,14 @@ final class Hades2TrainerModel: TrainerHostModel {
     @ObservationIgnored var diagnosticsTotal = 0
     @ObservationIgnored private var diagnosticsReport: [String: Any]?
     var resources: [MaterialResource] = []
+    // Only a versioned native snapshot provides definitions for detached browsing.
+    private var cachedMaterialDefinitions: [MaterialResource.Definition] = []
+    @ObservationIgnored private var materialDefinitionsVersion: String?
+    @ObservationIgnored private var materialObservationVersion: String?
+    var materialDefinitions: [MaterialResource.Definition] {
+        if connected && !resources.isEmpty { return resources.map(\.definition) }
+        return cachedMaterialDefinitions
+    }
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     private(set) var profileShortcutWarning: TrainerTextToken?
@@ -1054,6 +1062,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         runCount = nil
         elements = ElementCount.inDisplayOrder([])
         resources = []
+        materialObservationVersion = nil
         retireLiveBoonCatalog()
     }
 
@@ -1128,6 +1137,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.pid.isPresent { pid = patch.pid.value }
         let targetChanged = patch.pid.isPresent && oldPID != pid
         if patch.connected == false || targetChanged {
+            resources = []
+            materialObservationVersion = nil
             retireLiveBoonCatalog()
         } else if !connected {
             observedCatalogGeneration = nil
@@ -1151,7 +1162,15 @@ final class Hades2TrainerModel: TrainerHostModel {
             self.recoveryTargetPID = nil
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
-        if let value = patch.version { version = value }
+        if let value = patch.version {
+            if connected && !value.isEmpty { materialObservationVersion = value }
+            if !value.isEmpty, let cached = materialDefinitionsVersion, cached != value {
+                cachedMaterialDefinitions = []
+                materialDefinitionsVersion = nil
+                resources = []
+            }
+            version = value
+        }
         if let value = patch.currentRunTraits { currentRunTraits = value }
         if let value = patch.currentRunTraitIdentityScope {
             // The runtime states its own identity scope. Carry it verbatim so a
@@ -1350,7 +1369,14 @@ final class Hades2TrainerModel: TrainerHostModel {
             applyStat(stats["enemyHealth"], value: \.enemyHealthValue, locked: \.enemyHealthLocked)
         }
         if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
-        if let observed = patch.resources { resources = observed }
+        if let observed = patch.resources {
+            resources = observed
+            if connected, let materialObservationVersion, !observed.isEmpty {
+                materialDefinitionsVersion = materialObservationVersion
+                let definitions = observed.map(\.definition)
+                if cachedMaterialDefinitions != definitions { cachedMaterialDefinitions = definitions }
+            }
+        }
     }
 
     private func rebuildRuntimeIssuePresentations() {

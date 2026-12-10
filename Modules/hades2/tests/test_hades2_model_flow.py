@@ -1416,16 +1416,29 @@ struct Main {
         try FileManager.default.removeItem(at: holdMaterial)
         try FileManager.default.removeItem(at: releaseMaterial)
         model.applyBackendPayload(["connected": true, "pid": 6100])
-        waitEdit("replacement retired the paused material draft") {
+        waitEdit("replacement retired the amount and paused draft pending its first material observation") {
             draftHost.layoutSubtreeIfNeeded()
-            return field.currentEditor() == nil && field.stringValue == "19"
+            guard let current = materialField(in: draftHost) else { return false }
+            return model.resources.isEmpty && !current.isEnabled
+                && current.currentEditor() == nil && current.stringValue.isEmpty
         }
-        check(draftWindow.makeFirstResponder(field) && draftWindow.makeFirstResponder(nil),
-              "could not focus and leave the fresh material observation")
         check(sent("set_resource").count == beforeMaterialWrites + 1,
               "retired material draft wrote to its replacement")
-        check(draftWindow.makeFirstResponder(field), "mutation control could not focus the material field")
-        guard let mutationEditor = field.currentEditor() as? NSTextView else { fail("missing mutation-control editor") }
+
+        model.refreshFromHost()
+        waitEdit("the replacement material observation enabled its field") {
+            draftHost.layoutSubtreeIfNeeded()
+            guard let current = materialField(in: draftHost) else { return false }
+            return !model.busy && current.isEnabled && current.stringValue == "19"
+                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
+        }
+        let replacementField = materialField(in: draftHost)!
+        check(draftWindow.makeFirstResponder(replacementField) && draftWindow.makeFirstResponder(nil),
+              "could not focus and leave the fresh material observation")
+        check(sent("set_resource").count == beforeMaterialWrites + 1,
+              "leaving the fresh observation resubmitted the old draft")
+        check(draftWindow.makeFirstResponder(replacementField), "mutation control could not focus the material field")
+        guard let mutationEditor = replacementField.currentEditor() as? NSTextView else { fail("missing mutation-control editor") }
         mutationEditor.insertText("555", replacementRange: NSRange(location: 0, length: mutationEditor.string.count))
         let holdMutation = worker.deletingPathExtension().appendingPathExtension("hold_material_mutation")
         let releaseMutation = worker.deletingPathExtension().appendingPathExtension("release_material_mutation")
@@ -1434,17 +1447,17 @@ struct Main {
         model.performShortcut(.resourceMultiplierEnabled)
         waitEdit("material mutation shortcut dispatched") {
             draftHost.layoutSubtreeIfNeeded()
-            return model.busy && !field.isEnabled && sent("set_desired").count == beforeMutation + 1
+            return model.busy && !replacementField.isEnabled && sent("set_desired").count == beforeMutation + 1
         }
         try Data().write(to: releaseMutation)
         waitEdit("material mutation returned a new observation") {
             draftHost.layoutSubtreeIfNeeded()
-            return !model.busy && field.isEnabled
+            return !model.busy && replacementField.isEnabled
                 && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 20
         }
-        check(draftWindow.makeFirstResponder(field) && draftWindow.makeFirstResponder(nil),
+        check(draftWindow.makeFirstResponder(replacementField) && draftWindow.makeFirstResponder(nil),
               "could not focus and leave the material field after mutation")
-        check(field.stringValue == "20" && sent("set_resource").count == beforeMaterialWrites + 1,
+        check(replacementField.stringValue == "20" && sent("set_resource").count == beforeMaterialWrites + 1,
               "mutating shortcut retained or wrote the stale material draft")
         draftWindow.close()
 

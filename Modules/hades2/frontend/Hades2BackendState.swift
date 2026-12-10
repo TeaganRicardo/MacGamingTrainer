@@ -682,13 +682,17 @@ struct Hades2StatePatch {
     private static func decodeResource(_ row: [String: Any]) -> MaterialResource? {
         guard !(row["count"] is NSNull),
               let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+        let sectionID = row["sectionId"] as? String ?? ""
         return MaterialResource(
-            id: id, name: name, englishName: row["englishName"] as? String ?? "",
-            count: number(row["count"]) ?? 0, locked: row["locked"] as? Bool ?? false,
-            sectionTitle: row["sectionTitle"] as? String ?? "",
-            englishSectionTitle: row["englishSectionTitle"] as? String ?? "",
-            sortOrder: row["sortOrder"] as? Int ?? Int.max,
-            officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
+            definition: .init(
+                id: id, name: name, englishName: row["englishName"] as? String ?? "",
+                sectionID: sectionID.isEmpty ? (row["sectionKind"] as? String ?? "") : sectionID,
+                sectionTitle: row["sectionTitle"] as? String ?? "",
+                englishSectionTitle: row["englishSectionTitle"] as? String ?? "",
+                sortOrder: row["sortOrder"] as? Int ?? Int.max,
+                officialDescription: Hades2OfficialDescription.decode(row["officialDescription"])
+            ),
+            count: number(row["count"]) ?? 0, locked: row["locked"] as? Bool ?? false
         )
     }
 }

@@ -87,8 +87,8 @@ extension Hades2TrainerModel {
             let title: TrainerTextToken
             if id == "Money" {
                 title = TrainerTextToken(key: "hades2.vital.runGold")
-            } else if let actual {
-                title = TrainerTextToken(key: "hades2.lock.resource", arguments: [actual.name, actual.englishName])
+            } else if let definition = materialDefinitions.first(where: { $0.id == id }) ?? actual?.definition {
+                title = TrainerTextToken(key: "hades2.lock.resource", arguments: [definition.name, definition.englishName])
             } else {
                 title = TrainerTextToken(key: "hades2.lock.resource", arguments: [id])
             }
