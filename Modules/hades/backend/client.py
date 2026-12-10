@@ -7,6 +7,7 @@ import sys
 from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
+from .debugger_toolchain import hades_debugger_python
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import (
     SIDECAR_CONNECT_TIMEOUT_SECONDS,
@@ -63,8 +64,13 @@ class HadesRuntimeClient:
         environment = dict(os.environ)
         environment['PYTHONPATH'] = str(backend)
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
+        python = hades_debugger_python(environment)
+        if python is not None:
+            environment.pop('PYTHONHOME', None)
+            environment['PYTHONNOUSERSITE'] = '1'
+        command = [python] if python is not None else ['/usr/bin/xcrun', 'python3']
         return JsonLineSidecarClient(
-            ['/usr/bin/xcrun', 'python3', '-u', '-m', 'games.hades.time_warp_worker'],
+            [*command, '-u', '-m', 'games.hades.time_warp_worker'],
             cwd=backend,
             env=environment,
             reply_timeout_seconds=SIDECAR_CONNECT_TIMEOUT_SECONDS,
