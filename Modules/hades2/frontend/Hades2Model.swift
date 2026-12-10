@@ -745,14 +745,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         launchAttachGate.targetLifetimeChanged()
         pendingRunReadySignal = false
         runLogWatcher.targetLifetimeChanged(running: observation.isRunning)
-        guard observation.isRunning, backendAvailable else { return }
-        // Core invalidates the previous lifetime after this notification.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.services.targetObservation == observation,
-                  self.backendAvailable, self.backendSession.hasTargetOwnership,
-                  !self.connected, !self.busy, self.hostActionsEnabled else { return }
-            self.send(.scan, title: "hades2.op.detectGame", announceSuccess: false)
-        }
     }
 
     func refreshFromHost() {
