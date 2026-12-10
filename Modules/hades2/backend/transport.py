@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import signal
-import threading
 import time
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from .mailbox import Hades2CommandMailbox
 from .native_mailbox import bootstrap_command_mailbox, prepare_command_mailbox, install_command_mailbox
 from .operation_budgets import (
     LLDB_MODULE_PATH_TIMEOUT_SECONDS,
-    LLDB_PREWARM_WAIT_SECONDS,
     LUA_BOUNDARY_TIMEOUT_SECONDS,
     LUA_CLEANUP_TIMEOUT_SECONDS,
     LUA_EXPRESSION_TIMEOUT_SECONDS,
@@ -55,7 +53,6 @@ class Hades2LuaTransport:
             if not result.Succeeded():
                 raise TransportError('debugger_configuration', result.GetError())
         self.listener = self.debugger.GetListener()
-        self._prewarm = None
         self.last_prewarm_profile = {}
         self.target = None
         self.process = None
@@ -99,34 +96,16 @@ class Hades2LuaTransport:
         never attached; the debugger keeps it, and its modules, until close.
         Images that the game loads at runtime are still parsed during attach.
         """
-        if self._prewarm is not None or self.process is not None:
+        if self.last_prewarm_profile or self.process is not None:
             return False
-        path = str(executable)
-        profile = {}
-        self.last_prewarm_profile = profile
-
-        def parse():
-            started = time.monotonic()
-            error = lldb.SBError()
-            # With target.preload-symbols, LLDB loads and parses the dependents on its thread pool.
-            target = self.debugger.CreateTarget(path, GAME_ARCHITECTURE + '-apple-macosx', None, True, error)
-            profile['modules'] = target.GetNumModules() if target.IsValid() else 0
-            profile['seconds'] = time.monotonic() - started
-            if error.Fail():
-                profile['error'] = str(error)
-
-        self._prewarm = threading.Thread(target=parse, name='hades2-lldb-prewarm', daemon=True)
-        self._prewarm.start()
-        return True
-
-    def wait_for_prewarm(self):
-        prewarm = getattr(self, '_prewarm', None)
-        if prewarm is None:
-            return True
         started = time.monotonic()
-        prewarm.join(LLDB_PREWARM_WAIT_SECONDS)
-        self.last_prewarm_profile['wait'] = time.monotonic() - started
-        return not prewarm.is_alive()
+        error = lldb.SBError()
+        # The worker's request loop is sequential. The reply acknowledges
+        # that LLDB has finished using this debugger for symbol parsing.
+        target = self.debugger.CreateTarget(str(executable), GAME_ARCHITECTURE + '-apple-macosx', None, True, error)
+        modules = target.GetNumModules() if target.IsValid() else 0
+        self.last_prewarm_profile = {'modules': modules, 'seconds': time.monotonic() - started}
+        return modules > 0 and not error.Fail()
 
     def attach(self, pid, *, resume_process=True, expected_identity=None):
         if self.cleanup_pending:
@@ -140,17 +119,10 @@ class Hades2LuaTransport:
         profile = {}
         self.last_attach_profile = profile
 
-        prewarm = getattr(self, '_prewarm', None)
-        if prewarm is not None:
-            if prewarm.is_alive() and not self.wait_for_prewarm():
-                raise TransportError(
-                    'debugger_unavailable',
-                    'hades2.error.debuggerUnavailable',
-                    diagnostic='LLDB is still prewarming debug symbols',
-                )
-            profile['prewarmWait'] = self.last_prewarm_profile.get('wait', 0.0)
-            profile['prewarmModules'] = self.last_prewarm_profile.get('modules', 0)
-            profile['prewarmSeconds'] = self.last_prewarm_profile.get('seconds', 0.0)
+        prewarm = getattr(self, 'last_prewarm_profile', {})
+        if prewarm:
+            profile['prewarmModules'] = prewarm['modules']
+            profile['prewarmSeconds'] = prewarm['seconds']
 
         phase = time.monotonic()
         self.target = self.debugger.CreateTarget(
@@ -285,10 +257,10 @@ class Hades2LuaTransport:
             profile['resume'] = 0.0
         profile['total'] = time.monotonic() - started
         logging.info(
-            'LLDBAttachProfile outcome=ok total=%.3fs prewarmWait=%.3fs prewarmModules=%d createTarget=%.3fs '
+            'LLDBAttachProfile outcome=ok total=%.3fs prewarmSeconds=%.3fs prewarmModules=%d createTarget=%.3fs '
             'attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
             profile['total'],
-            profile.get('prewarmWait', 0.0),
+            profile.get('prewarmSeconds', 0.0),
             profile.get('prewarmModules', 0),
             profile.get('createTarget', 0.0),
             profile.get('attachProcess', 0.0),
@@ -956,11 +928,6 @@ class Hades2LuaTransport:
         self._clear_cleanup_state()
 
     def close(self):
-        prewarm = getattr(self, '_prewarm', None)
-        if prewarm is not None:
-            # The host can terminate a worker that has only received prewarm requests.
-            # If EOF comes first, wait before destroying the debugger used by CreateTarget.
-            prewarm.join()
         # A failed detach or SIGCONT handoff is still owned by this worker;
         # only destroy the debugger once all release stages have succeeded.
         self.detach()

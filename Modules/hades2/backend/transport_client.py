@@ -12,7 +12,9 @@ import math
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
+import threading
 import time
 
 from core.adapter import AdapterError
@@ -78,8 +80,11 @@ def _worker_released_target(state):
 
 
 class _LLDBWorkerClient:
-    def __init__(self, sidecar=None, on_state=None):
-        self._sidecar = sidecar or self._make_sidecar()
+    def __init__(self, sidecar=None, on_state=None, *, process_factory=None):
+        if process_factory is not None:
+            self._sidecar = self._make_sidecar(process_factory=process_factory)
+        else:
+            self._sidecar = sidecar or self._make_sidecar()
         self.uses_default_sidecar = sidecar is None and type(self)._make_sidecar is _DEFAULT_MAKE_SIDECAR
         self._on_state = on_state
         self._hello_complete = False
@@ -88,7 +93,7 @@ class _LLDBWorkerClient:
         self._initial_attach_reply_lost = False
 
     @staticmethod
-    def _make_sidecar():
+    def _make_sidecar(*, process_factory=subprocess.Popen):
         backend_root = BACKEND_ROOT
         environment = dict(os.environ)
         existing_path = environment.get("PYTHONPATH", "")
@@ -107,6 +112,7 @@ class _LLDBWorkerClient:
             ],
             cwd=backend_root,
             env=environment,
+            process_factory=process_factory,
             reply_timeout_seconds=LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS,
             child_owns_cleanup=True,
             child_cleanup_pending=False,
@@ -341,6 +347,68 @@ class _LLDBWorkerClient:
 
 
 _DEFAULT_MAKE_SIDECAR = _LLDBWorkerClient._make_sidecar
+
+
+class _LLDBPrewarm:
+    """Own the speculative worker until its prewarm reply has arrived."""
+
+    def __init__(self, pid, executable):
+        self.pid = pid
+        self._lock = threading.Lock()
+        self._decision = threading.Event()
+        self._cancelled = False
+        self._adopted = False
+        self._process = None
+        self._ready_worker = None
+        worker = _LLDBWorkerClient(process_factory=self._start_process)
+        threading.Thread(
+            target=self._run, args=(worker, str(executable)), name="hades2-prewarm-client", daemon=True
+        ).start()
+
+    def _start_process(self, *args, **kwargs):
+        with self._lock:
+            if self._cancelled:
+                raise OSError("LLDB prewarm cancelled")
+        process = subprocess.Popen(*args, **kwargs)
+        with self._lock:
+            if self._cancelled:
+                process.kill()
+            elif not self._adopted:
+                self._process = process
+        return process
+
+    def _run(self, worker, executable):
+        try:
+            ready, _ = worker.call("transport.prewarm", {"executable": executable})
+            if ready is True:
+                with self._lock:
+                    if not self._cancelled:
+                        self._ready_worker = worker
+                self._decision.wait()
+        except AdapterError:
+            pass  # A speculative failure cannot affect connection or recovery state.
+        finally:
+            # Only this thread closes the pipes while it owns the worker.
+            if not self._adopted:
+                worker.close_without_request()
+                with self._lock:
+                    self._process = None
+
+    def finish(self, *, reuse=False):
+        with self._lock:
+            worker, self._ready_worker = self._ready_worker, None
+            if reuse and worker is not None and worker.available:
+                self._adopted = True
+                self._process = None
+            else:
+                self._cancelled = True
+                if self._process is not None:
+                    # The speculative worker never owns a game attachment.
+                    self._process.kill()
+            self._decision.set()
+            return worker if self._adopted else None
+
+
 _MAILBOX_LIBRARY_PATH = MODULE_NATIVE_DIR / "libMGTCommandMailbox.dylib"
 
 _MGT_H2_TW_CURRENT = 1
@@ -375,38 +443,32 @@ class Hades2LuaTransport:
         self._direct_mailbox = None
         self._direct_lifetime = None
         self._bootstrap_guard = None
-        self._prewarm_requested = False
-        self._prewarm_pending = False
+        self._prewarm = None
+        self._prewarm_pid = None
 
     def prewarm(self, pid, executable):
-        """Start the LLDB worker early so it parses the game's images before Connect stops the game."""
-        if self._prewarm_requested or self._worker.started or self.pid is not None:
+        """Schedule background work without waiting on debugger startup or IPC."""
+        if pid == self._prewarm_pid:
+            return
+        self._finish_prewarm()
+        self._prewarm_pid = pid
+        if pid is None or self._worker.started or self._worker.terminal or self.pid is not None:
             return
         socket_path = rendezvous_socket_path("h2", pid)
         if socket_path is not None and socket_path.exists():
             return  # The game already carries the native mailbox, so Connect will not attach LLDB.
-        self._prewarm_requested = True
         try:
-            self._prewarm_pending = self._call("transport.prewarm", {"executable": str(executable)}) is True
-        except AdapterError:
-            self._discard_prewarm_worker()
-            raise
+            self._prewarm = _LLDBPrewarm(pid, executable)
+        except RuntimeError:
+            pass  # Connect can still start its ordinary worker if thread creation fails.
 
-    def _discard_prewarm_worker(self):
-        # This worker has not received a request that could attach to the game.
-        self._worker.close_without_request()
-        self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
-        self._prewarm_pending = False
-
-    def _finish_prewarm(self):
-        try:
-            ready, _ = self._worker.call("transport.wait_for_prewarm", allow_start=False)
-        except AdapterError:
-            ready = False
-        if ready is True:
-            self._prewarm_pending = False
-        else:
-            self._discard_prewarm_worker()
+    def _finish_prewarm(self, pid=None):
+        prewarm, self._prewarm = self._prewarm, None
+        if prewarm is not None:
+            worker = prewarm.finish(reuse=prewarm.pid == pid)
+            if worker is not None:
+                worker._on_state = self._adopt_state
+                self._worker = worker
 
     def set_bootstrap_guard(self, guard):
         self._bootstrap_guard = guard
@@ -437,9 +499,9 @@ class Hades2LuaTransport:
         self.last_mailbox_profile = dict(mailbox) if isinstance(mailbox, dict) else {}
 
     def _call(self, method, params=None, *, allow_start=True):
-        if method in _ATTACHING_METHODS and self._prewarm_pending:
-            # Resolve the read-only prewarm before publishing a native attachment request.
-            self._finish_prewarm()
+        if method in _ATTACHING_METHODS:
+            # Only take ownership after all speculative IPC has completed.
+            self._finish_prewarm(params["pid"])
         result, _ = self._worker.call(method, params, allow_start=allow_start)
         return result
 
@@ -590,6 +652,8 @@ class Hades2LuaTransport:
         elif ping.tainted:
             self._tainted = True
             raise AdapterError("restart_required", "hades2.error.restartRequired")
+        else:
+            self._finish_prewarm()
         self._install_direct_slot(pid, client)
         self._direct_client = client
         self._direct_lifetime = lifetime
@@ -690,9 +754,7 @@ class Hades2LuaTransport:
         )
 
     def close(self):
-        if self._prewarm_pending:
-            self._worker.close_without_request()
-            self._prewarm_pending = False
+        self._finish_prewarm()
         if self._direct_client is not None:
             self.detach()
         owns_cleanup = self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None

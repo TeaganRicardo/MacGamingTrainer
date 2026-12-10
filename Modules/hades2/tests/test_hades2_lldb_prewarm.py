@@ -1,11 +1,10 @@
-"""A running, unattached game lets the LLDB worker parse its images before Connect stops it.
+"""Exercise discovery, prewarm and Connect with no real debugger or game."""
 
-Fakes stand in for LLDB, the worker process and the game; nothing attaches to a game.
-"""
-
+from contextlib import contextmanager
+import subprocess
 import sys
 import tempfile
-import threading
+import time
 import types
 from pathlib import Path
 from unittest.mock import patch
@@ -15,280 +14,244 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from core.adapter import AdapterError
-from core.sidecar import SidecarTerminalError
+from core.sidecar import JsonLineSidecarClient
 from core.target_probe import LocatedTarget
-from games.hades2 import transport_client
+from games.hades2 import adapter as adapter_module, transport_client
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.transport_client import Hades2LuaTransport, _LLDBWorkerClient
-from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
+from hades2_adapter_fixture import hades2_adapter_context
 
 fake_lldb = types.SimpleNamespace(eStateInvalid=0, eStateStopped=5, eStateRunning=6, eStateExited=10, eStateDetached=9)
 with patch.dict(sys.modules, {"lldb": fake_lldb}):
     from games.hades2 import transport as worker_transport
 
-EXECUTABLE = "/Games/Hades II.app/Contents/MacOS/Hades II"
+PID = 4242
+BUNDLE = Path("/Games/Hades II.app")
+EXECUTABLE = BUNDLE / "Contents/MacOS/Hades II"
 fake_lldb.SBError = lambda: types.SimpleNamespace(Fail=lambda: False)
 
-# 1) The worker parses the game image and its dependents once, off the request thread,
-#    and attach waits for that parse before it stops the game.
-release = threading.Event()
-calls = []
-attach_saw_parse_done = []
+
+def test_worker_parses_before_attach():
+    calls = []
+
+    class Process:
+        state = fake_lldb.eStateStopped
+
+        def GetState(self):
+            return self.state
+
+        def IsValid(self):
+            return True
+
+        def Detach(self):
+            self.state = fake_lldb.eStateDetached
+            return types.SimpleNamespace(Success=lambda: True, Fail=lambda: False)
+
+    process = Process()
+    attached_target = types.SimpleNamespace(
+        AttachToProcessWithID=lambda listener, pid, error: process,
+        GetModuleAtIndex=lambda index: types.SimpleNamespace(GetUUIDString=lambda: "other-build"),
+        GetTriple=lambda: "arm64-apple-macosx",
+        DeleteAllBreakpoints=lambda: None,
+    )
+
+    def create_target(*args):
+        calls.append(args)
+        if args == ("",):
+            return attached_target
+        return types.SimpleNamespace(IsValid=lambda: True, GetNumModules=lambda: 514)
+
+    worker = worker_transport.Hades2LuaTransport.__new__(worker_transport.Hades2LuaTransport)
+    worker.debugger = types.SimpleNamespace(CreateTarget=create_target)
+    worker.last_prewarm_profile = {}
+    worker.listener = None
+    worker.target = None
+    worker.process = None
+    worker.pid = None
+    worker.addresses = {}
+    worker.tainted = False
+    worker._mailbox = None
+    worker.mailbox_mode = "lldb"
+    worker.native_runtime_installer = None
+    worker.native_mailbox_library = None
+    worker.runtime_uuid = None
+    worker.known_uuid = "supported-build"
+    worker.symbols = {}
+    worker.last_attach_profile = {}
+    worker.focus_original = None
+    worker.stop = lambda deadline, **observation: None
+    worker.restore_focus = lambda: None
+    worker.drain = lambda: None
+
+    assert worker.prewarm(EXECUTABLE) is True
+    assert worker.prewarm(EXECUTABLE) is False
+    assert len(calls) == 1 and calls[0][:-1] == (str(EXECUTABLE), "arm64-apple-macosx", None, True)
+    with patch("os.kill"):
+        try:
+            worker.attach(PID)
+        except worker_transport.TransportError as error:
+            assert error.presentation == "hades2.error.unsupportedBuild", error.presentation
+        else:
+            raise AssertionError("the fake build passed the supported-build check")
+    assert calls[1:] == [("",)]
+    assert worker.last_attach_profile["prewarmModules"] == 514
+    assert worker.last_attach_profile["prewarmSeconds"] >= 0
 
 
-class Process:
-    state = fake_lldb.eStateStopped
+# The backend uses real JSONL pipes and process termination. The child only
+# records protocol methods and can withhold a particular reply.
+SIDECAR = r"""
+import json, sys, threading
+from pathlib import Path
 
-    def GetState(self):
-        return self.state
-
-    def IsValid(self):
-        return True
-
-    def Detach(self):
-        self.state = fake_lldb.eStateDetached
-        return types.SimpleNamespace(Success=lambda: True, Fail=lambda: False)
-
-
-process = Process()
-attached_target = types.SimpleNamespace(
-    AttachToProcessWithID=lambda listener, pid, error: process,
-    GetModuleAtIndex=lambda index: types.SimpleNamespace(GetUUIDString=lambda: "other-build"),
-    GetTriple=lambda: "arm64-apple-macosx",
-    DeleteAllBreakpoints=lambda: None,
-)
-
-
-def create_target(*args):
-    calls.append(args)
-    if args == ("",):
-        attach_saw_parse_done.append(prewarm_done.is_set())
-        return attached_target
-    release.wait(5)
-    prewarm_done.set()
-    return types.SimpleNamespace(IsValid=lambda: True, GetNumModules=lambda: 514)
-
-
-prewarm_done = threading.Event()
-worker = worker_transport.Hades2LuaTransport.__new__(worker_transport.Hades2LuaTransport)
-worker.debugger = types.SimpleNamespace(CreateTarget=create_target)
-worker._prewarm = None
-worker.last_prewarm_profile = {}
-worker.listener = None
-worker.target = None
-worker.process = None
-worker.pid = None
-worker.addresses = {}
-worker.tainted = False
-worker._mailbox = None
-worker.mailbox_mode = "lldb"
-worker.native_runtime_installer = None
-worker.native_mailbox_library = None
-worker.runtime_uuid = None
-worker.known_uuid = "supported-build"
-worker.symbols = {}
-worker.last_attach_profile = {}
-worker.focus_original = None
-worker.stop = lambda deadline, **observation: None
-worker.restore_focus = lambda: None
-worker.drain = lambda: None
-
-assert worker.prewarm(EXECUTABLE) is True
-assert worker.prewarm(EXECUTABLE) is False, "a second request started another parse"
-assert calls == [] or calls[0][0] == EXECUTABLE
-threading.Timer(0.05, release.set).start()
-with patch("os.kill"):
-    try:
-        worker.attach(4242)
-    except worker_transport.TransportError as error:
-        assert error.presentation == "hades2.error.unsupportedBuild", error.presentation
+log = Path(sys.argv[1])
+stall = sys.argv[2]
+pid = None
+for raw in sys.stdin:
+    request = json.loads(raw)
+    method = request["method"]
+    with log.open("a") as output:
+        output.write(method + "\n")
+    if method == stall:
+        threading.Event().wait(45)
+    if method == "transport.attach" and stall == "drop-attach":
+        break
+    if method == "hello":
+        result = {"protocolVersion": 1}
     else:
-        raise AssertionError("the fake build passed the supported-build check")
-assert calls[0] == (EXECUTABLE, "arm64-apple-macosx", None, True, calls[0][4])
-assert calls[1] == ("",)
-assert attach_saw_parse_done == [True], "attach stopped the game before the parse finished"
-assert worker.last_attach_profile["prewarmModules"] == 514
-assert worker.last_attach_profile["prewarmWait"] >= 0.0
-assert worker.prewarm(EXECUTABLE) is False, "a worker parses the game image only once"
-
-# A blocked parser keeps exclusive use of its debugger, even at timeout and shutdown.
-release.clear()
-prewarm_done.clear()
-worker._prewarm = None
-assert worker.prewarm(EXECUTABLE) is True
-# Use the same module as the worker after the temporary sys.modules patch is restored.
-with patch.object(worker_transport, "LLDB_PREWARM_WAIT_SECONDS", 0):
-    assert worker.wait_for_prewarm() is False
-    try:
-        worker.attach(4242)
-    except worker_transport.TransportError as error:
-        assert error.code == "debugger_unavailable", error.code
-    else:
-        raise AssertionError("attach entered a debugger still prewarming")
-assert calls.count(("",)) == 1, calls
-destroyed = []
+        result = True
+        if method == "transport.attach":
+            pid = request["params"]["pid"]
+        if method in ("transport.detach", "transport.close"):
+            pid = None
+    print(json.dumps({"id": request["id"], "result": result, "state": {
+        "pid": pid, "tainted": False, "cleanupPending": False, "pendingResumePid": None,
+    }}), flush=True)
+"""
 
 
-def destroy(debugger):
-    destroyed.append((debugger, prewarm_done.is_set()))
+def wait_until(condition):
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
 
 
-fake_lldb.SBDebugger = types.SimpleNamespace(Destroy=destroy)
-old_debugger = worker.debugger
-closing = threading.Thread(target=worker.close)
-closing.start()
-try:
-    closing.join(0.05)
-    assert closing.is_alive(), "close returned before the parse thread was released"
-    assert destroyed == [], destroyed
-finally:
-    release.set()
-    closing.join(2)
-assert not closing.is_alive()
-assert destroyed == [(old_debugger, True)] and worker.debugger is None
+@contextmanager
+def app_fixture(*, stall="", native_mailbox=False):
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-prewarm-") as directory:
+        root = Path(directory)
+        warm_log = root / "warm.jsonl"
+        cold_log = root / "cold.jsonl"
+        socket_path = root / "mgt-r-h2-4242.sock"
+        if native_mailbox:
+            socket_path.touch()
+        processes = {}
 
+        def make_sidecar(*, process_factory=subprocess.Popen):
+            speculative = process_factory is not subprocess.Popen
 
-# 2) The Host-side transport starts the worker for one prewarm per worker lifetime.
-class FakeSidecar:
-    def __init__(self, responses):
-        self.responses = list(responses)
-        self.calls = []
-        self.started = False
-        self.terminal = False
+            def start(*args, **kwargs):
+                process = process_factory(*args, **kwargs)
+                processes["warm" if speculative else "cold"] = process
+                return process
 
-    def request(self, method, params=None, *, outcome_unknown_on_loss=False, allow_start=True):
-        self.calls.append((method, dict(params or {})))
-        response = self.responses.pop(0)
-        if isinstance(response, BaseException):
-            self.started = False
-            self.terminal = True
-            raise response
-        self.started = True
-        return response
+            return JsonLineSidecarClient(
+                [sys.executable, "-u", "-c", SIDECAR, str(warm_log if speculative else cold_log),
+                 stall if speculative and stall else "none"],
+                reply_timeout_seconds=30,
+                process_factory=start,
+                child_owns_cleanup=True,
+                child_cleanup_pending=False,
+            )
 
-    def close(self):
-        self.started = False
-
-
-RELEASED = {"pid": None, "tainted": False, "cleanupPending": False, "pendingResumePid": None}
-
-
-def hello():
-    return {"id": "hello", "result": {"protocolVersion": 1}}
-
-
-def ok(result=True, **state):
-    return {"id": "reply", "result": result, "state": dict(RELEASED, **state)}
-
-
-def make_transport(*sidecars):
-    queue = list(sidecars)
-    with patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=lambda: queue.pop(0)):
-        transport = Hades2LuaTransport()
-    return transport, queue
-
-
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-prewarm-") as home:
-    socket_path = Path(home) / "mgt-r-h2-4242.sock"
-    with patch.object(transport_client, "rendezvous_socket_path", return_value=socket_path):
-        sidecar = FakeSidecar([hello(), ok(), ok(), ok(pid=4242)])
-        transport, _ = make_transport(sidecar)
-        transport.prewarm(4242, EXECUTABLE)
-        transport.prewarm(4242, EXECUTABLE)
-        assert sidecar.calls == [("hello", {}), ("transport.prewarm", {"executable": EXECUTABLE})]
-        transport.attach(4242)
-        assert sidecar.calls[-2:] == [("transport.wait_for_prewarm", {}), ("transport.attach", {"pid": 4242})]
-
-        # Timeout or reply loss on the read-only wait retires the worker before attach.
-        for response in (ok(False), SidecarTerminalError("worker exited during wait")):
-            blocked = FakeSidecar([hello(), ok(), response])
-            fresh = FakeSidecar([hello(), ok(pid=4242)])
-            with patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=[blocked, fresh]):
-                transport = Hades2LuaTransport()
-                transport.prewarm(4242, EXECUTABLE)
-                transport.attach(4242)
-            assert not blocked.started
-            assert blocked.calls[-1] == ("transport.wait_for_prewarm", {})
-            assert transport.pid == 4242
-            assert fresh.calls == [("hello", {}), ("transport.attach", {"pid": 4242})]
-
-        # Quit can retire a worker that has received no attach request without waiting on LLDB.
-        closing_sidecar = FakeSidecar([hello(), ok()])
-        transport, _ = make_transport(closing_sidecar)
-        transport.prewarm(4242, EXECUTABLE)
-        transport.close()
-        assert not closing_sidecar.started
-        assert closing_sidecar.calls == [("hello", {}), ("transport.prewarm", {"executable": EXECUTABLE})]
-
-        # A game that already carries the native mailbox connects without LLDB.
-        socket_path.touch()
-        idle = FakeSidecar([])
-        transport, _ = make_transport(idle)
-        transport.prewarm(4242, EXECUTABLE)
-        assert idle.calls == []
-        socket_path.unlink()
-
-        # A lost prewarm reply attached nothing, so Connect still gets a fresh worker.
-        lost = FakeSidecar([hello(), SidecarTerminalError("worker exited")])
-        fresh = FakeSidecar([hello(), ok(pid=4242)])
-        with patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=[lost, fresh]):
+        with (
+            patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=make_sidecar),
+            patch.object(transport_client, "rendezvous_socket_path", return_value=socket_path),
+            patch.object(adapter_module, "locate_target", return_value=LocatedTarget(PID, EXECUTABLE, BUNDLE)),
+            patch.object(adapter_module.preparation, "compatibility", return_value={"version": "1.0", "steam_build": "test"}),
+        ):
             transport = Hades2LuaTransport()
+            adapter = Hades2Adapter(context=hades2_adapter_context(root / "home"), transport=transport, identity=lambda pid: "birth")
             try:
-                transport.prewarm(4242, EXECUTABLE)
-            except AdapterError as error:
-                assert error.code == "restart_required", error.code
-            else:
-                raise AssertionError("the lost prewarm reply was not reported")
-            transport.attach(4242)
-        assert transport.pid == 4242
-        assert fresh.calls == [("hello", {}), ("transport.attach", {"pid": 4242})]
+                yield adapter, transport, warm_log, cold_log, processes
+            finally:
+                adapter.close()
+                for process in processes.copy().values():
+                    process.wait(timeout=5)
 
 
-# 3) The status probe asks for a prewarm only while the game runs unattached, and
-#    a debugger failure never fails the probe.
-class FixtureTransport:
-    def __init__(self, pid=None, failure=None):
-        self.pid = pid
-        self.tainted = False
-        self.last_duration = 0.0
-        self.last_attach_profile = {}
-        self.prewarms = []
-        self.failure = failure
-
-    def alive(self):
-        return self.pid is not None
-
-    def prewarm(self, pid, executable):
-        self.prewarms.append((pid, executable))
-        if self.failure is not None:
-            raise self.failure
-
-    def close(self):
-        self.pid = None
-
-    def create_time_warp_controller(self, *args):
-        return FakeTimeWarpController()
+def methods(log):
+    return log.read_text().splitlines() if log.exists() else []
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-prewarm-") as home:
-    context = hades2_adapter_context(home)
-    target = LocatedTarget(4242, Path(EXECUTABLE), Path("/Games/Hades II.app"))
-    with patch("games.hades2.adapter.locate_target", return_value=target):
-        unattached = FixtureTransport()
-        Hades2Adapter(context=context, transport=unattached).dispatch("observe_status", {}, "running")
-        assert unattached.prewarms == [(4242, Path(EXECUTABLE))]
+def discover(adapter):
+    started = time.monotonic()
+    state = adapter.dispatch("scan", {}, "app-discovery")
+    assert time.monotonic() - started < 4, "discovery waited for the LLDB worker"
+    assert state["pid"] == PID and state["connected"] is False
 
-        attached = FixtureTransport(pid=4242)
-        Hades2Adapter(context=context, transport=attached).dispatch("observe_status", {}, "attached")
-        assert attached.prewarms == []
 
-        failing = FixtureTransport(failure=AdapterError("debugger_unavailable", "hades2.error.debuggerUnavailable"))
-        state = Hades2Adapter(context=context, transport=failing).dispatch("observe_status", {}, "failing")
-        assert failing.prewarms and state["pid"] == 4242
+def connect(adapter):
+    # Stop at attachment so the fixture does not need a Lua runtime.
+    state = adapter.dispatch("connect", {"probeRuntime": False, "recoverLostAttach": True}, "app-connect")
+    assert state["pid"] == PID and state["connected"] is True
 
-    with patch("games.hades2.adapter.locate_target", return_value=None):
-        absent = FixtureTransport()
-        Hades2Adapter(context=context, transport=absent).dispatch("observe_status", {}, "absent")
-        assert absent.prewarms == []
+
+test_worker_parses_before_attach()
+
+# App startup and detached refresh use scan. Connect must take the candidate
+# that parsed the image before the user sent the Connect command.
+with app_fixture() as (adapter, transport, warm_log, cold_log, processes):
+    adapter.dispatch("observe_status", {}, "app-recovery-refresh")
+    assert transport._prewarm is None and not processes
+    discover(adapter)
+    wait_until(lambda: transport._prewarm._ready_worker is not None)
+    adapter.dispatch("scan", {}, "app-refresh")
+    assert methods(warm_log) == ["hello", "transport.prewarm"]
+    assert not methods(cold_log) and transport.pid is None
+    connect(adapter)
+    assert methods(warm_log) == ["hello", "transport.prewarm", "transport.attach"]
+    assert not methods(cold_log)
+
+# Neither a blocked hello nor a blocked parse reply may hold up either
+# discovery or a later recovery observation. Connect takes the independent
+# cold path and retires the child that has never received an attachment.
+for blocked in ("hello", "transport.prewarm"):
+    with app_fixture(stall=blocked) as (adapter, transport, warm_log, cold_log, processes):
+        discover(adapter)
+        wait_until(lambda: blocked in methods(warm_log))
+        started = time.monotonic()
+        observation = adapter.dispatch("observe_status", {}, "app-recovery-refresh")
+        assert observation["pid"] == PID and observation["connected"] is False
+        connect(adapter)
+        assert time.monotonic() - started < 4, "recovery or Connect waited for the stalled worker"
+        assert methods(cold_log) == ["hello", "transport.attach"]
+        assert "transport.attach" not in methods(warm_log)
+        assert processes["warm"].wait(timeout=5) != 0
+
+with app_fixture(stall="drop-attach") as (adapter, transport, warm_log, cold_log, processes):
+    discover(adapter)
+    wait_until(lambda: transport._prewarm._ready_worker is not None)
+    try:
+        connect(adapter)
+    except AdapterError as error:
+        assert error.code == "restart_required"
+    else:
+        raise AssertionError("Connect accepted an unacknowledged attachment")
+    assert methods(warm_log) == ["hello", "transport.prewarm", "transport.attach"]
+    assert not methods(cold_log), "Connect replayed the attach request after losing the reply"
+
+with app_fixture(stall="transport.prewarm") as (adapter, transport, warm_log, cold_log, processes):
+    discover(adapter)
+    wait_until(lambda: "transport.prewarm" in methods(warm_log))
+    adapter.close()
+    assert processes["warm"].wait(timeout=5) != 0
+    assert methods(warm_log) == ["hello", "transport.prewarm"] and not methods(cold_log)
+
+# Discovery can skip a process that already carries a native rendezvous socket.
+with app_fixture(native_mailbox=True) as (adapter, transport, warm_log, cold_log, processes):
+    discover(adapter)
+    assert transport._prewarm is None and not processes
 
 print("hades2 LLDB prewarm: ok")
