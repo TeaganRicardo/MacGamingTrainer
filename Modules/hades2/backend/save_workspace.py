@@ -235,7 +235,10 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
     @classmethod
     def inventory(cls, save_service, snapshot_id=None):
         files, contents = save_service.source_files_with_bytes(snapshot_id, is_source=_ELIGIBILITY.is_source)
-        sources = editor_files(files, source_bytes=lambda file: contents[(file.root_id, file.relative_path)])
+        sources = editor_files(
+            (file for file in files if (file.root_id, file.relative_path) in contents),
+            source_bytes=lambda file: contents[(file.root_id, file.relative_path)],
+        )
         targets = editor_files(files if snapshot_id is None else save_service.resolved_files())
         default = editor_default_source(files)
         if default not in [{"rootId": row["rootId"], "relativePath": row["relativePath"]} for row in sources]:
