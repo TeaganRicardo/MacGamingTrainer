@@ -106,11 +106,11 @@ def review_payload():
         name = "Boolean Switch" if entry_id == "row:bool" else "Container Row"
         actions.append({
             "id": entry_id,
-            "name": name,
+            "name": "Child Count" if entry_id == "row:child" else name,
             "before": "false" if entry_id == "row:bool" else "{}",
             "after": "true" if op == "set" and val == {"luaType": "boolean", "value": True} else "updated",
             "operation": op,
-            "valueType": "boolean" if entry_id == "row:bool" else "table",
+            "valueType": {"row:bool": "boolean", "row:child": "number"}.get(entry_id, "table"),
             "owner": "Fixture Owner",
             "group": "Fixture Group",
             "operations": ["set", "unset"] if entry_id == "row:bool" else ["set", "append", "unset"],
@@ -208,7 +208,7 @@ for raw in sys.stdin:
         state["staged"] = []
         result = review_payload()
     elif cmd == "save_editor_detail":
-        rows = make_rows(0)
+        rows = make_rows(0) + make_rows(0, parent_id="row:container")
         match = next((r for r in rows if r["id"] == params["entryId"]), rows[0])
         result = {"row": match}
     elif cmd == "save_editor_apply" and pathlib.Path(__file__).with_suffix(".running").exists() and not params.get("allowRunning", True):
@@ -468,6 +468,45 @@ func commands(at url: URL) -> [[String: Any]] {
         }
         wait("Revise sheet dismissed") { window.attachedSheet == nil }
 
+        // A real native mouse-down on Cancel must not stage the focused scalar
+        // first. Preserve the previously acknowledged review entry.
+        let scalarBaseline = editor.baselineGeneration!
+        editor.stage("row:child", operation: "set", value: HadesSaveValue.number(5).object,
+                     workspace: editor.workspaceID, baseline: scalarBaseline)
+        wait("scalar draft acknowledged") {
+            !editor.busy && editor.review.actions.contains { $0.id == "row:child" && $0.typedValue?.scalarText == "5" }
+        }
+        editor.detail("row:child", baseline: scalarBaseline)
+        wait("native scalar Revise sheet opened") { window.attachedSheet != nil }
+        let scalarSheet = window.attachedSheet!
+        let scalarContent = scalarSheet.contentView!
+        scalarContent.layoutSubtreeIfNeeded(); pump()
+        guard let scalar = findChildField(in: scalarContent),
+              scalarSheet.makeFirstResponder(scalar), let scalarEditor = scalar.currentEditor() as? NSTextView else {
+            fail("could not focus native scalar in Revise")
+        }
+        let beforeScalarCancel = commands(at: commandLog).count
+        scalarEditor.insertText("9", replacementRange: NSRange(location: 0, length: (scalarEditor.string as NSString).length))
+        check(scalarEditor.string == "9", "native scalar did not retain changed draft")
+        guard let nativeCancel = namedNativeControl(scalarContent, role: "AXButton", name: text("host.cancel")),
+              nativeCancel.enabled, !nativeCancel.frame.isEmpty else {
+            fail("native Cancel missing from scalar Revise")
+        }
+        let cancelPoint = scalarSheet.convertPoint(fromScreen: NSPoint(x: nativeCancel.frame.midX, y: nativeCancel.frame.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            app.sendEvent(NSEvent.mouseEvent(with: type, location: cancelPoint, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: scalarSheet.windowNumber,
+                context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!)
+        }
+        wait("physical scalar Cancel closed Revise without a stage") { window.attachedSheet == nil && !editor.busy }
+        check(commands(at: commandLog).dropFirst(beforeScalarCancel).allSatisfy {
+            !["save_editor_stage", "save_editor_apply"].contains($0["command"] as? String ?? "")
+        }, "Cancel staged or applied the focused scalar")
+        check(editor.review.actions.first { $0.id == "row:child" }?.typedValue?.scalarText == "5"
+              && editor.textDrafts["row:child"] == nil, "Cancel changed the previously acknowledged scalar")
+        editor.unstage("row:child", baseline: scalarBaseline)
+        wait("scalar fixture removed") { !editor.busy && editor.review.count == 1 }
+
         // The same Done path handles Return and a click on the blocked sheet parent.
         guard let reviseReturn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.revise")),
               reviseReturn.enabled, reviseReturn.press() else { fail("Revise not available for Return path") }
@@ -611,9 +650,9 @@ func commands(at url: URL) -> [[String: Any]] {
         wait("restaged switch before trash check") { !editor.busy && editor.review.count == 1 }
 
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
+            $0.identifier == "hades.saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
         }), removeBtn.enabled, removeBtn.press() else {
-            fail("saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
+            fail("hades.saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
         }
         wait("trash button unstaged row:bool") { !editor.busy && editor.review.count == 0 }
 

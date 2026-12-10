@@ -425,7 +425,7 @@ struct HadesSaveEditorView: View {
                                     .buttonStyle(.borderless)
                                     .help(removeLabel)
                                     .accessibilityLabel(removeLabel)
-                                    .accessibilityIdentifier("saveEditor.remove." + action.id)
+                                    .accessibilityIdentifier("hades.saveEditor.remove." + action.id)
                                     .disabled(model.busy || !model.canEditRows)
                                 }
                                 Text(action.before + " → " + action.after)
@@ -501,6 +501,7 @@ private struct HadesSaveEditorControlRow: View {
     let workspace: String?
     var identity: String? = nil
     var compactFieldWidth: CGFloat? = nil
+    var ownsDraft: () -> Bool = { true }
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focused = false
 
@@ -557,6 +558,7 @@ private struct HadesSaveEditorControlRow: View {
                 text: Binding(
                     get: { model.textDrafts[row.id] ?? scalar },
                     set: { draft in
+                        guard ownsDraft() else { return }
                         model.updateTextDraft(
                             draft == value?.scalarText ? nil : draft,
                             for: row.id,
@@ -570,6 +572,7 @@ private struct HadesSaveEditorControlRow: View {
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: $0)
                 },
                 onCommit: { completed in
+                    guard ownsDraft() else { return scalar }
                     guard completed.changed else {
                         // A review update can remove this row's staged value
                         // while its native draft remains focused. On unchanged
@@ -606,6 +609,7 @@ private struct HadesSaveEditorField: View {
     @ObservedObject var model: HadesSaveEditorModel
     let row: HadesSaveEditorRow
     let workspace: String?
+    var ownsDraft: () -> Bool = { true }
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
@@ -627,7 +631,7 @@ private struct HadesSaveEditorField: View {
                 emphasized: pending != nil,
                 helpText: warningHelp ?? ""
             ) {
-                HadesSaveEditorControlRow(model: model, row: row, workspace: workspace)
+                HadesSaveEditorControlRow(model: model, row: row, workspace: workspace, ownsDraft: ownsDraft)
                 if model.domain == .advanced && hasNativeControl {
                     TrainerSecondaryActionButton(
                         title: text("hades.saveEditor.editTyped"),
@@ -728,7 +732,7 @@ private struct HadesSaveTypedEditor: View {
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 if native {
-                    HadesSaveEditorField(model: model, row: row, workspace: workspace)
+                    HadesSaveEditorField(model: model, row: row, workspace: workspace, ownsDraft: { !discarding })
                 } else {
                     if let warning = row.warning {
                         Text(warning).font(.caption).foregroundStyle(theme.warning)
@@ -808,6 +812,7 @@ private struct HadesSaveTypedEditor: View {
                     widthRole: .sheet,
                     action: cancelSheet
                 )
+                .trainerTextEditingCancelRegion()
                 if action != nil {
                     TrainerSecondaryActionButton(
                         title: text("hades.remove"),
