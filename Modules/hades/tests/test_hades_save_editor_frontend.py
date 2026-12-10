@@ -144,11 +144,18 @@ for raw in sys.stdin:
             "targets": [file1, dict(file1, relativePath="Profile2.sav", profile="Profile 2")],
             "defaultSource": {"rootId": "main", "relativePath": "Profile1.sav"},
         }
+        if pathlib.Path(__file__).with_suffix(".manual-sources").exists():
+            result["sources"].append(dict(file1, relativePath="Profile2_Archive.sav", profile="Profile 2"))
+            result["defaultSource"] = None
     elif cmd == "save_editor_open":
+        source = params["source"]
+        if source["relativePath"] == "Profile2_Archive.sav" and pathlib.Path(__file__).with_suffix(".reject-read").exists():
+            ok = False
+            failure = {"code": "source_missing", "presentation": "hades.saveEditor.error.operationFailed", "arguments": []}
         result = {
             "workspaceId": "ws-1",
             "baselineGeneration": state["baseline"],
-            "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
+            "source": {"kind": "currentFile", "snapshotId": None, **source},
             "sourceSHA256": "abc123",
             "target": {"rootId": "main", "relativePath": "Profile1.sav"},
             "domains": ["resources", "advanced"],
@@ -772,6 +779,38 @@ func commands(at url: URL) -> [[String: Any]] {
         }.count == beforeRejectedPaging, "failed search allowed a stale page request")
 
         window.performClose(nil); pump()
+
+        // Populated inventory is not a trustworthy default. Preserve the
+        // loaded source on refusal so reselecting the failed slot retries it.
+        let manualSources = worker.deletingPathExtension().appendingPathExtension("manual-sources")
+        FileManager.default.createFile(atPath: manualSources.path, contents: Data())
+        let beforeManual = commands(at: commandLog).count
+        let manualEditor = HadesSaveEditorModel(session: session)
+        let manualWindow = windows.open(id: "manual-hades-save", title: "Manual Save", localization: localization, theme: .standard) {
+            TrainerToolWindowContent(canClose: { !manualEditor.busy }, onClose: manualEditor.close) {
+                HadesSaveEditorView(model: manualEditor)
+            }
+        }
+        wait("two selectable sources loaded") { !manualEditor.busy && manualEditor.sources.count == 2 }
+        pump()
+        check(manualEditor.workspaceID == nil && manualEditor.selectedSourceID.isEmpty,
+              "inventory without an active default opened a source")
+        check(commands(at: commandLog).dropFirst(beforeManual).compactMap { $0["command"] as? String }
+              == ["save_editor_inventory"], "no-default inventory sent an unexpected source read")
+        manualEditor.selectedSourceID = "main/Profile1.sav"
+        wait("selected source A opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile1.sav" }
+        let refusal = worker.deletingPathExtension().appendingPathExtension("reject-read")
+        FileManager.default.createFile(atPath: refusal.path, contents: Data())
+        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        wait("source B refusal settled") { !manualEditor.busy && manualEditor.failures["open"] != nil }
+        check(manualEditor.selectedSourceID == "main/Profile1.sav" && manualEditor.source?.relativePath == "Profile1.sav",
+              "failed read left source selector and loaded document disagreeing")
+        try FileManager.default.removeItem(at: refusal)
+        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        wait("source B retry opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile2_Archive.sav" }
+        check(commands(at: commandLog).dropFirst(beforeManual).filter { $0["command"] as? String == "save_editor_open" }.count == 3,
+              "source reads were lost or duplicated")
+        manualWindow.performClose(nil); pump()
         session.stop(); pump()
         print("hades_save_editor_frontend_ok")
     }

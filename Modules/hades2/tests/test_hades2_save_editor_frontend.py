@@ -155,6 +155,10 @@ for raw in sys.stdin:
         snapshot = req['params'].get('snapshotId')
         source = dict(req['params']['source'])
         if source.get('relativePath') == 'Profile3.sav':
+            drop_open = worker_path.with_suffix('.drop-open')
+            if drop_open.exists():
+                drop_open.unlink()
+                raise SystemExit(1)
             time.sleep(0.25)
         source['kind'] = 'managedBackup' if snapshot else 'currentFile'
         if snapshot:
@@ -2700,6 +2704,27 @@ struct Main {
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         enumWindow.close()
+
+        recordPhase("restore source selection after transport failure")
+        let sourceFailureModel = Hades2SaveEditorModel(session: session)
+        sourceFailureModel.open(language: .en)
+        pumpUntil { sourceFailureModel.documentCurrent && !sourceFailureModel.busy && !sourceFailureModel.querying
+            && sourceFailureModel.sourceRelativePath == "Profile1.sav" }
+        let beforeFailedRead = session.lifecycleID
+        try "drop".write(to: worker.deletingPathExtension().appendingPathExtension("drop-open"), atomically: true, encoding: .utf8)
+        sourceFailureModel.selectedSourceID = "main/Profile3.sav"
+        sourceFailureModel.openSelection()
+        pumpUntil { !sourceFailureModel.busy && session.currentStatus.backendAvailable
+            && !session.currentStatus.busy && session.lifecycleID != beforeFailedRead }
+        if sourceFailureModel.selectedSourceID != "main/Profile1.sav"
+            || sourceFailureModel.sourceRelativePath != "Profile1.sav" {
+            fail("source picker kept the failed choice rather than the loaded source after transport interruption")
+        }
+        sourceFailureModel.selectedSourceID = "main/Profile3.sav"
+        sourceFailureModel.openSelection()
+        pumpUntil { sourceFailureModel.documentCurrent && !sourceFailureModel.busy && !sourceFailureModel.querying
+            && sourceFailureModel.sourceRelativePath == "Profile3.sav" }
+        sourceFailureModel.close()
 
         recordPhase("no source files")
         do {
