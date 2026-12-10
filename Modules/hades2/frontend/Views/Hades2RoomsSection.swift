@@ -347,7 +347,8 @@ struct Hades2RoomsSection: View {
                     ?? TrainerPopupLabel(primary: text("hades2.worldActions.noExit")),
                 entries: model.worldActionExits.map { row in
                     .item(id: row.doorToken, label: worldExitLabel(row), enabled: true,
-                          selected: row.doorToken == model.selectedWorldExitToken)
+                          selected: row.doorToken == model.selectedWorldExitToken,
+                          toolTip: worldRewardDescription(row.reward))
                 },
                 accessibilityLabel: text("hades2.worldActions.exit"),
                 accessibilityIdentifier: "hades2.worldActions.currentExit"
