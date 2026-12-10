@@ -1564,12 +1564,11 @@ final class Hades2TrainerModel: TrainerHostModel {
         request: Hades2Request,
         title: String,
         titleArguments: [String] = [],
-        onReply: ((BackendReply) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
         send(request, title: title, titleArguments: titleArguments,
              allowsFollowingAction: true, announceSuccess: false,
-             onReply: onReply, completion: completion)
+             completion: completion)
     }
 
     func isFeatureEnabled(_ key: Hades2FeatureKey) -> Bool {
@@ -1586,14 +1585,15 @@ final class Hades2TrainerModel: TrainerHostModel {
         // backend apply/replay it whenever the required resident owner becomes available.
         let entry = DesiredIntents<Bool>.Entry(id: UUID(), value: value)
         var completed = false
-        send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature") { [weak self] success in
-            completed = true
-            if let self, var intents = self.pendingFeatureIntents[key], intents.settle(entry.id) {
-                self[keyPath: key.modelKeyPath] = intents.visible
-                self.pendingFeatureIntents[key] = intents.pending.isEmpty ? nil : intents
-            }
-            completion?(success)
-        }
+        send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature",
+             completion: { [weak self] success in
+                 completed = true
+                 if let self, var intents = self.pendingFeatureIntents[key], intents.settle(entry.id) {
+                     self[keyPath: key.modelKeyPath] = intents.visible
+                     self.pendingFeatureIntents[key] = intents.pending.isEmpty ? nil : intents
+                 }
+                 completion?(success)
+             })
         // Like speed, do not stage a request that was synchronously rejected.
         guard !completed else { return }
         var intents = pendingFeatureIntents[key] ?? .init(acknowledged: self[keyPath: key.modelKeyPath])
