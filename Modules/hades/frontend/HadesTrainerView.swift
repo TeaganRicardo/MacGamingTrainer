@@ -205,13 +205,14 @@ struct HadesTrainerView: View {
     }
 
     private var commonSection: some View {
-        TrainerSection(title: text(HadesWorkbenchSection.common.titleKey),
-                       icon: HadesWorkbenchSection.common.icon) {
+        let toggles = HadesFeature.allCases.filter {
+            $0.isToggle && $0 != .boonRarityEnabled
+                && $0 != .moneyMultiplierEnabled && $0 != .resourceMultiplierEnabled
+        }
+        return TrainerSection(title: text(HadesWorkbenchSection.common.titleKey),
+                              icon: HadesWorkbenchSection.common.icon) {
             VStack(spacing: 1) {
-                ForEach(HadesFeature.allCases.filter {
-                    $0.isToggle && $0 != .boonRarityEnabled
-                        && $0 != .moneyMultiplierEnabled && $0 != .resourceMultiplierEnabled
-                }) { feature in
+                ForEach(toggles) { feature in
                     TrainerCheatToggleRow(
                         definition: feature.cheatDefinition,
                         state: featureState(feature),
@@ -221,6 +222,9 @@ struct HadesTrainerView: View {
                     }
                 }
             }
+            .trainerShortcutBadgeLane(toggles.map { feature in
+                HadesShortcutAction(rawValue: feature.rawValue).map(model.shortcutText)
+            })
             .trainerGroupedRows()
             gameSpeedPanel
         }
