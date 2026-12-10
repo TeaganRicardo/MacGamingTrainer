@@ -81,23 +81,30 @@ struct Hades2ResourcesSection: View {
         TrainerTextField.editingTracker($focusedField, equals: field)
     }
 
-    private var filtered: [MaterialResource] {
-        model.resources.filter { $0.id != "Money" && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.englishName.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search)) }
+    private var filtered: [MaterialResource.Definition] {
+        model.materialDefinitions.filter {
+            $0.id != "Money" && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
+                || $0.englishName.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search))
+        }
     }
 
-    private var material: MaterialResource? { filtered.first { $0.id == selectedMaterial } }
+    private var material: MaterialResource? {
+        guard model.connected, filtered.contains(where: { $0.id == selectedMaterial }) else { return nil }
+        return model.resources.first { $0.id == selectedMaterial }
+    }
 
-    private func resourceGroups(_ options: [MaterialResource]) -> [TrainerPickerSection<MaterialResource>] {
-        var titles: [String] = []
-        var buckets: [String: [MaterialResource]] = [:]
+    private func resourceGroups(_ options: [MaterialResource.Definition]) -> [TrainerPickerSection<MaterialResource.Definition>] {
+        var order: [String] = []
+        var groups: [String: [MaterialResource.Definition]] = [:]
         for item in options.sorted(by: { $0.sortOrder < $1.sortOrder }) {
+            if groups[item.sectionID] == nil { order.append(item.sectionID) }
+            groups[item.sectionID, default: []].append(item)
+        }
+        return order.enumerated().compactMap { index, id in
+            guard let items = groups[id], let item = items.first else { return nil }
             let localizedSection = localization.language == .en ? item.englishSectionTitle : item.sectionTitle
             let title = localizedSection.isEmpty ? text("hades2.resource.sectionDefault") : localizedSection
-            if buckets[title] == nil { titles.append(title); buckets[title] = [] }
-            buckets[title, default: []].append(item)
-        }
-        return titles.enumerated().map { index, title in
-            TrainerPickerSection(id: index, title: title, items: buckets[title] ?? [])
+            return TrainerPickerSection(id: index, title: title, items: items)
         }
     }
 
@@ -121,20 +128,25 @@ struct Hades2ResourcesSection: View {
         }
     }
 
-    private func resourcePopupLabel(_ resource: MaterialResource) -> TrainerPopupLabel {
+    private func resourcePopupLabel(_ resource: MaterialResource.Definition, observation: MaterialResource?) -> TrainerPopupLabel {
         let primary = Hades2Presentation.catalogName(
             zhCN: resource.name, en: resource.englishName, language: localization.language,
             fallback: text("hades2.resource.unnamed")
         )
-        var suffixes = [" · " + Hades2DraftText.number(resource.count)]
-        if resource.locked {
+        var suffixes = observation.map { [" · " + Hades2DraftText.number($0.count)] } ?? []
+        if observation?.locked == true {
             suffixes.append(" · " + text("hades2.vital.lockedSuffix"))
         }
         return TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)
     }
 
     private var resourcePanel: some View {
-        VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+        let observations = model.connected ? model.resources : []
+        let byID = observations.reduce(into: [String: MaterialResource]()) { $0[$1.id] = $1 }
+        let label: (MaterialResource.Definition) -> TrainerPopupLabel = {
+            resourcePopupLabel($0, observation: byID[$0.id])
+        }
+        return VStack(alignment: .leading, spacing: theme.sectionSpacing) {
             VStack(spacing: 1) {
                 // The two gain multipliers are one family; keep them adjacent so the
                 // shared "gain" meaning is visible instead of split around the editor.
@@ -170,14 +182,14 @@ struct Hades2ResourcesSection: View {
                 selection: $selectedMaterial,
                 amount: draft(.material),
                 sections: resourceGroups(filtered),
-                enabled: model.canUseMaterialEditor,
+                enabled: model.canUseMaterialEditor && material != nil,
                 preserveDisabledDraft: model.preservesMaterialDraft,
                 lock: TrainerResourceLock(locked: material?.locked ?? false) {
                     guard let material else { return }
                     model.lockResource(material.id, locked: !material.locked)
                 },
-                itemLabel: { resourcePopupLabel($0).plainText },
-                popupItemLabel: resourcePopupLabel,
+                itemLabel: { label($0).plainText },
+                popupItemLabel: label,
                 itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) },
                 onEditingChanged: tracking(.material),
                 onCommit: model.textCompletion(.resource(selectedMaterial), localization: localization)

@@ -344,6 +344,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     @ObservationIgnored var diagnosticsTotal = 0
     @ObservationIgnored private var diagnosticsReport: [String: Any]?
     var resources: [MaterialResource] = []
+    // A verified build's labels and official descriptions can be browsed without a live save.
+    private(set) var materialDefinitions: [MaterialResource.Definition] = []
+    @ObservationIgnored private var materialDefinitionsVersion: String?
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     private(set) var profileShortcutWarning: TrainerTextToken?
@@ -1110,7 +1113,13 @@ final class Hades2TrainerModel: TrainerHostModel {
             self.recoveryTargetPID = nil
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
-        if let value = patch.version { version = value }
+        if let value = patch.version {
+            if let cached = materialDefinitionsVersion, cached != value {
+                materialDefinitions = []
+                materialDefinitionsVersion = nil
+            }
+            version = value
+        }
         if let value = patch.currentRunTraits { currentRunTraits = value }
         if let value = patch.currentRunTraitIdentityScope {
             // The runtime states its own identity scope. Carry it verbatim so a
@@ -1297,7 +1306,14 @@ final class Hades2TrainerModel: TrainerHostModel {
             applyStat(stats["enemyHealth"], value: \.enemyHealthValue, locked: \.enemyHealthLocked)
         }
         if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
-        if let observed = patch.resources { resources = observed }
+        if let observed = patch.resources {
+            resources = observed
+            if connected && !observed.isEmpty {
+                if !version.isEmpty { materialDefinitionsVersion = version }
+                let definitions = observed.map(\.definition)
+                if materialDefinitions != definitions { materialDefinitions = definitions }
+            }
+        }
     }
 
     private func rebuildRuntimeIssuePresentations() {
