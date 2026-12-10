@@ -74,6 +74,24 @@ for raw in sys.stdin:
         result = {'connected': False, 'status': 'disconnected', 'pid': result['pid']}
     if req['command'] == 'connect':
         attached = True
+    if req['command'] == 'diagnostics':
+        hold = pathlib.Path(__file__).with_suffix('.hold_diagnostics')
+        if hold.exists():
+            print(f"MGT-REQUEST {req['id']} request-A-buffered", file=sys.stderr, flush=True)
+            pathlib.Path(__file__).with_suffix('.captured_diagnostics').touch()
+            release = pathlib.Path(__file__).with_suffix('.release_diagnostics')
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            print(f"MGT-REQUEST {req['id']} request-A-late", file=sys.stderr, flush=True)
+        else:
+            print("worker-unscoped-marker", file=sys.stderr, flush=True)
+            print(f"MGT-REQUEST {req['id']} diagnostic-marker-{result.get('pid')}", file=sys.stderr, flush=True)
+        result = {'state': result, 'checks': [{
+            'id': 'process', 'name': 'hades2.diagnostics.check.process',
+            'detail': str(result.get('pid', 'unavailable')), 'ok': result.get('connected') is True,
+            'status': 'passed' if result.get('connected') else 'unknown',
+        }]}
     if req['command'] == 'late-observation':
         release = pathlib.Path(__file__).with_suffix('.release')
         deadline = time.monotonic() + 5
@@ -103,10 +121,14 @@ for raw in sys.stdin:
             if not (pathlib.Path(__file__).with_suffix('.no_activate').exists()):
                 result.setdefault('activeFeatures', {})[feature] = value
         if observation.exists(): observation.write_text(json.dumps(result))
+    scope = {'kind': 'observation'}
+    state = result.get('state', result)
+    if isinstance(state.get('pid'), int):
+        scope = {'kind': 'process', 'pid': state['pid']}
     print(json.dumps({
         'type':'result','id':req['id'],'protocolVersion':6,
         'moduleProtocolVersion':__MGT_MODULE_PROTOCOL__,'gameID':args.game,'ok':True,
-        'result':result,
+        'result':result,'targetScope':scope,
     }), flush=True)
 '''
 
@@ -1025,8 +1047,10 @@ struct Main {
         var discoveryTarget = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
         let discoveryMonitor = TrainerTargetProcessMonitor(snapshot: { discoveryTarget })
         let discoverySession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+        let discoveryLogSink = TrainerLogSink(gameID: Hades2GameModule.descriptor.id,
+            homeDirectory: folder.appendingPathComponent("discovery-log-home"))
         let discoveryContext = TrainerGameContext<Hades2GameModule>(session: discoverySession, backendScriptURL: discoveryWorker,
-            logSink: TrainerLogSink(url: folder.appendingPathComponent("external-discovery.log")),
+            logSink: discoveryLogSink,
             targetMonitor: discoveryMonitor) {
             Hades2TrainerModel(services: $0, runLogDirectoryURL: runLogFolder, shortcutDefaults: InMemoryDefaults())
         }
@@ -1034,6 +1058,15 @@ struct Main {
         waitFor("detached discovery fixture did not complete startup") {
             discoveryModel.backendAvailable && !discoveryModel.busy && discoveryModel.hostActionsEnabled
                 && commands(at: discoveryCommandLog).contains { $0["command"] as? String == "scan" }
+        }
+        var exportedDiagnostics: [[String: Any]] = []
+        let captureDiagnostics: TrainerDiagnosticsService.ExportSaveHandler = { data, _, finish in
+            exportedDiagnostics.append((try! JSONSerialization.jsonObject(with: data)) as! [String: Any])
+            finish(.cancelled)
+        }
+        discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
+        waitFor("detached diagnostic did not export") {
+            !discoveryModel.busy && exportedDiagnostics.count == 1 && discoveryModel.diagnostics.first?.status == .unknown
         }
         let discoveryBaseline = commands(at: discoveryCommandLog).count
         try Data().write(to: holdDiscoveryScan)
@@ -1052,6 +1085,49 @@ struct Main {
         let discoveryCommands = commands(at: discoveryCommandLog).dropFirst(discoveryBaseline)
         check(discoveryCommands.compactMap { $0["command"] as? String } == ["connect"],
               "manual Connect was not the first request after external discovery")
+        let holdDiagnostics = discoveryStem.appendingPathExtension("hold_diagnostics")
+        try Data().write(to: holdDiagnostics)
+        discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
+        let capturedDiagnostics = discoveryStem.appendingPathExtension("captured_diagnostics")
+        let oldBundle = discoveryLogSink.currentSessionURL()!
+        // Hold main-queue delivery until the worker has flushed A's stderr:
+        // the sentinel is created after writing to the actual pipe.
+        let bufferedDeadline = Date(timeIntervalSinceNow: 2)
+        while !FileManager.default.fileExists(atPath: capturedDiagnostics.path), Date() < bufferedDeadline {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        check(FileManager.default.fileExists(atPath: capturedDiagnostics.path),
+              "worker did not buffer stderr for PID 6161")
+        try Data(#"{"connected":true,"status":"ready","pid":7171}"#.utf8).write(to: discoveryObservation)
+        discoveryTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 7171)
+        discoveryMonitor.refresh()
+        discoveryLogSink.append("replacement diagnostic scope H2")
+        try Data().write(to: discoveryStem.appendingPathExtension("release_diagnostics"))
+        waitFor("retired diagnostic report settled") { !discoveryModel.busy }
+        check(!discoveryModel.diagnostics.contains { $0.detail.key == "6161" } && exportedDiagnostics.count == 1,
+              "diagnostics from a retired PID reached the current sheet or export")
+        try FileManager.default.removeItem(at: holdDiagnostics)
+        discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
+        waitFor("current diagnostics exported") { !discoveryModel.busy && exportedDiagnostics.count == 2 }
+        let freshReport = exportedDiagnostics[1]
+        check((freshReport["state"] as? [String: Any])?["pid"] as? Int == 7171
+              && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H2") == true
+              && discoveryModel.diagnostics.first?.detail.key == "7171",
+              "the current diagnostic omitted its report or matching log scope")
+        let targetLogs = freshReport["logs"] as! [String: String]
+        let targetManifest = try JSONSerialization.jsonObject(with: Data(targetLogs["manifest.json"]!.utf8)) as! [String: Any]
+        let bufferedA = try String(contentsOf: oldBundle.appendingPathComponent("backend.log"), encoding: .utf8)
+        check(bufferedA.contains("request-A-buffered") && !bufferedA.contains("request-A-late"),
+              "pending stderr did not settle into A before rotation")
+        check(targetManifest["targetPID"] as? Int == 7171
+              && targetLogs["backend.log"]?.contains("diagnostic-marker-7171") == true
+              && !String(describing: targetLogs).contains("request-A-")
+              && !String(describing: targetLogs).contains("worker-unscoped-marker"),
+              "retired or unscoped worker bytes leaked into B’s diagnostic export")
+        let unscoped = try String(contentsOf: oldBundle.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("trainer-host.log"), encoding: .utf8)
+        check(unscoped.contains("request-A-late") && unscoped.contains("worker-unscoped-marker"),
+              "late and unscoped worker output should remain available outside the target bundle")
         discoverySession.stop(suppressTerminationError: true)
 
         // Headless feedback receipts, unknown-outcome non-replay, ACK loss,

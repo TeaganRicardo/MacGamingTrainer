@@ -38,6 +38,23 @@ package struct BackendFailure: Equatable {
     package var outcomeUnknown = false
 }
 
+enum BackendTargetScope {
+    case independent, observation, process(Int?)
+
+    init(evidence: [String: Any]?) {
+        switch evidence?["kind"] as? String {
+        case "independent": self = .independent
+        case "process": self = .process(evidence?["pid"] as? Int)
+        default: self = .observation
+        }
+    }
+
+    var isProcess: Bool {
+        if case .process = self { return true }
+        return false
+    }
+}
+
 package struct BackendReply {
     let requestID: String
     let command: String
@@ -52,6 +69,9 @@ package struct BackendReply {
     package let result: [String: Any]?
     package let state: [String: Any]?
     package let failure: BackendFailure?
+    let targetScope: BackendTargetScope
+    var targetAccepted = false
+    var admittedObservation: UUID?
 }
 
 /// Game-agnostic request lifecycle around BackendProcess. It owns JSONL request
@@ -138,11 +158,14 @@ final class BackendClient {
     private var deliveringReply = false
     private var terminalFailureReported = false
     private var stderrTail = ""
+    private var scopedStderrLine = ""
+    private(set) var lastDispatchedRequestID: String?
 
     private var onRequestStarted: ((TrainerTextToken, Bool) -> Void)?
-    private var onReply: ((BackendReply) -> Void)?
+    private var onReply: ((inout BackendReply) -> Void)?
     private var onProtocolMismatch: ((BackendFailure) -> Void)?
     private var onStderr: ((String) -> Void)?
+    private var onScopedStderr: ((String, String?) -> Void)?
     private var onLog: ((String) -> Void)?
     private var onTermination: ((Int32, String) -> Void)?
     private var onClientError: ((BackendFailure, Bool) -> Void)?
@@ -161,12 +184,13 @@ final class BackendClient {
         scriptURL: URL,
         expectation: BackendProtocolExpectation,
         onRequestStarted: @escaping (TrainerTextToken, Bool) -> Void,
-        onReply: @escaping (BackendReply) -> Void,
+        onReply: @escaping (inout BackendReply) -> Void,
         onProtocolMismatch: @escaping (BackendFailure) -> Void,
         onStderr: @escaping (String) -> Void,
         onLog: @escaping (String) -> Void,
         onTermination: @escaping (Int32, String) -> Void,
-        onClientError: @escaping (BackendFailure, Bool) -> Void
+        onClientError: @escaping (BackendFailure, Bool) -> Void,
+        onScopedStderr: ((String, String?) -> Void)? = nil
     ) throws {
         guard !process.isStarted else { return }
         self.expectation = expectation
@@ -174,6 +198,9 @@ final class BackendClient {
         self.onReply = onReply
         self.onProtocolMismatch = onProtocolMismatch
         self.onStderr = onStderr
+        self.onScopedStderr = onScopedStderr
+        scopedStderrLine = ""
+        lastDispatchedRequestID = nil
         self.onLog = onLog
         self.onTermination = onTermination
         self.onClientError = onClientError
@@ -319,6 +346,7 @@ final class BackendClient {
         BackendOperationProfile.emit("host.request_queue", id: request.id, command: request.command,
             seconds: BackendOperationProfile.now() - request.admittedAt, log: onLog)
         current = request
+        lastDispatchedRequestID = request.id
         request.started?()
         onRequestStarted?(TrainerTextToken(key: request.operation, arguments: request.operationArguments), request.announceSuccess)
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
@@ -403,7 +431,7 @@ final class BackendClient {
             protocolViolation("请求 \(id) 收到无效的结果回执。")
             return
         }
-        let reply = BackendReply(
+        var reply = BackendReply(
             requestID: request.id,
             command: request.command,
             hostProtocolVersion: hostVersion!,
@@ -414,7 +442,8 @@ final class BackendClient {
             success: receipt.success,
             result: receipt.result,
             state: receipt.state,
-            failure: receipt.failure
+            failure: receipt.failure,
+            targetScope: BackendTargetScope(evidence: message["targetScope"] as? [String: Any])
         )
 
         cancelCurrentTimeout()
@@ -422,7 +451,7 @@ final class BackendClient {
         if receipt.terminal { terminalFailureReported = true }
         deliveringReply = true
         let applyStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-        onReply?(reply)
+        onReply?(&reply)
         let cancelled = receipt.terminal ? takeQueuedRequests() :
             (receipt.failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
         request.reply?(reply)
@@ -439,9 +468,40 @@ final class BackendClient {
 
     private func receiveStderr(_ message: String) {
         let clean = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        stderrTail = String((stderrTail + "\n" + clean).suffix(4000))
-        onStderr?(clean)
+        if !clean.isEmpty { stderrTail = String((stderrTail + "\n" + clean).suffix(4000)) }
+        guard let onScopedStderr else {
+            if !clean.isEmpty { onStderr?(clean) }
+            return
+        }
+        // FileHandle reads can split lines and mix output from two requests.
+        var batch = ""
+        var batchID: String?
+        func appendLine(_ text: String, requestID: String?) {
+            if !batch.isEmpty && batchID != requestID {
+                onScopedStderr(batch, batchID)
+                batch = ""
+            }
+            batchID = requestID
+            if !batch.isEmpty { batch += "\n" }
+            batch += text
+        }
+        let parts = message.split(separator: "\n", omittingEmptySubsequences: false)
+        for (index, part) in parts.enumerated() {
+            scopedStderrLine += part
+            if index < parts.count - 1 {
+                let fields = scopedStderrLine.split(separator: " ", maxSplits: 2)
+                if fields.count == 3, fields[0] == "MGT-REQUEST", UUID(uuidString: String(fields[1])) != nil {
+                    appendLine(String(fields[2]), requestID: String(fields[1]))
+                } else if !scopedStderrLine.isEmpty {
+                    appendLine(scopedStderrLine, requestID: nil)
+                }
+                scopedStderrLine = ""
+            } else if scopedStderrLine.utf8.count > 65_536 {
+                appendLine(scopedStderrLine, requestID: nil)
+                scopedStderrLine = ""
+            }
+        }
+        if !batch.isEmpty { onScopedStderr(batch, batchID) }
     }
 
     private func scheduleTimeout(for request: Request) {

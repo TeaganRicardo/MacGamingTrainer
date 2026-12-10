@@ -216,6 +216,14 @@ package final class TrainerLogSink {
     }
 
     package func append(_ line: String, source: String = "HOST") {
+        enqueue(line, source: source, unscoped: false)
+    }
+
+    func appendUnscopedBackend(_ line: String) {
+        enqueue(line, source: "WORKER", unscoped: true)
+    }
+
+    private func enqueue(_ line: String, source: String, unscoped: Bool) {
         guard !line.isEmpty else { return }
 
         let bytes = min(Int.max - 128, line.utf8.count) + 128
@@ -241,7 +249,7 @@ package final class TrainerLogSink {
                 guard let self else { return }
                 defer { self.releasePendingBytes(bytes) }
                 do {
-                    try self.appendLocked(line, source: source)
+                    try self.appendLocked(line, source: source, unscoped: unscoped)
                 } catch {
                     // Diagnostics must never interfere with Trainer/game
                     // operation, and a log failure cannot recursively log itself.
@@ -270,14 +278,26 @@ package final class TrainerLogSink {
     /// Read one owned scope while queued appends and session changes are paused.
     /// Attachments are regular files opened relative to that directory; a
     /// replaced stream cannot redirect the export through a symbolic link.
-    package func exportSnapshot() -> ExportSnapshot {
+    package func exportSnapshot(expectedTarget: (running: Bool, pid: Int?)? = nil) -> ExportSnapshot {
         queue.sync {
             for opened in handles.values {
                 try? opened.handle.synchronize()
             }
             let scope: URL
             let names: [String]
-            if managedSessions, let record = activeSessionRecordLocked() {
+            let active = managedSessions ? activeSessionRecordLocked() : nil
+            if managedSessions, let expectedTarget {
+                // Rotation can fail without stopping the trainer. Never attach
+                // the previous managed bundle to a valid successor report.
+                if expectedTarget.running {
+                    guard let active, active.targetPID.map(Int.init) == expectedTarget.pid else {
+                        return ExportSnapshot(warnings: ["scope": "target_log_unavailable"])
+                    }
+                } else if active != nil {
+                    return ExportSnapshot(warnings: ["scope": "target_log_unavailable"])
+                }
+            }
+            if let record = active {
                 scope = sessionDirectoryURL(for: record)
                 names = ["manifest.json", "host.log", "backend.log", "runtime.log"]
             } else {
@@ -430,9 +450,9 @@ package final class TrainerLogSink {
         )
     }
 
-    private func appendLocked(_ line: String, source: String) throws {
+    private func appendLocked(_ line: String, source: String, unscoped: Bool = false) throws {
         let stream = managedSessions ? streamForSource(source) : .host
-        let destinationInfo = writeDestinationLocked(for: stream)
+        let destinationInfo = unscoped ? (url: hostURL, inSession: false) : writeDestinationLocked(for: stream)
         let destination = destinationInfo.url
         let limit = destinationInfo.inSession
             ? stream.maximumBytes

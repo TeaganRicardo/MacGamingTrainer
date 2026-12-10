@@ -24,6 +24,7 @@ from core.protocol import (  # noqa: E402
     HOST_PROTOCOL_VERSION,
     JsonlRequestRouter,
 )
+from core.reply_target import ScopedReply, observation_target, reply_target  # noqa: E402
 from core.registry import available_games, create_adapter  # noqa: E402
 from core.server import encode_reply  # noqa: E402
 
@@ -98,6 +99,13 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
     assert hello["result"]["backendVersion"] == product_version
     reply = router.handle({"id": "a", "command": "poke", "params": {"x": 1}})
     assert reply["ok"] and reply["result"]["command"] == "poke"
+    assert reply["targetScope"] == {"kind": "independent"}
+    assert reply_target({"connected": False}) == {"kind": "observation"}
+    assert reply_target({"connected": False, "pid": 42}) == observation_target(42)
+    assert reply_target({"connected": False, "pid": 42, "lastRuntimeObservation": {}}) == observation_target(42)
+    assert reply_target({"recovery": {"pid": 42}}) == observation_target(42)
+    assert reply_target(ScopedReply({"health": 1}, observation_target(42))) == observation_target(42)
+
     assert router.handle({"id": "a", "command": "poke", "params": {"x": 1}}) == reply
     assert len(adapter.calls) == 1
     assert router.handle({"id": "a", "command": "poke", "params": {"x": 2}})["error"]["code"] == "duplicate_conflict"
@@ -110,10 +118,16 @@ def test_router_errors_and_manifest_runtime_isolation() -> None:
         assert failed["error"]["presentation"] == "host.backend.error.invalidRequest"
         assert failed["error"]["diagnostic"] == "bad fake request"
         assert failed["state"] == {"connected": False}
+        assert failed["targetScope"] == {"kind": "observation"}
         durable = router.handle({"id": "b-durable", "command": "durable-fail", "params": {}})
         assert durable["error"]["code"] == "operation_failed"
         assert durable["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 1}}, durable
         assert adapter.state == {"connected": False}, "durable reply fields leaked into adapter state"
+        adapter.state = ScopedReply({"connected": True}, observation_target(42))
+        targeted_durable = router.handle({"id": "b-targeted", "command": "durable-fail", "params": {}})
+        assert targeted_durable["targetScope"] == observation_target(42)
+        assert targeted_durable["state"]["shortcuts"] == {"_layoutVersion": 1}
+        adapter.state = {"connected": False}
         wrapped = router.handle({"id": "b-wrapped", "command": "durable-wrapped", "params": {}})
         assert wrapped["error"]["code"] == "invalid_request"
         assert wrapped["state"] == {"connected": False, "shortcuts": {"_layoutVersion": 1}}, wrapped

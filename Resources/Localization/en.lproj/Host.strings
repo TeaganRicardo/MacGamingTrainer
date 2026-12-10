@@ -272,3 +272,5 @@
 "host.saveEditor.staleBaseline" = "This field belongs to an earlier document baseline. Refresh before editing.";
 "host.saveEditor.targetChanged" = "The selected save slot could not be verified for this write. Your draft is still available. Select a write target again to retry.";
 "host.saveEditor.error" = "Save Editor error: {0}";
+
+"host.diagnostics.targetChanged" = "The game changed while diagnostics were running. Run diagnostics again.";

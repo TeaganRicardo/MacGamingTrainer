@@ -4,6 +4,7 @@ import copy
 import time
 
 from core.operation_profile import record
+from core.reply_target import ScopedReply, reply_target
 
 ACTION_RESULT_FIELDS = (
     "requestId",
@@ -27,11 +28,13 @@ class Hades2ReplyProjection:
         if kind == "catalog":
             # Catalog is PID-scoped at the Host, but is not a runtime state
             # snapshot. Do not omit its generation or diff it against status.
-            return reply
+            return ScopedReply(reply, reply_target(reply, fallback="observation"))
         if kind == "independent":
             # Profile, Save and diagnostics replies have independent shapes;
             # none can establish the ordinary runtime's complete baseline.
             self.invalidate()
+            if "connected" in reply or "pid" in reply:
+                return ScopedReply(reply, reply_target(reply, fallback="observation"))
             return reply
 
         previous = self._previous
@@ -62,4 +65,4 @@ class Hades2ReplyProjection:
             response_kind="full" if full else "patch",
             field_count=len(result),
         )
-        return result
+        return ScopedReply(result, reply_target(reply, fallback="observation"))

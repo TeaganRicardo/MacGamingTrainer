@@ -81,6 +81,8 @@ def create_sparse_recovery_error(folder):
 
 WORKER = r"""
 import argparse, json, pathlib, sys, time
+sys.path.insert(0, __MGT_CORE_BACKEND__)
+from core.reply_target import reply_target
 parser = argparse.ArgumentParser()
 parser.add_argument("--game")
 args = parser.parse_args()
@@ -224,6 +226,9 @@ def summary(workspace):
 
 def emit(reply):
     result = reply.get("result", {})
+    payload = reply.get("result", reply.get("state"))
+    if payload is not None:
+        reply["targetScope"] = reply_target(payload)
     event = {key: reply[key] for key in ("id", "ok", "error") if key in reply}
     event.update(command=request["command"], baselineGeneration=result.get("baselineGeneration"))
     with (folder / "replies.jsonl").open("a") as stream:
@@ -434,7 +439,7 @@ for line in sys.stdin:
         result = state.copy()
         if command == "diagnostics" or params.get("diagnostics"):
             checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
-            result["diagnostics"] = {"gameID": "hades", "checks": checks}
+            result["diagnostics"] = {"gameID": "hades", "checks": checks, "state": state}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)
@@ -643,7 +648,9 @@ func pump(_ seconds: TimeInterval = 0.05) {
         }
         // The reset journey drives the production Context's freshness gate,
         // through a fixed synthetic PID and an isolated fake worker.
-        let logSink = TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
+        let logSink = journey == "model_controls"
+            ? TrainerLogSink(gameID: HadesGameModule.descriptor.id, homeDirectory: folder.appendingPathComponent("diagnostics-home"))
+            : TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
         let script = folder.appendingPathComponent("worker.py")
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
@@ -1596,9 +1603,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         "lastRuntimeObservation": ["heroReady": true, "health": 1],
                         "diagnostics": ["checks": [[String: Any]]()],
                     ]
-                    if case .process(let observedPID) = model.backendPayloadTarget(staleFrozen) {
-                        check(observedPID == 41, "frozen telemetry is not scoped to the observed process")
-                    } else { fatalError("frozen telemetry must not bypass the target identity check") }
                     model.applyStaleBackendPayload(staleFrozen)
                     check(model.health == 50 && !model.diagnostics.isEmpty,
                           "an old process replaced the current frozen telemetry or diagnostics")
@@ -1781,6 +1785,39 @@ func pump(_ seconds: TimeInterval = 0.05) {
             context!.targetMonitor.refresh()
             model.refreshFromHost()
             wait("fixture connected after the recovery-only error") { model.canMutate && !model.busy }
+
+            // A live diagnostic reports the request's target only; its JSON
+            // must never combine that observation with a successor's log scope.
+            var exportedDiagnostics: [[String: Any]] = []
+            let captureDiagnostics: TrainerDiagnosticsService.ExportSaveHandler = { data, _, finish in
+                exportedDiagnostics.append((try! JSONSerialization.jsonObject(with: data)) as! [String: Any])
+                finish(.cancelled)
+            }
+            try modifyState { $0["holdRuntimeReply"] = "diagnostics" }
+            model.exportDiagnostics(saveHandler: captureDiagnostics)
+            wait("worker captured diagnostics for PID 42") { FileManager.default.fileExists(atPath: captured.path) }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+            context!.targetMonitor.refresh()
+            logSink.append("replacement diagnostic scope H1")
+            try modifyState { $0["pid"] = 43; $0["holdRuntimeReply"] = nil }
+            try Data().write(to: release)
+            wait("retired diagnostic report settled") { !model.busy }
+            check(model.diagnostics.isEmpty && exportedDiagnostics.isEmpty,
+                  "diagnostics from a retired PID reached the current sheet or export")
+            try FileManager.default.removeItem(at: captured)
+            try FileManager.default.removeItem(at: release)
+            model.exportDiagnostics(saveHandler: captureDiagnostics)
+            wait("current diagnostics exported") { !model.busy && exportedDiagnostics.count == 1 }
+            let freshReport = exportedDiagnostics[0]
+            check((freshReport["state"] as? [String: Any])?["pid"] as? Int == 43
+                  && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H1") == true
+                  && !model.diagnostics.isEmpty,
+                  "the current diagnostic omitted its report or matching log scope")
+            try stateBeforeExit.write(to: stateURL, options: .atomic)
+            fixtureTarget = .init(isRunning: true, launchGeneration: 3, processIdentifier: 42)
+            context!.targetMonitor.refresh()
+            model.refreshFromHost()
+            wait("fixture restored original Hades target") { model.pid == 42 && model.canMutate && !model.busy }
 
             // 1. Feedback, currentIssues, Hero-less resourcesReady, recovery & scene status titles.
             for connected in [true, false] {
@@ -2867,9 +2904,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         destination = folder / f"{language}.lproj"
         destination.mkdir()
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
-    worker_source = WORKER.replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION)).replace(
-        "MODULE_VERSION", str(MODULE_PROTOCOL_VERSION)
-    )
+    worker_source = (WORKER.replace("__MGT_CORE_BACKEND__", repr(str(ROOT / "Backend")))
+                     .replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION))
+                     .replace("MODULE_VERSION", str(MODULE_PROTOCOL_VERSION)))
     initial_state = {
         "connected": True,
         "pid": 42,

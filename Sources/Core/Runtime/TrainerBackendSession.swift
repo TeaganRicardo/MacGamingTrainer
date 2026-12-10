@@ -57,9 +57,12 @@ package final class TrainerBackendSession {
         let descriptor: GameModuleDescriptor
         let scriptURL: URL
         let applyPayload: ([String: Any]) -> Void
+        let applyStalePayload: (([String: Any], Bool) -> Void)?
+        let targetPresence: (() -> (running: Bool, pid: Int?))?
         let resetGameState: () -> Void
         let log: (String) -> Void
         let backendLog: (String) -> Void
+        let unscopedBackendLog: ((String) -> Void)?
     }
 
     private let client: BackendClient
@@ -144,8 +147,8 @@ package final class TrainerBackendSession {
     /// observations and queued runtime work, not the process trust gate.
     package func invalidateTargetObservation() { targetObservationID = UUID() }
 
-    var activeRequestHasCurrentTargetObservation: Bool {
-        activeRequestTargetObservationID == targetObservationID
+    func acceptsDiagnosticReply(_ reply: BackendReply) -> Bool {
+        reply.targetAccepted && reply.admittedObservation == targetObservationID
     }
     /// `restart()` needs the configuration recorded by a `start()` that got
     /// past script resolution; before that, a restart request is a no-op.
@@ -157,7 +160,10 @@ package final class TrainerBackendSession {
         applyPayload: @escaping ([String: Any]) -> Void,
         resetGameState: @escaping () -> Void,
         log: @escaping (String) -> Void,
-        backendLog: ((String) -> Void)? = nil
+        backendLog: ((String) -> Void)? = nil,
+        unscopedBackendLog: ((String) -> Void)? = nil,
+        targetPresence: (() -> (running: Bool, pid: Int?))? = nil,
+        applyStalePayload: (([String: Any], Bool) -> Void)? = nil
     ) throws {
         guard !terminationRequested, !client.isStarted else { return }
         let scriptURL: URL
@@ -171,9 +177,12 @@ package final class TrainerBackendSession {
             descriptor: descriptor,
             scriptURL: scriptURL,
             applyPayload: applyPayload,
+            applyStalePayload: applyStalePayload,
+            targetPresence: targetPresence,
             resetGameState: resetGameState,
             log: log,
-            backendLog: backendLog ?? log
+            backendLog: backendLog ?? log,
+            unscopedBackendLog: unscopedBackendLog
         )
         automaticRecoveryAttempts = 0
         do {
@@ -419,6 +428,16 @@ package final class TrainerBackendSession {
         suppressTerminationError = false
         if clearStatus { setStatus(TrainerBackendStatus()) }
 
+        let routeStderr: ((String, String?) -> Void)? = configuration.unscopedBackendLog.map { unscoped in
+            { [weak self] text, requestID in
+                if let self, let requestID, self.client.lastDispatchedRequestID == requestID,
+                   self.activeRequestTargetObservationID == self.targetObservationID {
+                    configuration.backendLog(text)
+                } else {
+                    unscoped(text)
+                }
+            }
+        }
         try client.start(
             scriptURL: configuration.scriptURL,
             expectation: BackendProtocolExpectation(
@@ -438,6 +457,7 @@ package final class TrainerBackendSession {
             },
             onReply: { [weak self] reply in
                 guard let self else { return }
+                reply.admittedObservation = self.activeRequestTargetObservationID
                 if reply.success { self.automaticRecoveryAttempts = 0 }
                 self.updateStatus {
                     $0.backendProtocolVersion = reply.hostProtocolVersion
@@ -446,10 +466,28 @@ package final class TrainerBackendSession {
                     $0.busy = false
                 }
                 if let failure = reply.failure { self.preserveUnknownOutcome(failure) }
+                let epochMatches = reply.admittedObservation == self.targetObservationID
+                let presence = configuration.targetPresence?()
+                switch reply.targetScope {
+                case .independent: reply.targetAccepted = true
+                case .observation: reply.targetAccepted = epochMatches
+                case .process(let pid):
+                    reply.targetAccepted = epochMatches && (presence.map {
+                        $0.running && ($0.pid == nil || pid == $0.pid)
+                    } ?? true)
+                }
+                let accepted = reply.targetAccepted
+                let isProcess = reply.targetScope.isProcess
+                let requestID = reply.requestID
+                let command = reply.command
                 func apply(_ payload: [String: Any]) {
                     let started = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                    configuration.applyPayload(payload)
-                    BackendOperationProfile.emit("host.payload_apply", id: reply.requestID, command: reply.command,
+                    if !accepted, let applyStale = configuration.applyStalePayload {
+                        applyStale(payload, isProcess)
+                    } else {
+                        configuration.applyPayload(payload)
+                    }
+                    BackendOperationProfile.emit("host.payload_apply", id: requestID, command: command,
                         seconds: BackendOperationProfile.now() - started, log: configuration.log)
                 }
                 let coreOwned = reply.command.hasPrefix("core.")
@@ -473,7 +511,9 @@ package final class TrainerBackendSession {
                         }
                     }
                     let diagnostic = failure.diagnostic ?? failure.presentation
-                    configuration.backendLog("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
+                    let write = epochMatches ? configuration.backendLog
+                        : (configuration.unscopedBackendLog ?? configuration.backendLog)
+                    write("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
                 }
             },
             onProtocolMismatch: { [weak self] failure in
@@ -531,7 +571,8 @@ package final class TrainerBackendSession {
                         $0.error = self.hostClientFailurePresentation(failure)
                     }
                 }
-            }
+            },
+            onScopedStderr: routeStderr
         )
         lifecycleID = UUID()
         updateStatus {
