@@ -101,7 +101,17 @@ class HadesTimeWarpWorker(HadesLLDBWorker):
 
 
 def main():
-    worker = HadesTimeWarpWorker()
+    try:
+        worker = HadesTimeWarpWorker()
+    except AdapterError as error:
+        # Initialization cannot attach. A structured refusal keeps the caller
+        # from treating EOF during the first request as an unknown outcome.
+        def refuse_request(_method, _params, failure=error):
+            raise failure
+
+        serve_jsonl_requests(sys.stdin, sys.stdout, refuse_request, error_payload=error_payload)
+        return 0
+
     try:
         serve_jsonl_requests(sys.stdin, sys.stdout, worker.dispatch, error_payload=error_payload, state=worker.state)
     finally:
