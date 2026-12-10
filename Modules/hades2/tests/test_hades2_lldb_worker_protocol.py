@@ -1,8 +1,11 @@
 
 import io
 import json
+import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -395,5 +398,20 @@ else:
 assert not protocol_client.terminal
 assert not protocol_client.started
 assert protocol_client.call("transport.alive")[0] is True
+
+# The worker runs on Xcode's Python unless the build bundled an LLDB for the App's Python.
+backend = str(ROOT / "Backend")
+with patch.object(sys, "platform", "darwin"), patch.dict(os.environ, {"PYTHONPATH": "/other"}, clear=True):
+    xcode = _LLDBWorkerClient._make_sidecar()
+    assert list(xcode.command) == ["/usr/bin/xcrun", "python3", "-u", "-m", "games.hades2.lldb_worker"]
+    assert xcode.env["PYTHONPATH"] == os.pathsep.join((backend, "/other"))
+    with TemporaryDirectory() as prefix, patch.object(sys, "prefix", prefix):
+        (Path(prefix) / "BundledLLDB").mkdir()
+        bundled = _LLDBWorkerClient._make_sidecar()
+        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+        packages = Path(prefix) / "BundledLLDB/lib" / version / "site-packages"
+        assert list(bundled.command) == [sys.executable, "-u", "-m", "games.hades2.lldb_worker"]
+        assert bundled.env["PYTHONPATH"] == os.pathsep.join((str(packages), backend))
+        assert bundled.env["PYTHONNOUSERSITE"] == "1"
 
 print("hades2_lldb_worker_protocol_ok")

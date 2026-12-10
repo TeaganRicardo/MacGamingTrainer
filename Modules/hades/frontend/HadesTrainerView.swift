@@ -387,13 +387,15 @@ struct HadesTrainerView: View {
                        icon: HadesWorkbenchSection.boons.icon) {
             boonRarityPanel
             HadesCurrentTraitsPanel(model: model)
-            TrainerLabeledControlRow(
-                title: text("hades.purgingPool"),
-                icon: HadesWorkbenchIcon.purge,
+            let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
+            TrainerCheatOneShotRow(
+                definition: definition,
+                title: .key("hades.purgingPool"),
                 tint: model.canOpenSellTraitsAction ? theme.accent : theme.inactive,
                 emphasized: model.canOpenSellTraitsAction
             ) {
-                TrainerShortcutBadgeSlot(text: model.shortcutText(.openSellTraits))
+                TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(HadesShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
+            } actionButton: {
                 TrainerSecondaryActionButton(
                     title: text("hades.open"),
                     enabled: model.canOpenSellTraitsAction,
@@ -406,32 +408,10 @@ struct HadesTrainerView: View {
         }
     }
 
-    /// Permanent resource identities and official bilingual labels, copied from
-    /// the supported Hades I catalog for the brief interval before it loads.
-    /// Once loaded, the catalog itself remains the terminology authority.
-    private static let permanentResourceFallbacks: [HadesResourceDefinition] = [
-        .init(id: "MetaPoints", names: ["zh-CN": "黑暗", "en": "Darkness"]),
-        .init(id: "Gems", names: ["zh-CN": "宝石", "en": "Gemstones"]),
-        .init(id: "LockKeys", names: ["zh-CN": "冥府钥匙", "en": "Chthonic Key"]),
-        .init(id: "GiftPoints", names: ["zh-CN": "蜜露", "en": "Nectar"]),
-        .init(id: "SuperGems", names: ["zh-CN": "钻石", "en": "Diamonds"]),
-        .init(id: "SuperGiftPoints", names: ["zh-CN": "仙酒", "en": "Ambrosia"]),
-        .init(id: "SuperLockKeys", names: ["zh-CN": "泰坦之血", "en": "Titan Blood"]),
-    ]
-
-    /// All seven native resources always have independently visible edit rows.
-    /// The catalog may arrive after the disconnected UI was first rendered.
     private static let currencyResourceIDs: Set<String> = ["MetaPoints", "Gems", "LockKeys", "GiftPoints"]
 
-    private var permanentResources: [HadesResourceDefinition] {
-        let loaded = model.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) { result, entry in
-            result[entry.id] = entry
-        }
-        return Self.permanentResourceFallbacks.map { loaded[$0.id] ?? $0 }
-    }
-
     private var filteredResources: [HadesResourceDefinition] {
-        permanentResources.filter { resource in
+        model.resourceCatalog.filter { resource in
             resourceSearch.isEmpty
                 || resource.id.localizedCaseInsensitiveContains(resourceSearch)
                 || resource.names.values.contains { $0.localizedCaseInsensitiveContains(resourceSearch) }
@@ -673,10 +653,24 @@ private struct HadesCatalogView: View {
         _ key: String, selection: Binding<String>, entries: [HadesCatalogEntry],
         placeholder: String = "hades.emptyCatalog"
     ) -> some View {
-        HadesDescriptionPopup(
+        let language = localization.language.rawValue
+        // Search can hide a sibling without changing what a named variant is.
+        let variants = entries.contains { $0.bouldyVariantKey != nil }
+            ? model.catalog.filter { $0.bouldyVariantKey != nil } : []
+        let titleCounts = variants.reduce(into: [String: Int]()) {
+            $0[$1.name(language: language), default: 0] += 1
+        }
+        return HadesDescriptionPopup(
             label: text(key), selection: selection,
-            groups: [.init(options: entries.map {
-                .init(id: $0.id, title: $0.name(language: localization.language.rawValue), description: HadesDescription.tooltip($0.descriptions, using: localization))
+            groups: [.init(options: entries.map { entry in
+                let title = entry.name(language: language)
+                let suffixes = entry.bouldyVariantKey.flatMap { key in
+                    titleCounts[title, default: 0] > 1 ? [" · " + text(key)] : nil
+                } ?? []
+                return .init(
+                    id: entry.id, label: TrainerPopupLabel(primary: title, mutedSuffixes: suffixes),
+                    description: HadesDescription.tooltip(entry.descriptions, using: localization)
+                )
             })],
             placeholder: text(placeholder), width: .layoutAllocated, enabled: !entries.isEmpty
         )
@@ -1012,17 +1006,15 @@ private struct HadesCurrentTraitPlaceholderRow: View {
                 alignment: .trailing
             )
 
-            Button(role: .destructive) {
-            } label: {
-                Label(text("hades.remove"), systemImage: TrainerSemanticIcon.Action.remove)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .frame(width: TrainerManagedRowLayout.trailingActionWidth)
-            .disabled(true)
-            .help(unavailableHelp ?? "")
+            TrainerSecondaryActionButton(
+                title: text("hades.remove"),
+                enabled: false,
+                widthRole: .managedRow,
+                helpText: unavailableHelp,
+                role: .destructive,
+                action: {}
+            )
+            .accessibilityIdentifier("hades.currentTrait.remove")
         }
         .frame(
             width: TrainerManagedRowLayout.trailingControlsWidth(
@@ -1119,6 +1111,7 @@ private struct HadesCurrentTraitRow: View {
                         enabled: model.canMutate && trait.canEdit && entry?.supportsLevel != false,
                         onEditingChanged: { active in if active { owner = model.target } },
                         onCommit: { completion in
+                            guard completion.changed else { return completion.text }
                             guard let amount = Int(completion.text), (1...100).contains(amount) else {
                                 return completion.rejected(message: text("hades.error.invalidValue"))
                             }
@@ -1179,22 +1172,16 @@ private struct HadesCurrentTraitRow: View {
                     alignment: .trailing
                 )
 
-                Button(role: .destructive) {
+                TrainerSecondaryActionButton(
+                    title: removalLabel,
+                    enabled: model.canMutate && trait.canRemove,
+                    widthRole: .managedRow,
+                    helpText: unavailableHelp,
+                    role: .destructive
+                ) {
                     model.removeTrait(trait)
-                } label: {
-                    Label {
-                        Text(removalLabel)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
-                    } icon: {
-                        Image(systemName: TrainerSemanticIcon.Action.remove)
-                    }
                 }
-                .buttonStyle(.bordered)
-                .frame(width: TrainerManagedRowLayout.trailingActionWidth)
-                .disabled(!model.canMutate || !trait.canRemove)
-                .help(unavailableHelp ?? "")
+                .accessibilityIdentifier("hades.currentTrait.remove")
             }
             .frame(
                 width: TrainerManagedRowLayout.trailingControlsWidth(

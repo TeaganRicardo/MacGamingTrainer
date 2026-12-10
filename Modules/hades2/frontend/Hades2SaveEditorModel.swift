@@ -474,6 +474,14 @@ final class Hades2SaveEditorModel: ObservableObject {
     var recoveryUnresolved: Bool { client.recoveryUnresolved }
     var recoveryPath: String? { client.recoveryPath }
 
+    func ownsEntry(_ entry: Hades2SaveEditorEntry) -> Bool {
+        owns(entry.baselineGeneration)
+    }
+
+    func canUseEntry(_ entry: Hades2SaveEditorEntry) -> Bool {
+        !busy && ownsEntry(entry)
+    }
+
     /// A pending stage/unstage owns one entry, not another field's native draft.
     /// Command admission and window closure still use the full busy lifetime.
     func canEditText(_ entry: Hades2SaveEditorEntry) -> Bool {

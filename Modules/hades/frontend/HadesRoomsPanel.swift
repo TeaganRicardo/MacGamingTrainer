@@ -221,40 +221,42 @@ struct HadesRoomsPanel: View {
         return TrainerPopupLabel(primary: label, mutedSuffixes: [" · ⚠︎ \(warningText)"])
     }
     /// `Exit 1 · Combat · Zeus`: what the door holds now, as the game reports it.
-    private func worldExitLabel(_ door: HadesWorldDoor, index: Int) -> String {
-        var parts = [localization.string("hades.worldActions.exitNumber", arguments: [String(index + 1)])]
+    private func worldExitLabel(_ door: HadesWorldDoor, index: Int) -> TrainerPopupLabel {
+        let primary = localization.string("hades.worldActions.exitNumber", arguments: [String(index + 1)])
+        var metadata: [String] = []
         if !door.effectiveRoomKind.isEmpty {
-            parts.append(worldActionRoomLabel(door.effectiveRoomKind))
+            metadata.append(worldActionRoomLabel(door.effectiveRoomKind))
         } else {
-            parts.append(
+            metadata.append(
                 door.roomName?.isEmpty == false
                     ? worldActionRoomLabel(door.roomName!)
                     : text("hades.worldActions.unknownTarget")
             )
         }
         if door.reward.isEmpty {
-            parts.append(text("hades.worldActions.noReward"))
+            metadata.append(text("hades.worldActions.noReward"))
         } else if door.reward != "Empty",
                   !(door.reward == "Story" && door.effectiveRoomKind == "story"),
                   !(door.reward == "Shop" && door.effectiveRoomKind == "shop") {
-            parts.append(worldActionRewardLabel(door.reward))
+            metadata.append(worldActionRewardLabel(door.reward))
         }
-        return parts.joined(separator: " · ")
+        return TrainerPopupLabel(primary: primary, mutedSuffixes: metadata.map { " · " + $0 })
     }
     private func worldExitChoiceLabel(_ choice: HadesWorldExitChoice, in exit: HadesWorldDoor) -> TrainerPopupLabel {
         let room = worldActionRoomLabel(choice.room)
-        let label: String
-        if let reward = choice.reward {
-            label = "\(room) · \(worldActionRewardLabel(reward))"
+        let reward: String?
+        if let chosen = choice.reward {
+            reward = worldActionRewardLabel(chosen)
         } else {
             let acceptsReward = exit.roomTargets.first { $0.id == choice.room }?.acceptsReward ?? false
-            label = acceptsReward ? "\(room) · \(text("hades.worldActions.anyReward"))" : room
+            reward = acceptsReward ? text("hades.worldActions.anyReward") : nil
         }
-        return worldExitChoiceItemLabel(label, choice: choice, in: exit)
+        return worldExitChoiceItemLabel(room, choice: choice, in: exit, metadata: reward.map { [" · " + $0] } ?? [])
     }
+
     private func worldExitChoiceItemLabel(_ label: String, choice: HadesWorldExitChoice,
                                           in exit: HadesWorldDoor, enabled: Bool = true,
-                                          reason: String? = nil) -> TrainerPopupLabel {
+                                          reason: String? = nil, metadata: [String] = []) -> TrainerPopupLabel {
         guard enabled else { return worldActionPopupLabel(label, enabled: false, reason: reason) }
         let room = exit.roomTargets.first { $0.id == choice.room }
         let reward = exit.rewardTargets.first { $0.id == choice.reward }
@@ -265,7 +267,7 @@ struct HadesRoomsPanel: View {
             .compactMap { $0 }
             .filter { seen.insert($0).inserted }
             .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: suffixes)
+        return TrainerPopupLabel(primary: label, mutedSuffixes: metadata + suffixes)
     }
     private func worldExitRewardEntries(_ exit: HadesWorldDoor, room: HadesWorldActionTarget) -> [TrainerPopupMenuEntry] {
         let rewardRank = Dictionary(uniqueKeysWithValues: model.worldRewards.enumerated().map { ($1.id, $0) })
@@ -424,7 +426,7 @@ struct HadesRoomsPanel: View {
                     }
                 ),
                 groups: [.init(options: doors.enumerated().map { index, door in
-                    .init(id: door.effectiveDoorToken, title: worldExitLabel(door, index: index),
+                    .init(id: door.effectiveDoorToken, label: worldExitLabel(door, index: index),
                           description: worldDescription(door.reward))
                 })],
                 placeholder: text("hades.worldActions.noExit"), width: .layoutAllocated,

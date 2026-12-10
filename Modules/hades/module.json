@@ -21,7 +21,6 @@
   "steamAppId": "1145360",
   "buildRequirements": {
     "lldbPython": true,
-    "pythonRuntimeStage": "tools/hades_lldb_runtime.py",
     "debuggerEntitlement": true,
     "entitlements": "backend/trainer-entitlements.plist",
     "luaScripts": [
@@ -71,6 +70,10 @@
     }
   ],
   "appResources": [
+    {
+      "source": "backend/resource_catalog.json",
+      "destination": "resource_catalog.json"
+    },
     {
       "source": "frontend/Presentation/Localization/hades.zh-CN.json",
       "destination": "hades.zh-CN.json"

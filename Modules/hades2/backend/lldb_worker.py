@@ -1,8 +1,9 @@
-"""Xcode-Python worker that owns the Hades II LLDB objects.
+"""Worker process that owns the Hades II LLDB objects.
 
-This module is launched only by transport_client under /usr/bin/xcrun python3.
-It keeps LLDB's Python ABI isolated from the bundled application backend and
-exposes a small JSONL RPC surface over stdio.
+transport_client launches this module on the interpreter that owns the LLDB
+binding: the App's Python with its bundled LLDB, else /usr/bin/xcrun python3.
+It keeps LLDB's Python ABI isolated from the application backend and exposes a
+small JSONL RPC surface over stdio.
 """
 
 from __future__ import annotations

@@ -316,8 +316,12 @@ def main():
     parser.add_argument('--output', type=Path, default=OUTPUT)
     args = parser.parse_args()
     result = generate(args.content, args.lua)
+    resources = result.pop('resources')
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
-    print(f'hades_catalog_generated: {len(result["entries"])} traits, {len(result["resources"])} resources')
+    args.output.with_name('resource_catalog.json').write_text(
+        json.dumps(resources, ensure_ascii=False, indent=2) + '\n'
+    )
+    print(f'hades_catalog_generated: {len(result["entries"])} traits, {len(resources)} resources')
 
 
 if __name__ == '__main__':

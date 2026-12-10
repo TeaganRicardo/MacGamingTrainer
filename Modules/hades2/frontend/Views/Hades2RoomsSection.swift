@@ -235,24 +235,26 @@ struct Hades2RoomsSection: View {
 
     private func worldExitChoiceLabel(_ choice: Hades2WorldExitChoice, in exit: Hades2WorldExit) -> TrainerPopupLabel {
         let room = worldActionRoomLabel(choice.room)
-        let label: String
-        if let reward = choice.reward {
-            label = "\(room) · \(worldActionRewardLabel(reward))"
+        let reward: String?
+        if let chosen = choice.reward {
+            reward = worldActionRewardLabel(chosen)
         } else {
             let acceptsReward = exit.roomTargets.first { $0.id == choice.room }?.acceptsReward ?? false
-            label = acceptsReward ? "\(room) · \(text("hades2.worldActions.anyReward"))" : room
+            reward = acceptsReward ? text("hades2.worldActions.anyReward") : nil
         }
-        return worldExitChoiceItemLabel(label, choice: choice, in: exit, includesRoom: true)
+        return worldExitChoiceItemLabel(room, choice: choice, in: exit, includesRoom: true,
+                                        metadata: reward.map { [" · " + $0] } ?? [])
     }
 
     private func worldExitChoiceItemLabel(_ label: String, choice: Hades2WorldExitChoice,
                                           in exit: Hades2WorldExit, includesRoom: Bool = false,
-                                          enabled: Bool = true, reason: String? = nil) -> TrainerPopupLabel {
+                                          enabled: Bool = true, reason: String? = nil,
+                                          metadata: [String] = []) -> TrainerPopupLabel {
         let qualifiers = [includesRoom ? roomDisambiguator(choice.room, in: exit) : nil,
                           rewardDisambiguator(choice.reward, in: exit)].compactMap { $0.map { " · " + $0 } }
         guard enabled else {
             let refused = worldActionPopupLabel(label, enabled: false, reason: reason)
-            return TrainerPopupLabel(primary: refused.primary, mutedSuffixes: qualifiers + refused.mutedSuffixes)
+            return TrainerPopupLabel(primary: refused.primary, mutedSuffixes: metadata + qualifiers + refused.mutedSuffixes)
         }
         let room = exit.roomTargets.first { $0.id == choice.room }
         let reward = exit.rewardTargets.first { $0.id == choice.reward }
@@ -263,7 +265,7 @@ struct Hades2RoomsSection: View {
             .compactMap { $0 }
             .filter { seen.insert($0).inserted }
             .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: qualifiers + suffixes)
+        return TrainerPopupLabel(primary: label, mutedSuffixes: metadata + qualifiers + suffixes)
     }
 
     private func worldRewardDescription(_ identity: String) -> String? {
@@ -365,6 +367,7 @@ struct Hades2RoomsSection: View {
 
     private var worldExitPanel: some View {
         let exit = model.selectedWorldExit
+        let actionReason = model.selectedWorldExitActionUnavailable
         return TrainerDualPickerActionRow(
             title: text("hades2.worldActions.modifyExit"),
             icon: Hades2WorkbenchIcon.doorway,
@@ -376,7 +379,8 @@ struct Hades2RoomsSection: View {
                     ?? TrainerPopupLabel(primary: text("hades2.worldActions.noExit")),
                 entries: model.worldActionExits.map { row in
                     .item(id: row.doorToken, label: worldExitLabel(row), enabled: true,
-                          selected: row.doorToken == model.selectedWorldExitToken)
+                          selected: row.doorToken == model.selectedWorldExitToken,
+                          toolTip: worldRewardDescription(row.reward))
                 },
                 accessibilityLabel: text("hades2.worldActions.exit"),
                 accessibilityIdentifier: "hades2.worldActions.currentExit"
@@ -393,11 +397,12 @@ struct Hades2RoomsSection: View {
         } action: {
             TrainerSecondaryActionButton(
                 title: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
-                enabled: model.selectedWorldExitActionAvailable,
+                enabled: actionReason == nil,
                 latched: model.selectedWorldExitWillUndo,
                 subduedLatched: true,
                 widthRole: .compactRow,
-                helpText: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                helpText: actionReason.map { localization.string($0) }
+                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -410,6 +415,7 @@ struct Hades2RoomsSection: View {
         let characters = model.occurrenceTargets.filter { $0.kind == "character" }
         let shops = model.occurrenceTargets.filter { $0.kind == "shop" }
         let pending = model.activeWorldOccurrenceTarget != nil
+        let actionReason = model.occurrenceActionUnavailable
         let statusKey: String
         switch model.worldOccurrence?.reason {
         case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
@@ -453,10 +459,11 @@ struct Hades2RoomsSection: View {
                 TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
                 TrainerSecondaryActionButton(
                     title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
-                    enabled: model.occurrenceActionAvailable,
+                    enabled: actionReason == nil,
                     latched: pending,
                     subduedLatched: true,
-                    helpText: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                    helpText: actionReason.map { localization.string($0) }
+                        ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
                 ) {
                     _ = model.toggleNextOccurrence()
                 }

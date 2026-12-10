@@ -305,6 +305,12 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         self.runLogSettleInterval = runLogSettleInterval
         self.playHotkeyFeedback = hotkeyFeedback
         self.shortcuts = HadesShortcutStore(defaults: defaults)
+        switch HadesResourceDefinition.shipped {
+        case .success(let definitions):
+            resourceCatalog = definitions
+        case .failure(let error):
+            services.logSink.append("HadesResourceCatalog load_failed file=resource_catalog.json detail=\(error)")
+        }
         services.backendStatusTransitions
             .sink { [weak self] previous, current in
                 guard let self else { return }
@@ -392,6 +398,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             // but an explicit verified detach still settles for the same process.
             guard let self, self.connected, self.services.targetObservation == targetAtRequest,
                   reply.success, let result = reply.result, result["connected"] as? Bool == false else { return }
+            if let detachedPID = result["pid"] as? Int,
+               let expectedPID = targetAtRequest.processIdentifier, detachedPID != Int(expectedPID) { return }
             self.applyBackendPayload(result)
         }, operation: "host.disconnectGame")
     }
@@ -1536,8 +1544,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
             }
             return .lifetime
         }
+        // Detached status and error snapshots can still describe a specific
+        // process. The request's current lifetime cannot attest to that PID.
+        if let identifier = payload["pid"] as? Int { return .process(identifier: identifier) }
         return connected || payload["lastRuntimeObservation"] != nil
-            ? .process(identifier: payload["pid"] as? Int) : .lifetime
+            ? .process(identifier: nil) : .lifetime
     }
 
     func applyStaleBackendPayload(_ payload: [String: Any]) {
@@ -1597,7 +1608,14 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)
             catalog = decoded.catalog
-            resourceCatalog = decoded.resourceCatalog
+            let received = decoded.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) {
+                $0[$1.id] = $1
+            }
+            if case .success(let shipped) = HadesResourceDefinition.shipped {
+                resourceCatalog = shipped.map { received[$0.id] ?? $0 }
+            } else {
+                resourceCatalog = decoded.resourceCatalog
+            }
             resolvedAcquisitionSignature = nil
             if !catalog.contains(where: { $0.id == selectedChaosBlessing && $0.kind == "chaos" }) {
                 selectedChaosBlessing = catalog.first { $0.kind == "chaos" }?.id ?? ""

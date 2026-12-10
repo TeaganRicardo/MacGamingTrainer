@@ -1,9 +1,10 @@
-"""Load the active Xcode's LLDB Python module inside a debugger sidecar."""
+"""Select a debugger sidecar's LLDB: the App's bundled build when present, else the active Xcode's."""
 
 from __future__ import annotations
 
 import importlib
 from importlib.machinery import EXTENSION_SUFFIXES
+import os
 from pathlib import Path
 from platform import machine
 import subprocess
@@ -13,6 +14,28 @@ from time import monotonic
 from types import ModuleType
 
 from core.macho import MH_DYLIB, macho_uuid_or_none
+
+
+def bundled_lldb_packages() -> Path | None:
+    """Return the LLDB binding a build bundled with this Python, if any."""
+    if sys.platform != 'darwin':
+        return None
+    # The App's Python owns the in-bundle ABI and stays valid after a move.
+    root = Path(sys.prefix) / 'BundledLLDB'
+    if not root.is_dir():
+        return None
+    return root / 'lib' / f'python{sys.version_info.major}.{sys.version_info.minor}' / 'site-packages'
+
+
+def lldb_worker_interpreter(environment: dict[str, str], backend: Path) -> list[str]:
+    """Return the interpreter that owns a worker's LLDB binding, adjusting its environment."""
+    bundled = bundled_lldb_packages()
+    if bundled is None:
+        return ['/usr/bin/xcrun', 'python3']
+    environment['PYTHONPATH'] = os.pathsep.join((str(bundled), str(backend)))
+    environment.pop('PYTHONHOME', None)
+    environment['PYTHONNOUSERSITE'] = '1'
+    return [sys.executable]
 
 
 def _framework_python(tool: str) -> Path | None:
@@ -62,19 +85,32 @@ def _import_from(path: str) -> ModuleType:
         raise
 
 
+def _active_lldb(timeout: float) -> str:
+    return subprocess.check_output(
+        ['/usr/bin/xcrun', '--find', 'lldb'], text=True, shell=False, timeout=timeout
+    ).strip()
+
+
 def import_sidecar_lldb(timeout: float) -> ModuleType:
-    """Try the selected Xcode framework, then retain the authoritative lldb -P lookup."""
+    """Use the bundled binding, else try the selected Xcode framework, then the authoritative lldb -P lookup."""
     # Match normal import semantics: an established binding in this sidecar
     # already owns the ABI. Do not run a lookup just to re-import it.
     if 'lldb' in sys.modules:
         return importlib.import_module('lldb')
+    bundled = bundled_lldb_packages()
+    if bundled is not None:
+        # The bundled build has no debugserver. Native targets use the active
+        # Xcode's; LLDB still selects Rosetta's for a translated process.
+        if 'LLDB_DEBUGSERVER_PATH' not in os.environ:
+            contents = Path(_active_lldb(timeout)).resolve().parents[3]
+            os.environ['LLDB_DEBUGSERVER_PATH'] = str(
+                contents / 'SharedFrameworks/LLDB.framework/Resources/debugserver'
+            )
+        return _import_from(str(bundled))
 
     deadline = monotonic() + timeout
     try:
-        tool = subprocess.check_output(
-            ['/usr/bin/xcrun', '--find', 'lldb'], text=True, shell=False, timeout=timeout
-        ).strip()
-        directory = _framework_python(tool)
+        directory = _framework_python(_active_lldb(timeout))
     except (OSError, subprocess.CalledProcessError):
         directory = None
 

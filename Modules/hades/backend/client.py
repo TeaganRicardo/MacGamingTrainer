@@ -7,7 +7,8 @@ import sys
 from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
-from .debugger_toolchain import hades_debugger_python, launch_hades_debugger_worker, packaged_hades_lldb
+from debugger.lldb_python import lldb_worker_interpreter
+from .debugger_toolchain import hades_debugger_python, launch_hades_debugger_worker
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import (
     SIDECAR_CONNECT_TIMEOUT_SECONDS,
@@ -66,14 +67,11 @@ class HadesRuntimeClient:
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
         python = hades_debugger_python(environment)
         if python is None:
-            bundled = packaged_hades_lldb()
-            if bundled is not None:
-                python = sys.executable
-                environment['PYTHONPATH'] = os.pathsep.join((str(bundled), str(backend)))
-        if python is not None:
+            command = lldb_worker_interpreter(environment, backend)
+        else:
             environment.pop('PYTHONHOME', None)
             environment['PYTHONNOUSERSITE'] = '1'
-        command = [python] if python is not None else ['/usr/bin/xcrun', 'python3']
+            command = [python]
         return JsonLineSidecarClient(
             [*command, '-u', '-m', 'games.hades.time_warp_worker'],
             cwd=backend,

@@ -410,6 +410,14 @@ for line in sys.stdin:
         state.update(fishingChance=30.0, chaosGateChance=25.0)
         (folder / "state.json").write_text(json.dumps(state))
         result = {**state, "profiles": profiles}
+    elif command == "save_profile" and params.get("name") == "__detached_pid_attribution_failure__":
+        emit({
+            "type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+            "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": False,
+            "error": {"code": "profile_write_failed", "presentation": "hades.error.profileWriteFailed"},
+            "state": {**state, "pid": 43},
+        })
+        continue
     elif command in ("list_profiles", "load_profile", "save_profile", "delete_profile"):
         if command == "save_profile" and params.get("name") == "Closing while saving":
             time.sleep(0.25)
@@ -1132,6 +1140,68 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 model.applyBackendPayload(snapshot)
                 wait("removed exact selection is unavailable") { exactButton()?.enabled == false }
                 checkBlockedAcquisition("retired catalog selection")
+
+                func popups(_ view: NSView) -> [NSPopUpButton] {
+                    ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popups)
+                }
+                func popup(_ key: String) -> NSPopUpButton? {
+                    host.layoutSubtreeIfNeeded()
+                    return popups(host).first { $0.accessibilityLabel() == localization.string(key) }
+                }
+                var effects = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+                effects["traits"] = [
+                    ["instanceId": "blessing", "name": "ChaosBlessingAlphaStrikeTrait",
+                     "level": 1, "rarity": "Common", "canEdit": false, "canRemove": true, "limitation": ""],
+                    ["instanceId": "curse", "name": "ChaosCurseAmmoUseDelayTrait",
+                     "level": 1, "rarity": "Common", "canEdit": false, "canRemove": true, "limitation": ""],
+                ]
+                model.applyBackendPayload(effects)
+                for (language, chaosTitle) in [(TrainerPresentationLanguage.en, "Chaos"), (.zhCN, "卡俄斯")] {
+                    localization.language = language
+                    wait("both Chaos effects have one localized source header in " + language.rawValue) {
+                        guard let rows = popup("hades.currentTraits")?.itemArray else { return false }
+                        let ids = Set(rows.compactMap { $0.representedObject as? String })
+                        return ids == ["blessing", "curse"] && rows.filter { $0.title == chaosTitle }.count == 1
+                    }
+                }
+
+                try setConnection(false, heroReady: false)
+                model.refreshFromHost()
+                wait("disconnected catalog browsing") { !model.connected && !model.busy }
+                let beforeBrowse = commands().count
+                for (language, primary, attackTitle, castTitle) in [
+                    (TrainerPresentationLanguage.en, "Heart of Stone", "Attack Damage", "Cast Damage"),
+                    (.zhCN, "石之心", "普通攻击伤害", "投弹伤害"),
+                ] {
+                    localization.language = language
+                    model.selectedExactTrait = "BouldyBlessing_Attack"
+                    wait("detached bilingual Bouldy variants in " + language.rawValue) {
+                        guard let selection = popup("hades.selectTrait"),
+                              (selection.accessibilityValue() as? String) == "\(primary) · \(attackTitle)"
+                        else { return false }
+                        let items = selection.itemArray.filter {
+                            ($0.representedObject as? String)?.hasPrefix("BouldyBlessing_") == true
+                        }
+                        return items.count == 7 && Set(items.map(\.title)).count == 7 && items.allSatisfy {
+                            $0.title.hasPrefix(primary + " · ") && !$0.isHidden && $0.isEnabled
+                                && ($0.accessibilityHelp()?.isEmpty == false)
+                                && ($0.attributedTitle?.attribute(.foregroundColor, at: primary.utf16.count,
+                                                                   effectiveRange: nil) as? NSColor) == .secondaryLabelColor
+                        }
+                    }
+                    let cast = popup("hades.selectTrait")!.itemArray.first {
+                        $0.representedObject as? String == "BouldyBlessing_Ranged"
+                    }!
+                    check(NSApplication.shared.sendAction(cast.action!, to: cast.target, from: cast),
+                          "selecting the Cast variant did not invoke the native menu action")
+                    wait("selection preserves the Cast ID and the closed title/help") {
+                        model.selectedExactTrait == "BouldyBlessing_Ranged"
+                            && (popup("hades.selectTrait")?.accessibilityValue() as? String) == "\(primary) · \(castTitle)"
+                            && popup("hades.selectTrait")?.accessibilityHelp() == cast.accessibilityHelp()
+                    }
+                }
+                pump(0.1)
+                check(commands().count == beforeBrowse, "detached variant browsing issued a command")
                 print("hades_exact_selection_filter_ok")
                 window.close()
                 stopBackend()
@@ -1364,6 +1434,30 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.number(.gameSpeed))")
             }
             check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
+            // Begin the profile request after the monitor has found PID 44.
+            // The worker still holds a detached error snapshot about PID 43.
+            try modifyState {
+                $0["connected"] = false
+                $0["heroReady"] = false
+                $0["status"] = "disconnected"
+                $0["target"] = nil
+            }
+            model.refreshFromHost()
+            wait("detached status still identified PID 43") { !model.connected && !model.busy && model.pid == 43 }
+            try modifyState { $0["pid"] = 44 }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 2, processIdentifier: 44)
+            context!.targetMonitor.refresh()
+            check(model.pid == 44, "monitor did not install the replacement target")
+            var failedProfile: Bool?
+            model.saveProfile("__detached_pid_attribution_failure__") { failedProfile = $0 }
+            wait("profile refusal settled under PID 44") { failedProfile != nil && !model.busy }
+            check(failedProfile == false && model.pid == 44,
+                  "an old detached profile error installed PID \(String(describing: model.pid))")
+            var freshProfile: Bool?
+            model.saveProfile("Independent Profile") { freshProfile = $0 }
+            wait("independent profile reply settled") {
+                freshProfile == true && model.profiles.contains { $0.name == "Independent Profile" }
+            }
             print("hades_speed_drag_transition_ok")
             stopBackend()
             return
@@ -2797,7 +2891,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     world_catalog = json.loads((ROOT / "Modules/hades/backend/world_catalog.json").read_text())
     catalog = {
         "catalog": [selected, *picker_entries, *equipment_entries, chaos_entry],
-        "resourceCatalog": data["resources"],
+        "resourceCatalog": json.loads((ROOT / "Modules/hades/backend/resource_catalog.json").read_text()),
         "traitNames": data["traitNames"],
         "worldRewards": list(world_catalog["rewards"].values()),
         "worldTerms": world_catalog["terms"],
@@ -2837,7 +2931,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         case_folder.mkdir(parents=True)
         (case_folder / "worker.py").write_text(worker_source, encoding="utf-8")
         (case_folder / "state.json").write_text(json.dumps(initial_state), encoding="utf-8")
-        (case_folder / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+        fixture_catalog = catalog
+        if journey == "selection_filter":
+            variants = [row for row in data["entries"] if row["id"].startswith("BouldyBlessing_")]
+            curse = next(row for row in data["entries"] if row["id"] == "ChaosCurseAmmoUseDelayTrait")
+            fixture_catalog = {**catalog, "catalog": [*catalog["catalog"], *variants, curse]}
+        (case_folder / "catalog.json").write_text(json.dumps(fixture_catalog), encoding="utf-8")
         if journey == "model_controls":
             reply = create_sparse_recovery_error(case_folder)
             (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
