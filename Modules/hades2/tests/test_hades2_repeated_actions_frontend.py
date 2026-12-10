@@ -634,6 +634,13 @@ struct Main {
               && model.selectedWorldExitActionAvailable,
               "completion of unrelated blocking request clobbered mid-flight target choice")
         check(actionIDs.allSatisfy { searchResult($0).isAvailable }, "search kept stale disabled status after reply")
+        let occurrenceTargets = model.occurrenceTargets
+        model.occurrenceTargets = []
+        let missingOccurrence = searchResult(.applyNextOccurrence)
+        check(!missingOccurrence.isAvailable
+              && missingOccurrence.unavailableReason == searchLocalization.string("hades2.worldActions.noTarget"),
+              "a missing occurrence must explain why Apply is unavailable")
+        model.occurrenceTargets = occurrenceTargets
         check(loggedCommands(at: logURL).dropFirst(beforeSearchActions).compactMap { $0["command"] as? String } == ["spawn_reward"],
               "search navigation sent a runtime command")
 

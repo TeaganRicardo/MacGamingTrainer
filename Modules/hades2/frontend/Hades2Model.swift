@@ -408,7 +408,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if activeWorldOccurrenceTarget != nil || occurrenceTargets.contains(where: { $0.id == selectedNextOccurrenceTarget }) {
             return nil
         }
-        return presentation("hades2.occurrence.noRequest")
+        return presentation("hades2.worldActions.noTarget")
     }
     var occurrenceActionAvailable: Bool { occurrenceActionUnavailable == nil }
     var canEditDesired: Bool {
