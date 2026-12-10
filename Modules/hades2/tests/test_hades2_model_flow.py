@@ -564,8 +564,25 @@ struct Main {
             supportsLevel: true
         )
         let special = makeBoon(id: "TalentDrop", group: "special", kind: "consumable", sourceID: "Selene")
-        let echo = makeBoon(id: "echo:lastRun:ZeusWeaponBoon", group: "exact",
-                           sourceID: "Echo", acquisitionMode: "echoLastRunExact")
+        var echo = makeBoon(id: "echo:lastRun:ZeusWeaponBoon", group: "exact",
+                            sourceID: "Echo", acquisitionMode: "echoLastRunExact")
+        echo.sourceGroup = .init(id: "native:EchoChoiceMenu_LastRun",
+                                 title: "上局祝福", englishTitle: "Boons from Last Night")
+        try withModel(expectedNewCommands: 0) { model in
+            model.capabilities["acquireExactReward"] = true
+            model.boons = [exact, special, echo]
+            model.selectedExactBoon = echo.id
+            for query in [" Echo  last night ", "Echo 上局祝福"] {
+                model.exactBoonSearch = query
+                check(model.filteredExactBoonOptions.map(\.id) == [echo.id]
+                        && model.visibleExactBoon?.id == echo.id && model.canAcquireSelectedExactBoon,
+                      "source plus native title search lost the exact visible/authorized row")
+            }
+            model.exactBoonSearch = "Artemis last night"
+            check(model.filteredExactBoonOptions.isEmpty && model.visibleExactBoon == nil
+                    && !model.canAcquireSelectedExactBoon && model.selectedExactBoon == echo.id,
+                  "search combined terms across entries or replaced the player's selection")
+        }
         try withModel(expectedNewCommands: 1) { model in
             model.capabilities["acquireExactReward"] = true
             model.capabilities["spawnReward"] = false
