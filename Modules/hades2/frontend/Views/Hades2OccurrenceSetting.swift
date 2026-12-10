@@ -5,6 +5,12 @@ import TrainerCore
 /// while 0% and 100% are explicit desired values. A one-shot Generate action
 /// can share a row without sharing the preference's lifecycle.
 struct Hades2OccurrenceSetting: View {
+    struct ActionOwner: Equatable {
+        let scopeToken: String
+        let editGeneration: UInt64
+    }
+
+    @State private var editingOwner: ActionOwner?
     let title: String
     let icon: String
     @Binding var input: String
@@ -22,6 +28,7 @@ struct Hades2OccurrenceSetting: View {
     var generateHelp: String = ""
     var canGenerate: Bool = false
     var onGenerate: (() -> Void)? = nil
+    let currentActionOwner: () -> ActionOwner?
 
     var body: some View {
         TrainerPercentageSettingRow(
@@ -34,14 +41,18 @@ struct Hades2OccurrenceSetting: View {
             nativeLabel: nativeLabel,
             resetLabel: resetLabel,
             probabilityHelp: probabilityHelp,
-            onEditingChanged: onEditingChanged,
+            onEditingChanged: { active in
+                editingOwner = active ? currentActionOwner() : nil
+                onEditingChanged(active)
+            },
             onCommit: onCommit,
             onReset: onReset,
             actionLabel: generateLabel,
             actionShortcutText: generateShortcutText,
             actionHelp: generateHelp,
             actionEnabled: canGenerate,
-            onAction: onGenerate
+            onAction: onGenerate,
+            actionEditIsCurrent: { editingOwner != nil && editingOwner == currentActionOwner() }
         )
     }
 }
