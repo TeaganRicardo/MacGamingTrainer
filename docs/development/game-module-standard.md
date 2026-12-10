@@ -279,7 +279,6 @@ Start new games from [the reference fixture](../../ContractFixtures/reference_mo
 
 | Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
 | --- | --- | --- |
-| **Terminology substitution** | Native game catalog + `target.gameVersion` matching `supportedBuild.buildVersion` | Legacy `{term:...}` placeholders exist from pre-unification terminology |
 | **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Hades II Current Exit metadata is already muted (#1247). Follow the [UI watchlist](hard-ui-specification.md#11-current-hades-i--ii-ui-drift-watchlist-do-not-copy-blindly) for the remaining menu and closed-value checks |
 | **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
 | **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
