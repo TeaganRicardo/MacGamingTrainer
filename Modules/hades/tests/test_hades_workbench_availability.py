@@ -84,6 +84,24 @@ func wait(_ reason: String, _ test: () -> Bool) {
                                               resolver: HadesGameModule.presentationText)
         localization.language = .en
         let search = HadesGameModule.workbenchSearch(model: model)!
+        let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(),
+            logSink: TrainerLogSink(url: hostLog)) {
+            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                runLogDirectoryURL: worker.deletingLastPathComponent())
+        }
+        let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
+        check(coldModel.resourceCatalog.count == 7 && !coldModel.backendAvailable,
+              "packaged permanent resource count with no worker: \(coldModel.resourceCatalog.count)")
+        for (language, query, title) in [
+            (TrainerPresentationLanguage.en, "宝石", "Gemstones"),
+            (.zhCN, "Gemstones", "宝石"),
+        ] {
+            localization.language = language
+            let matching = coldSearch.search(query, localization).first { $0.id == "resource.Gems" }
+            check(matching?.title == title && matching?.isAvailable == false,
+                  "cold search did not find the packaged resource under its active-language label")
+        }
+        localization.language = .en
         func result(_ id: String) -> TrainerWorkbenchSearchCatalog.Result {
             guard let entry = HadesWorkbenchCatalog.entries.first(where: { $0.id == id }),
                   let result = search.search(localization.string(entry.titleKey), localization).first(where: { $0.id == id })

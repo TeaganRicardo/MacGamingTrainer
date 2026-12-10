@@ -406,32 +406,10 @@ struct HadesTrainerView: View {
         }
     }
 
-    /// Permanent resource identities and official bilingual labels, copied from
-    /// the supported Hades I catalog for the brief interval before it loads.
-    /// Once loaded, the catalog itself remains the terminology authority.
-    private static let permanentResourceFallbacks: [HadesResourceDefinition] = [
-        .init(id: "MetaPoints", names: ["zh-CN": "黑暗", "en": "Darkness"]),
-        .init(id: "Gems", names: ["zh-CN": "宝石", "en": "Gemstones"]),
-        .init(id: "LockKeys", names: ["zh-CN": "冥府钥匙", "en": "Chthonic Key"]),
-        .init(id: "GiftPoints", names: ["zh-CN": "蜜露", "en": "Nectar"]),
-        .init(id: "SuperGems", names: ["zh-CN": "钻石", "en": "Diamonds"]),
-        .init(id: "SuperGiftPoints", names: ["zh-CN": "仙酒", "en": "Ambrosia"]),
-        .init(id: "SuperLockKeys", names: ["zh-CN": "泰坦之血", "en": "Titan Blood"]),
-    ]
-
-    /// All seven native resources always have independently visible edit rows.
-    /// The catalog may arrive after the disconnected UI was first rendered.
     private static let currencyResourceIDs: Set<String> = ["MetaPoints", "Gems", "LockKeys", "GiftPoints"]
 
-    private var permanentResources: [HadesResourceDefinition] {
-        let loaded = model.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) { result, entry in
-            result[entry.id] = entry
-        }
-        return Self.permanentResourceFallbacks.map { loaded[$0.id] ?? $0 }
-    }
-
     private var filteredResources: [HadesResourceDefinition] {
-        permanentResources.filter { resource in
+        model.resourceCatalog.filter { resource in
             resourceSearch.isEmpty
                 || resource.id.localizedCaseInsensitiveContains(resourceSearch)
                 || resource.names.values.contains { $0.localizedCaseInsensitiveContains(resourceSearch) }
