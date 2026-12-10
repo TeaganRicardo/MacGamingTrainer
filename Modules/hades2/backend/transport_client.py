@@ -85,6 +85,17 @@ def _worker_released_target(state):
     )
 
 
+def debugger_worker_configuration() -> tuple[list[str], Path, dict[str, str]]:
+    backend = BACKEND_ROOT
+    environment = dict(os.environ)
+    existing_path = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = str(backend) if not existing_path else str(backend) + os.pathsep + existing_path
+    environment["PYTHONUNBUFFERED"] = "1"
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    interpreter = lldb_worker_interpreter(environment, backend)
+    return interpreter, backend, environment
+
+
 class _LLDBWorkerClient:
     def __init__(self, sidecar=None, on_state=None, *, process_factory=None):
         if process_factory is not None:
@@ -100,18 +111,10 @@ class _LLDBWorkerClient:
 
     @staticmethod
     def _make_sidecar(*, process_factory=subprocess.Popen):
-        backend_root = BACKEND_ROOT
-        environment = dict(os.environ)
-        existing_path = environment.get("PYTHONPATH", "")
-        environment["PYTHONPATH"] = (
-            str(backend_root) if not existing_path else str(backend_root) + os.pathsep + existing_path
-        )
-        environment["PYTHONUNBUFFERED"] = "1"
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        interpreter = lldb_worker_interpreter(environment, backend_root)
+        interpreter, backend, environment = debugger_worker_configuration()
         return JsonLineSidecarClient(
             [*interpreter, "-u", "-m", "games.hades2.lldb_worker"],
-            cwd=backend_root,
+            cwd=backend,
             env=environment,
             process_factory=process_factory,
             reply_timeout_seconds=LLDB_SIDECAR_REPLY_TIMEOUT_SECONDS,
