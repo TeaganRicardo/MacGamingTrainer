@@ -1,4 +1,4 @@
-"""Bundled-Python client for the Hades-owned Xcode-Python debugger worker."""
+"""Bundled-Python client for the Hades-owned debugger worker."""
 
 import os
 from pathlib import Path
@@ -7,7 +7,7 @@ import sys
 from core import __file__ as CORE_PACKAGE_FILE
 from core.adapter import AdapterError
 from core.sidecar import JsonLineSidecarClient, SidecarStartError, SidecarTerminalError
-from .debugger_toolchain import hades_debugger_python, launch_hades_debugger_worker
+from .debugger_toolchain import hades_debugger_python, launch_hades_debugger_worker, packaged_hades_lldb
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import (
     SIDECAR_CONNECT_TIMEOUT_SECONDS,
@@ -65,6 +65,11 @@ class HadesRuntimeClient:
         environment['PYTHONPATH'] = str(backend)
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
         python = hades_debugger_python(environment)
+        if python is None:
+            bundled = packaged_hades_lldb()
+            if bundled is not None:
+                python = sys.executable
+                environment['PYTHONPATH'] = os.pathsep.join((str(bundled), str(backend)))
         if python is not None:
             environment.pop('PYTHONHOME', None)
             environment['PYTHONNOUSERSITE'] = '1'

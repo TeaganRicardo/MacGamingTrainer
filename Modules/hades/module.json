@@ -21,6 +21,7 @@
   "steamAppId": "1145360",
   "buildRequirements": {
     "lldbPython": true,
+    "pythonRuntimeStage": "tools/hades_lldb_runtime.py",
     "debuggerEntitlement": true,
     "entitlements": "backend/trainer-entitlements.plist",
     "luaScripts": [

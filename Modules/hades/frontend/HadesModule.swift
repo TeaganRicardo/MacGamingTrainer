@@ -367,13 +367,17 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     }
 
     private func connect() {
+        let started = ProcessInfo.processInfo.systemUptime
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
         runLogWatcher.start()
-        send(.connect, operation: "host.connectGame") { [weak self] _ in
+        send(.connect, operation: "host.connectGame") { [weak self] ok in
             guard let self else { return }
             self.runLogWatcher.start()
             self.consumeRunLogReadySignalIfPossible()
+            let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1_000
+            let outcome = ok && self.connected ? "ready" : "failed"
+            self.logSink.append("HadesConnectTiming phase=connect_to_ready elapsed_ms=\(String(format: "%.3f", elapsed)) outcome=\(outcome)")
         }
     }
 
