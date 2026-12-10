@@ -26,7 +26,7 @@ cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
 cmake --build "$LLDB_BUILD" --target lldb lldb-python-scripts lldbPluginScriptInterpreterPython lldb-argdumper
 
 cd "$MGT_REPO"
-python3.15 Tools/hades_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
+python3.15 Modules/hades/tools/hades_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
 ./build.sh --all
 ```
 

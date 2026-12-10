@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'Tools'))
+sys.path.insert(0, str(ROOT / 'Modules/hades/tools'))
 
 from hades_lldb_runtime import APP_DIR, LIBRARIES, LICENSES, PYTHON_ABI, stage  # noqa: E402
 from core.sidecar import SidecarStartError  # noqa: E402

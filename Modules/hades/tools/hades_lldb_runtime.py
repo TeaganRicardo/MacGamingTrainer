@@ -132,18 +132,19 @@ def main() -> None:
     p_prepare.add_argument('build', type=Path)
     p_prepare.add_argument('dependencies', type=Path)
     p_stage = sub.add_parser('stage')
-    p_stage.add_argument('python_root', type=Path)
+    p_stage.add_argument('python_resources', type=Path)
     args = parser.parse_args()
     try:
         if args.command == 'prepare':
             prepare(args.build, args.dependencies, default_runtime())
             print(f'Installed Hades I build runtime: {default_runtime()}')
-        elif stage(default_runtime(), args.python_root):
-            if os.uname().machine == 'arm64':
-                probe(args.python_root)
-            print('Hades I debugger: bundled LLDB 23.1.7 (default)')
-        else:
-            print('Hades I debugger: Xcode LLDB (no local bundled build runtime)')
+        elif (python_root := args.python_resources / 'arm64').is_dir():
+            if stage(default_runtime(), python_root):
+                if os.uname().machine == 'arm64':
+                    probe(python_root)
+                print('Hades I debugger: bundled LLDB 23.1.7 (default)')
+            else:
+                print('Hades I debugger: Xcode LLDB (no local bundled build runtime)')
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
 

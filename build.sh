@@ -389,13 +389,6 @@ record_build_timing "swift-optimized"
 # Stage the selected backend and module resources from the same runtime plan.
 "$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
 
-for game_id in "${GAME_IDS[@]}"; do
-    if [[ "$game_id" == "hades" && -d "$PYTHON_RESOURCES/arm64" ]]; then
-        "$PYTHON" "$ROOT/Tools/hades_lldb_runtime.py" stage "$PYTHON_RESOURCES/arm64"
-        break
-    fi
-done
-
 # Construct the packaged adapter with the pinned application Python.
 # HOME is isolated so build verification cannot touch developer or runner state.
 BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
@@ -459,7 +452,7 @@ while IFS= read -r runtime_code; do
     if file "$runtime_code" | grep -q 'Mach-O'; then
         codesign --force --sign - --timestamp=none "$runtime_code"
     fi
-done < <(find "$PYTHON_RESOURCES" -type f \( -name 'python3*' -o -name '*.so' -o -name '*.dylib' -o -name 'lldb-argdumper' \) | sort)
+done < <(find "$PYTHON_RESOURCES" -type f \( -perm -0100 -o -name '*.so' -o -name '*.dylib' \) | sort)
 
 if [[ -n "$ENTITLEMENTS_REL" ]]; then
     ENTITLEMENTS="$GENERATED_DIR/product-entitlements.plist"
