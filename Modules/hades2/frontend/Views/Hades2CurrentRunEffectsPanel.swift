@@ -30,7 +30,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.spawn.open"),
                     enabled: model.canOpenSellTraits,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: model.openSellTraitsUnavailable.map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
             .trainerGroupedRows()

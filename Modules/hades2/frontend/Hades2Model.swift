@@ -393,16 +393,24 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canSelectWorldOccurrenceTarget: Bool {
         worldActionsSupported && activeWorldOccurrenceTarget == nil && !occurrenceTargets.isEmpty
     }
-    var selectedWorldExitActionAvailable: Bool {
-        guard canApplyWorldExit, let exit = selectedWorldExit else { return false }
-        if selectedWorldExitWillUndo { return true }
-        return selectedWorldExitChoice.map(exit.isEnabled) ?? false
+    var selectedWorldExitActionUnavailable: TrainerTextToken? {
+        guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
+        guard let exit = selectedWorldExit else { return presentation("hades2.worldActions.noExit") }
+        guard canAcceptRuntimeAction else { return presentation("hades2.workbench.unavailable") }
+        if selectedWorldExitWillUndo || selectedWorldExitChoice.map(exit.isEnabled) == true { return nil }
+        return presentation("hades2.worldActions.noTarget")
     }
-    var occurrenceActionAvailable: Bool {
-        guard canApplyWorldAction else { return false }
-        if activeWorldOccurrenceTarget != nil { return true }
-        return occurrenceTargets.contains { $0.id == selectedNextOccurrenceTarget }
+    var selectedWorldExitActionAvailable: Bool { selectedWorldExitActionUnavailable == nil }
+
+    var occurrenceActionUnavailable: TrainerTextToken? {
+        guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
+        guard canAcceptRuntimeAction else { return presentation("hades2.workbench.unavailable") }
+        if activeWorldOccurrenceTarget != nil || occurrenceTargets.contains(where: { $0.id == selectedNextOccurrenceTarget }) {
+            return nil
+        }
+        return presentation("hades2.occurrence.noRequest")
     }
+    var occurrenceActionAvailable: Bool { occurrenceActionUnavailable == nil }
     var canEditDesired: Bool {
         backendAvailable && backendAccess.hasTargetOwnership && !exiting
             && (!backendAccess.requiresTargetRestart
@@ -464,9 +472,12 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canMutateTraits: Bool {
         connected && capabilities["traitMutation"] == true && canAcceptRuntimeAction && !exiting
     }
-    var canOpenSellTraits: Bool {
-        connected && capabilities["sellTraits"] == true && canAcceptRuntimeAction && !exiting
+    var openSellTraitsUnavailable: TrainerTextToken? {
+        guard connected, !exiting else { return presentation("hades2.workbench.unavailable") }
+        guard capabilities["sellTraits"] == true else { return presentation("hades2.error.sellNeedsTraitOwner") }
+        return canAcceptRuntimeAction ? nil : presentation("hades2.workbench.unavailable")
     }
+    var canOpenSellTraits: Bool { openSellTraitsUnavailable == nil }
     var canOpenSpecialChoice: Bool {
         connected && capabilities["specialChoice"] == true && canAcceptRuntimeAction && !exiting
     }

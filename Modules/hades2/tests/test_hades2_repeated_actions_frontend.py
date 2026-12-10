@@ -150,6 +150,7 @@ for line in sys.stdin:
             "specialChoice": True,
             "acquireExactReward": True,
             "acquireChaosPair": True,
+            "sellTraits": True,
             "worldActions": world_mode != "no_world_cap",
         },
         "occurrenceTargets": [{"id": "charon", "kind": "shop", "sourceId": "charon"}],
@@ -602,17 +603,39 @@ struct Main {
         model.boons = [reward, specialReward]
         model.selectedSpecialReward = specialReward.id
         check(model.canPerformSelectedSpecialReward, "ordinary special reward should be available")
+        let beforeSearchActions = loggedCommands(at: logURL).count
         model.performShortcut(.spawnSpecial)
         check(!model.canAcceptRuntimeAction
               && model.canSelectWorldExit
               && model.canSelectWorldExitTarget
               && !model.selectedWorldExitActionAvailable,
               "unrelated blocking request gated target picker or left Apply enabled")
+        let searchLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        searchLocalization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix,
+                                                        resolver: Hades2GameModule.presentationText)
+        let search = Hades2GameModule.workbenchSearch(model: model)!
+        let actionIDs = [ShortcutAction.applyWorldExit, .applyNextOccurrence, .openSellTraits]
+        func searchResult(_ action: ShortcutAction) -> TrainerWorkbenchSearchCatalog.Result {
+            let entry = Hades2WorkbenchCatalog.entries.first { $0.shortcut == action }!
+            return search.search(searchLocalization.string(entry.titleKey), searchLocalization)
+                .first { $0.id == entry.id }!
+        }
+        for action in actionIDs {
+            let result = searchResult(action)
+            check(!result.isAvailable && result.canNavigate,
+                  "search confused a browseable destination with an executable action: \(action)")
+            check(result.unavailableReason == searchLocalization.string("hades2.workbench.unavailable"),
+                  "search blamed missing live data during an unrelated in-flight request: \(action)")
+            result.onNavigate()
+        }
         model.selectedWorldExitTarget = "story"
         waitForIdle(model, logURL: logURL, phase: "slow special-reward spawn")
         check(model.selectedWorldExitTarget == "story"
               && model.selectedWorldExitActionAvailable,
               "completion of unrelated blocking request clobbered mid-flight target choice")
+        check(actionIDs.allSatisfy { searchResult($0).isAvailable }, "search kept stale disabled status after reply")
+        check(loggedCommands(at: logURL).dropFirst(beforeSearchActions).compactMap { $0["command"] as? String } == ["spawn_reward"],
+              "search navigation sent a runtime command")
 
         // Exercise the same feedback callback supplied by the Special
         // Rewards hotkey, with a real queued worker reply. The receipt, not
