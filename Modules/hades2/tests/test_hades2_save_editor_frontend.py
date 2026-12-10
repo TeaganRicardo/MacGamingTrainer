@@ -2651,7 +2651,8 @@ struct Main {
         expiredSheetWindow.isReleasedWhenClosed = false
         expiredSheetWindow.contentView = expiredSheetHost
         pumpUntil {
-            commands(at: commandLog).contains {
+            expiredSheetHost.layoutSubtreeIfNeeded()
+            return commands(at: commandLog).contains {
                 $0["command"] as? String == "save_editor_detail"
                     && ($0["params"] as? [String: Any])?["entryId"] as? String == advancedEntry.id
             }
