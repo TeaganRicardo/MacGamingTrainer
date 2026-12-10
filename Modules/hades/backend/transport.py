@@ -126,8 +126,17 @@ class HadesLuaTransport:
         self.detach()
         self.target = self.debugger.CreateTarget('')
         error = lldb.SBError()
+        started = time.monotonic()
         self.process = self.target.AttachToProcessWithID(self.listener, pid, error)
-        if error.Fail():
+        attach_ms = (time.monotonic() - started) * 1000
+        failed = error.Fail()
+        print(
+            f'HadesConnectTiming phase=debugger_attach pid={pid} elapsed_ms={attach_ms:.3f} '
+            f'outcome={"failed" if failed else "attached"}',
+            file=sys.stderr,
+            flush=True,
+        )
+        if failed:
             self.process = None
             raise failure('attach_denied', 'attachDenied', str(error))
         self.pid = pid
