@@ -392,12 +392,12 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         wait("first speed request held by the worker") { speedRequests().count == speedRequestsBefore + 1 }
         try FileManager.default.removeItem(at: holdFirst)
         wait("first speed reply projected while the second is held") {
-            speedRequests().count == speedRequestsBefore + 2 && model.features["gameSpeed"]?.number == 1.1
+            speedRequests().count == speedRequestsBefore + 2 && model.observedFeature(.gameSpeed)?.number == 1.1
         }
         check(model.number(.gameSpeed) == 1.2, "the first speed reply moved the requested speed back")
         try FileManager.default.removeItem(at: holdSecond)
         wait("second speed reply settled") {
-            !model.busy && playedSounds.count == 2 && model.features["gameSpeed"]?.number == 1.2
+            !model.busy && playedSounds.count == 2 && model.observedFeature(.gameSpeed)?.number == 1.2
         }
         check(Array(speedRequests().suffix(2)) == [1.1, 1.2] && model.number(.gameSpeed) == 1.2
               && playedSounds == [.completed, .completed],
@@ -486,7 +486,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
             !model.busy && playedSounds.count == 3
         }
         check(Array(speedRequests().dropFirst(beforeSpeedTargetExit)) == [1.1] && model.number(.gameSpeed) == 1.1
-              && model.features["gameSpeed"]?.actualNumber == nil && playedSounds == [.rejected, .rejected, .completed],
+              && model.observedFeature(.gameSpeed)?.actualNumber == nil && playedSounds == [.rejected, .rejected, .completed],
               "an attached request was replayed or the detached command did not settle independently")
 
         // #1226 can retire the trusted observation without a PID change or
