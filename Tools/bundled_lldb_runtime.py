@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and stage the local Hades I LLDB toolchain without modifying Xcode."""
+"""Prepare and stage the local bundled LLDB toolchain without modifying Xcode."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import subprocess
 import sys
 import tempfile
 
-RUNTIME_ID = 'hades-lldb-23.1.7-arm64'
-APP_DIR = 'HadesLLDB'
+RUNTIME_ID = 'lldb-23.1.7-arm64'
+APP_DIR = 'BundledLLDB'
 PYTHON_ABI = 'lib/python3.15/site-packages'
 LIBRARIES = {
     'liblldb.23.1.dylib': ('build', 'lib/liblldb.23.1.7.dylib'),
@@ -61,7 +61,7 @@ def relocated_library(source: Path, destination: Path) -> None:
 def prepare(build: Path, dependencies: Path, destination: Path) -> None:
     """Assemble relocatable files from the source build and its pinned dependency prefixes."""
     if destination.exists():
-        raise ValueError(f'Hades I debugger runtime already installed: {destination}')
+        raise ValueError(f'Bundled debugger runtime already installed: {destination}')
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
         runtime = Path(directory) / destination.name
@@ -96,11 +96,11 @@ def validate(source: Path) -> None:
     ]
     for relative in required:
         if not (source / relative).is_file():
-            raise ValueError(f'Incomplete Hades I debugger runtime: {source / relative}')
+            raise ValueError(f'Incomplete bundled debugger runtime: {source / relative}')
     root = source.resolve()
     for path in source.rglob('*'):
         if path.is_symlink() and (Path(os.readlink(path)).is_absolute() or not path.resolve().is_relative_to(root)):
-            raise ValueError(f'Hades I debugger runtime symlink escapes its payload: {path}')
+            raise ValueError(f'Bundled debugger runtime symlink escapes its payload: {path}')
 
 
 def stage(source: Path, python_root: Path) -> bool:
@@ -137,14 +137,14 @@ def main() -> None:
     try:
         if args.command == 'prepare':
             prepare(args.build, args.dependencies, default_runtime())
-            print(f'Installed Hades I build runtime: {default_runtime()}')
+            print(f'Installed bundled debugger build runtime: {default_runtime()}')
         elif (python_root := args.python_resources / 'arm64').is_dir():
             if stage(default_runtime(), python_root):
                 if os.uname().machine == 'arm64':
                     probe(python_root)
-                print('Hades I debugger: bundled LLDB 23.1.7 (default)')
+                print('Debugger: bundled LLDB 23.1.7 (default)')
             else:
-                print('Hades I debugger: Xcode LLDB (no local bundled build runtime)')
+                print(f'Debugger: Xcode LLDB (no bundled build runtime at {default_runtime()})')
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
 

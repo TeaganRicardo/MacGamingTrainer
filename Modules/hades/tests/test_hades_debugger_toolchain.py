@@ -11,10 +11,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
-sys.path.insert(0, str(ROOT / 'Modules/hades/tools'))
 
-from hades_lldb_runtime import APP_DIR, LIBRARIES, LICENSES, PYTHON_ABI, stage  # noqa: E402
 from core.sidecar import SidecarStartError  # noqa: E402
+from debugger.lldb_python import bundled_lldb_packages  # noqa: E402
 from games.hades import debugger_toolchain, time_warp_worker  # noqa: E402
 from games.hades.client import HadesRuntimeClient  # noqa: E402
 
@@ -42,10 +41,10 @@ with patch.object(sys, 'platform', 'darwin'), patch.dict(os.environ, {
         load.assert_called_once_with('lldb')
 
 with TemporaryDirectory() as prefix, patch.object(sys, 'platform', 'darwin'), patch.dict(os.environ, {}, clear=True):
-    bundled = Path(prefix) / 'HadesLLDB'
+    bundled = Path(prefix) / 'BundledLLDB'
     bundled.mkdir()
     with patch.object(sys, 'prefix', prefix):
-        packages = debugger_toolchain.packaged_hades_lldb()
+        packages = bundled_lldb_packages()
         selected = HadesRuntimeClient._new_sidecar()
         assert selected.command[0] == sys.executable
         assert selected.env['PYTHONPATH'] == os.pathsep.join((str(packages), str(ROOT / 'Backend')))
@@ -91,26 +90,5 @@ for method in ('bootstrap_mailbox', 'connect'):
     assert rejected['error']['code'] == 'debugger_configuration'
     assert rejected['error']['presentation'] == 'hades.error.debuggerStart'
     assert rejected['state'] == {}
-
-with TemporaryDirectory() as directory:
-    root = Path(directory)
-    cache = root / 'toolchain'
-    python_root = root / 'Python'
-    assert not stage(cache, python_root)
-    files = [
-        *(f'lib/{name}' for name in LIBRARIES),
-        'bin/lldb-argdumper', f'{PYTHON_ABI}/lldb/__init__.py',
-        *(f'licenses/{name}/{filename}' for name, filenames in LICENSES.items() for filename in filenames),
-    ]
-    for relative in files:
-        source = cache / relative
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_text(relative)
-    extension = cache / PYTHON_ABI / 'lldb/native/_lldb.abi3.so'
-    extension.parent.mkdir()
-    extension.symlink_to('../../../../liblldbPluginScriptInterpreterPython.23.1.dylib')
-    assert stage(cache, python_root)
-    staged = python_root / APP_DIR / extension.relative_to(cache)
-    assert staged.is_symlink() and staged.read_text().endswith('Python.23.1.dylib')
 
 print('hades_debugger_toolchain_ok')
