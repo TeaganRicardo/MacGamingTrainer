@@ -8,8 +8,8 @@ import sys
 import time
 
 from core.adapter import AdapterError
-from debugger.lldb_python import import_sidecar_lldb
 from . import config
+from .debugger_toolchain import import_hades_lldb
 from .lldb_diagnostics import emit_boundary
 from .mailbox import DEFAULT_TRANSPORT_MODE, HadesCommandMailbox, KNOWN_LUA_REFUSAL_KEYS, LUA_SOURCE_LIMIT_BYTES
 from .native_mailbox import bootstrap_command_mailbox, install_command_mailbox, prepare_command_mailbox
@@ -19,7 +19,7 @@ from .operation_budgets import (
     PROCESS_CONTROL_TIMEOUT_SECONDS,
 )
 
-lldb = import_sidecar_lldb(LLDB_MODULE_PATH_TIMEOUT_SECONDS)
+lldb = import_hades_lldb(LLDB_MODULE_PATH_TIMEOUT_SECONDS)
 
 
 def failure(code, key, detail=None):

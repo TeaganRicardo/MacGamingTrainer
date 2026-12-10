@@ -1,0 +1,75 @@
+--- a/lldb/source/Plugins/Process/gdb-remote/ProcessGDBRemote.h
++++ b/lldb/source/Plugins/Process/gdb-remote/ProcessGDBRemote.h
+@@ -284,6 +284,7 @@
+ 
+   GDBRemoteCommunicationClient m_gdb_comm;
+   std::atomic<lldb::pid_t> m_debugserver_pid;
++  bool m_using_local_rosetta_debugserver = false;
+ 
+   std::optional<StringExtractorGDBRemote> m_last_stop_packet;
+   std::recursive_mutex m_last_stop_packet_mutex;
+--- a/lldb/source/Plugins/Process/gdb-remote/ProcessGDBRemote.cpp
++++ b/lldb/source/Plugins/Process/gdb-remote/ProcessGDBRemote.cpp
+@@ -3835,6 +3835,7 @@
+   debugserver_launch_info.SetUserID(process_info.GetUserID());
+ 
+   FileSpec debugserver_path = GetDebugserverPath(*GetTarget().GetPlatform());
++  m_using_local_rosetta_debugserver = false;
+ 
+ #if defined(__APPLE__)
+   // On macOS 11, we need to support x86_64 applications translated to
+@@ -3849,6 +3850,7 @@
+       bufsize > 0) {
+     if (processInfo.kp_proc.p_flag & P_TRANSLATED) {
+       debugserver_path = FileSpec("/Library/Apple/usr/libexec/oah/debugserver");
++      m_using_local_rosetta_debugserver = true;
+     }
+   }
+ #endif
+@@ -4752,21 +4754,34 @@
+       if (!dict->GetValueForKeyAsString("shared_cache_uuid", uuid_str, "") ||
+           uuid_str == "00000000-0000-0000-0000-000000000000")
+         return {};
+-      if (dict->HasKey("shared_cache_path")) {
++      const SymbolSharedCacheUse sc_mode =
++          ModuleList::GetGlobalModuleListProperties()
++              .GetSharedCacheBinaryLoading();
++      if (sc_mode == eSymbolSharedCacheUseHostAndInferiorSharedCache ||
++          sc_mode == eSymbolSharedCacheUseInferiorSharedCacheOnly) {
+         UUID uuid;
+         uuid.SetFromStringRef(uuid_str);
+-        FileSpec sc_path(
+-            dict->GetValueForKey("shared_cache_path")->GetStringValue());
+-
+-        SymbolSharedCacheUse sc_mode =
+-            ModuleList::GetGlobalModuleListProperties()
+-                .GetSharedCacheBinaryLoading();
+-
+-        if (sc_mode == eSymbolSharedCacheUseHostAndInferiorSharedCache ||
+-            sc_mode == eSymbolSharedCacheUseInferiorSharedCacheOnly) {
+-          // Attempt to open the shared cache at sc_path, and
+-          // if the uuid matches, index all the files.
++        llvm::StringRef path;
++        if (dict->GetValueForKeyAsString("shared_cache_path", path) &&
++            !path.empty()) {
++          FileSpec sc_path(path);
+           HostInfo::SharedCacheIndexFiles(sc_path, uuid, sc_mode);
++        } else if (m_using_local_rosetta_debugserver) {
++          // Older Rosetta stubs can report the cache UUID without its path.
++          // Give the indexer a local candidate and let it match by UUID.
++          // Do not add an inferred path to the inferior's response.
++          bool no_cache;
++          bool private_cache;
++          if (uuid.IsValid() &&
++              dict->GetValueForKeyAsBoolean("no_shared_cache", no_cache) &&
++              !no_cache &&
++              dict->GetValueForKeyAsBoolean("shared_cache_private_cache",
++                                             private_cache) &&
++              !private_cache) {
++            FileSpec candidate("/System/Volumes/Preboot/Cryptexes/Rosetta/"
++                               "System/Library/dyld/dyld_shared_cache_x86_64");
++            HostInfo::SharedCacheIndexFiles(candidate, uuid, sc_mode);
++          }
+         }
+       }
+       m_shared_cache_info_sp = response_sp;
