@@ -25,7 +25,7 @@ if not SWIFTC:
     raise SystemExit("swiftc required")
 
 WORKER = r'''
-import json, pathlib, sys
+import json, pathlib, sys, time
 
 log_path = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 state = {
@@ -34,6 +34,7 @@ state = {
     "apply_count": 0,
     "staged": [],
     "fail_query": False,
+    "target": {"rootId": "main", "relativePath": "Profile1.sav"},
 }
 
 def make_rows(offset, parent_id=None, domain="resources"):
@@ -140,7 +141,7 @@ for raw in sys.stdin:
         file1 = {"rootId": "main", "relativePath": "Profile1.sav", "profile": "Profile 1", "variant": "main"}
         result = {
             "sources": [file1],
-            "targets": [file1],
+            "targets": [file1, dict(file1, relativePath="Profile2.sav", profile="Profile 2")],
             "defaultSource": {"rootId": "main", "relativePath": "Profile1.sav"},
         }
     elif cmd == "save_editor_open":
@@ -150,6 +151,21 @@ for raw in sys.stdin:
             "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
             "sourceSHA256": "abc123",
             "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "domains": ["resources", "advanced"],
+            "review": review_payload(),
+        }
+    elif cmd == "save_editor_target":
+        state["target"] = params["target"]
+        hold = pathlib.Path(__file__).with_suffix(".hold-target")
+        deadline = time.monotonic() + 10
+        while hold.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        result = {
+            "workspaceId": "ws-1",
+            "baselineGeneration": state["baseline"],
+            "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
+            "sourceSHA256": "abc123",
+            "target": state["target"],
             "domains": ["resources", "advanced"],
             "review": review_payload(),
         }
@@ -213,7 +229,7 @@ for raw in sys.stdin:
             "hot": pathlib.Path(__file__).with_suffix(".running").exists(),
             "runtimeReloaded": False,
             "previousSnapshotId": "snap-1",
-            "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "target": state["target"],
             "maintenanceWarning": None,
             "namingWarning": None,
             "continuousDraftEntryIds": [item for item in draft_ids if item != "row:retired"],
@@ -663,6 +679,44 @@ func commands(at url: URL) -> [[String: Any]] {
         check(commands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count == beforeHot + 1,
               "hot Apply sent more than one request")
         try? FileManager.default.removeItem(at: runningFlag)
+
+        // A target change owns the document controls until it settles. If a
+        // second Stage sneaks behind it, its discarded acknowledgement must
+        // not let Apply commit fields absent from the visible review.
+        wait("target fixture initial query settled") { !editor.busy && !editor.queryLoading }
+        editor.stage("row:container", operation: "set",
+                     value: ["luaType": "table", "arraySize": 0, "hashSize": 0, "entries": []],
+                     workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
+        wait("first change ready for review") { !editor.busy && editor.review.actions.map(\.id) == ["row:container"] }
+        let holdTarget = worker.deletingPathExtension().appendingPathExtension("hold-target")
+        FileManager.default.createFile(atPath: holdTarget.path, contents: Data())
+        let beforeTarget = commands(at: commandLog).count
+        editor.selectTarget("main/Profile2.sav", baseline: editor.baselineGeneration)
+        wait("held target reaches worker") {
+            editor.busy && commands(at: commandLog).dropFirst(beforeTarget).contains {
+                $0["command"] as? String == "save_editor_target"
+            }
+        }
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let toggleDuringTarget = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") else {
+            fail("inline toggle missing while target change is held")
+        }
+        let toggleWasEnabled = toggleDuringTarget.enabled
+        if toggleWasEnabled { _ = toggleDuringTarget.press(); pump() }
+        try FileManager.default.removeItem(at: holdTarget)
+        wait("target change and queued work settled") {
+            !editor.busy && editor.selectedTargetID == "main/Profile2.sav"
+        }
+        let reviewedChanges = editor.review.count
+        let hiddenStage = commands(at: commandLog).dropFirst(beforeTarget).contains {
+            $0["command"] as? String == "save_editor_stage"
+        }
+        let beforeRetargetedApply = editor.baselineGeneration
+        editor.apply(baseline: beforeRetargetedApply)
+        wait("retargeted Apply settled") { !editor.busy && editor.baselineGeneration != beforeRetargetedApply }
+        check(editor.receipt?.target.id == "main/Profile2.sav" && reviewedChanges == 1
+              && editor.receipt?.changeCount == 1 && !hiddenStage && !toggleWasEnabled,
+              "target change: enabled toggle=\(toggleWasEnabled), queued Stage=\(hiddenStage), reviewed=\(reviewedChanges), applied=\(String(describing: editor.receipt?.changeCount))")
 
         editor.search = "fail-query"
         editor.query()
