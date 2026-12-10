@@ -108,6 +108,12 @@ struct Main {
             }
             let bones = material("MetaCurrency", "Bones", "骨骸", group: "fixture-primary", order: 0)
             let ashes = material("MetaCardPointsCommon", "Ashes", "灰烬", group: "fixture-other", order: 1)
+            materials.applyBackendPayload(["connected": true, "pid": 41, "resources": [bones]])
+            check(materials.materialDefinitions.map(\.id) == ["MetaCurrency"],
+                  "unversioned observation did not remain usable while live")
+            materials.applyBackendPayload(["connected": true, "pid": 42, "version": "1.143476"])
+            check(materials.resources.isEmpty && materials.materialDefinitions.isEmpty,
+                  "the first identified build inherited an unversioned prior process")
             materials.applyBackendPayload([
                 "connected": true, "pid": 42, "version": "1.143476", "resources": [bones, ashes],
                 "capabilities": ["setResource": true],
@@ -116,7 +122,7 @@ struct Main {
                     && materials.materialDefinitions.map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
                   "live observations or material definitions were lost")
             materials.applyBackendPayload([
-                "connected": false, "hasCurrentRuntimeObservations": false, "resources": [],
+                "connected": false, "version": "", "hasCurrentRuntimeObservations": false, "resources": [],
             ])
             materials.applyStaleBackendPayload([
                 "connected": true, "resources": [material("OldResource", "Old", "旧", group: "retired", order: 2)],
@@ -160,10 +166,17 @@ struct Main {
                       "detached choices lost exact localized help or exposed old counts and locks")
             }
 
-            materials.applyBackendPayload(["connected": true, "pid": 43, "version": "1.143476"])
+            let unknown = material("UnknownBuildResource", "Unknown", "未知", group: "unbound", order: 0)
+            materials.applyBackendPayload(["connected": true, "pid": 43, "resources": [unknown]])
+            check(materials.materialDefinitions.map(\.id) == ["UnknownBuildResource"],
+                  "the unversioned replacement did not present its own live observation")
+            materials.applyBackendPayload(["connected": false, "version": ""])
+            check(materials.materialDefinitions.map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
+                  "unversioned replacement contaminated the last verified build's cache")
+            materials.applyBackendPayload(["connected": true, "pid": 44, "version": "1.143476"])
             check(materials.resources.isEmpty && materials.materialDefinitions.count == 2,
                   "same build replacement applied stale material observations")
-            materials.applyBackendPayload(["connected": true, "pid": 43, "resources": [ashes]])
+            materials.applyBackendPayload(["connected": true, "pid": 44, "resources": [ashes]])
             check(materials.resources.map(\.id) == ["MetaCardPointsCommon"]
                   && materials.materialDefinitions.map(\.id) == ["MetaCardPointsCommon"],
                   "new snapshot did not supersede the prior definition list")
