@@ -80,7 +80,7 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
     @Published private(set) var worldDescriptions: [String: [String: String]] = [:]
     @Published private(set) var traitDescriptions: [String: [String: String]] = [:]
     @Published private(set) var catalog: [HadesCatalogEntry] = []
-    @Published private(set) var resourceCatalog: [HadesResourceDefinition] = []
+    @Published private(set) var resourceCatalog = HadesResourceDefinition.shipped
     /// Exactly one session-scoped row controls acquisition rarity/level.
     @Published var exactAcquisitionQuery = ""
     @Published var selectedExactTrait = ""
@@ -1597,7 +1597,11 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)
             catalog = decoded.catalog
-            resourceCatalog = decoded.resourceCatalog
+            let received = decoded.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) {
+                $0[$1.id] = $1
+            }
+            let shipped = HadesResourceDefinition.shipped
+            resourceCatalog = shipped.isEmpty ? decoded.resourceCatalog : shipped.map { received[$0.id] ?? $0 }
             resolvedAcquisitionSignature = nil
             if !catalog.contains(where: { $0.id == selectedChaosBlessing && $0.kind == "chaos" }) {
                 selectedChaosBlessing = catalog.first { $0.kind == "chaos" }?.id ?? ""

@@ -1,0 +1,86 @@
+[
+  {
+    "id": "MetaPoints",
+    "textId": "MetaPoint",
+    "names": {
+      "zh-CN": "黑暗",
+      "en": "Darkness"
+    },
+    "descriptions": {
+      "zh-CN": "用于永久提升力量。",
+      "en": "Used to permanently grow stronger."
+    }
+  },
+  {
+    "id": "Gems",
+    "textId": "Gem",
+    "names": {
+      "zh-CN": "宝石",
+      "en": "Gemstones"
+    },
+    "descriptions": {
+      "zh-CN": "用于房屋承包商修整或交易。",
+      "en": "For House Contractor renovations, or for trade."
+    }
+  },
+  {
+    "id": "LockKeys",
+    "textId": "LockKey",
+    "names": {
+      "zh-CN": "冥府钥匙",
+      "en": "Chthonic Key"
+    },
+    "descriptions": {
+      "zh-CN": "用于解锁冥府兵器和夜之圣镜上的天赋。",
+      "en": "For unlocking Infernal Arms and Mirror of Night talents."
+    }
+  },
+  {
+    "id": "GiftPoints",
+    "textId": "GiftPoint",
+    "names": {
+      "zh-CN": "蜜露",
+      "en": "Nectar"
+    },
+    "descriptions": {
+      "zh-CN": "可作为礼物赠予友人，或用于交易。",
+      "en": "For gifting to friends, or for trade."
+    }
+  },
+  {
+    "id": "SuperGems",
+    "textId": "SuperGem",
+    "names": {
+      "zh-CN": "钻石",
+      "en": "Diamonds"
+    },
+    "descriptions": {
+      "zh-CN": "用于价格昂贵的房屋承包商修整或交易。",
+      "en": "For pricier House Contractor renovations, or for trade."
+    }
+  },
+  {
+    "id": "SuperGiftPoints",
+    "textId": "SuperGiftPoint",
+    "names": {
+      "zh-CN": "仙酒",
+      "en": "Ambrosia"
+    },
+    "descriptions": {
+      "zh-CN": "可作为礼物赠予挚友，或用于某些道具的升级，或用于交易。",
+      "en": "For gifting to close friends, improving special items, or trade."
+    }
+  },
+  {
+    "id": "SuperLockKeys",
+    "textId": "SuperLockKey",
+    "names": {
+      "zh-CN": "泰坦之血",
+      "en": "Titan Blood"
+    },
+    "descriptions": {
+      "zh-CN": "用于解锁冥府武器的新形态，单次使用。",
+      "en": "For harnessing Aspects of Infernal Arms, once worthy."
+    }
+  }
+]
