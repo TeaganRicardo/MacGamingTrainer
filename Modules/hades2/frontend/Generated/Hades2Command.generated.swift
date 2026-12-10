@@ -1,7 +1,8 @@
 // Generated from games.hades2.command_contract. Do not edit.
 import Foundation
+import TrainerCore
 
-enum Hades2Command: String {
+enum Hades2Command: String, TrainerCommandContract {
     case scan = "scan"
     case status = "status"
     case observeStatus = "observe_status"
@@ -92,6 +93,13 @@ enum Hades2Command: String {
     var supportsOfflineIntent: Bool {
         switch self {
         case .resetDesired, .setDesired, .setGatheringDesired, .setChaosGateDesired, .setBoonRarityDesired, .loadProfile: return true
+        default: return false
+        }
+    }
+
+    var requiresTargetOwnership: Bool {
+        switch self {
+        case .reloadPreferences, .launch, .resetDesired, .setDesired, .setGatheringDesired, .setChaosGateDesired, .setBoonRarityDesired, .loadProfile: return true
         default: return false
         }
     }

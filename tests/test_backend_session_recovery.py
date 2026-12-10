@@ -314,12 +314,19 @@ do {
     if !admittedDuringReply || duringReplyStarted || duringReplyDone != false {
         fail("work admitted by the first reply status escaped unknown-outcome cancellation")
     }
+    let tainted = session.currentStatus
+    if tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: false) != nil
+        || tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: true)?.key
+            != "host.backend.error.targetRestartRequired"
+        || tainted.admissionIssue(for: ReferenceFixtureCommand.diagnostics, connected: true) != nil {
+        fail("admission disagreed with what an unknown outcome lets the session send")
+    }
     var offlineDone: Bool?
     session.send(
-        ReferenceFixtureCommand.setEnabled.rawValue,
+        ReferenceFixtureCommand.setEnabled,
+        connected: false,
         params: ["value": true],
         operation: "offline intent",
-        requiresTrustedTarget: ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: false),
         completion: { offlineDone = $0 }
     )
     if !waitUntil(waitBudget, { offlineDone != nil }) || offlineDone != true || !session.currentStatus.requiresTargetRestart {
@@ -331,10 +338,10 @@ do {
     var connectedDone: Bool?
     var connectedStarted = false
     session.send(
-        ReferenceFixtureCommand.setEnabled.rawValue,
+        ReferenceFixtureCommand.setEnabled,
+        connected: true,
         params: ["value": false],
         operation: "connected intent",
-        requiresTrustedTarget: ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: true),
         started: { connectedStarted = true },
         completion: { connectedDone = $0 }
     )
@@ -404,6 +411,30 @@ do {
         fail("quit freeze dropped the in-flight result")
     }
     if session.lifecycleID != generation { fail("quit freeze allowed a worker restart") }
+}
+
+// Durable intent belongs to the Host that owns the target. The command
+// contract, not the call site, stops a second Host's offline edit before the
+// worker, and admission reports the same reason.
+do {
+    let nonOwner = TrainerBackendSession(
+        client: BackendClient(process: BackendProcess(
+            executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+            forceKillDelay: 0.10)),
+        acquireTargetOwnership: { .occupied(ownerPID: nil) })
+    try nonOwner.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: worker), applyPayload: { _ in },
+        resetGameState: {}, log: { _ in })
+    let status = nonOwner.currentStatus
+    if status.targetOwnershipIssue?.key != "host.liveSession.occupied"
+        || status.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: false) != status.targetOwnershipIssue
+        || status.admissionIssue(for: ReferenceFixtureCommand.diagnostics, connected: false) != nil {
+        fail("a second Host was offered durable intent or refused a local read")
+    }
+    var nonOwnerDone: Bool?
+    nonOwner.send(ReferenceFixtureCommand.setEnabled, connected: false, params: ["value": true],
+        operation: "second Host intent", completion: { nonOwnerDone = $0 })
+    if nonOwnerDone != false { fail("a second Host sent a durable intent") }
+    nonOwner.stop()
 }
 
 // An exit already scheduled for recovery cannot resurrect a terminating context.

@@ -1,7 +1,8 @@
 // Generated from games.reference_fixture.command_contract. Do not edit.
 import Foundation
+import TrainerCore
 
-enum ReferenceFixtureCommand: String {
+enum ReferenceFixtureCommand: String, TrainerCommandContract {
     case status = "status"
     case connect = "connect"
     case disconnect = "disconnect"
@@ -19,6 +20,13 @@ enum ReferenceFixtureCommand: String {
     }
 
     var supportsOfflineIntent: Bool {
+        switch self {
+        case .setEnabled, .disableAll, .loadProfile: return true
+        default: return false
+        }
+    }
+
+    var requiresTargetOwnership: Bool {
         switch self {
         case .setEnabled, .disableAll, .loadProfile: return true
         default: return false
