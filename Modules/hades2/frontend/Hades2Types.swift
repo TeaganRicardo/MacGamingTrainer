@@ -1,15 +1,22 @@
 import Foundation
 
 struct MaterialResource: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let englishName: String
+    struct Definition: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let englishName: String
+        let sectionID: String
+        let sectionTitle: String
+        let englishSectionTitle: String
+        let sortOrder: Int
+        let officialDescription: [String: Hades2OfficialDescription]
+    }
+
+    let definition: Definition
     let count: Double
-    var locked: Bool
-    let sectionTitle: String
-    let englishSectionTitle: String
-    let sortOrder: Int
-    var officialDescription: [String: Hades2OfficialDescription] = [:]
+    let locked: Bool
+
+    var id: String { definition.id }
 }
 
 struct Hades2OccurrenceTarget: Identifiable, Equatable {
