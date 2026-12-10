@@ -1,4 +1,5 @@
 from dataclasses import replace
+import os
 import sys
 import tempfile
 import json
@@ -15,6 +16,7 @@ from core.save_resolution import SaveResolutionError, resolve_save_files
 from games.hades2 import diagnostics, schema
 from games.hades2.config import DISPLAY_NAME
 from games.hades2.adapter import Hades2Adapter
+from games.hades2.transport_client import _LLDBWorkerClient
 from hades2_resident_session_fakes import FakeResidentSession
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
@@ -39,7 +41,7 @@ def make_adapter(refresh_result=None, refresh_error=None):
     return adapter
 
 
-def build(adapter, identity, command="diagnostics"):
+def build(adapter, identity, command="diagnostics", *, run_probe=None):
     with tempfile.TemporaryDirectory(prefix="mgt-diagnostics-live-status-") as directory:
         root = Path(directory)
         game = root / "Hades II.app"
@@ -49,7 +51,7 @@ def build(adapter, identity, command="diagnostics"):
             patch.object(diagnostics.preparation, "GAME", game),
             patch.object(diagnostics.preparation, "compatibility", return_value=identity),
             patch.object(diagnostics.localization, "official_display_names", return_value={"WeaponUpgrade": "测试"}),
-            patch("core.target_probe.subprocess.run", return_value=completed),
+            patch("core.target_probe.subprocess.run", return_value=completed, side_effect=run_probe),
         ):
             return adapter.dispatch(command, {}, "diagnostics-test")
 
@@ -211,10 +213,35 @@ def test_diagnostics_uses_the_owned_copy_and_declared_save_root():
             assert save["ok"] and save["detail"] == str(valid), save
 
 
+def test_diagnostics_uses_hades2_worker_loader_and_environment_not_stock_cli():
+    identity = {"version": "143476", "steam_build": "25481925", "compatible": True}
+    with patch.dict(os.environ, {"PYTHONPATH": "fixture-override"}):
+        worker = _LLDBWorkerClient._make_sidecar()
+        interpreter = list(worker.command[:-3])
+        probed_paths = []
+
+        def run_probe(command, **kwargs):
+            if command == ["/usr/bin/xcrun", "--find", "lldb"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="stock CLI unavailable")
+            assert command[:len(interpreter) + 1] == [*interpreter, "-c"]
+            assert command[-3:-1] == ["debugger.lldb_python", "import_sidecar_lldb"]
+            assert kwargs["env"] == worker.env
+            assert str(kwargs["cwd"]) == worker.cwd
+            probed_paths.append(command[0])
+            return SimpleNamespace(returncode=0, stdout="selected binding", stderr="")
+
+        with patch("core.diagnostics.platform.platform", return_value="fixture system"):
+            checks = {check["id"]: check for check in build(make_adapter(), identity, run_probe=run_probe)["checks"]}
+        assert probed_paths == [interpreter[0]]
+        assert checks["lldb"]["ok"] is False and checks["lldbPython"]["ok"] is True
+        assert checks["lldbPython"]["detail"] == "selected binding"
+
+
 if __name__ == "__main__":
     test_diagnostics_uses_the_owned_copy_and_declared_save_root()
     test_failed_live_refresh_does_not_report_stale_runtime_state_as_ok()
     test_feature_support_inventory_tracks_schema_without_a_mirror()
     test_incompatible_game_identity_reports_localizable_warning()
     test_public_diagnostics_read_is_read_only_for_each_connection_outcome()
+    test_diagnostics_uses_hades2_worker_loader_and_environment_not_stock_cli()
     print("diagnostics_live_status_ok")

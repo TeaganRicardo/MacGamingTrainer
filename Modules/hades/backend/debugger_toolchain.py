@@ -23,10 +23,14 @@ def hades_debugger_python(environment: Mapping[str, str]) -> str | None:
     return executable
 
 
-def launch_hades_debugger_worker(command, **options):
-    # Validate only when a worker is needed. Keep venv executables as named.
-    if not Path(command[0]).is_absolute():
+def validate_hades_debugger_python(executable: str) -> None:
+    # Keep venv executables as named.
+    if not Path(executable).is_absolute():
         raise OSError(f'{_HADES_LLDB_PYTHON} must be an absolute path to a Python executable')
+
+
+def launch_hades_debugger_worker(command, **options):
+    validate_hades_debugger_python(command[0])
     return subprocess.Popen(command, **options)
 
 

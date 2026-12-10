@@ -48,6 +48,7 @@ def bounded_run(
     check: bool = False,
     allowed: Optional[Collection[int]] = None,
     env: Optional[Mapping[str, str]] = None,
+    cwd: Optional[Path] = None,
 ) -> subprocess.CompletedProcess[Any]:
     """Run `argv` without shell expansion under a hard timeout budget."""
     if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
@@ -66,6 +67,7 @@ def bounded_run(
                 stdout=stdout,
                 stderr=stderr,
                 env=run_env,
+                cwd=cwd,
             )
         else:
             result = subprocess.run(
@@ -76,6 +78,7 @@ def bounded_run(
                 check=False,
                 capture_output=capture_output,
                 env=run_env,
+                cwd=cwd,
             )
     except subprocess.TimeoutExpired as error:
         raise BoundedCommandTimeoutError(command, timeout) from error

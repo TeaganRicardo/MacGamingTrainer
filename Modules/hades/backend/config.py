@@ -18,6 +18,8 @@ from core.steam_install import (
     steam_manifest_for_bundle as _core_steam_manifest_for_bundle,
 )
 from core.target_probe import bounded_run
+from debugger.lldb_python import probe_worker_lldb
+from .debugger_toolchain import validate_hades_debugger_python
 from .mailbox import DEFAULT_TRANSPORT_MODE
 from .operation_budgets import LLDB_MODULE_PATH_TIMEOUT_SECONDS
 
@@ -159,15 +161,20 @@ def probe_lldb() -> tuple[bool, str]:
 
 
 def probe_lldb_python() -> tuple[bool, str]:
-    probe = (
-        'import subprocess,sys; p=subprocess.check_output(["/usr/bin/xcrun","lldb","-P"], text=True).strip(); '
-        'sys.path.insert(0,p); import lldb; print(lldb.SBDebugger)'
-    )
+    from .client import HadesRuntimeClient
+
+    interpreter, backend, environment = HadesRuntimeClient.debugger_worker_configuration()
     try:
-        result = bounded_run(['/usr/bin/xcrun', 'python3', '-c', probe], LLDB_MODULE_PATH_TIMEOUT_SECONDS, text=True)
-        return result.returncode == 0, (result.stdout.strip() or result.stderr.strip())
-    except Exception as error:
+        validate_hades_debugger_python(interpreter[0])
+    except OSError as error:
         return False, str(error)
+    return probe_worker_lldb(
+        interpreter,
+        backend,
+        environment,
+        ('games.hades.debugger_toolchain', 'import_hades_lldb'),
+        LLDB_MODULE_PATH_TIMEOUT_SECONDS,
+    )
 
 
 def probe_rosetta() -> tuple[bool, str]:

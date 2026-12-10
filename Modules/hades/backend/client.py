@@ -60,7 +60,7 @@ class HadesRuntimeClient:
         self.game_speed_actual = None
 
     @staticmethod
-    def _new_sidecar():
+    def debugger_worker_configuration() -> tuple[list[str], Path, dict[str, str]]:
         backend = Path(CORE_PACKAGE_FILE).resolve().parents[1]
         environment = dict(os.environ)
         environment['PYTHONPATH'] = str(backend)
@@ -72,6 +72,11 @@ class HadesRuntimeClient:
             environment.pop('PYTHONHOME', None)
             environment['PYTHONNOUSERSITE'] = '1'
             command = [python]
+        return command, backend, environment
+
+    @staticmethod
+    def _new_sidecar():
+        command, backend, environment = HadesRuntimeClient.debugger_worker_configuration()
         return JsonLineSidecarClient(
             [*command, '-u', '-m', 'games.hades.time_warp_worker'],
             cwd=backend,
