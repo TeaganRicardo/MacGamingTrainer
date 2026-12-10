@@ -521,6 +521,14 @@ struct Main {
         // The current-door identity stays prominent; its room and reward
         // are secondary visual metadata in both the menu and the closed value.
         do {
+            let priorBoons = model.boons
+            var describedReward = makeReward("RoomMoneyDrop")
+            describedReward.officialDescription = [
+                "en": .init(text: "A pouch of Obol.", unavailableValues: false),
+                "zh-CN": .init(text: "一袋金币。", unavailableValues: false),
+            ]
+            model.boons = [describedReward]
+            defer { model.boons = priorBoons }
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
             app.finishLaunching()
@@ -567,8 +575,15 @@ struct Main {
                 checkLabel((popup.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle, prefix: name, reward: reward)
                 check(first.state == .on && popup.accessibilityValue() as? String == first.title,
                       "Current Exit did not preserve selection and accessible full text")
+                let description = language == .en ? "A pouch of Obol." : "一袋金币。"
+                check(first.accessibilityHelp() == description && popup.accessibilityHelp() == description,
+                      "Current Exit did not expose the exact selected reward's description in both places")
+                check(second.accessibilityHelp() == nil, "an undescribed reward borrowed another exit's help")
                 check(NSApp.sendAction(action, to: second.target, from: second)
                     && model.selectedWorldExitToken == "fixture-exit:2", "native Current Exit choice did not navigate locally")
+                host.layoutSubtreeIfNeeded()
+                pump(0.10)
+                check(currentPopup(host)?.accessibilityHelp() == nil, "closed help outlived its selected reward")
                 guard let firstAction = first.action else { fail("first Current Exit choice has no action") }
                 check(NSApp.sendAction(firstAction, to: first.target, from: first)
                     && model.selectedWorldExitToken == "fixture-exit:1", "first Current Exit choice could not be restored")
