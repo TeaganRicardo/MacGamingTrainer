@@ -268,7 +268,7 @@ package enum HadesCheatCatalog {
             TrainerCheatDefinition(
                 id: "openSellTraits",
                 kind: .oneShot,
-                label: .key("hades.purgingPool"),
+                label: .key("hades.shortcut.openPurgingPool"),
                 icon: HadesCheatIcon.purge,
                 action: TrainerCheatActionSpec(command: "open_sell_traits"),
                 shortcutID: "openSellTraits"

@@ -390,6 +390,7 @@ struct HadesTrainerView: View {
             let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
             TrainerCheatOneShotRow(
                 definition: definition,
+                title: .key("hades.purgingPool"),
                 tint: model.canOpenSellTraitsAction ? theme.accent : theme.inactive,
                 emphasized: model.canOpenSellTraitsAction
             ) {

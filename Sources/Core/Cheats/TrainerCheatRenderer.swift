@@ -129,6 +129,7 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
 package struct TrainerCheatOneShotRow<Badge: View, ActionButton: View>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let definition: TrainerCheatDefinition
+    let title: TrainerCheatLabel?
     let tint: Color
     let emphasized: Bool
     let opacity: Double
@@ -137,6 +138,7 @@ package struct TrainerCheatOneShotRow<Badge: View, ActionButton: View>: View {
 
     package init(
         definition: TrainerCheatDefinition,
+        title: TrainerCheatLabel? = nil,
         tint: Color,
         emphasized: Bool = false,
         opacity: Double = 1,
@@ -144,6 +146,7 @@ package struct TrainerCheatOneShotRow<Badge: View, ActionButton: View>: View {
         @ViewBuilder actionButton: () -> ActionButton
     ) {
         self.definition = definition
+        self.title = title
         self.tint = tint
         self.emphasized = emphasized
         self.opacity = opacity
@@ -153,7 +156,7 @@ package struct TrainerCheatOneShotRow<Badge: View, ActionButton: View>: View {
 
     package var body: some View {
         TrainerLabeledControlRow(
-            title: definition.label.resolve(using: localization),
+            title: (title ?? definition.label).resolve(using: localization),
             icon: definition.icon,
             tint: tint,
             emphasized: emphasized,
