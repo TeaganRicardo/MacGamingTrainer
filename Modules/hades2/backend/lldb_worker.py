@@ -123,6 +123,8 @@ class Hades2LLDBWorker:
             if not isinstance(executable, str) or not executable:
                 raise ValueError("transport.prewarm requires a non-empty executable path")
             return self.transport.prewarm(executable)
+        if method == "transport.wait_for_prewarm":
+            return self.transport.wait_for_prewarm()
         if method == "transport.bootstrap_mailbox":
             pid = params.get("pid")
             socket_path = params.get("socketPath")

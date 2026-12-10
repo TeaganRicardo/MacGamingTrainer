@@ -332,6 +332,9 @@ class _LLDBWorkerClient:
             self.call("transport.close")
             self._semantic_terminal_error = None
         # Never respawn a dead worker or send cleanup over an untrusted IPC seam.
+        self.close_without_request()
+
+    def close_without_request(self):
         self._sidecar.close()
         self._hello_complete = False
         self._initial_attach_reply_lost = False
@@ -373,6 +376,7 @@ class Hades2LuaTransport:
         self._direct_lifetime = None
         self._bootstrap_guard = None
         self._prewarm_requested = False
+        self._prewarm_pending = False
 
     def prewarm(self, pid, executable):
         """Start the LLDB worker early so it parses the game's images before Connect stops the game."""
@@ -383,12 +387,26 @@ class Hades2LuaTransport:
             return  # The game already carries the native mailbox, so Connect will not attach LLDB.
         self._prewarm_requested = True
         try:
-            self._call("transport.prewarm", {"executable": str(executable)})
+            self._prewarm_pending = self._call("transport.prewarm", {"executable": str(executable)}) is True
         except AdapterError:
-            # Nothing was attached. Connect starts a fresh worker and reports its own failure.
-            self._worker.close()
-            self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
+            self._discard_prewarm_worker()
             raise
+
+    def _discard_prewarm_worker(self):
+        # This worker has not received a request that could attach to the game.
+        self._worker.close_without_request()
+        self._worker = _LLDBWorkerClient(on_state=self._adopt_state)
+        self._prewarm_pending = False
+
+    def _finish_prewarm(self):
+        try:
+            ready, _ = self._worker.call("transport.wait_for_prewarm", allow_start=False)
+        except AdapterError:
+            ready = False
+        if ready is True:
+            self._prewarm_pending = False
+        else:
+            self._discard_prewarm_worker()
 
     def set_bootstrap_guard(self, guard):
         self._bootstrap_guard = guard
@@ -419,6 +437,9 @@ class Hades2LuaTransport:
         self.last_mailbox_profile = dict(mailbox) if isinstance(mailbox, dict) else {}
 
     def _call(self, method, params=None, *, allow_start=True):
+        if method in _ATTACHING_METHODS and self._prewarm_pending:
+            # Resolve the read-only prewarm before publishing a native attachment request.
+            self._finish_prewarm()
         result, _ = self._worker.call(method, params, allow_start=allow_start)
         return result
 
@@ -669,6 +690,9 @@ class Hades2LuaTransport:
         )
 
     def close(self):
+        if self._prewarm_pending:
+            self._worker.close_without_request()
+            self._prewarm_pending = False
         if self._direct_client is not None:
             self.detach()
         owns_cleanup = self.pid is not None or self.cleanup_pending or self.pending_resume_pid is not None

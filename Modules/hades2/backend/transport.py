@@ -119,6 +119,15 @@ class Hades2LuaTransport:
         self._prewarm.start()
         return True
 
+    def wait_for_prewarm(self):
+        prewarm = getattr(self, '_prewarm', None)
+        if prewarm is None:
+            return True
+        started = time.monotonic()
+        prewarm.join(LLDB_PREWARM_WAIT_SECONDS)
+        self.last_prewarm_profile['wait'] = time.monotonic() - started
+        return not prewarm.is_alive()
+
     def attach(self, pid, *, resume_process=True, expected_identity=None):
         if self.cleanup_pending:
             self.detach()
@@ -133,10 +142,13 @@ class Hades2LuaTransport:
 
         prewarm = getattr(self, '_prewarm', None)
         if prewarm is not None:
-            phase = time.monotonic()
-            # Waiting here does not pause the game; the attach below does.
-            prewarm.join(LLDB_PREWARM_WAIT_SECONDS)
-            profile['prewarmWait'] = time.monotonic() - phase
+            if prewarm.is_alive() and not self.wait_for_prewarm():
+                raise TransportError(
+                    'debugger_unavailable',
+                    'hades2.error.debuggerUnavailable',
+                    diagnostic='LLDB is still prewarming debug symbols',
+                )
+            profile['prewarmWait'] = self.last_prewarm_profile.get('wait', 0.0)
             profile['prewarmModules'] = self.last_prewarm_profile.get('modules', 0)
             profile['prewarmSeconds'] = self.last_prewarm_profile.get('seconds', 0.0)
 
@@ -944,6 +956,11 @@ class Hades2LuaTransport:
         self._clear_cleanup_state()
 
     def close(self):
+        prewarm = getattr(self, '_prewarm', None)
+        if prewarm is not None:
+            # The host can terminate a worker that has only received prewarm requests.
+            # If EOF comes first, wait before destroying the debugger used by CreateTarget.
+            prewarm.join()
         # A failed detach or SIGCONT handoff is still owned by this worker;
         # only destroy the debugger once all release stages have succeeded.
         self.detach()

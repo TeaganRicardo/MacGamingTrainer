@@ -111,6 +111,41 @@ assert worker.last_attach_profile["prewarmModules"] == 514
 assert worker.last_attach_profile["prewarmWait"] >= 0.0
 assert worker.prewarm(EXECUTABLE) is False, "a worker parses the game image only once"
 
+# A blocked parser keeps exclusive use of its debugger, even at timeout and shutdown.
+release.clear()
+prewarm_done.clear()
+worker._prewarm = None
+assert worker.prewarm(EXECUTABLE) is True
+with patch("games.hades2.transport.LLDB_PREWARM_WAIT_SECONDS", 0):
+    assert worker.wait_for_prewarm() is False
+    try:
+        worker.attach(4242)
+    except TransportError as error:
+        assert error.code == "debugger_unavailable", error.code
+    else:
+        raise AssertionError("attach entered a debugger still prewarming")
+assert calls.count(("",)) == 1, calls
+destroyed = []
+
+
+def destroy(debugger):
+    destroyed.append((debugger, prewarm_done.is_set()))
+
+
+fake_lldb.SBDebugger = types.SimpleNamespace(Destroy=destroy)
+old_debugger = worker.debugger
+closing = threading.Thread(target=worker.close)
+closing.start()
+try:
+    closing.join(0.05)
+    assert closing.is_alive(), "close returned before the parse thread was released"
+    assert destroyed == [], destroyed
+finally:
+    release.set()
+    closing.join(2)
+assert not closing.is_alive()
+assert destroyed == [(old_debugger, True)] and worker.debugger is None
+
 
 # 2) The Host-side transport starts the worker for one prewarm per worker lifetime.
 class FakeSidecar:
@@ -141,8 +176,8 @@ def hello():
     return {"id": "hello", "result": {"protocolVersion": 1}}
 
 
-def ok(**state):
-    return {"id": "reply", "result": True, "state": dict(RELEASED, **state)}
+def ok(result=True, **state):
+    return {"id": "reply", "result": result, "state": dict(RELEASED, **state)}
 
 
 def make_transport(*sidecars):
@@ -155,11 +190,34 @@ def make_transport(*sidecars):
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-prewarm-") as home:
     socket_path = Path(home) / "mgt-r-h2-4242.sock"
     with patch.object(transport_client, "rendezvous_socket_path", return_value=socket_path):
-        sidecar = FakeSidecar([hello(), ok()])
+        sidecar = FakeSidecar([hello(), ok(), ok(), ok(pid=4242)])
         transport, _ = make_transport(sidecar)
         transport.prewarm(4242, EXECUTABLE)
         transport.prewarm(4242, EXECUTABLE)
         assert sidecar.calls == [("hello", {}), ("transport.prewarm", {"executable": EXECUTABLE})]
+        transport.attach(4242)
+        assert sidecar.calls[-2:] == [("transport.wait_for_prewarm", {}), ("transport.attach", {"pid": 4242})]
+
+        # Timeout or reply loss on the read-only wait retires the worker before attach.
+        for response in (ok(False), SidecarTerminalError("worker exited during wait")):
+            blocked = FakeSidecar([hello(), ok(), response])
+            fresh = FakeSidecar([hello(), ok(pid=4242)])
+            with patch.object(_LLDBWorkerClient, "_make_sidecar", side_effect=[blocked, fresh]):
+                transport = Hades2LuaTransport()
+                transport.prewarm(4242, EXECUTABLE)
+                transport.attach(4242)
+            assert not blocked.started
+            assert blocked.calls[-1] == ("transport.wait_for_prewarm", {})
+            assert transport.pid == 4242
+            assert fresh.calls == [("hello", {}), ("transport.attach", {"pid": 4242})]
+
+        # Quit can retire a worker that has received no attach request without waiting on LLDB.
+        closing_sidecar = FakeSidecar([hello(), ok()])
+        transport, _ = make_transport(closing_sidecar)
+        transport.prewarm(4242, EXECUTABLE)
+        transport.close()
+        assert not closing_sidecar.started
+        assert closing_sidecar.calls == [("hello", {}), ("transport.prewarm", {"executable": EXECUTABLE})]
 
         # A game that already carries the native mailbox connects without LLDB.
         socket_path.touch()
