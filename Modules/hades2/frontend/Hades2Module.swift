@@ -60,6 +60,7 @@ struct Hades2GameModule: TrainerGameModule {
                         icon: entry.icon,
                         sectionID: entry.section.id,
                         isAvailable: reason == nil,
+                        canNavigate: true,
                         unavailableReason: reason,
                         onNavigate: {
                             model.showWorkbenchSection(entry.section)
@@ -132,10 +133,9 @@ private extension Hades2WorkbenchEntry {
                 return unavailable(model.canGenerateChaosGate,
                     reason: target?.reason ?? (target == nil ? "hades2.chaosGate.unavailable.scene" : nil))
             case .applyWorldExit:
-                return unavailable(model.canSelectWorldExit, reason: "hades2.worldActions.noExit")
+                return model.selectedWorldExitActionUnavailable.map { localization.string($0) }
             case .applyNextOccurrence:
-                return unavailable(model.canSelectWorldOccurrenceTarget || model.occurrenceActionAvailable,
-                    reason: "hades2.error.worldActionUnavailable")
+                return model.occurrenceActionUnavailable.map { localization.string($0) }
             case .spawnOlympian, .spawnPickup:
                 let selection = shortcut == .spawnOlympian ? model.selectedOlympianReward : model.selectedPickupReward
                 return unavailable(model.canSpawnBoon(selection))
@@ -149,7 +149,7 @@ private extension Hades2WorkbenchEntry {
                 return unavailable(model.canAcquireSelectedChaosPair,
                     reason: "hades2.error.chaosExactUnavailable")
             case .openSellTraits:
-                return unavailable(model.canOpenSellTraits, reason: "hades2.error.sellNeedsTraitOwner")
+                return model.openSellTraitsUnavailable.map { localization.string($0) }
             case .disableAll:
                 return unavailable(model.canDisableAll)
             default:
