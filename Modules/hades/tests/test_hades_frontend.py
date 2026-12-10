@@ -569,6 +569,7 @@ for line in sys.stdin:
 HARNESS = r"""
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
@@ -1384,7 +1385,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let mapping = TrainerTimeWarpRow.defaultMapping
             let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
             func holdDrag(to position: Double) -> () -> Void {
-                let binding = HadesTrainerView(model: model).gameSpeedSliderValue
+                let binding = HadesCommonControlsSection(model: model).gameSpeedSliderValue
                 var drag = TrainerSliderDrag()
                 let current = mapping.position(for: model.number(.gameSpeed))
                 let pointer = geometry.x(at: position)
@@ -1484,7 +1485,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(!model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 3
                   && model.healthLocked && model.moneyLocked && model.rerollsLocked
                   && model.boonRarityTarget == "Epic" && model.number(.gameSpeed) == 2.5
-                  && model.features[speedKey]?.actualNumber == nil,
+                  && model.observedFeature(.gameSpeed)?.actualNumber == nil,
                   "late detached reply discarded acknowledged Hades preferences")
 
             var liveReply = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
@@ -1499,12 +1500,12 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(!model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 3
                   && model.healthLocked && model.moneyLocked && model.rerollsLocked && model.boonRarityTarget == "Epic",
                   "late live reply overwrote Hades preferences with resident state")
-            check(model.features[speedKey] == .gameSpeed(
+            check(model.observedFeature(.gameSpeed) == .gameSpeed(
                 desired: 3.5, actual: nil, active: nil, errorPresentation: nil, errorArguments: []
             ), "late live reply lost the desired speed or published the retired process's speed observation")
             check(!model.connected && !model.heroReady && !model.invincible && !model.canMutate && model.target == nil
                   && model.health == nil && model.resources.isEmpty && model.world == nil
-                  && model.activeFeatures.isEmpty && model.dormantFeatures.isEmpty,
+                  && HadesFeature.allCases.allSatisfy { !model.isActive($0) && !model.isDormant($0) },
                   "late live reply restored the retired hero or its observations")
 
             model.applyStaleBackendPayload([
@@ -1530,9 +1531,10 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let currentFeedback = model.feedback?.id
             model.applyStaleBackendPayload(liveReply)
             check(model.connected && model.heroReady && model.health == 75 && model.target?.heroId == "run:hero:replacement"
-                  && model.activeFeatures == ["infiniteHealth": true] && model.dormantFeatures == ["infiniteAmmo": true],
+                  && HadesFeature.allCases.filter(model.isActive) == [.infiniteHealth]
+                  && HadesFeature.allCases.filter(model.isDormant) == [.infiniteAmmo],
                   "a mismatched PID discarded the verified replacement observation")
-            check(model.features[speedKey] == .gameSpeed(
+            check(model.observedFeature(.gameSpeed) == .gameSpeed(
                 desired: 3.5, actual: 1, active: false, errorPresentation: "host.timeWarp.error.setFailed",
                 errorArguments: ["current"]
             ), "a mismatched PID discarded current speed evidence or reported retired-process evidence")
@@ -1745,10 +1747,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let stateBeforeExit = try Data(contentsOf: stateURL)
             let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
             let release = folder.appendingPathComponent("release-pre-reset-receipt")
-            var restoredOldRecovery = false
-            let recoveryChanges = model.$recoveryText.sink { token in
-                if token != nil { restoredOldRecovery = true }
-            }
             try setConnection(false, heroReady: false)
             model.refreshFromHost()
             wait("detached before the replacement connect") { !model.connected && !model.busy }
@@ -1771,13 +1769,19 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 $0["pid"] = nil
                 $0["status"] = "not_running"
             }
+            @MainActor final class RecoveryProbe { var changed = false }
+            let recoveryProbe = RecoveryProbe()
+            // The initial value is already nil; any observed transition would
+            // mean a stale recovery surfaced, even if it cleared immediately.
+            withObservationTracking {
+                _ = model.recoveryText
+            } onChange: {
+                MainActor.assumeIsolated { recoveryProbe.changed = true }
+            }
             try Data().write(to: release)
             wait("retired error and the automatic exit refresh settled") { !model.busy }
-            withExtendedLifetime(recoveryChanges) {
-                check(!restoredOldRecovery && model.recoveryText == nil,
-                      "a recovery-only error from the exited target restored Restart Required")
-            }
-            recoveryChanges.cancel()
+            check(!recoveryProbe.changed && model.recoveryText == nil,
+                  "a recovery-only error from the exited target restored Restart Required")
             try FileManager.default.removeItem(at: captured)
             try FileManager.default.removeItem(at: release)
             try stateBeforeExit.write(to: stateURL, options: .atomic)
@@ -2161,12 +2165,12 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try Data().write(to: releaseStatus)
             wait("explicit disconnect reply completed") { !model.busy }
             check(!model.connected && model.status == "disconnected"
-                  && model.features[HadesFeature.gameSpeed.rawValue] == .gameSpeed(
+                  && model.observedFeature(.gameSpeed) == .gameSpeed(
                     desired: 1, actual: 1, active: false, errorPresentation: nil, errorArguments: []
                   ),
                   "the native reset discarded the player's verified Disconnect or its reset acknowledgment: " +
                   "connected=\(model.connected), status=\(model.status), " +
-                  "speed=\(String(describing: model.features[HadesFeature.gameSpeed.rawValue]))")
+                  "speed=\(String(describing: model.observedFeature(.gameSpeed)))")
             model.refreshFromHost()
             wait("restore model-control fixture after disconnect") { !model.busy && model.canMutate }
             try setFixtureError("host.timeWarp.error.verifyFailed", code: "time_warp_verify_failed")
@@ -2255,7 +2259,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             wait("load_profile reply") { !model.busy }
             check((commands().last { $0["command"] as? String == "load_profile" }?["params"] as? [String: Any])?["name"] as? String == "Fixture",
                   "feature profile lost its game-owned command/name")
-            check(model.features["invincibility"] == .boolean(true) && model.features["damageMultiplier"] == .number(2),
+            check(model.observedFeature(.invincibility) == .boolean(true) && model.observedFeature(.damageMultiplier) == .number(2),
                   "feature decoding failed")
             let ammoDuo = model.catalog.first { $0.id == "AmmoBoltTrait" }!
             check(ammoDuo.sourceGroup(language: "en") == "Duo" && ammoDuo.matches("Zeus 闪电"),
@@ -2428,7 +2432,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 1, processIdentifier: nil))
             check(!model.connected && !model.heroReady && model.boonRarityTarget == "Epic"
                   && abs(model.number(.gameSpeed) - retainedSpeed) < 0.0001
-                  && model.features[HadesFeature.gameSpeed.rawValue]?.actualNumber == nil,
+                  && model.observedFeature(.gameSpeed)?.actualNumber == nil,
                   "target loss erased desired state or kept speed observation")
             model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 2, processIdentifier: 42))
             model.refreshFromHost()

@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesEffectLifecycleControls: View {
-    @ObservedObject var model: HadesTrainerModel
+    let model: HadesTrainerModel
     let trait: HadesCurrentTrait
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
