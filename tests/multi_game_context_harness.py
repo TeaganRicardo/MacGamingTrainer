@@ -229,7 +229,7 @@ func navigationPump(_ seconds: TimeInterval) {
         wait { first.enabled && !first.busy }
         var pids: [String: Int] = [:]
         func recordPID(_ session: TrainerBackendSession, _ key: String) {
-            session.send("status", operation: "test", reply: { reply in pids[key] = reply.result?["pid"] as? Int })
+            session.send("status", operation: "test", reply: { reply in pids[key] = reply.result?["workerPID"] as? Int })
         }
         recordPID(firstSession, "first")
         recordPID(secondSession, "second")
@@ -433,7 +433,10 @@ def run_context_journey(*, state_only=True):
                 "import os\n"
                 + adapter.read_text()
                 .replace("referenceFixture.", word.lower() + "Fixture.")
-                .replace("'enabled': self.enabled}", "'enabled': self.enabled, 'pid': os.getpid()}")
+                .replace(
+                    "        if command == 'status':\n            return self._state_payload()\n",
+                    "        if command == 'status':\n            return self._state_payload(workerPID=os.getpid())\n",
+                )
                 .replace(
                     "        if command == 'disable_all':\n            self.enabled = False\n",
                     "        if command == 'disable_all':\n            self.enabled = False\n"
@@ -502,11 +505,14 @@ def run_context_journey(*, state_only=True):
                     "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n        stalePayloads += 1\n",
                 )
                 .replace(
-                    "    func setEnabled(_ value: Bool)",
-                    "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
+                    "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }",
                     "    var targetLifetimes: [TrainerTargetObservation] = []\n"
                     "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
-                    "        targetLifetimes.append(observation)\n    }\n"
+                    "        diagnostics = []\n        targetLifetimes.append(observation)\n    }",
+                )
+                .replace(
+                    "    func setEnabled(_ value: Bool)",
+                    "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
                     "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
                     "    var resetSettingsOnQuit = false\n"
                     "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
