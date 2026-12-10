@@ -239,14 +239,15 @@ final class ReferenceFixtureModel: TrainerHostModel {
         return nil
     }
 
-    var featureUnavailableKey: String? {
-        if let backendActionUnavailableKey { return backendActionUnavailableKey }
-        if backendStatus.requiresTargetRestart,
-           ReferenceFixtureCommand.setEnabled.requiresTrustedTarget(connected: connected) {
-            return "host.backend.error.targetRestartRequired"
-        }
-        return nil
+    /// Core answers from the command contract for the backend, target
+    /// ownership and an unknown outcome. The module adds its own request lane.
+    /// A control, its shortcut and its search result all read this.
+    func unavailableReason(_ command: ReferenceFixtureCommand) -> TrainerTextToken? {
+        backendStatus.admissionIssue(for: command, connected: connected)
+            ?? (busy ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
     }
+
+    var featureUnavailableReason: TrainerTextToken? { unavailableReason(.setEnabled) }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
         guard let sampleIssueArgument else { return [] }
@@ -299,7 +300,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
         let supported = cheat.id == ReferenceFixtureCheats.sampleFeature.id
         let observedEnabled = supported && enabled
-        let unavailableReason = featureUnavailableKey.map { TrainerTextToken(key: $0) }
+        let unavailableReason = featureUnavailableReason
         return TrainerFeaturePresentation(
             enabled: observedEnabled,
             supported: supported,
@@ -319,7 +320,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func disableAll() {
-        guard hostActionsEnabled else { return }
+        guard unavailableReason(.disableAll) == nil else { return }
         send(.disableAll, operation: "host.disableAll")
     }
 
@@ -336,6 +337,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func loadProfile(_ name: String) {
+        guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
         send(.loadProfile(name: name), operation: "referenceFixture.profile.load")
     }
@@ -433,7 +435,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         }
         switch action {
         case .toggleFeature:
-            guard featureUnavailableKey == nil else { return }
+            guard featureUnavailableReason == nil else { return }
             setEnabled(!enabled)
         case .disableAll:
             disableAll()
@@ -449,12 +451,11 @@ final class ReferenceFixtureModel: TrainerHostModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         backendSession.send(
-            request.command.rawValue,
+            request.command,
+            connected: connected,
             params: request.params,
             operation: operation,
             announceSuccess: announceSuccess,
-            timeout: request.command.timeout,
-            requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected),
             started: started,
             reply: reply,
             completion: completion
@@ -699,6 +700,7 @@ private struct ReferenceFixtureProfileManagerView: View {
             entries: model.profiles,
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
+            loadEnabled: model.unavailableReason(.loadProfile) == nil,
             warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: errorText,
             actions: .init(
@@ -772,7 +774,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             emptyLabelKey: "referenceFixture.search.empty"
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let featureUnavailableKey = model.featureUnavailableKey
+            let featureUnavailableReason = model.featureUnavailableReason
             let diagnosticsUnavailableKey = model.backendActionUnavailableKey
             let values = ReferenceFixtureWorkbenchSection.values
             let common = ReferenceFixtureWorkbenchSection.common
@@ -795,8 +797,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     detail: localization.string(common.titleKey),
                     icon: cheat.icon,
                     sectionID: common.id,
-                    isAvailable: featureUnavailableKey == nil,
-                    unavailableReason: featureUnavailableKey.map { localization.string($0) },
+                    isAvailable: featureUnavailableReason == nil,
+                    unavailableReason: featureUnavailableReason.map { localization.string($0) },
                     onNavigate: {}
                 )
             }
@@ -848,7 +850,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             disableAll: .init(
                 .disableAll,
                 localization: localization,
-                enabled: canStartBackendAction,
+                enabled: { model.unavailableReason(.disableAll) == nil },
                 action: model.disableAll
             ),
             profiles: .init(

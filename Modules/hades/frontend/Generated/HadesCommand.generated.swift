@@ -1,7 +1,8 @@
 // Generated from games.hades.command_contract. Do not edit.
 import Foundation
+import TrainerCore
 
-enum HadesCommand: String {
+enum HadesCommand: String, TrainerCommandContract {
     case status = "status"
     case observeStatus = "observe_status"
     case reloadPreferences = "reload_preferences"
@@ -87,6 +88,13 @@ enum HadesCommand: String {
     var supportsOfflineIntent: Bool {
         switch self {
         case .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
+        default: return false
+        }
+    }
+
+    var requiresTargetOwnership: Bool {
+        switch self {
+        case .reloadPreferences, .launch, .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
         default: return false
         }
     }

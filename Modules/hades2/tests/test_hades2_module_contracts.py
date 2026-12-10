@@ -282,6 +282,9 @@ precondition(!Hades2Command.saveEditorApply.requiresTrustedTarget(connected: tru
 precondition(Hades2Command.spawnReward.requiresTrustedTarget(connected: false))
 precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: true))
 precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: false))
+precondition(Hades2Command.launch.requiresTargetOwnership && Hades2Command.reloadPreferences.requiresTargetOwnership)
+precondition(Hades2Command.setDesired.requiresTargetOwnership && Hades2Command.loadProfile.requiresTargetOwnership)
+precondition(!Hades2Command.diagnostics.requiresTargetOwnership && !Hades2Command.spawnReward.requiresTargetOwnership)
 
 let rarityReq = Hades2Request.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: false)
 precondition(rarityReq.params["multiplier"] == nil)

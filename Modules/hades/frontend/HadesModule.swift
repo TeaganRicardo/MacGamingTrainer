@@ -1493,12 +1493,8 @@ final class HadesTrainerModel: ObservableObject, TrainerHostModel {
         let observationID = observesResources ? UUID() : nil
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
-        session.send(request.command.rawValue, params: payload, operation: operation,
+        session.send(request.command, connected: connected, params: payload, operation: operation,
                      announceSuccess: announceSuccess && !expectedPending,
-                     timeout: request.command.timeout,
-                     requiresTrustedTarget: needsTrustedTarget,
-                     requiresTargetOwnership: request.command == .launch
-                         || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
                      started: { [weak self] in
                          if let observationID { self?.activeResourceStatusRequestID = observationID }
                      },

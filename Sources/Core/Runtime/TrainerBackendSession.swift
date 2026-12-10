@@ -1,11 +1,22 @@
 import Foundation
 
+/// A module's generated Host command enum. Its command contract, not each call
+/// site, decides what a command needs before it may be sent.
+package protocol TrainerCommandContract: RawRepresentable where RawValue == String {
+    var timeout: TimeInterval { get }
+    /// Only the Host that owns the target may send it.
+    var requiresTargetOwnership: Bool { get }
+    func requiresTrustedTarget(connected: Bool) -> Bool
+}
+
 package struct TrainerBackendStatus: Equatable {
     package var backendAvailable = false
     package var backendProtocolVersion: Int?
     package var backendModuleProtocolVersion: Int?
     package var protocolCompatible = true
     package var requiresTargetRestart = false
+    /// Why another Host instance owns this game's target, if one does.
+    package var targetOwnershipIssue: TrainerTextToken?
     package var busy = false
     /// Language-neutral operation identity shown while a request is in flight.
     package var operation = TrainerTextToken(key: "")
@@ -18,6 +29,22 @@ package struct TrainerBackendStatus: Equatable {
     package var isStartFailure: Bool { errorCode == "backend_start_failed" }
 
     package init() {}
+
+    /// Why the session would not run `command` now, or nil when it would. A
+    /// control, its shortcut and its search result read this from the
+    /// module's observed status, so they agree with each other and with
+    /// `TrainerBackendSession.send`. The module adds its own request lane and
+    /// game readiness.
+    package func admissionIssue(
+        for command: some TrainerCommandContract, connected: Bool
+    ) -> TrainerTextToken? {
+        guard protocolCompatible else { return TrainerTextToken(key: "host.backend.error.protocolMismatch") }
+        guard backendAvailable else { return TrainerTextToken(key: "host.backend.error.unavailable") }
+        let trusted = command.requiresTrustedTarget(connected: connected)
+        if trusted || command.requiresTargetOwnership, let targetOwnershipIssue { return targetOwnershipIssue }
+        if trusted && requiresTargetRestart { return TrainerTextToken(key: "host.backend.error.targetRestartRequired") }
+        return nil
+    }
 }
 
 /// Backend lifecycle recovery lives here instead of in a game module. An
@@ -38,7 +65,9 @@ package final class TrainerBackendSession {
     private let client: BackendClient
     private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     private var targetOwnership: TrainerTargetOwnership?
-    package private(set) var targetOwnershipIssue: TrainerTextToken?
+    package private(set) var targetOwnershipIssue: TrainerTextToken? {
+        didSet { if status.targetOwnershipIssue != targetOwnershipIssue { updateStatus { _ in } } }
+    }
     package var hasTargetOwnership: Bool { targetOwnershipIssue == nil }
     private var status = TrainerBackendStatus()
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
@@ -153,6 +182,40 @@ package final class TrainerBackendSession {
             publishStartupFailure(error, log: log)
             throw error
         }
+    }
+
+    /// Sends a module command with the target trust and ownership its contract
+    /// declares, the same rules `TrainerBackendStatus.admissionIssue` reports.
+    package func send<Command: TrainerCommandContract>(
+        _ command: Command,
+        connected: Bool,
+        params: [String: Any] = [:],
+        operation: String,
+        operationArguments: [String] = [],
+        coalesceKey: String? = nil,
+        announceSuccess: Bool = true,
+        requiresCurrentTargetObservationForDispatch: Bool = true,
+        started: (() -> Void)? = nil,
+        reply: ((BackendReply) -> Void)? = nil,
+        failed: ((BackendFailure) -> Void)? = nil,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        send(
+            command.rawValue,
+            params: params,
+            operation: operation,
+            operationArguments: operationArguments,
+            coalesceKey: coalesceKey,
+            announceSuccess: announceSuccess,
+            timeout: command.timeout,
+            requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
+            requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
+            requiresTargetOwnership: command.requiresTargetOwnership,
+            started: started,
+            reply: reply,
+            failed: failed,
+            completion: completion
+        )
     }
 
     package func send(
@@ -581,6 +644,7 @@ package final class TrainerBackendSession {
     private func setStatus(_ value: TrainerBackendStatus) {
         var next = value
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID
+        next.targetOwnershipIssue = targetOwnershipIssue
         if let uncertainFailure {
             next.errorCode = "outcome_unknown"
             next.error = uncertainFailure.code == "outcome_unknown" ? uncertainFailure.presentation :

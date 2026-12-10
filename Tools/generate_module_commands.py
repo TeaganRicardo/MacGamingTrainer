@@ -69,9 +69,11 @@ def load_command_rows(metadata_ref: str, manifest: BuildManifest) -> list[dict]:
             raise ManifestError(f"{metadata_ref}.{name} has invalid timeoutSeconds: {timeout!r}")
         trusted = row.get("requiresTrustedTarget")
         offline = row.get("supportsOfflineIntent")
-        if type(trusted) is not bool or type(offline) is not bool:
+        owner = row.get("requiresTargetOwnership")
+        if type(trusted) is not bool or type(offline) is not bool or type(owner) is not bool:
             raise ManifestError(
-                f"{metadata_ref}.{name} requires boolean requiresTrustedTarget and supportsOfflineIntent."
+                f"{metadata_ref}.{name} requires boolean requiresTrustedTarget, supportsOfflineIntent"
+                " and requiresTargetOwnership."
             )
         if offline and not trusted:
             raise ManifestError(
@@ -79,6 +81,22 @@ def load_command_rows(metadata_ref: str, manifest: BuildManifest) -> list[dict]:
             )
         validated.append(row)
     return validated
+
+
+def _flag_property(signature: str, matching: list[str], total: int, value: bool) -> list[str]:
+    """A Bool property that is `value` for the `matching` cases and the opposite otherwise."""
+    literal, other = ("true", "false") if value else ("false", "true")
+    if len(matching) in (0, total):
+        return ["", f"    {signature} {{", f"        return {literal if matching else other}", "    }"]
+    return [
+        "",
+        f"    {signature} {{",
+        "        switch self {",
+        f"        case {', '.join(matching)}: return {literal}",
+        f"        default: return {other}",
+        "        }",
+        "    }",
+    ]
 
 
 def render_commands(game_id: str) -> str:
@@ -93,8 +111,9 @@ def render_commands(game_id: str) -> str:
     lines = [
         f"// Generated from {module_ref}. Do not edit.",
         "import Foundation",
+        "import TrainerCore",
         "",
-        f"enum {spec.enum_name}: String {{",
+        f"enum {spec.enum_name}: String, TrainerCommandContract {{",
     ]
     for row in rows:
         lines.append(f'    case {swift_case(row["name"])} = "{row["name"]}"')
@@ -129,69 +148,16 @@ def render_commands(game_id: str) -> str:
             ]
         )
 
-    offline_cases = [f".{swift_case(row['name'])}" for row in rows if row["supportsOfflineIntent"]]
-    if not offline_cases:
-        lines.extend(
-            [
-                "",
-                "    var supportsOfflineIntent: Bool {",
-                "        return false",
-                "    }",
-            ]
-        )
-    elif len(offline_cases) == len(rows):
-        lines.extend(
-            [
-                "",
-                "    var supportsOfflineIntent: Bool {",
-                "        return true",
-                "    }",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                "",
-                "    var supportsOfflineIntent: Bool {",
-                "        switch self {",
-                f"        case {', '.join(offline_cases)}: return true",
-                "        default: return false",
-                "        }",
-                "    }",
-            ]
-        )
+    def cases(flag: str, value: bool) -> list[str]:
+        return [f".{swift_case(row['name'])}" for row in rows if row[flag] is value]
 
-    untrusted_cases = [f".{swift_case(row['name'])}" for row in rows if not row["requiresTrustedTarget"]]
-    if not untrusted_cases:
-        lines.extend(
-            [
-                "",
-                "    private var baseRequiresTrustedTarget: Bool {",
-                "        return true",
-                "    }",
-            ]
-        )
-    elif len(untrusted_cases) == len(rows):
-        lines.extend(
-            [
-                "",
-                "    private var baseRequiresTrustedTarget: Bool {",
-                "        return false",
-                "    }",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                "",
-                "    private var baseRequiresTrustedTarget: Bool {",
-                "        switch self {",
-                f"        case {', '.join(untrusted_cases)}: return false",
-                "        default: return true",
-                "        }",
-                "    }",
-            ]
-        )
+    lines += _flag_property("var supportsOfflineIntent: Bool", cases("supportsOfflineIntent", True), len(rows), True)
+    lines += _flag_property(
+        "var requiresTargetOwnership: Bool", cases("requiresTargetOwnership", True), len(rows), True
+    )
+    lines += _flag_property(
+        "private var baseRequiresTrustedTarget: Bool", cases("requiresTrustedTarget", False), len(rows), False
+    )
 
     lines.extend(
         [

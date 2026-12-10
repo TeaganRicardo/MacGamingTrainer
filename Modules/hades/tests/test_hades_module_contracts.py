@@ -83,6 +83,9 @@ precondition(!HadesCommand.saveEditorOpen.requiresTrustedTarget(connected: true)
 precondition(HadesCommand.addTrait.requiresTrustedTarget(connected: false))
 precondition(HadesCommand.connect.timeout == 190.0)
 precondition(HadesCommand.launch.timeout > 32.0)
+precondition(HadesCommand.launch.requiresTargetOwnership && HadesCommand.reloadPreferences.requiresTargetOwnership)
+precondition(HadesCommand.setFeature.requiresTargetOwnership && HadesCommand.loadProfile.requiresTargetOwnership)
+precondition(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.addTrait.requiresTargetOwnership)
 """,
 )
 

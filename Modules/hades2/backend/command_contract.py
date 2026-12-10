@@ -697,6 +697,7 @@ def _spec(
     reply_kind=None,
     trusted=True,
     offline=False,
+    owner=False,
 ):
     if inner is None:
         inner = MAILBOX_COMMAND_BUDGET_SECONDS if invoke is None else 0.0
@@ -710,6 +711,7 @@ def _spec(
         reply_kind=reply_kind or ("patch" if invoke is None else "independent"),
         trusted=trusted,
         offline=offline,
+        owner=owner,
     )
 
 
@@ -742,7 +744,7 @@ _COMMAND_SPECS = (
         invoke=lambda adapter, params: adapter.catalog(params.get("generation")),
         reply_kind="catalog",
     ),
-    _spec("reload_preferences", invoke=_direct("reload_preferences"), reply_kind="snapshot", trusted=False),
+    _spec("reload_preferences", invoke=_direct("reload_preferences"), reply_kind="snapshot", trusted=False, owner=True),
     _spec(
         "connect",
         timeout=CONNECT_OPERATION_BUDGET_SECONDS + CONNECT_ATTACH_HEADROOM_SECONDS,
@@ -764,6 +766,7 @@ _COMMAND_SPECS = (
         inner=LAUNCH_OPERATION_BUDGET_SECONDS,
         invoke=_launch,
         trusted=False,
+        owner=True,
     ),
     _spec(
         "disable_all",

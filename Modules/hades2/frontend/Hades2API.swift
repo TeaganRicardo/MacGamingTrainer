@@ -310,16 +310,13 @@ final class Hades2API {
         if let saveBaselineGeneration { params["baselineGeneration"] = saveBaselineGeneration }
         if let saveDraftEntryIDs { params["draftEntryIds"] = saveDraftEntryIDs }
         session.send(
-            request.command.rawValue,
+            request.command,
+            connected: runtimeConnected,
             params: params,
             operation: operation,
             operationArguments: operationArguments,
             announceSuccess: announceSuccess,
-            timeout: request.command.timeout,
-            requiresTrustedTarget: request.command.requiresTrustedTarget(connected: runtimeConnected),
             requiresCurrentTargetObservationForDispatch: request.command != .disconnect,
-            requiresTargetOwnership: request.command == .launch
-                || request.command == .reloadPreferences || request.command.supportsOfflineIntent,
             started: started,
             reply: reply,
             failed: failed,
