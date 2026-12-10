@@ -11,22 +11,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Tools'))
 sys.path.insert(0, str(ROOT / "tests"))
-from supported_build import supported_reference_directory
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 trainer_host = (ROOT / 'Sources/Core/Host/TrainerHost.swift').read_text()
 assert 'TrainerWorkbenchSearchField(' in trainer_host
 assert 'resultsPresented' not in trainer_host
 SWIFTC = shutil.which('swiftc')
 assert SWIFTC, 'swiftc required for workbench search behavior'
-reference = json.loads((supported_reference_directory('hades2')/'ui_terminology.json').read_text())
 labels = {}
-for language, term_field in [('zh-CN', 'value'), ('en', 'englishValue')]:
+for language in ('zh-CN', 'en'):
     entries = json.loads((ROOT/f'Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json').read_text())['entries']
     for key, value in entries.items():
-        def resolve(match):
-            group, identity = match.group(1).split('.', 1)
-            return reference[group][identity][term_field]
-        labels.setdefault(key, []).append(re.sub(r'\{term:([^}]+)\}', resolve, value))
+        labels.setdefault(key, []).append(value)
     host = (ROOT/f'Resources/Localization/{language}.lproj/Host.strings').read_text()
     for key, value in re.findall(r'^"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)";', host, re.M):
         labels.setdefault(key, []).append(json.loads('"'+value+'"'))
