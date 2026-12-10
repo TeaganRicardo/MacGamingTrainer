@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map  # noqa: E402
+from core.persistence import ProfileStore, VersionedDocumentStore, atomic_write_text, normalize_shortcut_map  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 
 
@@ -182,6 +182,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-stores-") as temporary:
     assert profiles.load("independent shortcut layout")["shortcuts"] == preserved_doc["shortcuts"]
     profiles.save("independent shortcut layout", {"x": 43}, versioned)
     assert profiles.load("independent shortcut layout")["shortcuts"] == versioned
+    # An external editor can migrate the protected shortcut subsection
+    # while our replacement is being staged. Do not put its old format back.
+    preserved_doc["shortcuts"] = future_layout_version
+    preserved_path.write_text(json.dumps(preserved_doc), encoding="utf-8")
+    external_doc = {**preserved_doc, "shortcuts": versioned, "settings": {"x": 44}}
+
+    def external_migration(path, text, **kwargs):
+        path.write_text(json.dumps(external_doc), encoding="utf-8")
+        atomic_write_text(path, text, **kwargs)
+
+    with patch("core.persistence.atomic_write_text", side_effect=external_migration):
+        try:
+            profiles.save("independent shortcut layout", {"x": 45}, versioned)
+        except ValueError as error:
+            assert str(error) == "shortcuts"
+        else:
+            raise AssertionError("Profile Save replaced an externally migrated shortcut layout")
+    assert json.loads(preserved_path.read_text(encoding="utf-8")) == external_doc
     profiles.delete("independent shortcut layout")
 
     invalid_display_path = profiles.path("future-display")

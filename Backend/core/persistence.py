@@ -770,7 +770,7 @@ class ProfileStore:
 
             def before_replace() -> None:
                 current = self._shortcut_payload_to_preserve(path, replacement_version)
-                if current is not None and json.dumps(current, sort_keys=True) != json.dumps(preserved, sort_keys=True):
+                if json.dumps(current, sort_keys=True) != json.dumps(preserved, sort_keys=True):
                     raise self._invalid_payload_input_error("shortcuts")
 
             atomic_write_text(path, self._serialize(document), before_replace=before_replace)
