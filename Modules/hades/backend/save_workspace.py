@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 from core.save_editor import CoreSaveWorkspace, paginate_owner_groups
+from core.save_resolution import SaveResolutionError
 from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveEligibility
 
 from .catalog import resource_catalog, trait_description, trait_names
@@ -296,7 +297,12 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
         defaults = []
         for item in sources:
             if item.relative_path == 'activeProfile':
-                _, raw = service.read_source_file(item.root_id, item.relative_path, snapshot_id)
+                try:
+                    _, raw = service.read_source_file(item.root_id, item.relative_path, snapshot_id)
+                except SaveResolutionError:
+                    if snapshot_id is not None:
+                        raise
+                    continue
                 profile = active_profile_bytes(raw)
                 identity = {'rootId': item.root_id, 'relativePath': str(profile) + '.sav'}
                 if identity in [{key: row[key] for key in ('rootId', 'relativePath')} for row in choices]:
@@ -309,9 +315,8 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
 
     @classmethod
     def open(cls, service, *, snapshot_id=None, source=None, target=None):
-        inventory = cls.inventory(service, snapshot_id)
         if source is None:
-            source = inventory['defaultSource']
+            source = cls.inventory(service, snapshot_id)['defaultSource']
         if not isinstance(source, dict) or set(source) != {'rootId', 'relativePath'}:
             raise HadesSaveValueError(
                 'hades.saveEditor.error.selectSource', 'Choose one physical Hades save document to open.'

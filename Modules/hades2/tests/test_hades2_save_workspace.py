@@ -4,12 +4,13 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_resolution import SaveProviderContext
+from core.save_resolution import SaveProviderContext, SaveResolutionError, read_resolved_save_file
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_provider import Hades2SaveProvider
@@ -109,6 +110,26 @@ _base, _saves, service = _environment("stale-temp", include_temp=True)
 assert Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app").relative_path == "Profile1.sav"
 _base, _saves, service = _environment("old-validation", include_temp=True, validation_age="old")
 assert Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app").relative_path == "Profile1.sav"
+
+# An unavailable candidate must not hide another readable live slot or turn
+# into a success when explicitly requested.
+_base, _saves, service = _environment("rotating-sibling", include_temp=True)
+def read_with_rotating_sibling(root, row):
+    if row.relative_path == "Profile1_Temp.sav":
+        raise SaveResolutionError("temporary slot was rotated")
+    return read_resolved_save_file(root, row)
+with patch("core.save_service.read_resolved_save_file", side_effect=read_with_rotating_sibling):
+    inventory = Hades2SaveWorkspace.inventory(service)
+    assert [row["relativePath"] for row in inventory["sources"]] == ["Profile1.sav"]
+    assert inventory["defaultSource"] == {"rootId": "main", "relativePath": "Profile1.sav"}
+    stable = Hades2SaveWorkspace.open(service, source=inventory["defaultSource"])
+    assert stable.relative_path == "Profile1.sav"
+    try:
+        Hades2SaveWorkspace.open(service, source={"rootId": "main", "relativePath": "Profile1_Temp.sav"})
+    except SaveResolutionError as error:
+        assert "rotated" in str(error)
+    else:
+        raise AssertionError("an explicitly selected unreadable slot unexpectedly opened")
 
 # Resource queries are backend-filtered/paged and expose only descriptor-owned
 # editability. The frontend never needs the whole save tree to search this domain.

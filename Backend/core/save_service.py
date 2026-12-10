@@ -128,7 +128,11 @@ class CoreSaveService:
         )
 
     def source_files_with_bytes(self, snapshot_id=None, *, is_source):
-        """Resolve once, reading selected live sources or authenticating a full snapshot."""
+        """Read available live source candidates or authenticate a complete snapshot.
+
+        A live candidate can disappear during enumeration. Keep other candidates
+        readable; an explicit open still verifies and reports its chosen source.
+        """
         self._require_supported()
         if snapshot_id is not None:
             verified = self.store.load_verified_snapshot_with_contents(snapshot_id)
@@ -151,7 +155,12 @@ class CoreSaveService:
             root = roots.get(row.root_id)
             if root is None:
                 raise SaveResolutionError('Save source root is missing or ambiguous.')
-            contents[(row.root_id, row.relative_path)] = read_resolved_save_file(root, row)
+            try:
+                contents[(row.root_id, row.relative_path)] = read_resolved_save_file(root, row)
+            except SaveResolutionError as error:
+                logging.warning(
+                    'Could not read live Save Editor source %s/%s: %s', row.root_id, row.relative_path, error
+                )
         return files, contents
 
     def read_source_file(self, root_id, relative_path, snapshot_id=None):
