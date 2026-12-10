@@ -403,6 +403,29 @@ for (versionKey, value): (String, AnyHashable) in [
     precondition(protectedDefaults.object(forKey: legacyWorldExitKey) != nil)
 }
 
+// The current namespaced store is authoritative; unreadable old data
+// stays in its own namespace and cannot turn off valid current bindings.
+for legacyMarker: Any in ["garbled", 99] {
+    let currentDefaults = RecordingDefaults()
+    currentDefaults.set(Hades2ShortcutStore.currentLayoutVersion, forKey: Hades2ShortcutStore.layoutVersionKey)
+    currentDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
+    currentDefaults.set(legacyMarker, forKey: "shortcut.layoutVersion")
+    currentDefaults.set(seedCustom.payload, forKey: unprefixedShortcutKey(.invincibility))
+    currentDefaults.events.removeAll()
+
+    var currentStore = Hades2ShortcutStore(defaults: currentDefaults)
+    precondition(currentStore.canEdit && currentStore.chord(.invincibility) == custom,
+                 "old unreadable layout overrode the authoritative current namespace")
+    precondition(currentStore.set(.invincibility, chord: seedCustom) == .applied)
+    let reopened = Hades2ShortcutStore(defaults: currentDefaults)
+    precondition(reopened.chord(.invincibility) == seedCustom)
+    precondition(currentDefaults.object(forKey: "shortcut.layoutVersion") as? AnyHashable
+                 == legacyMarker as? AnyHashable)
+    precondition(HotkeyChord(payload: currentDefaults.object(forKey: unprefixedShortcutKey(.invincibility)) as Any)
+                 == seedCustom)
+    precondition(!currentDefaults.events.contains { $0.hasPrefix("remove:shortcut.") || $0.hasPrefix("set:shortcut.") })
+}
+
 let interruptedDefaults = makeDefaults()
 interruptedDefaults.set(Hades2ShortcutStore.currentLayoutVersion, forKey: "hades2.shortcut.layoutVersion")
 interruptedDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
