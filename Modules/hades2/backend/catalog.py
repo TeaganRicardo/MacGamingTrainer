@@ -737,12 +737,10 @@ def localize_catalog(decoded, game_path=None):
         elif family == 'familiar' and derived_name and source_zh:
             display_zh = f'{source_zh} · {display_zh}'
 
-
         if family == 'arcana' and source_en:
             display_en = source_en
         elif family == 'familiar' and derived_name and source_en:
             display_en = f'{source_en} · {display_en}'
-
 
         item['displayName'] = display_zh
         item['englishName'] = display_en
