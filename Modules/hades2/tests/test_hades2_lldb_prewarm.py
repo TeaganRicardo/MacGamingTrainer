@@ -23,8 +23,8 @@ from games.hades2.transport_client import Hades2LuaTransport, _LLDBWorkerClient
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
 
 fake_lldb = types.SimpleNamespace(eStateInvalid=0, eStateStopped=5, eStateRunning=6, eStateExited=10, eStateDetached=9)
-with patch.dict(sys.modules, {"lldb": fake_lldb}), patch("subprocess.check_output", return_value=""):
-    from games.hades2.transport import Hades2LuaTransport as WorkerTransport, TransportError
+with patch.dict(sys.modules, {"lldb": fake_lldb}):
+    from games.hades2 import transport as worker_transport
 
 EXECUTABLE = "/Games/Hades II.app/Contents/MacOS/Hades II"
 fake_lldb.SBError = lambda: types.SimpleNamespace(Fail=lambda: False)
@@ -70,7 +70,7 @@ def create_target(*args):
 
 
 prewarm_done = threading.Event()
-worker = WorkerTransport.__new__(WorkerTransport)
+worker = worker_transport.Hades2LuaTransport.__new__(worker_transport.Hades2LuaTransport)
 worker.debugger = types.SimpleNamespace(CreateTarget=create_target)
 worker._prewarm = None
 worker.last_prewarm_profile = {}
@@ -100,7 +100,7 @@ threading.Timer(0.05, release.set).start()
 with patch("os.kill"):
     try:
         worker.attach(4242)
-    except TransportError as error:
+    except worker_transport.TransportError as error:
         assert error.presentation == "hades2.error.unsupportedBuild", error.presentation
     else:
         raise AssertionError("the fake build passed the supported-build check")
@@ -116,11 +116,12 @@ release.clear()
 prewarm_done.clear()
 worker._prewarm = None
 assert worker.prewarm(EXECUTABLE) is True
-with patch("games.hades2.transport.LLDB_PREWARM_WAIT_SECONDS", 0):
+# Use the same module as the worker after the temporary sys.modules patch is restored.
+with patch.object(worker_transport, "LLDB_PREWARM_WAIT_SECONDS", 0):
     assert worker.wait_for_prewarm() is False
     try:
         worker.attach(4242)
-    except TransportError as error:
+    except worker_transport.TransportError as error:
         assert error.code == "debugger_unavailable", error.code
     else:
         raise AssertionError("attach entered a debugger still prewarming")
