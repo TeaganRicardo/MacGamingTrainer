@@ -673,10 +673,24 @@ private struct HadesCatalogView: View {
         _ key: String, selection: Binding<String>, entries: [HadesCatalogEntry],
         placeholder: String = "hades.emptyCatalog"
     ) -> some View {
-        HadesDescriptionPopup(
+        let language = localization.language.rawValue
+        // Search can hide a sibling without changing what a named variant is.
+        let variants = entries.contains { $0.bouldyVariantKey != nil }
+            ? model.catalog.filter { $0.bouldyVariantKey != nil } : []
+        let titleCounts = variants.reduce(into: [String: Int]()) {
+            $0[$1.name(language: language), default: 0] += 1
+        }
+        return HadesDescriptionPopup(
             label: text(key), selection: selection,
-            groups: [.init(options: entries.map {
-                .init(id: $0.id, title: $0.name(language: localization.language.rawValue), description: HadesDescription.tooltip($0.descriptions, using: localization))
+            groups: [.init(options: entries.map { entry in
+                let title = entry.name(language: language)
+                let suffixes = entry.bouldyVariantKey.flatMap { key in
+                    titleCounts[title, default: 0] > 1 ? [" · " + text(key)] : nil
+                } ?? []
+                return .init(
+                    id: entry.id, label: TrainerPopupLabel(primary: title, mutedSuffixes: suffixes),
+                    description: HadesDescription.tooltip(entry.descriptions, using: localization)
+                )
             })],
             placeholder: text(placeholder), width: .layoutAllocated, enabled: !entries.isEmpty
         )

@@ -1132,6 +1132,68 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 model.applyBackendPayload(snapshot)
                 wait("removed exact selection is unavailable") { exactButton()?.enabled == false }
                 checkBlockedAcquisition("retired catalog selection")
+
+                func popups(_ view: NSView) -> [NSPopUpButton] {
+                    ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popups)
+                }
+                func popup(_ key: String) -> NSPopUpButton? {
+                    host.layoutSubtreeIfNeeded()
+                    return popups(host).first { $0.accessibilityLabel() == localization.string(key) }
+                }
+                var effects = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+                effects["traits"] = [
+                    ["instanceId": "blessing", "name": "ChaosBlessingAlphaStrikeTrait",
+                     "level": 1, "rarity": "Common", "canEdit": false, "canRemove": true, "limitation": ""],
+                    ["instanceId": "curse", "name": "ChaosCurseAmmoUseDelayTrait",
+                     "level": 1, "rarity": "Common", "canEdit": false, "canRemove": true, "limitation": ""],
+                ]
+                model.applyBackendPayload(effects)
+                for (language, chaosTitle) in [(TrainerPresentationLanguage.en, "Chaos"), (.zhCN, "卡俄斯")] {
+                    localization.language = language
+                    wait("both Chaos effects have one localized source header in " + language.rawValue) {
+                        guard let rows = popup("hades.currentTraits")?.itemArray else { return false }
+                        let ids = Set(rows.compactMap { $0.representedObject as? String })
+                        return ids == ["blessing", "curse"] && rows.filter { $0.title == chaosTitle }.count == 1
+                    }
+                }
+
+                try setConnection(false, heroReady: false)
+                model.refreshFromHost()
+                wait("disconnected catalog browsing") { !model.connected && !model.busy }
+                let beforeBrowse = commands().count
+                for (language, primary, attackTitle, castTitle) in [
+                    (TrainerPresentationLanguage.en, "Heart of Stone", "Attack Damage", "Cast Damage"),
+                    (.zhCN, "石之心", "普通攻击伤害", "投弹伤害"),
+                ] {
+                    localization.language = language
+                    model.selectedExactTrait = "BouldyBlessing_Attack"
+                    wait("detached bilingual Bouldy variants in " + language.rawValue) {
+                        guard let selection = popup("hades.selectTrait"),
+                              (selection.accessibilityValue() as? String) == "\(primary) · \(attackTitle)"
+                        else { return false }
+                        let items = selection.itemArray.filter {
+                            ($0.representedObject as? String)?.hasPrefix("BouldyBlessing_") == true
+                        }
+                        return items.count == 7 && Set(items.map(\.title)).count == 7 && items.allSatisfy {
+                            $0.title.hasPrefix(primary + " · ") && !$0.isHidden && $0.isEnabled
+                                && ($0.accessibilityHelp()?.isEmpty == false)
+                                && ($0.attributedTitle?.attribute(.foregroundColor, at: primary.utf16.count,
+                                                                   effectiveRange: nil) as? NSColor) == .secondaryLabelColor
+                        }
+                    }
+                    let cast = popup("hades.selectTrait")!.itemArray.first {
+                        $0.representedObject as? String == "BouldyBlessing_Ranged"
+                    }!
+                    check(NSApplication.shared.sendAction(cast.action!, to: cast.target, from: cast),
+                          "selecting the Cast variant did not invoke the native menu action")
+                    wait("selection preserves the Cast ID and the closed title/help") {
+                        model.selectedExactTrait == "BouldyBlessing_Ranged"
+                            && (popup("hades.selectTrait")?.accessibilityValue() as? String) == "\(primary) · \(castTitle)"
+                            && popup("hades.selectTrait")?.accessibilityHelp() == cast.accessibilityHelp()
+                    }
+                }
+                pump(0.1)
+                check(commands().count == beforeBrowse, "detached variant browsing issued a command")
                 print("hades_exact_selection_filter_ok")
                 window.close()
                 stopBackend()
@@ -2837,7 +2899,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         case_folder.mkdir(parents=True)
         (case_folder / "worker.py").write_text(worker_source, encoding="utf-8")
         (case_folder / "state.json").write_text(json.dumps(initial_state), encoding="utf-8")
-        (case_folder / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+        fixture_catalog = catalog
+        if journey == "selection_filter":
+            variants = [row for row in data["entries"] if row["id"].startswith("BouldyBlessing_")]
+            curse = next(row for row in data["entries"] if row["id"] == "ChaosCurseAmmoUseDelayTrait")
+            fixture_catalog = {**catalog, "catalog": [*catalog["catalog"], *variants, curse]}
+        (case_folder / "catalog.json").write_text(json.dumps(fixture_catalog), encoding="utf-8")
         if journey == "model_controls":
             reply = create_sparse_recovery_error(case_folder)
             (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
