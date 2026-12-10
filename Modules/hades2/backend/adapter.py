@@ -366,22 +366,28 @@ class Hades2Adapter(GameAdapter):
     def load_profile(self, name):
         profile = self.profile_service.load(name)
         preferences = self._normalize_preferences(profile['desired'])
-        observed_state = None
-        if self.runtime.has_attachment and self.state.get('connected'):
-            observed_state = copy.deepcopy(self.observe_runtime())
         self._persist_preferences_candidate(preferences)
         self.preferences = preferences
         self.preference_initialized = True
         self.preference_dirty = True
-        self._overlay_preferences()
-        if self.runtime.has_attachment and isinstance(observed_state, dict):
+        try:
             try:
+                observed_state = (
+                    copy.deepcopy(self.observe_runtime())
+                    if self.runtime.has_attachment and self.state.get('connected')
+                    else None
+                )
+            finally:
+                # Keep reconciliation's observation separate from the new
+                # desired projection, including when the live read fails.
+                self._overlay_preferences()
+            if self.runtime.has_attachment and isinstance(observed_state, dict):
                 self._replay_preferences(observed_state, force_full=True)
-            except Exception as error:
-                # The Profile is stored. Its shortcuts go out with the failure;
-                # the live effect stays pending and is never retried here.
-                error.durable_state = {'shortcuts': profile['shortcuts']}
-                raise
+        except Exception as error:
+            # The Profile is stored. Its shortcuts go out with the failure;
+            # the live effect stays pending and is never retried here.
+            error.durable_state = {'shortcuts': profile['shortcuts']}
+            raise
         result = dict(self.state)
         result.update(loadedProfile=profile['name'], shortcuts=profile['shortcuts'], profiles=self.list_profiles())
         return result
