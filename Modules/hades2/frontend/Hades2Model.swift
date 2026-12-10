@@ -493,10 +493,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         canAcquireChaosPair && liveChaosPair != nil
     }
 
-    private var liveExactBoon: BoonOption? {
-        boons.first { $0.id == selectedExactBoon && $0.group == "exact"
-            && Self.isGenericExactBoon($0) && matchesExactBoonSearch($0) }
-    }
+    private var liveExactBoon: BoonOption? { selectedExactBoon(in: boons) }
 
     private var liveChaosPair: (blessing: BoonOption, curse: BoonOption)? {
         guard let blessing = boons.first(where: {
@@ -513,28 +510,31 @@ final class Hades2TrainerModel: TrainerHostModel {
         exactBoonOptions.filter(Self.isGenericExactBoon).catalogOrdered()
     }
 
-    var filteredExactBoonOptions: [BoonOption] {
-        genericExactBoonOptions.filter(matchesExactBoonSearch)
-    }
+    var filteredExactBoonOptions: [BoonOption] { exactBoonMatches(in: genericExactBoonOptions) }
 
-    var visibleExactBoon: BoonOption? {
-        browsableBoons.first {
-            $0.id == selectedExactBoon && $0.group == "exact"
-                && Self.isGenericExactBoon($0) && matchesExactBoonSearch($0)
-        }
+    var visibleExactBoon: BoonOption? { selectedExactBoon(in: browsableBoons) }
+
+    private func selectedExactBoon(in catalog: [BoonOption]) -> BoonOption? {
+        guard let option = catalog.first(where: {
+            $0.id == selectedExactBoon && $0.group == "exact" && Self.isGenericExactBoon($0)
+        }) else { return nil }
+        return exactBoonMatches(in: [option]).first
     }
 
     private static func isGenericExactBoon(_ option: BoonOption) -> Bool {
         option.acquisitionMode != "chaosBlessing" && option.acquisitionMode != "chaosCurse"
     }
 
-    private func matchesExactBoonSearch(_ option: BoonOption) -> Bool {
-        exactBoonSearch.isEmpty || [
-            option.name, option.englishName, option.targetID, option.id,
-            option.sourceId, option.sourceName, option.sourceEnglishName,
-            option.sectionTitle, option.englishSectionTitle, option.category, option.englishCategory,
-            option.sourceGroup?.title ?? "", option.sourceGroup?.englishTitle ?? "",
-        ].contains { $0.localizedCaseInsensitiveContains(exactBoonSearch) }
+    private func exactBoonMatches(in options: [BoonOption]) -> [BoonOption] {
+        if exactBoonSearch.allSatisfy(\.isWhitespace) { return options }
+        return TrainerWorkbenchSearch.matches(exactBoonSearch, entries: options) { option in
+            [
+                option.name, option.englishName, option.targetID, option.id,
+                option.sourceId, option.sourceName, option.sourceEnglishName,
+                option.sectionTitle, option.englishSectionTitle, option.category, option.englishCategory,
+                option.sourceGroup?.title ?? "", option.sourceGroup?.englishTitle ?? "",
+            ]
+        }
     }
 
     var specialRewardOptions: [BoonOption] {
