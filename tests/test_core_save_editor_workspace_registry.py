@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec  # noqa: E402
-from core.save_resolution import SaveResolutionError, load_save_provider  # noqa: E402
+from core.save_resolution import SaveProviderContext, SaveResolutionError, load_save_provider  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
 import core.structured_save_edit as sse  # noqa: E402
 from core.structured_save_edit import (  # noqa: E402
@@ -488,7 +488,7 @@ def main():
     sys.modules[fake_module_name] = fake_module
     try:
         try:
-            load_save_provider(f"{fake_module_name}:NotASaveProvider")
+            load_save_provider(f"{fake_module_name}:NotASaveProvider", context=SaveProviderContext(ROOT))
         except SaveResolutionError as error:
             assert "SaveProvider contract" in str(error), error
         else:

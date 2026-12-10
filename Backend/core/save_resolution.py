@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Tuple, TypedDict, runtime_checkable
 
 from .errors import CoreSaveError
-from .module_manifest import SaveManagementSpec
+from .module_manifest import SaveManagementSpec, module_manifest_path
 
 HOT_SAVE_HOLDING_PREFIX = '.trainer-hot-save-'
 _HOT_SAVE_HOLDING_NAME = re.compile(re.escape(HOT_SAVE_HOLDING_PREFIX) + '[0-9a-f]{32}')
@@ -128,11 +128,8 @@ def load_save_provider(target: str, *, context: Optional[SaveProviderContext] = 
     if not isinstance(provider_type, type):
         raise SaveResolutionError('存档 Provider 类型无效。')
     if context is None:
-        # Standalone service callers have a provider declaration but no adapter context.
-        package = import_module('.'.join(module_name.split('.')[:2]))
-        if package.__file__ is None:
-            raise SaveResolutionError('Save Provider module directory is unavailable.')
-        context = SaveProviderContext(Path(package.__file__).resolve().parent)
+        # Standalone callers use the same selected module as callers routed through the Host.
+        context = SaveProviderContext(module_manifest_path(module_name).parent)
     provider = provider_type(context)
     if not isinstance(provider, SaveProvider):
         raise SaveResolutionError('Save Provider must implement the SaveProvider contract.')
