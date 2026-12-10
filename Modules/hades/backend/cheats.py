@@ -302,7 +302,7 @@ HADES_CHEAT_CATALOG = CheatCatalog(
         CheatDefinition(
             id="disableAll",
             kind="one_shot",
-            label=CheatLabel(zh_cn="禁用全部", en="Disable All"),
+            label=CheatLabel.from_host("host.disableAll"),
             action=CheatBackendAction("disable_all"),
             shortcut_id="disableAll",
         ),
