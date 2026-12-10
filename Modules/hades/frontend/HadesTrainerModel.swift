@@ -32,12 +32,8 @@ final class HadesTrainerModel: TrainerHostModel {
     private(set) var rerollsLocked = false
     private(set) var godGauge: Double?
     private(set) var maxGodGauge: Double?
-    private(set) var features: [String: HadesFeatureValue] = [:]
-    private(set) var activeFeatures: [String: Bool] = [:]
-    private(set) var dormantFeatures: [String: Bool] = [:]
-    /// Optimistic toggle intent while its request is in flight. The reply's
-    /// observation replaces it; a newer intent is never rolled back by an older reply.
-    private var pendingFeatureIntents: [HadesFeature: PendingFeatureIntent] = [:]
+    // The stable index is not observed. Each feature supplies its own observation boundary.
+    private let featureStates = Dictionary(uniqueKeysWithValues: HadesFeature.allCases.map { ($0, HadesFeatureState()) })
     /// Outstanding speed requests in submission order. Keep earlier requests
     /// until they settle in case the backend refuses a later submission.
     private var pendingGameSpeedIntents: [PendingGameSpeed] = []
@@ -363,7 +359,7 @@ final class HadesTrainerModel: TrainerHostModel {
 
     func backendWillRestart() {
         backendRestartGeneration &+= 1
-        pendingFeatureIntents.removeAll()
+        for state in featureStates.values { state.pending = nil }
         pendingGameSpeedIntents.removeAll()
         pendingBoonRarityIntent = nil
         pendingBlockingRequests = 0
@@ -536,9 +532,9 @@ final class HadesTrainerModel: TrainerHostModel {
         runtimeOwnerGeneration &+= 1
         heroReady = false
         resourcesReady = false
-        // This map describes Hero, run and save-owned activity. Process Time
+        // These flags describe Hero, run and save-owned activity. Process Time
         // Warp reports separately through the gameSpeed feature value.
-        activeFeatures = [:]
+        for state in featureStates.values { state.active = false }
         canOpenSellTraits = false
     }
 
@@ -600,13 +596,17 @@ final class HadesTrainerModel: TrainerHostModel {
         }
     }
 
+    private func featureState(_ feature: HadesFeature) -> HadesFeatureState { featureStates[feature]! }
+    func observedFeature(_ feature: HadesFeature) -> HadesFeatureValue? { featureState(feature).value }
     func isEnabled(_ feature: HadesFeature) -> Bool {
-        pendingFeatureIntents[feature]?.enabled ?? features[feature.rawValue]?.bool ?? false
+        let state = featureState(feature)
+        return state.pending?.enabled ?? state.value?.bool ?? false
     }
-    func isActive(_ feature: HadesFeature) -> Bool { activeFeatures[feature.rawValue] ?? false }
+    func isActive(_ feature: HadesFeature) -> Bool { featureState(feature).active }
+    func isDormant(_ feature: HadesFeature) -> Bool { featureState(feature).dormant }
     func number(_ feature: HadesFeature) -> Double {
         if feature == .gameSpeed, let pending = pendingGameSpeedIntents.last { return pending.value }
-        return features[feature.rawValue]?.number ?? feature.neutralValue
+        return observedFeature(feature)?.number ?? feature.neutralValue
     }
     func observed(_ value: HadesHeroValue) -> Double? {
         switch value {
@@ -632,8 +632,8 @@ final class HadesTrainerModel: TrainerHostModel {
             supported: true,
             connected: connected,
             active: isActive(feature),
-            dormant: dormantFeatures[feature.rawValue] ?? false,
-            activationPending: pendingFeatureIntents[feature] != nil,
+            dormant: isDormant(feature),
+            activationPending: featureState(feature).pending != nil,
             canActivate: isFeatureOwnerReady(feature),
             canEditDesired: canEditIntent,
             unavailableReason: intentUnavailableReason
@@ -743,14 +743,15 @@ final class HadesTrainerModel: TrainerHostModel {
         }
         let requestID = UUID()
         if feature.isToggle, let enabled = value as? Bool {
-            pendingFeatureIntents[feature] = PendingFeatureIntent(requestID: requestID, enabled: enabled)
+            featureState(feature).pending = PendingFeatureIntent(requestID: requestID, enabled: enabled)
         }
         let speedIntent = feature == .gameSpeed ? (value as? Double).map { (requestID, $0) } : nil
         send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key,
              speedIntent: speedIntent) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
             if let self {
-                if self.pendingFeatureIntents[feature]?.requestID == requestID { self.pendingFeatureIntents[feature] = nil }
+                let state = self.featureState(feature)
+                if state.pending?.requestID == requestID { state.pending = nil }
                 if feature == .gameSpeed,
                    let index = self.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == requestID }) {
                     self.pendingGameSpeedIntents.remove(at: index)
@@ -1404,8 +1405,8 @@ final class HadesTrainerModel: TrainerHostModel {
 
     func featureHotkeyFeedback(_ feature: HadesFeature, targetEnabled: Bool) -> TrainerHotkeyFeedback {
         guard targetEnabled else { return .disabled }
-        if activeFeatures[feature.rawValue] == true { return .enabled }
-        if dormantFeatures[feature.rawValue] == true || !connected || !isFeatureOwnerReady(feature) { return .deferred }
+        if isActive(feature) { return .enabled }
+        if isDormant(feature) || !connected || !isFeatureOwnerReady(feature) { return .deferred }
         return .unconfirmed
     }
 
@@ -1722,9 +1723,11 @@ final class HadesTrainerModel: TrainerHostModel {
         godGauge = heroObserved ? state.godGauge : lastHero?.godGauge
         maxGodGauge = heroObserved ? state.maxGodGauge : lastHero?.maxGodGauge
         target = state.target
-        features = state.features ?? [:]
-        activeFeatures = state.activeFeatures ?? [:]
-        dormantFeatures = state.dormantFeatures ?? [:]
+        for (feature, projection) in featureStates {
+            projection.value = state.features?[feature.rawValue]
+            projection.active = state.activeFeatures?[feature.rawValue] ?? false
+            projection.dormant = state.dormantFeatures?[feature.rawValue] ?? false
+        }
         boonRarityTarget = state.boonRarityTarget ?? boonRarityTarget
         boonForceLegendary = state.boonForceLegendary ?? boonForceLegendary
         boonForceDuo = state.boonForceDuo ?? boonForceDuo
@@ -1739,14 +1742,16 @@ final class HadesTrainerModel: TrainerHostModel {
     }
 
     private func applyDurableIntent(_ state: HadesObservation, payload: [String: Any]) {
-        let speedKey = HadesFeature.gameSpeed.rawValue
+        let speedState = featureState(.gameSpeed)
         // The adapter always reports desired speed from preferences, even in a live snapshot.
-        let speed = state.features?[speedKey]?.gameSpeedIntent(preservingRuntimeFrom: features[speedKey])
+        let speed = state.features?[HadesFeature.gameSpeed.rawValue]?.gameSpeedIntent(preservingRuntimeFrom: speedState.value)
         if !connected && !state.connected {
             // A detached reply can omit preferences. Retain existing values for those fields.
-            var desired = state.features ?? [:]
-            desired[speedKey] = speed
-            features.merge(desired) { _, value in value }
+            for (feature, projection) in featureStates {
+                if let value = feature == .gameSpeed ? speed : state.features?[feature.rawValue] {
+                    projection.value = value
+                }
+            }
             healthLocked = state.healthLocked ?? healthLocked
             moneyLocked = state.moneyLocked ?? moneyLocked
             rerollsLocked = state.rerollsLocked ?? rerollsLocked
@@ -1757,7 +1762,7 @@ final class HadesTrainerModel: TrainerHostModel {
             if payload.keys.contains("fishingChance") { fishingChance = state.fishingChance }
             if payload.keys.contains("chaosGateChance") { chaosGateChance = state.chaosGateChance }
         } else if let speed {
-            features[speedKey] = speed
+            speedState.value = speed
         }
     }
 
@@ -1794,14 +1799,27 @@ final class HadesTrainerModel: TrainerHostModel {
         // the backend reprojects the preference document.
         godGauge = nil; maxGodGauge = nil
         target = nil
-        let speedKey = HadesFeature.gameSpeed.rawValue
-        if let speed = features[speedKey]?.gameSpeedIntent() { features[speedKey] = speed }
-        activeFeatures = [:]; dormantFeatures = [:]; resources = [:]; traits = []; canOpenSellTraits = false; world = nil
+        let speedState = featureState(.gameSpeed)
+        if let speed = speedState.value?.gameSpeedIntent() { speedState.value = speed }
+        for state in featureStates.values {
+            state.active = false
+            state.dormant = false
+        }
+        resources = [:]; traits = []; canOpenSellTraits = false; world = nil
         selectedWorldExitToken = ""
         selectedWorldExitTarget = ""
         selectedWorldOccurrenceTarget = ""
         selectedChamberObject = "trove"
     }
+}
+
+@Observable
+private final class HadesFeatureState {
+    var value: HadesFeatureValue?
+    var active = false
+    var dormant = false
+    /// An optimistic toggle is retired only by its own request.
+    var pending: PendingFeatureIntent?
 }
 
 private struct PendingFeatureIntent: Equatable {

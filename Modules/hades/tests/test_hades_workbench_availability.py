@@ -27,19 +27,28 @@ for raw in sys.stdin:
     req = json.loads(raw)
     with log.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(req, sort_keys=True) + "\n")
-    hold = log.with_suffix(".hold_status")
-    if req["command"] == "status" and hold.exists():
+    command = req["command"]
+    hold = log.with_suffix(".hold_" + command)
+    held = hold.exists()
+    if held:
         hold.unlink()
-        release = log.with_suffix(".release_status")
+        release = log.with_suffix(".release_" + command)
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(.01)
-        assert release.exists(), "fixture never released status"
+        assert release.exists(), "fixture never released " + command
         release.unlink()
-    print(json.dumps({
+    result = {
         "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
-    }), flush=True)
+    }
+    snapshot = log.with_suffix(".snapshot")
+    if command == "status" and snapshot.exists():
+        result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
+    if command == "set_feature" and held:
+        result.pop("result")
+        result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
+    print(json.dumps(result), flush=True)
 '''
 
 HARNESS = r'''
@@ -216,14 +225,24 @@ func wait(_ reason: String, _ test: () -> Bool) {
                 condition("the held Refresh settled") { !observed.busy }
                 settle()
             }
-            func healthPayload(_ value: Int) {
+            func healthPayload(_ value: Int, features: [String: Any] = [:],
+                               active: [String: Bool] = [:], dormant: [String: Bool] = [:]) {
                 observed.applyBackendPayload([
                     "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
                     "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": value,
-                    "resources": ["Gems": 12], "canOpenSellTraits": true,
+                    "resources": ["Gems": 12], "canOpenSellTraits": true, "features": features,
+                    "activeFeatures": active, "dormantFeatures": dormant,
                 ])
             }
 
+            let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
+            let detached: [String: Any] = [
+                "connected": false, "heroReady": false, "resourcesReady": false, "status": "disconnected",
+                "features": ["damageMultiplier": 1.5, "invincibility": false, "boonRarityEnabled": false,
+                             "resourceMultiplier": 2],
+                "activeFeatures": [String: Bool](), "dormantFeatures": [String: Bool](),
+            ]
+            try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
             settle()
             // The first request also settles the just-mounted Host layout.
             // Measure that first pass separately from steady Refresh.
@@ -231,6 +250,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             hostPublishes = 0
             startRefresh("first detached Refresh")
             finishRefresh()
+            check(observed.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
             print("hades_observation first_detached_refresh counts=\(HadesSectionProbe.counts.values.sorted()) host_publishes=\(hostPublishes)")
             HadesSectionProbe.counts = [:]
             HadesSectionProbe.sellStates = []
@@ -242,6 +262,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(hostPublishes > 0, "the Host did not receive actual request activity")
             check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
                   "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
+            try! FileManager.default.removeItem(at: snapshot)
 
             healthPayload(80)
             condition("the rendered Sell Boons action enabled") { HadesSectionProbe.sellStates.last == true }
@@ -273,6 +294,67 @@ func wait(_ reason: String, _ test: () -> Bool) {
             print("hades_observation health_delta \(health.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
             check(Set(health.keys) == ["HadesValuesSection"] && hostPublishes == 0,
                   "health re-evaluated unrelated views or published the Host: \(health) / \(hostPublishes)")
+            func checkFeatureChange(_ label: String, section: String? = nil, _ change: () -> Void) {
+                HadesSectionProbe.counts = [:]
+                hostPublishes = 0
+                change()
+                if let section {
+                    condition(label) { HadesSectionProbe.counts[section, default: 0] > 0 }
+                }
+                settle()
+                let counts = HadesSectionProbe.counts
+                print("hades_observation \(label) \(counts.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+                check(Set(counts.keys) == Set(section.map { [$0] } ?? []) && hostPublishes == 0,
+                      "\(label) re-evaluated unrelated sections: \(counts) / \(hostPublishes)")
+            }
+
+            var features: [String: Any] = ["damageMultiplier": 2]
+            checkFeatureChange("damage_delta", section: "HadesValuesSection") { healthPayload(81, features: features) }
+            checkFeatureChange("identical_snapshot") { healthPayload(81, features: features) }
+            features["boonRarityEnabled"] = true
+            checkFeatureChange("boon_rarity_delta", section: "HadesBoonsSection") { healthPayload(81, features: features) }
+            features["resourceMultiplier"] = 3
+            checkFeatureChange("resource_multiplier_delta", section: "HadesResourcesSection") { healthPayload(81, features: features) }
+            features["invincibility"] = true
+            checkFeatureChange("common_desired_delta", section: "HadesCommonInvincibilityRow") { healthPayload(81, features: features) }
+            checkFeatureChange("common_active_delta", section: "HadesCommonInvincibilityRow") {
+                healthPayload(81, features: features, active: ["invincibility": true])
+            }
+            check(observed.isActive(.invincibility), "the isolated feature lost active observation")
+            checkFeatureChange("common_dormant_delta", section: "HadesCommonInvincibilityRow") {
+                healthPayload(81, features: features, dormant: ["invincibility": true])
+            }
+            check(!observed.isActive(.invincibility) && observed.isDormant(.invincibility),
+                  "the isolated feature retained active or lost dormant observation")
+
+            observed.applyBackendPayload(detached)
+            settle()
+            let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+            let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+            try! Data().write(to: hold)
+            HadesSectionProbe.counts = [:]
+            var outcome: Bool?
+            observed.setFeature(.invincibility, value: true) { outcome = $0 }
+            condition("the worker holds the optimistic toggle") {
+                observed.busy && observed.isEnabled(.invincibility)
+                    && !FileManager.default.fileExists(atPath: hold.path)
+                    && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
+            }
+            settle()
+            let pending = HadesSectionProbe.counts
+            check(Set(pending.keys) == ["HadesCommonInvincibilityRow"] && !observed.isActive(.invincibility),
+                  "a pending toggle redrew other sections or appeared active: \(pending)")
+            HadesSectionProbe.counts = [:]
+            try! Data().write(to: release)
+            condition("the refused toggle rolled back") {
+                outcome == false && !observed.busy && !observed.isEnabled(.invincibility)
+                    && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
+            }
+            settle()
+            let rollback = HadesSectionProbe.counts
+            print("hades_observation pending \(pending) rollback \(rollback)")
+            check(Set(rollback.keys) == ["HadesCommonInvincibilityRow"],
+                  "a refused toggle redrew unrelated sections: \(rollback)")
         }
 
         func checkNativeReasons(occupied: Bool) {
@@ -762,6 +844,16 @@ def instrument_observation(root):
             enabled = "enabled: model.canOpenSellTraitsAction,"
             assert observed.count(enabled) == 1
             observed = observed.replace(enabled, "enabled: HadesSectionProbe.sell(model.canOpenSellTraitsAction),")
+        if name == "HadesCommonControlsSection":
+            # Common's lazy ForEach evaluates the row without necessarily
+            # re-evaluating the enclosing section body.
+            feature_state = "        model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)"
+            assert observed.count(feature_state) == 1
+            observed = observed.replace(
+                feature_state,
+                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow") }\n'
+                '        return model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)',
+            )
         patched[path].write_text(observed, encoding="utf-8")
     probe = root / "HadesSectionProbe.swift"
     probe.write_text("""@MainActor package enum HadesSectionProbe {
