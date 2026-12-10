@@ -1,6 +1,6 @@
 # Hades I fast Rosetta attach (#1263)
 
-A Hades I or product build bundles the local Apple Silicon debugger when installed. The resulting App selects it in the standard Connect button. No launcher, environment variable, or checkout path is used at runtime. The build reports whether it bundled LLDB 23.1.7 or used Xcode LLDB. Hades II-only builds never include this runtime. The existing `MGT_HADES_LLDB_PYTHON` override remains available for debugger development.
+Any build that includes a module with `lldbPython` bundles the local Apple Silicon debugger when installed. Hades I and Hades II both select it in the standard Connect button; the Hades II measurements are in [its evidence](../../../hades2/evidence/1238-bundled-lldb/README.md). No launcher, environment variable, or checkout path is used at runtime. The build reports whether it bundled LLDB 23.1.7 or used Xcode LLDB. The existing `MGT_HADES_LLDB_PYTHON` override remains available for debugger development.
 
 The debugger uses the normal LLDB attach API with Apple's installed Rosetta debugserver. The local cache patch indexes only a matching cache UUID; the attach-latency patch tries the known libdispatch symbol in its owning image before ordinary symbol resolution. The Hades I bundled worker also disables debugger script discovery. The transport, image loader, and game bootstrap are unchanged.
 
@@ -26,11 +26,11 @@ cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
 cmake --build "$LLDB_BUILD" --target lldb lldb-python-scripts lldbPluginScriptInterpreterPython lldb-argdumper
 
 cd "$MGT_REPO"
-python3.15 Modules/hades/tools/hades_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
+python3.15 Tools/bundled_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
 ./build.sh --all
 ```
 
-The preparation command installs only relocatable libraries, bindings, and notices in `~/Library/Application Support/MacGamingTrainer/Toolchains/hades-lldb-23.1.7-arm64`. Later builds reuse that directory. They import and construct the debugger with the staged App's Python before publication. They sign the copied runtime along with the App. No LLVM build or network lookup is added to ordinary CI. To rebuild the toolchain, move the installed directory out of the way and rerun preparation.
+The preparation command installs only relocatable libraries, bindings, and notices in `~/Library/Application Support/MacGamingTrainer/Toolchains/lldb-23.1.7-arm64`. An earlier install named `hades-lldb-23.1.7-arm64` in the same folder can be renamed to that name instead of rebuilt. Later builds reuse that directory. They import and construct the debugger with the staged App's Python before publication. They sign the copied runtime along with the App. No LLVM build or network lookup is added to ordinary CI. To rebuild the toolchain, move the installed directory out of the way and rerun preparation.
 
 ## Timing
 
