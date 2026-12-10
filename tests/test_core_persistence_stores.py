@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map  # noqa: E402
+from core.persistence import ProfileStore, VersionedDocumentStore, atomic_write_text, normalize_shortcut_map  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 
 
@@ -46,7 +46,7 @@ versioned = {"_layoutVersion": 1, **valid}
 assert normalize_shortcut_map(versioned) == versioned
 future_layout_version = {"_layoutVersion": 2, **valid}
 assert normalize_shortcut_map(future_layout_version) == future_layout_version
-assert normalize_shortcut_map({"_layoutVersion": True, **valid}) == valid
+assert normalize_shortcut_map({"_layoutVersion": True, **valid}) == {"_layoutVersion": None}
 
 duplicated = {
     "knownAction": _chord(18, "1"),
@@ -159,6 +159,48 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-stores-") as temporary:
     loaded_profile = profiles.load("Run Build")
     assert loaded_profile["settings"] == {"x": 42}
     assert loaded_profile["shortcuts"] == {"_layoutVersion": 1, "invincibility": _chord(18, "1")}
+
+    # The feature profile remains readable and savable independently of an
+    # unreadable or newer shortcut layout. Keep the original shortcut subtree,
+    # including fields that this build does not understand.
+    preserved_path = profiles.path("independent shortcut layout")
+    profiles.save("independent shortcut layout", {"x": 42}, versioned)
+    preserved_doc = json.loads(preserved_path.read_text(encoding="utf-8"))
+    for marker, expected in [(True, None), ("1", None), (1.5, None), (0, None), (None, None), (2, 2)]:
+        shortcuts = {"_layoutVersion": marker, "knownAction": _chord(18, "1"), "futureRow": {"future": 4}}
+        preserved_doc["shortcuts"] = shortcuts
+        preserved_path.write_text(json.dumps(preserved_doc), encoding="utf-8")
+        loaded = profiles.load("independent shortcut layout")
+        assert loaded["settings"] == {"x": 42}
+        assert loaded["shortcuts"]["_layoutVersion"] == expected
+        profiles.save("independent shortcut layout", {"x": 43}, versioned)
+        updated = json.loads(preserved_path.read_text(encoding="utf-8"))
+        assert updated["settings"] == {"x": 43}
+        assert updated["shortcuts"] == shortcuts
+    preserved_doc["shortcuts"] = {"knownAction": _chord(18, "1")}
+    preserved_path.write_text(json.dumps(preserved_doc), encoding="utf-8")
+    assert profiles.load("independent shortcut layout")["shortcuts"] == preserved_doc["shortcuts"]
+    profiles.save("independent shortcut layout", {"x": 43}, versioned)
+    assert profiles.load("independent shortcut layout")["shortcuts"] == versioned
+    # An external editor can migrate the protected shortcut subsection
+    # while our replacement is being staged. Do not put its old format back.
+    preserved_doc["shortcuts"] = future_layout_version
+    preserved_path.write_text(json.dumps(preserved_doc), encoding="utf-8")
+    external_doc = {**preserved_doc, "shortcuts": versioned, "settings": {"x": 44}}
+
+    def external_migration(path, text, **kwargs):
+        path.write_text(json.dumps(external_doc), encoding="utf-8")
+        atomic_write_text(path, text, **kwargs)
+
+    with patch("core.persistence.atomic_write_text", side_effect=external_migration):
+        try:
+            profiles.save("independent shortcut layout", {"x": 45}, versioned)
+        except ValueError as error:
+            assert str(error) == "shortcuts"
+        else:
+            raise AssertionError("Profile Save replaced an externally migrated shortcut layout")
+    assert json.loads(preserved_path.read_text(encoding="utf-8")) == external_doc
+    profiles.delete("independent shortcut layout")
 
     invalid_display_path = profiles.path("future-display")
     invalid_display_bytes = json.dumps(
