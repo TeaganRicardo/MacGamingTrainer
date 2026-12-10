@@ -335,6 +335,7 @@ struct Hades2RoomsSection: View {
 
     private var worldExitPanel: some View {
         let exit = model.selectedWorldExit
+        let actionReason = model.selectedWorldExitActionUnavailable
         return TrainerDualPickerActionRow(
             title: text("hades2.worldActions.modifyExit"),
             icon: Hades2WorkbenchIcon.doorway,
@@ -363,11 +364,12 @@ struct Hades2RoomsSection: View {
         } action: {
             TrainerSecondaryActionButton(
                 title: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
-                enabled: model.selectedWorldExitActionAvailable,
+                enabled: actionReason == nil,
                 latched: model.selectedWorldExitWillUndo,
                 subduedLatched: true,
                 widthRole: .compactRow,
-                helpText: text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                helpText: actionReason.map { localization.string($0) }
+                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -380,6 +382,7 @@ struct Hades2RoomsSection: View {
         let characters = model.occurrenceTargets.filter { $0.kind == "character" }
         let shops = model.occurrenceTargets.filter { $0.kind == "shop" }
         let pending = model.activeWorldOccurrenceTarget != nil
+        let actionReason = model.occurrenceActionUnavailable
         let statusKey: String
         switch model.worldOccurrence?.reason {
         case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
@@ -423,10 +426,11 @@ struct Hades2RoomsSection: View {
                 TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
                 TrainerSecondaryActionButton(
                     title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
-                    enabled: model.occurrenceActionAvailable,
+                    enabled: actionReason == nil,
                     latched: pending,
                     subduedLatched: true,
-                    helpText: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                    helpText: actionReason.map { localization.string($0) }
+                        ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
                 ) {
                     _ = model.toggleNextOccurrence()
                 }
