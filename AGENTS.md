@@ -75,12 +75,12 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 | `supportedBuild` | Code depends on one exact game image for offsets, symbols or injected code. Use `buildVersion` for non-Steam builds |
 | `nativeLibraries` | The module builds C code that loads into the game |
 | `saveManagement` | The module offers backups and a Save Editor |
-| `commandContract` | The module declares typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
+| `commandContract` | Always for shipped modules. Regenerate the typed Swift commands with `python3 Tools/generate_module_commands.py --all` |
 | `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
 | `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
 3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
-4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
+4. Split the template’s compact test file into the [production frontend layout](docs/development/game-module-standard.md#3-naming-file-layout--identifier-conventions) as you implement the module. Import `TrainerCore` and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
 6. Add a macOS behavior test `Modules/<id>/tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
 
@@ -90,7 +90,7 @@ Backend code reads a declared App resource with `GameAdapterContext.module_resou
 
 For a structured Save Editor, start with a module-owned codec and catalog. `SaveEditorSpec`, `CatalogSaveWorkspace` and `SaveEditorWorkspaceRegistry` plug into the shared transactions. Use `SaveEditorRequestError` in `validate_candidate` to show a localized validation message in Review while the player adjusts staged edits. Open the frontend with `TrainerSaveEditorModel.makeWindow`.
 
-For commands that must run on the game's main thread, start from the reference module's `native/CommandMailbox.c` and `mailbox.py`. Core (`Native/CommandMailbox/`, `Backend/core/command_mailbox.py`) owns the protocol, the pump, the install steps, the install-status mapping and every receipt transition; the module owns its lease, its exact-image check, its update hook, its payload and whether an error receipt is a known refusal or an unknown outcome. A module that injects the consumer through LLDB loads it with `load_native_image` from `Backend/debugger/`. `tests/test_reference_module_mailbox_macos.py` runs that pair end to end in a stand-in target process.
+For commands that must run on the game's main thread, start from the reference module's `native/CommandMailbox.c` and `mailbox.py`. Core (`Native/CommandMailbox/`, `Backend/core/command_mailbox.py`) owns the protocol, the pump, the install steps, the install-status mapping and every receipt transition; the module owns its lease, its exact-image check, its update hook, its payload and whether an error receipt is a known refusal or an unknown outcome. A module that injects the consumer through LLDB loads it with `load_native_image` from `Backend/debugger/`. The portable template does not enable native code. [The native fixture](tests/test_reference_module_mailbox_macos.py) shows the optional manifest declarations and generated header by building the consumer for a stand-in target.
 
 Architectures are separate. The App runs on the `app.json` architectures. The game's architecture belongs in `supportedBuild`, and injected code must match the game. An arm64 App can drive an x86_64 game through Rosetta and LLDB.
 

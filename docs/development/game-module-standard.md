@@ -37,8 +37,9 @@ Rules are tagged by how they are enforced:
    - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
    - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
 
-2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[CI-enforced]`
+2. **Typed Command Contract & Generated Swift Bindings (`Backend/core/command_contract.py`, `Tools/generate_module_commands.py`)** `[Hard review rule]` `[Regression-tested]`
    - Every shipping game module declares its manifest at `Modules/<id>/module.json` and MUST include `commandContract` with explicit command names, payload shapes, and per-command timeouts (`Backend/core/command_contract.py`).
+   - A standalone fixture can omit the contract. Product review checks that shipping modules declare it; the existing parity checks verify generated bindings for declared modules.
    - Regenerate typed Swift bindings via `python3 Tools/generate_module_commands.py --all`. Run `--check` locally; in CI, each shipped module's `Modules/<id>/tests/test_<id>_module_contracts.py` (`check_command_contract_codegen`) verifies its own generated command bindings on single-module PRs, [`tests/test_module_command_contracts.py`](../../tests/test_module_command_contracts.py) verifies the generic generator and reference fixture, and [`tests/test_core_module_packaging_contract.py`](../../tests/test_core_module_packaging_contract.py) validates the reference module contracts.
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
@@ -129,7 +130,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 2. **Manifest Blocks & Packaged Resources (`Backend/core/module_manifest.py`)** `[CI-enforced]`
    - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
-   - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
+   - `targetApplication` is required (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`). For the shipping `commandContract` review rule, see §2.2.
    - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources`.
    - Access packaged data exclusively via `GameAdapterContext.module_resource_path(destination)` in Python and [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) in Swift using the same resource destination in development staging and the packaged `.app`.
 
