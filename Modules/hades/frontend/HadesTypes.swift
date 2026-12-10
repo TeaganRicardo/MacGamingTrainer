@@ -147,7 +147,7 @@ enum HadesRewardGroup: String, Decodable, CaseIterable {
     }
 }
 
-struct HadesWorldReward: Decodable, Identifiable {
+struct HadesWorldReward: Decodable, Identifiable, Equatable {
     let id: String
     let kind: String
     let names: [String: String]

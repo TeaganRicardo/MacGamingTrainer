@@ -21,20 +21,39 @@ from core.protocol import HOST_PROTOCOL_VERSION
 MODULE_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
 
 WORKER = r'''
-import json, pathlib, sys
+import json, pathlib, sys, time
 log = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 for raw in sys.stdin:
     req = json.loads(raw)
     with log.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(req, sort_keys=True) + "\n")
-    print(json.dumps({
+    command = req["command"]
+    hold = log.with_suffix(".hold_" + command)
+    held = hold.exists()
+    if held:
+        hold.unlink()
+        release = log.with_suffix(".release_" + command)
+        deadline = time.monotonic() + 5
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert release.exists(), "fixture never released " + command
+        release.unlink()
+    result = {
         "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
-    }), flush=True)
+    }
+    snapshot = log.with_suffix(".snapshot")
+    if command == "status" and snapshot.exists():
+        result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
+    if command == "set_feature" and held:
+        result.pop("result")
+        result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
+    print(json.dumps(result), flush=True)
 '''
 
 HARNESS = r'''
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -134,6 +153,210 @@ func wait(_ reason: String, _ test: () -> Bool) {
             "hades.setLevel", "hades.setRarity", "hades.remove", "hades.remainingUses", "hades.apply",
             "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect",
         ]
+        func checkObservationScope() {
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            let observationWorker = worker.deletingLastPathComponent().appendingPathComponent("observation.py")
+            do { try FileManager.default.copyItem(at: worker, to: observationWorker) }
+            catch { fatalError("Cannot stage observation worker: \(error)") }
+            let observationLog = observationWorker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+            let observationSession = TrainerBackendSession(
+                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
+            let observationLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            observationLocalization.language = .en
+            let context = TrainerGameContext<HadesGameModule>(
+                session: observationSession, backendScriptURL: observationWorker,
+                logSink: TrainerLogSink(url: worker.deletingLastPathComponent().appendingPathComponent("observation.log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: {
+                    .init(isRunning: false, launchGeneration: 0)
+                }), localization: observationLocalization,
+                makeModel: { HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                    runLogDirectoryURL: observationWorker.deletingLastPathComponent()) })
+            defer { observationSession.stop() }
+            let observed = context.model
+            let page = AnyTrainerGameContext(context)
+            var hostPublishes = 0
+            let subscription = context.objectWillChange.sink { _ in hostPublishes += 1 }
+            defer { subscription.cancel() }
+            wait("observation fixture startup") { observed.backendAvailable && !observed.busy }
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 2650),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: page.content
+                .environmentObject(observationLocalization).trainerTheme(.standard))
+            window.contentView = host
+            defer { window.close() }
+            let expected = ["HadesTrainerView", "HadesValuesSection", "HadesCommonControlsSection",
+                            "HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel",
+                            "HadesManagementSection"]
+            wait("workbench observation: all views mounted") {
+                host.layoutSubtreeIfNeeded()
+                return expected.allSatisfy { HadesSectionProbe.counts[$0, default: 0] > 0 }
+            }
+
+            func settle() {
+                var previous = HadesSectionProbe.counts
+                var quietSince = ProcessInfo.processInfo.systemUptime
+                wait("workbench observation: view evaluations settled") {
+                    host.layoutSubtreeIfNeeded()
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if previous != HadesSectionProbe.counts {
+                        previous = HadesSectionProbe.counts
+                        quietSince = now
+                    }
+                    return now - quietSince > 0.10
+                }
+            }
+            func condition(_ label: String, _ test: () -> Bool) {
+                wait(label) {
+                    host.layoutSubtreeIfNeeded()
+                    return test()
+                }
+            }
+            func startRefresh(_ label: String) {
+                let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_status")
+                try! Data().write(to: hold)
+                observed.refreshFromHost()
+                condition(label + " reached the worker") {
+                    observed.busy && !FileManager.default.fileExists(atPath: hold.path)
+                }
+            }
+            func finishRefresh() {
+                try! Data().write(to: observationLog.deletingPathExtension().appendingPathExtension("release_status"))
+                condition("the held Refresh settled") { !observed.busy }
+                settle()
+            }
+            func healthPayload(_ value: Int, features: [String: Any] = [:],
+                               active: [String: Bool] = [:], dormant: [String: Bool] = [:]) {
+                observed.applyBackendPayload([
+                    "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
+                    "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": value,
+                    "resources": ["Gems": 12], "canOpenSellTraits": true, "features": features,
+                    "activeFeatures": active, "dormantFeatures": dormant,
+                ])
+            }
+
+            let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
+            let detached: [String: Any] = [
+                "connected": false, "heroReady": false, "resourcesReady": false, "status": "disconnected",
+                "features": ["damageMultiplier": 1.5, "invincibility": false, "boonRarityEnabled": false,
+                             "resourceMultiplier": 2],
+                "activeFeatures": [String: Bool](), "dormantFeatures": [String: Bool](),
+            ]
+            try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
+            settle()
+            // The first request also settles the just-mounted Host layout.
+            // Measure that first pass separately from steady Refresh.
+            HadesSectionProbe.counts = [:]
+            hostPublishes = 0
+            startRefresh("first detached Refresh")
+            finishRefresh()
+            check(observed.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
+            print("hades_observation first_detached_refresh counts=\(HadesSectionProbe.counts.values.sorted()) host_publishes=\(hostPublishes)")
+            HadesSectionProbe.counts = [:]
+            HadesSectionProbe.sellStates = []
+            hostPublishes = 0
+            startRefresh("detached Refresh")
+            finishRefresh()
+            let refresh = HadesSectionProbe.counts
+            print("hades_observation detached_refresh \(refresh.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+            check(hostPublishes > 0, "the Host did not receive actual request activity")
+            check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
+                  "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
+            try! FileManager.default.removeItem(at: snapshot)
+
+            healthPayload(80)
+            condition("the rendered Sell Boons action enabled") { HadesSectionProbe.sellStates.last == true }
+            settle()
+            HadesSectionProbe.counts = [:]
+            HadesSectionProbe.sellStates = []
+            hostPublishes = 0
+            startRefresh("connected Refresh")
+            condition("the rendered Sell Boons action disabled during the request") {
+                HadesSectionProbe.sellStates.last == false
+            }
+            finishRefresh()
+            condition("the rendered Sell Boons action restored after reply") { HadesSectionProbe.sellStates.last == true }
+            let connectedRefresh = HadesSectionProbe.counts
+            print("hades_observation connected_refresh \(connectedRefresh.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+            check(connectedRefresh["HadesTrainerView"] == nil
+                    && connectedRefresh["HadesValuesSection"] == nil
+                    && connectedRefresh["HadesCommonControlsSection"] == nil,
+                  "connected Refresh re-evaluated the page or unrelated sections: \(connectedRefresh)")
+
+            HadesSectionProbe.counts = [:]
+            hostPublishes = 0
+            healthPayload(81)
+            condition("a health change updated the Values section") {
+                HadesSectionProbe.counts["HadesValuesSection", default: 0] > 0
+            }
+            settle()
+            let health = HadesSectionProbe.counts
+            print("hades_observation health_delta \(health.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+            check(Set(health.keys) == ["HadesValuesSection"] && hostPublishes == 0,
+                  "health re-evaluated unrelated views or published the Host: \(health) / \(hostPublishes)")
+            func checkFeatureChange(_ label: String, section: String? = nil, _ change: () -> Void) {
+                HadesSectionProbe.counts = [:]
+                hostPublishes = 0
+                change()
+                if let section {
+                    condition(label) { HadesSectionProbe.counts[section, default: 0] > 0 }
+                }
+                settle()
+                let counts = HadesSectionProbe.counts
+                print("hades_observation \(label) \(counts.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+                check(Set(counts.keys) == Set(section.map { [$0] } ?? []) && hostPublishes == 0,
+                      "\(label) re-evaluated unrelated sections: \(counts) / \(hostPublishes)")
+            }
+
+            var features: [String: Any] = ["damageMultiplier": 2]
+            checkFeatureChange("damage_delta", section: "HadesValuesSection") { healthPayload(81, features: features) }
+            checkFeatureChange("identical_snapshot") { healthPayload(81, features: features) }
+            features["boonRarityEnabled"] = true
+            checkFeatureChange("boon_rarity_delta", section: "HadesBoonsSection") { healthPayload(81, features: features) }
+            features["resourceMultiplier"] = 3
+            checkFeatureChange("resource_multiplier_delta", section: "HadesResourcesSection") { healthPayload(81, features: features) }
+            features["invincibility"] = true
+            checkFeatureChange("common_desired_delta", section: "HadesCommonInvincibilityRow") { healthPayload(81, features: features) }
+            checkFeatureChange("common_active_delta", section: "HadesCommonInvincibilityRow") {
+                healthPayload(81, features: features, active: ["invincibility": true])
+            }
+            check(observed.isActive(.invincibility), "the isolated feature lost active observation")
+            checkFeatureChange("common_dormant_delta", section: "HadesCommonInvincibilityRow") {
+                healthPayload(81, features: features, dormant: ["invincibility": true])
+            }
+            check(!observed.isActive(.invincibility) && observed.isDormant(.invincibility),
+                  "the isolated feature retained active or lost dormant observation")
+
+            observed.applyBackendPayload(detached)
+            settle()
+            let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+            let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+            try! Data().write(to: hold)
+            HadesSectionProbe.counts = [:]
+            var outcome: Bool?
+            observed.setFeature(.invincibility, value: true) { outcome = $0 }
+            condition("the worker holds the optimistic toggle") {
+                observed.busy && observed.isEnabled(.invincibility)
+                    && !FileManager.default.fileExists(atPath: hold.path)
+                    && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
+            }
+            settle()
+            let pending = HadesSectionProbe.counts
+            check(Set(pending.keys) == ["HadesCommonInvincibilityRow"] && !observed.isActive(.invincibility),
+                  "a pending toggle redrew other sections or appeared active: \(pending)")
+            HadesSectionProbe.counts = [:]
+            try! Data().write(to: release)
+            condition("the refused toggle rolled back") {
+                outcome == false && !observed.busy && !observed.isEnabled(.invincibility)
+                    && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
+            }
+            settle()
+            let rollback = HadesSectionProbe.counts
+            print("hades_observation pending \(pending) rollback \(rollback)")
+            check(Set(rollback.keys) == ["HadesCommonInvincibilityRow"],
+                  "a refused toggle redrew unrelated sections: \(rollback)")
+        }
+
         func checkNativeReasons(occupied: Bool) {
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             localization.language = .en
@@ -384,6 +607,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(!model.canEditIntent && !result("hades.gameSpeed").isAvailable,
                   "non-owner gained durable controls by clearing its connected observation")
         } else {
+            checkObservationScope()
             check(!model.connected && model.canEditIntent, "owner did not start with legitimate detached configuration")
             for language in TrainerPresentationLanguage.allCases {
                 localization.language = language
@@ -582,10 +806,68 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
             check(commands() == beforeLabels, "rendering door labels and Remove dispatched a runtime action")
         }
+        session.stop()
+        wait("fixture worker stopped") { !model.backendAvailable && !model.busy }
+        let unavailable = TrainerTextToken(key: "host.backend.error.unavailable")
+        check(model.intentUnavailableReason == unavailable && model.disableAllUnavailableReason == unavailable,
+              "backend unavailability did not replace the previous admission reason")
+        check(!result("hades.gameSpeed").isAvailable
+              && result("hades.gameSpeed").unavailableReason == localization.string(unavailable),
+              "search did not explain the unavailable backend")
         print("hades_workbench_availability_ok")
     }
 }
 '''
+
+OBSERVATION_VIEWS = {
+    "HadesTrainerView": "HadesTrainerView.swift",
+    "HadesValuesSection": "Views/HadesValuesSection.swift",
+    "HadesCommonControlsSection": "Views/HadesCommonControlsSection.swift",
+    "HadesBoonsSection": "Views/HadesBoonsSection.swift",
+    "HadesResourcesSection": "Views/HadesResourcesSection.swift",
+    "HadesRoomsPanel": "HadesRoomsPanel.swift",
+    "HadesManagementSection": "Views/HadesManagementSection.swift",
+}
+
+
+def instrument_observation(root):
+    marker = "    var body: some View {\n"
+    patched = {}
+    for name, relative in OBSERVATION_VIEWS.items():
+        path = ROOT / "Modules/hades/frontend" / relative
+        text = path.read_text(encoding="utf-8")
+        section = text.index(f"struct {name}: View {{")
+        body = text.index(marker, section) + len(marker)
+        patched[path] = root / path.name
+        observed = text[:body] + f'        let _ = HadesSectionProbe.record("{name}")\n' + text[body:]
+        if name == "HadesBoonsSection":
+            enabled = "enabled: model.canOpenSellTraitsAction,"
+            assert observed.count(enabled) == 1
+            observed = observed.replace(enabled, "enabled: HadesSectionProbe.sell(model.canOpenSellTraitsAction),")
+        if name == "HadesCommonControlsSection":
+            # Common's lazy ForEach evaluates the row without necessarily
+            # re-evaluating the enclosing section body.
+            feature_state = "        model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)"
+            assert observed.count(feature_state) == 1
+            observed = observed.replace(
+                feature_state,
+                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow") }\n'
+                '        return model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)',
+            )
+        patched[path].write_text(observed, encoding="utf-8")
+    probe = root / "HadesSectionProbe.swift"
+    probe.write_text("""@MainActor package enum HadesSectionProbe {
+    package static var counts: [String: Int] = [:]
+    package static var sellStates: [Bool] = []
+    package static func record(_ name: String) { counts[name, default: 0] += 1 }
+    package static func sell(_ enabled: Bool) -> Bool {
+        sellStates.append(enabled)
+        return enabled
+    }
+}
+""", encoding="utf-8")
+    return patched, {"Hades": [probe]}
+
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
     root = Path(directory)
@@ -596,7 +878,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         destination.mkdir()
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
     binary = root / "fixture"
-    compile_swift_test(games=("hades",), harness_sources=[
+    patched, instrumentation = instrument_observation(root)
+    compile_swift_test(games=("hades",), patched=patched, instrumentation=instrumentation, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",

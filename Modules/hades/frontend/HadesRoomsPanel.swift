@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesGatheringPanel: View {
-    @ObservedObject var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var resource = "MetaPoints"
@@ -98,8 +98,8 @@ struct HadesGatheringPanel: View {
                     fishingInput = value.map(HadesTrainerModel.displayText) ?? ""
                 }
             }
-            .onChange(of: model.busy) { _, busy in
-                if !busy && !fishingEditing {
+            .onChange(of: model.fishingChanceRevision) { _, _ in
+                if !fishingEditing {
                     fishingInput = model.fishingChance.map(HadesTrainerModel.displayText) ?? ""
                 }
             }
@@ -109,7 +109,7 @@ struct HadesGatheringPanel: View {
 }
 
 struct HadesRoomsPanel: View {
-    @ObservedObject var model: HadesTrainerModel
+    @Bindable var model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var chaosGateInput = ""
@@ -584,8 +584,8 @@ struct HadesRoomsPanel: View {
                 chaosGateInput = value.map(HadesTrainerModel.displayText) ?? ""
             }
         }
-        .onChange(of: model.busy) { _, busy in
-            if !busy && !chaosGateEditing {
+        .onChange(of: model.chaosGateChanceRevision) { _, _ in
+            if !chaosGateEditing {
                 chaosGateInput = model.chaosGateChance.map(HadesTrainerModel.displayText) ?? ""
             }
         }
