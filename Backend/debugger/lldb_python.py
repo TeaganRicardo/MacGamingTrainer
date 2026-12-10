@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import importlib
 from importlib.machinery import EXTENSION_SUFFIXES
 import os
@@ -14,6 +15,7 @@ from time import monotonic
 from types import ModuleType
 
 from core.macho import MH_DYLIB, macho_uuid_or_none
+from core.target_probe import BoundedCommandTimeoutError, bounded_run
 
 
 def bundled_lldb_packages() -> Path | None:
@@ -125,3 +127,30 @@ def import_sidecar_lldb(timeout: float) -> ModuleType:
         raise TimeoutExpired(['/usr/bin/xcrun', 'lldb', '-P'], timeout)
     path = subprocess.check_output(['/usr/bin/xcrun', 'lldb', '-P'], text=True, shell=False, timeout=remaining).strip()
     return _import_from(path)
+
+
+def probe_worker_lldb(
+    interpreter: Sequence[str],
+    backend: Path,
+    environment: Mapping[str, str],
+    loader: tuple[str, str],
+    timeout: float,
+) -> tuple[bool, str]:
+    """Import the worker's binding without creating a debugger, target, or attachment."""
+    probe = (
+        'import importlib,sys; '
+        'lldb = getattr(importlib.import_module(sys.argv[1]), sys.argv[2])(float(sys.argv[3])); '
+        'print(lldb.SBDebugger.GetVersionString()); print(lldb.__file__); print(sys.executable)'
+    )
+    try:
+        result = bounded_run(
+            [*interpreter, '-c', probe, *loader, str(timeout)],
+            timeout,
+            cwd=backend,
+            env=environment,
+            text=True,
+        )
+    except (OSError, BoundedCommandTimeoutError) as error:
+        return False, str(error)
+    detail = result.stdout.strip() if result.returncode == 0 else result.stderr.strip() or result.stdout.strip()
+    return result.returncode == 0, detail

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.sidecar import SidecarStartError  # noqa: E402
 from debugger.lldb_python import bundled_lldb_packages  # noqa: E402
-from games.hades import debugger_toolchain, time_warp_worker  # noqa: E402
+from games.hades import config, debugger_toolchain, time_warp_worker  # noqa: E402
 from games.hades.client import HadesRuntimeClient  # noqa: E402
 
 variable = 'MGT_HADES_LLDB_PYTHON'
@@ -53,6 +53,43 @@ with TemporaryDirectory() as prefix, patch.object(sys, 'platform', 'darwin'), pa
         with patch.object(debugger_toolchain.importlib, 'import_module', return_value=custom_lldb) as load:
             assert debugger_toolchain.import_hades_lldb(4) is custom_lldb
             load.assert_called_once_with('lldb')
+
+# Diagnostics must report its own worker, even when the stock CLI and the
+# selected binding disagree. Neither check starts the debugger worker.
+with TemporaryDirectory() as prefix, patch.object(sys, 'platform', 'darwin'), patch.dict(os.environ, {}, clear=True):
+    (Path(prefix) / 'BundledLLDB').mkdir()
+    with patch.object(sys, 'prefix', prefix):
+        worker = HadesRuntimeClient._new_sidecar()
+        with patch('subprocess.run') as run:
+            def bundled_check(command, **kwargs):
+                if command[:1] == [sys.executable]:
+                    return SimpleNamespace(returncode=0, stdout='bundled binding', stderr='')
+                return SimpleNamespace(returncode=1, stdout='', stderr='stock CLI unavailable')
+            run.side_effect = bundled_check
+            assert config.probe_lldb_python() == (True, 'bundled binding')
+            command = run.call_args.args[0]
+            assert command[:2] == [worker.command[0], '-c']
+            assert run.call_args.kwargs['env'] == worker.env
+            assert str(run.call_args.kwargs['cwd']) == worker.cwd
+            assert command[-3:-1] == ['games.hades.debugger_toolchain', 'import_hades_lldb']
+            assert config.probe_lldb() == (False, 'stock CLI unavailable')
+
+with patch.object(sys, 'platform', 'darwin'), patch.dict(os.environ, {variable: configured_python}, clear=True):
+    with patch('subprocess.run') as run:
+        def override_failure(command, **kwargs):
+            if command[0] == configured_python:
+                return SimpleNamespace(returncode=1, stdout='', stderr='selected binding is broken')
+            return SimpleNamespace(returncode=0, stdout='healthy stock CLI', stderr='')
+        run.side_effect = override_failure
+        assert config.probe_lldb() == (True, 'healthy stock CLI')
+        assert config.probe_lldb_python() == (False, 'selected binding is broken')
+        assert run.call_args.args[0][:2] == [configured_python, '-c']
+
+with patch.object(sys, 'platform', 'darwin'), patch.dict(os.environ, {variable: 'bin/python3'}, clear=True):
+    with patch('subprocess.run') as run:
+        ok, detail = config.probe_lldb_python()
+        assert not ok and 'absolute path' in detail
+        run.assert_not_called()
 
 with patch.object(sys, 'platform', 'linux'):
     assert debugger_toolchain.hades_debugger_python({variable: configured_python}) is None

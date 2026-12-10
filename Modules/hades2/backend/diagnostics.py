@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.diagnostics import DiagnosticReportBuilder
 from core.target_probe import bounded_run
+from debugger.lldb_python import probe_worker_lldb
 
 from . import localization, preparation, schema
 from .config import DISPLAY_NAME
@@ -54,6 +55,8 @@ def _feature_label_key(key):
 
 
 def build_diagnostics(adapter):
+    from .transport_client import debugger_worker_configuration
+
     report = DiagnosticReportBuilder()
     add = report.add
 
@@ -159,20 +162,15 @@ def build_diagnostics(adapter):
         )
     except Exception as error:
         add('lldb', 'hades2.diagnostics.check.lldb', False, error)
-    try:
-        probe = (
-            'import subprocess,sys; p=subprocess.check_output(["/usr/bin/xcrun","lldb","-P"], text=True).strip(); '
-            'sys.path.insert(0,p); import lldb; print(lldb.SBDebugger)'
-        )
-        result = bounded_run(['/usr/bin/xcrun', 'python3', '-c', probe], LLDB_PYTHON_TIMEOUT_SECONDS, text=True)
-        add(
-            'lldbPython',
-            'hades2.diagnostics.check.lldbPython',
-            result.returncode == 0,
-            result.stdout.strip() or result.stderr.strip(),
-        )
-    except Exception as error:
-        add('lldbPython', 'hades2.diagnostics.check.lldbPython', False, error)
+    interpreter, backend, environment = debugger_worker_configuration()
+    worker_ok, worker_detail = probe_worker_lldb(
+        interpreter,
+        backend,
+        environment,
+        ('debugger.lldb_python', 'import_sidecar_lldb'),
+        LLDB_PYTHON_TIMEOUT_SECONDS,
+    )
+    add('lldbPython', 'hades2.diagnostics.check.lldbPython', worker_ok, worker_detail)
 
     unavailable = 'hades2.diagnostics.detail.unavailable'
     connected = runtime_observation_available and state.get('connected') is True
