@@ -43,6 +43,8 @@ class Hades2LuaTransport:
         for setting, value in (
             ('symbols.enable-external-lookup', 'false'),
             ('target.preload-symbols', 'true'),
+            # This worker calls the Python API directly and needs no target scripts.
+            ('script-lang', 'none'),
             ('target.load-script-from-symbol-file', 'false'),
             ('symbols.load-on-demand', 'true'),
         ):
