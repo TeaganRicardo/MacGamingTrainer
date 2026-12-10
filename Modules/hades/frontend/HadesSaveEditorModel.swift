@@ -395,9 +395,13 @@ final class HadesSaveEditorModel: ObservableObject {
                 workspace: nil, lane: .inventory) { [weak self] result in
             guard let self, let inventory: Inventory = self.decode(result, scope: "inventory") else { return }
             self.sources = inventory.sources; self.targets = inventory.targets
-            if openDefault, self.workspaceID == nil, let selected = inventory.defaultSource ?? inventory.sources.first.map({ HadesSaveFileIdentity(rootId: $0.rootId, relativePath: $0.relativePath) }) {
+            if openDefault, self.workspaceID == nil, let selected = inventory.defaultSource,
+               inventory.sources.contains(where: { $0.id == selected.id }) {
                 self.selectedSourceID = selected.id
-                DispatchQueue.main.async { [weak self] in self?.openSelection() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.workspaceID == nil, self.selectedSourceID == selected.id else { return }
+                    self.openSelection()
+                }
             }
         }
     }
@@ -409,12 +413,14 @@ final class HadesSaveEditorModel: ObservableObject {
         let oldWorkspace = client.workspaceID
         let oldGeneration = client.documentBackendGeneration
         searchTask?.cancel(); queryLoading = false
-        perform("open", params: params, scope: "open", workspace: nil) { [weak self] result in
+        perform("open", params: params, scope: "open", workspace: nil,
+                failed: { [weak self] _ in self?.restoreLoadedSourceSelection() }) { [weak self] result in
             guard let self else { return }
             guard let summary: Summary = self.decode(result, scope: "open"),
                   summary.review.baselineGeneration == summary.baselineGeneration else {
                 if let abandoned = result["workspaceId"] as? String,
                    abandoned != self.workspaceID { self.client.releaseWorkspace(abandoned) }
+                self.restoreLoadedSourceSelection()
                 return
             }
             self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
@@ -431,6 +437,10 @@ final class HadesSaveEditorModel: ObservableObject {
             self.query()
         }
     }
+    private func restoreLoadedSourceSelection() {
+        selectedSourceID = source?.id ?? ""
+    }
+
     func selectTarget(_ id: String, baseline: String?) {
         guard canSelectTarget, client.owns(baseline: baseline), let workspaceID,
               let target = targets.first(where: { $0.id == id }) else { return }

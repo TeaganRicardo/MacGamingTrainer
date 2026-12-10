@@ -1531,6 +1531,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                     self.querying = false
                 } else {
                     self.operationFailures[request.command] = transport.token
+                    if request.command == .saveEditorOpen { self.restoreLoadedSourceSelection() }
                 }
             }
         )
