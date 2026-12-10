@@ -1,6 +1,13 @@
 {
   "entries": {
     "hades.description.variableValues": "… marks values that depend on the current game context or are not shown here.",
+    "hades.bouldyVariant.armor": "Damage Reduction",
+    "hades.bouldyVariant.attack": "Attack Damage",
+    "hades.bouldyVariant.money": "Obol Bonus",
+    "hades.bouldyVariant.ambiguity": "Ambiguity Bonus",
+    "hades.bouldyVariant.cast": "Cast Damage",
+    "hades.bouldyVariant.special": "Special Damage",
+    "hades.bouldyVariant.speed": "Move Speed",
     "hades.saveEditor.title": "Save Editor",
     "hades.saveEditor.source": "Read Source",
     "hades.saveEditor.selectSource": "Choose a source file",

@@ -373,8 +373,24 @@ struct HadesCatalogEntry: Decodable, Identifiable, Equatable {
 
     var presentationSourceID: String {
         if kind == "boon", isDuo == true { return "boon:duo" }
+        // Blessings and curses have separate acquisition paths but one native source heading.
+        if kind == "curse", sources == ["TrialUpgrade"] { return "chaos:TrialUpgrade" }
         guard let sources, !sources.isEmpty else { return "\(kind):\(id)" }
         return "\(kind):\(sources.sorted().joined(separator: "|"))"
+    }
+
+    /// Native Bouldy variants share one display name but modify different stats.
+    var bouldyVariantKey: String? {
+        switch id {
+        case "BouldyBlessing_Armor": "hades.bouldyVariant.armor"
+        case "BouldyBlessing_Attack": "hades.bouldyVariant.attack"
+        case "BouldyBlessing_Money": "hades.bouldyVariant.money"
+        case "BouldyBlessing_None": "hades.bouldyVariant.ambiguity"
+        case "BouldyBlessing_Ranged": "hades.bouldyVariant.cast"
+        case "BouldyBlessing_Special": "hades.bouldyVariant.special"
+        case "BouldyBlessing_Speed": "hades.bouldyVariant.speed"
+        default: nil
+        }
     }
 
     func name(language: String) -> String { names[language] ?? names["en"] ?? id }
