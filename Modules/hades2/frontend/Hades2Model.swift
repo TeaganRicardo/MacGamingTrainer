@@ -834,9 +834,10 @@ final class Hades2TrainerModel: TrainerHostModel {
             pendingRunReadySignal = false
             launchAttachGate.observeRuntimeReset()
             guard connected else { return }
+            // Entering the menu retires the observed owner even if the
+            // resident does not emit a separate Lua reset for this process.
+            backendSession.invalidateTargetObservation()
             if event == .runtimeReset {
-                // Lua can replace the live owner without replacing the process.
-                backendSession.invalidateTargetObservation()
                 retireTargetBoundSpeedIntents()
             }
             // The native event, not the reset acknowledgement, ends this

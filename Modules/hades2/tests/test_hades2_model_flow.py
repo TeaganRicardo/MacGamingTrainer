@@ -820,6 +820,16 @@ struct Main {
         observedModel.applyBackendPayload(["boons": catalogRows])
         check(observedModel.browsableBoons.map(\.id) == ["BrowseStatic", "RetiredTalent"],
               "reconnect did not permit a newly observed native offer")
+        // A menu marker can arrive on its own, with an old status still
+        // in flight and a Hero-owned edit waiting behind it.
+        try FileManager.default.removeItem(at: releaseStatus)
+        try Data().write(to: holdStatus)
+        let menuBaseline = commands(at: commandLog).count
+        observedModel.refreshFromHost()
+        waitFor("held pre-menu status did not dispatch") {
+            commands(at: commandLog).count == menuBaseline + 1
+        }
+        observedModel.setResource("Money", amount: "777")
         let menuHandle = try FileHandle(forWritingTo: runLog)
         try menuHandle.seekToEnd()
         try menuHandle.write(contentsOf: Data("Loading package: MainMenu.pkg\n".utf8))
@@ -829,9 +839,19 @@ struct Main {
         }
         check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
               "main menu retired the runtime controls but not the runtime-only catalog")
+        try FileManager.default.removeItem(at: holdStatus)
+        try Data().write(to: releaseStatus)
+        waitFor("pre-menu status did not settle") { !observedModel.busy }
+        let menuCommands = commands(at: commandLog).dropFirst(menuBaseline).compactMap { $0["command"] as? String }
+        check(observedModel.scene == "main_menu" && !observedModel.canEditRunGold
+              && observedModel.money != 999 && menuCommands == ["status"],
+              "pre-menu observations or edits crossed the menu boundary: \(menuCommands), "
+              + "scene=\(observedModel.scene), money=\(String(describing: observedModel.money))")
+        try writeObservation(speed: 1.0, money: 225)
         observedModel.refreshFromHost()
         waitFor("model could not observe a ready owner after main menu") {
-            observedModel.connected && observedModel.status == "ready" && !observedModel.busy
+            observedModel.connected && observedModel.status == "ready" && observedModel.canEditRunGold
+                && observedModel.money == 225 && !observedModel.busy
         }
         let beforeCommit = commands(at: commandLog).count
         let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
