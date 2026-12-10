@@ -3,7 +3,7 @@
 Parent: [#573](https://github.com/TeaganRicardo/MacGamingTrainer/issues/573).
 Semantic Save Editor delivery: [#584](https://github.com/TeaganRicardo/MacGamingTrainer/issues/584).
 
-The integrated Hades I batch has separate source-backed maps for [Common and Boons & Effects](combat_effects.md) and [Resources, Gathering, Rooms & Rewards](rooms_resources.md). Their live one-shot state remains outside feature profiles.
+The integrated Hades I batch has separate source-backed maps for [Common and Boons & Effects](38284-10929685/combat_effects.md) and [Resources, Gathering, Rooms & Rewards](38284-10929685/rooms_resources.md). Their live one-shot state remains outside feature profiles.
 
 ## Management entrypoints
 
@@ -16,7 +16,7 @@ The integrated Hades I batch has separate source-backed maps for [Common and Boo
 | Feature presets | Hades II Profile service | Hades `HadesProfileStore`, separate `hades/profiles` directory and schema |
 | Current session, history, completed-log cleanup | Host `TrainerLogSink` | Same Host owner, Hades target-process lifetime |
 | Diagnostics and export | Game observation/report + Host logs | Hades observation/report + current Host-owned log files |
-| Semantic Save Editor | Hades II document/workspace and codec | Hades-owned version-16 document, typed domains/Advanced, pinned workspaces and native tool windows; [evidence and execution boundary](save_editor.md) |
+| Semantic Save Editor | Hades II document/workspace and codec | Hades-owned version-16 document, typed domains/Advanced, pinned workspaces and native tool windows; [evidence and execution boundary](38284-10929685/save_editor.md) |
 | Re-sign/restore game image | Hades II image preparation | No Hades I preparation workflow is claimed |
 
 The Management section uses Daily Actions, Settings & Profiles, and Maintenance & Diagnostics groups. Controls use the existing Host panels/buttons/sheets, collapse into vertical layouts when needed, and appear in bilingual workbench search. Profiles and diagnostics close their page-anchored sheets when the game page is hidden. The existing Save tool window keeps its original persistent game context.
@@ -43,7 +43,7 @@ Read-only source inspection used the supported native image declared in `module.
 
 Native source hashes and official bilingual identity extraction are owned by `Modules/hades/backend/save_catalog.json.sourceEvidence`.
 
-#584 implements those owners through the independent [Save Editor](save_editor.md). Its native artifact map, representation differences from Hades II, linked Mirror/aspect operations, direct statistics and typed/path editing, recoverable replacement and authored complete journeys are recorded there. Unknown native impact receives an editable warning. Executed checks and final-head review remain the completion gates under the current pause.
+#584 implements those owners through the independent [Save Editor](38284-10929685/save_editor.md). Its native artifact map, representation differences from Hades II, linked Mirror/aspect operations, direct statistics and typed/path editing, recoverable replacement and authored complete journeys are recorded there. Unknown native impact receives an editable warning. Executed checks and final-head review remain the completion gates under the current pause.
 
 ## Verification boundary
 
