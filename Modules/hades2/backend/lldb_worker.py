@@ -118,6 +118,11 @@ class Hades2LLDBWorker:
                 raise ValueError("transport.attach requires a positive integer pid")
             self.transport.attach(pid)
             return True
+        if method == "transport.prewarm":
+            executable = params.get("executable")
+            if not isinstance(executable, str) or not executable:
+                raise ValueError("transport.prewarm requires a non-empty executable path")
+            return self.transport.prewarm(executable)
         if method == "transport.bootstrap_mailbox":
             pid = params.get("pid")
             socket_path = params.get("socketPath")

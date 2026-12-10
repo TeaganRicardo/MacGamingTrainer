@@ -1137,7 +1137,7 @@ class Hades2Adapter(GameAdapter):
         )
         return state
 
-    def scan(self):
+    def scan(self, *, schedule_prewarm=False):
         located = self._locate_target()
         pid = located.pid if located is not None else None
         running_bundle = located.bundle_path if located is not None else None
@@ -1220,6 +1220,10 @@ class Hades2Adapter(GameAdapter):
             self.state['scene'] = 'unknown'
             self.state['capabilities'] = disconnected_capabilities()
         self._sync_recovery()
+        if schedule_prewarm and not self.state['connected'] and self.state['status'] != 'restart_required':
+            prewarm = getattr(self.runtime, 'prewarm', None)
+            if prewarm is not None:
+                prewarm(pid, located.executable_path if located is not None else None)
         return dict(self.state)
 
     def connect(self, probe_runtime=True, recover_lost_attach=False):

@@ -53,6 +53,7 @@ class Hades2LuaTransport:
             if not result.Succeeded():
                 raise TransportError('debugger_configuration', result.GetError())
         self.listener = self.debugger.GetListener()
+        self.last_prewarm_profile = {}
         self.target = None
         self.process = None
         self.pid = None
@@ -87,6 +88,25 @@ class Hades2LuaTransport:
         if value and getattr(self, '_mailbox', None) is not None:
             self._mailbox.poison()
 
+    def prewarm(self, executable):
+        """Parse the game's linked images while it runs, so a later attach stops it briefly.
+
+        LLDB keeps parsed modules in its process-wide module cache and reuses
+        them by UUID when an attach reports the same images. This target is
+        never attached; the debugger keeps it, and its modules, until close.
+        Images that the game loads at runtime are still parsed during attach.
+        """
+        if self.last_prewarm_profile or self.process is not None:
+            return False
+        started = time.monotonic()
+        error = lldb.SBError()
+        # The worker's request loop is sequential. The reply acknowledges
+        # that LLDB has finished using this debugger for symbol parsing.
+        target = self.debugger.CreateTarget(str(executable), GAME_ARCHITECTURE + '-apple-macosx', None, True, error)
+        modules = target.GetNumModules() if target.IsValid() else 0
+        self.last_prewarm_profile = {'modules': modules, 'seconds': time.monotonic() - started}
+        return modules > 0 and not error.Fail()
+
     def attach(self, pid, *, resume_process=True, expected_identity=None):
         if self.cleanup_pending:
             self.detach()
@@ -98,6 +118,11 @@ class Hades2LuaTransport:
         started = time.monotonic()
         profile = {}
         self.last_attach_profile = profile
+
+        prewarm = getattr(self, 'last_prewarm_profile', {})
+        if prewarm:
+            profile['prewarmModules'] = prewarm['modules']
+            profile['prewarmSeconds'] = prewarm['seconds']
 
         phase = time.monotonic()
         self.target = self.debugger.CreateTarget(
@@ -232,8 +257,11 @@ class Hades2LuaTransport:
             profile['resume'] = 0.0
         profile['total'] = time.monotonic() - started
         logging.info(
-            'LLDBAttachProfile outcome=ok total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
+            'LLDBAttachProfile outcome=ok total=%.3fs prewarmSeconds=%.3fs prewarmModules=%d createTarget=%.3fs '
+            'attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
             profile['total'],
+            profile.get('prewarmSeconds', 0.0),
+            profile.get('prewarmModules', 0),
             profile.get('createTarget', 0.0),
             profile.get('attachProcess', 0.0),
             profile.get('identity', 0.0),
