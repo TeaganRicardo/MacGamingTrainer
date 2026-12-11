@@ -134,3 +134,7 @@ class BowRecoveryTests(unittest.TestCase):
         fn.ops[21].df["fun"].value = 1508
         with self.assertRaisesRegex(ValueError, "does not match"):
             install_bow_recovery(code, opcode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
