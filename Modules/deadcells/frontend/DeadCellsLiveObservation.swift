@@ -54,6 +54,14 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
 
     var exits: [DeadCellsLiveExit] { exitChoices ?? [] }
 
+    var effectsCleared: Bool {
+        flag("lifeLock") == false && flag("stopGameTime") == false && value("gameSpeed") == 1
+    }
+
+    var hasActiveEffects: Bool {
+        flag("lifeLock") == true || flag("stopGameTime") == true || value("gameSpeed").map { $0 != 1 } == true
+    }
+
     func value(_ id: String) -> Double? {
         guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }
         return value

@@ -13,11 +13,17 @@ final class DeadCellsModel: TrainerHostModel {
     private var target: TrainerTargetObservation
     private(set) var live: DeadCellsLiveObservation?
     private var launching = false
+    private var detached = false
+    private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
+    @ObservationIgnored private var connectionChange: ConnectionChange?
+    private var terminationTarget: TrainerTargetObservation?
     private var runtimeIssue: TrainerTextToken?
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
     var selectedLiveExitID: String?
 
-    var liveReady: Bool {
+    var liveReady: Bool { !detached && hasReadyOwnedRun }
+
+    private var hasReadyOwnedRun: Bool {
         guard let live, live.phase == .ready, let pid = live.pid, live.runId != nil,
               target.isRunning, !admission.requiresTargetRestart else { return false }
         return target.processIdentifier.map { $0 == pid } ?? true
@@ -72,6 +78,7 @@ final class DeadCellsModel: TrainerHostModel {
         if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
         if launching || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         if liveReady { return .init(key: "host.connected") }
+        if detached { return .init(key: "host.disconnected") }
         if gameRunning { return .init(key: "deadcells.status.externalGame") }
         return .init(key: "deadcells.status.connectionUnavailable")
     }
@@ -87,9 +94,15 @@ final class DeadCellsModel: TrainerHostModel {
         if admission.requiresTargetRestart {
             return .unavailable(title: launchTitle, reason: connectionDetailText)
         }
+        if liveReady {
+            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil,
+                           perform: disconnectFromHost)
+        }
+        if detached {
+            return .action(title: .init(key: "host.connectGame"), enabled: unavailableReason(.liveState) == nil,
+                           perform: { self.connectFromHost(reason: .manual) })
+        }
         if launching || live?.pid != nil {
-            // This is an owned launch, not an attachable session. Refresh is
-            // the adjacent Host action until the owned game exits.
             return .action(title: statusTitle, enabled: false)
         }
         if gameRunning {
@@ -97,7 +110,7 @@ final class DeadCellsModel: TrainerHostModel {
         }
         return .action(title: launchTitle, enabled: unavailableReason(.liveLaunch) == nil, perform: launchGame)
     }
-    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil && !launching }
+    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil && !launching && terminationTarget == nil }
     var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
 
     var backendActionUnavailableKey: String? {
@@ -169,14 +182,44 @@ final class DeadCellsModel: TrainerHostModel {
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
-    func connectFromHost(reason: TrainerHostConnectReason) { refreshFromHost() }
-    func disconnectFromHost() {}
+    func connectFromHost(reason: TrainerHostConnectReason) {
+        guard reason == .manual, detached, hostActionsEnabled, !admission.requiresTargetRestart,
+              let pid = live?.pid, unavailableReason(.liveState) == nil else { return }
+        connectionChange = .reconnect(pid: pid)
+        send(.liveState, operation: "host.connectGame", announceSuccess: false,
+             completion: { [weak self] _ in self?.connectionChange = nil })
+    }
+
+    func disconnectFromHost() {
+        guard liveReady, hostActionsEnabled, let pid = live?.pid, unavailableReason(.liveDisable) == nil else { return }
+        connectionChange = .detach(pid: pid)
+        send(.liveDisable, operation: "host.disconnectGame", announceSuccess: false,
+             completion: { [weak self] _ in self?.connectionChange = nil })
+    }
+
     func backendDidStart() { refreshFromHost() }
-    func beginTerminationFromHost() { stopStartupProbe() }
+
+    func beginTerminationFromHost() {
+        terminationTarget = services.targetObservation
+        stopStartupProbe()
+    }
+
+    func prepareForTermination(completion: @escaping () -> Void) {
+        guard hasReadyOwnedRun, live?.hasActiveEffects == true,
+              services.targetObservation == (terminationTarget ?? target),
+              admission.issue(for: DeadCellsCommand.liveDisable, connected: true) == nil else {
+            completion()
+            return
+        }
+        // Core has drained admitted requests; send one reset to the same
+        // owned process and wait for its receipt. Never stop the game itself.
+        send(.liveDisable, operation: "host.disableAll", announceSuccess: false,
+             completion: { _ in completion() })
+    }
 
     func refreshFromHost() {
         guard hostActionsEnabled else { return }
-        let request: DeadCellsRequest = live?.pid != nil ? .liveState : .status
+        let request: DeadCellsRequest = !detached && live?.pid != nil ? .liveState : .status
         guard unavailableReason(request.command) == nil else { return }
         send(request, operation: "host.refreshStatus", announceSuccess: false)
     }
@@ -194,7 +237,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func hostDidBecomeActive() {
-        if live?.pid != nil { refreshFromHost() }
+        if !detached, live?.pid != nil { refreshFromHost() }
     }
 
     private func startStartupProbe() {
@@ -203,7 +246,12 @@ final class DeadCellsModel: TrainerHostModel {
         startupProbe = Task { @MainActor [weak self] in
             while !Task.isCancelled && ContinuousClock.now < deadline {
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
-                guard let self, self.live?.phase == .waiting, !self.admission.requiresTargetRestart else { break }
+                guard let self, self.live?.phase == .waiting, let pid = self.live?.pid,
+                      !self.admission.requiresTargetRestart else { break }
+                // A launch-owned executable need not have an NSWorkspace
+                // application record. Let Core's existing PID/path probe admit it.
+                if self.target.processIdentifier != pid { self.services.refreshTargetPresence() }
+                guard self.live?.pid == pid else { break }
                 if self.unavailableReason(.liveState) == nil {
                     self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false)
                 }
@@ -413,7 +461,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func disableAll() {
-        let request: DeadCellsRequest = live?.phase == .ready ? .liveDisable : .disableAll
+        let request: DeadCellsRequest = !detached && live?.phase == .ready ? .liveDisable : .disableAll
         guard unavailableReason(request.command) == nil else { return }
         send(request, operation: "host.disableAll")
     }
@@ -612,14 +660,31 @@ final class DeadCellsModel: TrainerHostModel {
             if let monitoredPID = target.processIdentifier, let observedPID = observation.pid,
                monitoredPID != observedPID { return }
             runtimeIssue = nil
+            if observation.phase == .stopped {
+                clearLiveObservation()
+                return
+            }
+            if observation.phase == .ready, target.isRunning {
+                switch connectionChange {
+                case .detach(let pid) where pid == observation.pid:
+                    if observation.effectsCleared {
+                        detached = true
+                        selectedLiveExitID = nil
+                    } else {
+                        runtimeIssue = .init(key: "deadcells.live.actionUnavailable")
+                    }
+                case .reconnect(let pid) where pid == observation.pid:
+                    detached = false
+                default: break
+                }
+            }
             if observation.phase != .waiting { stopStartupProbe() }
             if live?.pid != observation.pid || live?.runId != observation.runId
                 || live?.encounter?.sceneId != observation.encounter?.sceneId
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
                 selectedLiveExitID = nil
             }
-            let next = observation.phase == .stopped ? nil : observation
-            if live != next { live = next }
+            if live != observation { live = observation }
         } catch {
             clearLiveObservation()
             runtimeIssue = .init(key: "host.backend.error.protocolError")
@@ -629,6 +694,8 @@ final class DeadCellsModel: TrainerHostModel {
     private func clearLiveObservation() {
         stopStartupProbe()
         live = nil
+        detached = false
+        connectionChange = nil
         selectedLiveExitID = nil
         runtimeIssue = nil
     }
