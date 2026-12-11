@@ -28,15 +28,16 @@ struct DeadCellsProgressionSection: View {
                 }
             }
             VStack(spacing: 1) {
-                DeadCellsBlueprintDiscoveryRow(model: model)
-                    .id(model.livePermanentRunes?.profileGeneration)
+                DeadCellsBlueprintDiscoveryRow(model: model, function: planned.unlockBlueprint, category: "gear")
+                    .id("gearBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 if let runes = model.livePermanentRunes {
                     DeadCellsRuneGrantRow(model: model, runes: runes)
                         .id(runes.profileGeneration)
                 } else {
                     plannedPicker(planned.unlockRune, reason: model.liveValueUnavailableReason)
                 }
-                plannedPicker(planned.unlockOutfit)
+                DeadCellsBlueprintDiscoveryRow(model: model, function: planned.unlockOutfit, category: "outfit")
+                    .id("outfitBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 collectorRow
             }
             .trainerGroupedRows()
@@ -92,18 +93,19 @@ struct DeadCellsProgressionSection: View {
 
 private struct DeadCellsBlueprintDiscoveryRow: View {
     let model: DeadCellsModel
+    let function: DeadCellsPlannedFunction
+    let category: String
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var selection: String?
 
     var body: some View {
-        let function = DeadCellsPlannedFunctions.unlockBlueprint
         let title = localization.string(function.titleKey)
         let reason = model.blueprintDiscoveryUnavailable
-        let choices = model.liveDiscoveryChoices ?? []
-        let selected = choices.first { $0.id == selection } ?? choices.first
-        let help = localization.string(reason?.key ?? (model.liveDiscoveryChoices?.isEmpty == true
-            ? "deadcells.feature.unlockBlueprint.empty" : "deadcells.feature.unlockBlueprint.help"))
+        let choices = model.liveDiscoveryChoices?.filter { $0.category == category }
+        let available = choices ?? []
+        let selected = available.first { $0.id == selection } ?? available.first
+        let help = localization.string(reason?.key ?? function.titleKey + (choices?.isEmpty == true ? ".empty" : ".help"))
         TrainerLabeledControlRow(
             title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
             emphasized: false, helpText: help, layout: .pickerAction
@@ -111,23 +113,23 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: selected.map(name) ?? "—"),
                 entries: [
-                    .item(id: "$load", label: TrainerPopupLabel(primary: localization.string("deadcells.feature.unlockBlueprint.load")),
+                    .item(id: "$load", label: TrainerPopupLabel(primary: localization.string(function.titleKey + ".load")),
                           enabled: reason == nil, selected: false)
-                ] + choices.map { choice in
+                ] + available.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
                           enabled: reason == nil, selected: choice.id == selected?.id)
                 },
                 accessibilityLabel: title,
-                accessibilityIdentifier: "deadcells.unlockBlueprint.choice"
+                accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
-                if id == "$load" { model.loadDiscoverableBlueprints() } else { selection = id }
+                if id == "$load" { model.loadDiscoverableBlueprints(function) } else { selection = id }
             }
             .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
             ) {
-                if let selected { model.discoverBlueprint(selected.id) }
+                if let selected { model.discoverBlueprint(selected, as: function) }
             }
         }
     }

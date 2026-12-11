@@ -130,6 +130,38 @@ class DeadCellsWorkshopTests(unittest.TestCase):
         }
         assert discoverable_blueprint_ids(rows) == {"IceShield"}
 
+    def test_outfit_discovery_requires_the_stock_body_skinnable_row(self):
+        def skin_item(key, **kw):
+            return {"id": key, "group": 13, "droppable": True, "cellCost": 150, **kw}
+
+        def drop(key, rarity="Rare", difficulty=0):
+            return {"item": key, "rarity": rarity, "minDifficulty": difficulty}
+
+        rows = {
+            "blueprintDrop": [{"id": "Rare", "chance": 0.004}, {"id": "Always", "chance": 1}],
+            "item": [
+                skin_item("GuillainThief", cellCost=1),
+                skin_item("PrisonerCrossbowMan"),
+                skin_item("PrisonerKamikaze", dlc="Paid"),
+                skin_item("PrisonerSkeleton", tags=[{"tag": "NeedManualUnlock"}]),
+                skin_item("NonPilotOutfit"), skin_item("WearableHead", group=14),
+            ],
+            "skin": [
+                {"item": "GuillainThief", "head": False},
+                {"item": "PrisonerKamikaze", "head": True},
+                {"item": "PrisonerSkeleton", "head": True},
+                {"item": "NonPilotOutfit", "head": True}, {"item": "WearableHead", "head": False},
+            ],
+            "mob": [{"active": True, "group": 0, "blueprints": [
+                drop("GuillainThief"), drop("PrisonerCrossbowMan"), drop("PrisonerKamikaze"),
+                drop("PrisonerSkeleton"), drop("NonPilotOutfit"), drop("WearableHead"),
+            ]}],
+        }
+        assert discoverable_blueprint_ids(rows) == {"GuillainThief"}
+
+        rows["skin"].append({"item": "PrisonerCrossbowMan", "head": True})
+        assert discoverable_blueprint_ids(rows) == {"GuillainThief", "PrisonerCrossbowMan"}
+
     def test_invalid_archive_does_not_return_unverified_asset(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

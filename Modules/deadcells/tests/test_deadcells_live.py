@@ -1436,6 +1436,40 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.discover_blueprint(12, 41, "IceShield")
             assert refusal.exception.code == "blocked" and game.blueprint_actions == ["IceShield"]
 
+    def test_outfit_discovery_and_collector_purchase_are_distinct_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            session.process = game = GameFixture(path)
+            game.discoverable_ids = {"GuillainThief", "IceShield"}
+            session.state()
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter.desired = dict(DESIRED_DEFAULTS)
+            outfit = {"id": "GuillainThief", "title": "Robber Outfit", "category": "outfit"}
+            adapter._live_catalog = {"items": {"GuillainThief": outfit}, "discoverableBlueprints": {
+                "GuillainThief": outfit, "IceShield": {"id": "IceShield", "title": "Ice Shield", "category": "gear"},
+            }}
+            params = {"runId": 12, "profileGeneration": 41}
+            listed = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
+            assert outfit in listed["blueprintDiscovery"]["choices"]
+            adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "GuillainThief"})
+            assert game.discovered_ids == {"GuillainThief"} and not game.collector_purchased
+            assert game.collector_actions == [] and game.current_outfit == "SkinBase"
+
+            game.collector_menu = 66
+            game.collector_item = "GuillainThief"
+            game.collector_cost = 1
+            game.collector_invested = 0
+            ready = session.state()["collectorSelection"]
+            assert not ready["unlocked"] and ready["investedCells"] == 0
+            purchase = adapter._dispatch_live("live_complete_collector", {
+                **params, "menuID": 66, "id": "GuillainThief",
+            })["live"]
+            assert purchase["collectorSelection"]["unlocked"]
+            assert game.collector_actions == ["GuillainThief"] and game.current_outfit == "SkinBase"
+
     def test_blueprint_discovery_revalidates_profile_and_never_retries_uncertain_outcome(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

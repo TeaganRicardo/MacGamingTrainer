@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import _read_database, _sheet_rows
 from .archive import Pak, WorkshopError
-from ..runtime.fields import DISCOVERABLE_BLUEPRINTS
+from ..runtime.fields import DISCOVERABLE_BLUEPRINTS, DISCOVERABLE_GEAR_BLUEPRINTS, DISCOVERABLE_OUTFIT_BLUEPRINTS
 
 
 def _translation_table(data: bytes) -> dict[str, str]:
@@ -63,7 +63,7 @@ def _choice(identifier, label, names, category=None, props=None):
 
 
 def discoverable_blueprint_ids(rows: dict) -> set[str]:
-    """Current CastleDB witnesses for the pinned ordinary weapon subset."""
+    """Current CastleDB witnesses for the pinned ordinary gear and outfit subsets."""
     rarity_chances = {row["id"]: row["chance"] for row in rows.get("blueprintDrop", ())}
     sources = {
         drop["item"]
@@ -72,13 +72,22 @@ def discoverable_blueprint_ids(rows: dict) -> set[str]:
         for drop in mob.get("blueprints", ())
         if drop.get("minDifficulty") == 0 and 0 < rarity_chances.get(drop.get("rarity"), 0) < 1
     }
-    excluded = {"AutoUnlocked", "Deprecated", "DualWeaponBase", "DualWeaponOffhand", "UnlockInPublicEvent"}
+    body_skins = {row.get("item") for row in rows.get("skin", ())}
+    # skin.head marks a body outfit's built-in head graphics; wearable heads
+    # separately use item group 14 and the customHead sheet.
+    excluded = {
+        "AutoUnlocked", "Deprecated", "DualWeaponBase", "DualWeaponOffhand", "FlawlessBlueprint",
+        "NeedManualUnlock", "UnlockInPublicEvent",
+    }
     return {
         item["id"]
         for item in rows.get("item", ())
         if item.get("id") in DISCOVERABLE_BLUEPRINTS
         and item["id"] in sources
-        and item.get("group") in (4, 5, 6)
+        and (
+            item["id"] in DISCOVERABLE_GEAR_BLUEPRINTS and item.get("group") in (4, 5, 6)
+            or item["id"] in DISCOVERABLE_OUTFIT_BLUEPRINTS and item.get("group") == 13 and item["id"] in body_skins
+        )
         and item.get("droppable") is True
         and not item.get("dlc")
         and item.get("cellCost", 0) > 0
@@ -137,7 +146,8 @@ def read_live_catalog(path: Path) -> dict:
     discovery = discoverable_blueprint_ids(rows)
     return {
         "discoverableBlueprints": {
-            key: items[key] for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items
+            key: {**items[key], "category": "outfit" if key in DISCOVERABLE_OUTFIT_BLUEPRINTS else "gear"}
+            for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items
         },
         "levels": levels,
         "items": items,

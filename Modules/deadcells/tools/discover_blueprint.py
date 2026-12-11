@@ -1,6 +1,6 @@
 """Reveal a single explicitly chosen ordinary enemy-drop blueprint."""
 
-from games.deadcells.runtime.fields import DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT
+from games.deadcells.runtime.fields import DISCOVERABLE_BLUEPRINTS, DISCOVERABLE_OUTFIT_BLUEPRINTS, DISCOVER_BLUEPRINT
 
 
 def discover_blueprint(b, operation, ordinal, expected, generation, game, user, profile, hero, outcome, detail):
@@ -31,9 +31,14 @@ def discover_blueprint(b, operation, ordinal, expected, generation, game, user, 
         b.emit("ToVirtual", dst=record, src=b.call(295, by_id, item_id))
         next_row.append(b.emit("JNull", reg=record, offset=0))
         group = b.get(record, "group")
+        if identifier in DISCOVERABLE_OUTFIT_BLUEPRINTS:
+            next_row.append(b.emit("JNotEq", a=group, b=b.constant(13), offset=0))
+        else:
+            next_row.extend((
+                b.emit("JSLt", a=group, b=b.constant(4), offset=0),
+                b.emit("JSLt", a=b.constant(6), b=group, offset=0),
+            ))
         next_row.extend((
-            b.emit("JSLt", a=group, b=b.constant(4), offset=0),
-            b.emit("JSLt", a=b.constant(6), b=group, offset=0),
             b.emit("JFalse", cond=b.get(record, "droppable"), offset=0),
             b.emit("JNotNull", reg=b.get(record, "dlc"), offset=0),
             b.emit("JSGte", a=zero, b=b.get(record, "cellCost"), offset=0),
