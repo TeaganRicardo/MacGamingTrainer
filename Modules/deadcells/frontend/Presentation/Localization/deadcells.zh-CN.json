@@ -139,6 +139,8 @@
     "deadcells.feature.acquireEquipment.search": "搜索装备…",
     "deadcells.feature.acquireEquipment.empty": "当前无法读取装备目录。",
     "deadcells.feature.wearOutfit": "装束",
+    "deadcells.feature.wearOutfit.load": "读取装束",
+    "deadcells.feature.wearOutfit.help": "先打开游戏内的换装界面。这里只列出已拥有且兼容当前头部的装束。",
     "deadcells.feature.wearOutfit.action": "穿上",
     "deadcells.feature.wearHead": "头部",
     "deadcells.feature.wearHead.action": "穿上",

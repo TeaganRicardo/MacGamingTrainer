@@ -129,6 +129,27 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
     }
 
+    var liveOutfitSelection: DeadCellsLiveObservation.OutfitSelection? {
+        liveReady ? live?.outfitSelection : nil
+    }
+
+    var outfitMenuUnavailable: TrainerTextToken? {
+        liveReady ? unavailableReason(.liveOutfit) : liveValueUnavailableReason
+    }
+
+    func loadLiveOutfits() {
+        guard outfitMenuUnavailable == nil, let runID = live?.runId else { return }
+        send(.liveOutfitOptions(runID: runID), operation: "deadcells.feature.wearOutfit.load", announceSuccess: false)
+    }
+
+    func wearLiveOutfit(_ id: String) {
+        guard outfitMenuUnavailable == nil, let runID = live?.runId, let outfits = liveOutfitSelection,
+              let menuID = outfits.menuID, id != outfits.currentID,
+              outfits.choices.contains(where: { $0.id == id }) else { return }
+        send(.liveWearOutfit(runID: runID, menuID: menuID, id: id),
+             operation: DeadCellsPlannedFunctions.wearOutfit.titleKey)
+    }
+
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
@@ -156,6 +177,8 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
+        case "wearOutfit":
+            return outfitMenuUnavailable
         case "quality":
             return liveEquipment.contains(where: canEditLiveGearQuality) ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":
