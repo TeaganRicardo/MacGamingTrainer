@@ -24,6 +24,7 @@ struct DeadCellsLiveToggleRow: View {
         switch function.id {
         case "noSkillCooldowns": localization.string("deadcells.feature.noSkillCooldowns.help")
         case "noKnockback": localization.string("deadcells.feature.noKnockback.help")
+        case "oneHitKills": localization.string("deadcells.feature.oneHitKills.help")
         default: ""
         }
     }

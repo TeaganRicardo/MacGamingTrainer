@@ -332,6 +332,7 @@
     "deadcells.feature.noKnockback.help": "消除普通敌人命中的额外冲量，保留机关和剧情位移。",
     "deadcells.metric.forgeInvestedPlus": "传奇铸造所 +",
     "deadcells.metric.forgeInvestedPlusPlus": "传奇铸造所 ++",
-    "deadcells.metric.forgeInvestedS": "传奇铸造所 S"
+    "deadcells.metric.forgeInvestedS": "传奇铸造所 S",
+    "deadcells.feature.oneHitKills.help": "直接武器命中可击杀普通敌人；Boss、机关和有伤害上限的敌人沿用原版规则。"
   }
 }

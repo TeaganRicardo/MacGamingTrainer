@@ -53,6 +53,8 @@ class GameFixture:
         self.unlimited_flasks = False
         self.no_knockback = False
         self.confirm_knockback = True
+        self.one_hit = False
+        self.confirm_one_hit = True
         self.flask_capacity = 3
         self.heal_skill = True
         self.shop_focus = "none"
@@ -97,6 +99,10 @@ class GameFixture:
                     if operation == DISABLE_EFFECTS:
                         self.unlimited_flasks = False
                         self.no_knockback = False
+                    if operation == EDITABLE["oneHitKills"][0] and self.confirm_one_hit:
+                        self.one_hit = bool(value)
+                    if operation == DISABLE_EFFECTS:
+                        self.one_hit = False
                     if operation == EDITABLE["noKnockback"][0] and self.confirm_knockback:
                         self.no_knockback = bool(value)
                     if operation == REFILL_FLASKS:
@@ -162,6 +168,7 @@ class GameFixture:
                     str(self.flasks) if field.name == "healings" else
                     str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
                     str(self.no_knockback).lower() if field.name == "noKnockback" else
+                    str(self.one_hit).lower() if field.name == "oneHitKills" else
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
@@ -633,6 +640,30 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.change("bossStemCells", 5)
             assert status_requests and all(request == (0, 0) for request in status_requests)
             assert game.operations == status_requests
+
+
+    def test_one_hit_flag_has_readback_and_disable_all(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+
+            def enabled(result):
+                return next(row["value"] for row in result["rows"] if row["id"] == "oneHitKills")
+
+            assert enabled(session.state()) is False
+            assert enabled(session.change("oneHitKills", True)) is True
+            assert game.operations[-1] == (130, 1)
+            assert enabled(session.change("oneHitKills", False)) is False
+            game.confirm_one_hit = False
+            with self.assertRaises(AdapterError) as unapplied:
+                session.change("oneHitKills", True)
+            assert unapplied.exception.code == "action_unavailable"
+            game.confirm_one_hit = True
+            session.change("oneHitKills", True)
+            assert enabled(session.disable_effects()) is False
 
 
     def test_travel_is_acknowledged_before_the_new_scene_is_observed(self):

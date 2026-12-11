@@ -106,7 +106,8 @@ extension DeadCellsModel {
         case "acquireEquipment":
             return liveEquipment.contains(where: { !liveReplacementChoices(for: $0).isEmpty })
                 ? unavailableReason(.liveReplaceEquipment) : liveValueUnavailableReason
-        case "invincibility", "infiniteFlasks", "unlimitedJumps", "noMalaise", "noSkillCooldowns", "noKnockback":
+        case "invincibility", "infiniteFlasks", "unlimitedJumps", "noMalaise", "noSkillCooldowns", "noKnockback",
+             "oneHitKills":
             return liveToggleUnavailableReason(function.id)
         default: return function.reason
         }

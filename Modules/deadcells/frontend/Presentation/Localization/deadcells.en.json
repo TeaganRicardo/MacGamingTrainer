@@ -332,6 +332,7 @@
     "deadcells.feature.noKnockback.help": "Removes the added impulse from ordinary enemy hits; scripted and trap movement stay native.",
     "deadcells.metric.forgeInvestedPlus": "Legendary Forge +",
     "deadcells.metric.forgeInvestedPlusPlus": "Legendary Forge ++",
-    "deadcells.metric.forgeInvestedS": "Legendary Forge S"
+    "deadcells.metric.forgeInvestedS": "Legendary Forge S",
+    "deadcells.feature.oneHitKills.help": "Lethal direct weapon hits on ordinary enemies. Bosses, traps, and capped enemies retain stock rules."
   }
 }

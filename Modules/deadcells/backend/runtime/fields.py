@@ -80,6 +80,7 @@ FIELDS = (
     RuntimeField('combat', 'noSkillCooldowns', 'boolean'),
     RuntimeField('combat', 'noKnockback', 'boolean'),
     RuntimeField('combat', 'unlimitedFlasks', 'boolean'),
+    RuntimeField('combat', 'oneHitKills', 'boolean'),
     *PROGRESSION_FIELDS,
 )
 
@@ -89,6 +90,7 @@ _EFFECT_OPERATIONS = {
     'unlimitedFlasks': 126,
     'noSkillCooldowns': 127,
     'noKnockback': 128,
+    'oneHitKills': 130,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
