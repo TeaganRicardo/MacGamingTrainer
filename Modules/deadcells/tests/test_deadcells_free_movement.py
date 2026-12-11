@@ -85,7 +85,9 @@ def execute(ops, start, regs, globals_, calls):
             regs[fields["dst"]] = table[fields["ptr"]]
         elif op.op in ("Null", "Bool",):
             regs[fields["dst"]] = fields.get("value")
-        elif op.op in ("Incr",):
+        elif op.op == "EnumIndex":
+            regs[fields["dst"]] = regs[fields["value"]]
+        elif op.op == "Incr":
             regs[fields["dst"]] += 1
         elif op.op in ("Mov", "ToDyn", "SafeCast", "Neg", "ToSFloat"):
             value = regs[fields["src"]]

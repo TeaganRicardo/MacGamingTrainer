@@ -29,6 +29,7 @@ from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 from one_hit import ENTITY_APPLY_ATTACK, install_one_hit_guard
 from shop_restock import restock_shop
+from weapon_hit_damage import install_weapon_hit_damage
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -39,7 +40,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
-    SPEED_PERCENT_BITS, SPEED_PERCENT_MASK,
+    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
 )
 
 
@@ -75,8 +76,7 @@ class LiveUpdate:
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
         self.free_movement = self.new_global(7)
-        self.speed_percent = self.new_global(3)
-        self.movement_speed_percent = self.new_global(3)
+        self.multiplier_slots = {name: self.new_global(3) for name in PREFERENCE_MULTIPLIERS}
         self.invincible = self.new_global(7)
         self.no_skill_cooldown = self.new_global(7)
         self.no_knockback = self.new_global(7)
@@ -1320,10 +1320,8 @@ class LiveUpdate:
                 enabled = self.emit("JNotEq", a=value, b=self.constant(0), offset=0)
                 self.remove_owned_invisibility(hero)
                 self.jump_to(enabled, len(self.instructions))
-        elif name == "gameSpeed":
-            self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
-        elif name == "movementSpeed":
-            self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": value})
+        elif name in self.multiplier_slots:
+            self.emit("SetGlobal", **{"global": self.multiplier_slots[name], "src": value})
         elif name == "blueprintDropChance":
             stored = self.register(3)
             self.emit("Add", dst=stored, a=value, b=self.constant(1))
@@ -1336,24 +1334,32 @@ class LiveUpdate:
         off = self.boolean_from(self.constant(0))
         for flag in self.feature_flags.values():
             self.emit("SetGlobal", **{"global": flag, "src": off})
-        stock_speed = self.constant(DECIMAL_SCALE)
-        self.emit("SetGlobal", **{"global": self.speed_percent, "src": stock_speed})
-        self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": stock_speed})
+        stock_multiplier = self.constant(DECIMAL_SCALE)
+        for slot in self.multiplier_slots.values():
+            self.emit("SetGlobal", **{"global": slot, "src": stock_multiplier})
         self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": self.constant(0)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
 
-    def apply_preferences(self, operation, mask, speeds, hero, data, outcome):
+    def apply_preferences(self, operation, mask, packed_multipliers, hero, data, outcome):
         end = [
             self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
             self.emit("JUGte", a=mask, b=self.constant(102 << len(PREFERENCE_FLAGS)), offset=0),
         ]
-        speed, movement = self.register(3), self.register(3)
-        self.emit("And", dst=speed, a=speeds, b=self.constant(SPEED_PERCENT_MASK))
-        self.emit("UShr", dst=movement, a=speeds, b=self.constant(SPEED_PERCENT_BITS))
+        percentages = []
         minimum, maximum = self.constant(25), self.constant(300)
-        for percent in (speed, movement):
+        for index, name in enumerate(PREFERENCE_MULTIPLIERS):
+            if index:
+                percent = self.register(3)
+                self.emit("UShr", dst=percent, a=packed_multipliers, b=self.constant(index * PREFERENCE_MULTIPLIER_BITS))
+            else:
+                percent = packed_multipliers
+            if index < len(PREFERENCE_MULTIPLIERS) - 1:
+                masked = self.register(3)
+                self.emit("And", dst=masked, a=percent, b=self.constant(PREFERENCE_MULTIPLIER_MASK))
+                percent = masked
+            percentages.append((name, percent))
             end.extend((
                 self.emit("JSLt", a=percent, b=minimum, offset=0),
                 self.emit("JSLt", a=maximum, b=percent, offset=0),
@@ -1365,8 +1371,8 @@ class LiveUpdate:
                 self.emit("SetGlobal", **{"global": self.no_malaise, "src": self.boolean_from(value)})
             else:
                 self.apply_field(name, value, hero, data, None, None, None)
-        self.emit("SetGlobal", **{"global": self.speed_percent, "src": speed})
-        self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": movement})
+        for name, percent in percentages:
+            self.apply_field(name, percent, hero, data, None, None, None)
         percent = self.register(3)
         self.emit("UShr", dst=percent, a=mask, b=self.constant(len(PREFERENCE_FLAGS)))
         self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": percent})
@@ -1388,7 +1394,7 @@ class LiveUpdate:
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
         install_one_hit_guard(self.code, self.encode, self.one_hit_kills)
-        multiplier = self.speed_multiplier(self.speed_percent)
+        multiplier = self.speed_multiplier(self.multiplier_slots["gameSpeed"])
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
             raise ValueError("The supported game frame multiplier was not found.")
@@ -1516,10 +1522,8 @@ class LiveUpdate:
                 observed = self.as_string(self.observe_healings(heal))
             elif field.name in self.feature_flags:
                 observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
-            elif field.name == "gameSpeed":
-                observed = self.as_string(self.speed_multiplier(self.speed_percent))
-            elif field.name == "movementSpeed":
-                observed = self.as_string(self.speed_multiplier(self.movement_speed_percent))
+            elif field.name in self.multiplier_slots:
+                observed = self.as_string(self.speed_multiplier(self.multiplier_slots[field.name]))
             elif field.name == "blueprintDropChance":
                 percent = self.register(3)
                 self.emit("Sub", dst=percent, a=self.read_global(self.blueprint_drop_chance, 3), b=self.constant(1))
@@ -1566,7 +1570,10 @@ def recipe(source: bytes) -> list[list]:
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     function_indices.extend(install_free_movement(
-        code, update.encode, update.free_movement, update.movement_speed_percent,
+        code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
+    ))
+    function_indices.append(install_weapon_hit_damage(
+        code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
     ))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))

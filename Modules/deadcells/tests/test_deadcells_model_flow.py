@@ -77,7 +77,7 @@ let liveRunActions: Set = [
 let prelaunchToggles: Set<String> = [
     "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
     "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
-    "blueprintDropChance", "freeMovement", "movementSpeed",
+    "blueprintDropChance", "freeMovement", "movementSpeed", "damageMultiplier",
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
@@ -143,12 +143,20 @@ wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePr
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
 
-model.setMovementSpeed(1.75)
+model.setLocalMultiplier(.movementSpeed, 1.75)
 wait("Movement Speed was not staged independently") {
-    !model.busy && model.movementSpeed == 1.75 && model.gameSpeed == 1.0
+    !model.busy && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
 }
-model.setMovementSpeed(3.1)
-if model.movementSpeed != 1.75 { fail("Movement Speed above the visible range was sent") }
+model.setLocalMultiplier(.movementSpeed, 3.1)
+if model.localMultiplier(.movementSpeed) != 1.75 { fail("Movement Speed above the visible range was sent") }
+
+model.setLocalMultiplier(.damageMultiplier, 2.25)
+wait("Weapon Hit Damage was not staged independently") {
+    !model.busy && model.localMultiplier(.damageMultiplier) == 2.25
+        && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
+}
+model.setLocalMultiplier(.damageMultiplier, 3.1)
+if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Weapon Hit Damage was sent") }
 
 if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
 wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
@@ -171,13 +179,15 @@ if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { 
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }
 model.disableAll()
 wait("Disable All did not reset") {
-    !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled && model.movementSpeed == 1.0
+    !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
+        && model.localMultiplier(.movementSpeed) == 1.0 && model.localMultiplier(.damageMultiplier) == 1.0
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
-        && model.liveTogglePresentation("freeMovement") == desiredOnly && model.movementSpeed == 1.75
+        && model.liveTogglePresentation("freeMovement") == desiredOnly
+        && model.localMultiplier(.movementSpeed) == 1.75 && model.localMultiplier(.damageMultiplier) == 2.25
         && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }

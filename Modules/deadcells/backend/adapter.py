@@ -12,7 +12,7 @@ from core.reply_target import ScopedReply, observation_target
 from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
-from .runtime.fields import PREFERENCE_FLAGS
+from .runtime.fields import PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS
 from .runtime.session import LiveTargetChanged, LiveValueMismatch
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -20,14 +20,12 @@ GAME_SPEED_MIN = 0.25
 GAME_SPEED_MAX = 3.0
 DESIRED_FIELDS = {
     'infiniteHealth': 'lifeLock',
-    'gameSpeed': 'gameSpeed',
-    'movementSpeed': 'movementSpeed',
+    **dict(zip(PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIERS)),
     'blueprintDropChance': 'blueprintDropChance',
     **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'},
 }
 DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {
-    'gameSpeed': 1.0,
-    'movementSpeed': 1.0,
+    **dict.fromkeys(PREFERENCE_MULTIPLIERS, 1.0),
     'blueprintDropChance': -1,
 }
 
@@ -42,12 +40,11 @@ def desired_value(feature, value):
         if type(value) is not int or not -1 <= value <= 100:
             raise _invalid_value()
         return value
-    if feature in {'gameSpeed', 'movementSpeed'}:
+    if feature in PREFERENCE_MULTIPLIERS:
         if type(value) not in (int, float) or not math.isfinite(value):
             raise _invalid_value()
         if not GAME_SPEED_MIN <= value <= GAME_SPEED_MAX:
-            key = 'gameSpeedRange' if feature == 'gameSpeed' else 'movementSpeedRange'
-            raise AdapterError('invalid_value', f'deadcells.error.{key}')
+            raise AdapterError('invalid_value', f'deadcells.error.{feature}Range')
         return round(float(value), 2)
     if feature in DESIRED_FIELDS and type(value) is bool:
         return value

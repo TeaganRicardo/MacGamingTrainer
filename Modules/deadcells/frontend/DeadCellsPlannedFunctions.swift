@@ -95,7 +95,10 @@ enum DeadCellsPlannedFunctions {
     /// Read-only: difficulty is chosen before a run.
     static let activeBossCells = value("activeBossCells", "deadcells.field.activeBossCells",
                                        TrainerSemanticIcon.Concept.level)
-    static let damageMultiplier = planned("damageMultiplier", .values, TrainerSemanticIcon.Concept.impact)
+    static let damageMultiplier = Function(
+        id: "damageMultiplier", titleKey: "deadcells.feature.damageMultiplier", icon: TrainerSemanticIcon.Concept.impact,
+        section: .values, blocker: .connection, detailKey: "deadcells.damageMultiplier.help"
+    )
     static let cellsMultiplier = planned("cellsMultiplier", .values, TrainerSemanticIcon.Concept.item)
     static let goldMultiplier = planned("goldMultiplier", .values, TrainerSemanticIcon.Concept.currency)
     static let movementSpeed = Function(

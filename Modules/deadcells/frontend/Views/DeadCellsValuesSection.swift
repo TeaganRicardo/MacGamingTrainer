@@ -28,7 +28,7 @@ struct DeadCellsValuesSection: View {
     }
 
     private enum Field: Hashable {
-        case live(LiveField), planned(String), movementSpeed
+        case live(LiveField), planned(String), multiplier(DeadCellsLocalMultiplier)
     }
 
     private struct RunOwner: Equatable {
@@ -125,10 +125,10 @@ struct DeadCellsValuesSection: View {
         counterCard(planned.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
         counterCard(planned.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
         counterCard(planned.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
-        multiplierCard(planned.damageMultiplier, tint: theme.metricTint(.impact))
+        liveMultiplierCard(planned.damageMultiplier, field: .damageMultiplier, tint: theme.metricTint(.impact))
         multiplierCard(planned.cellsMultiplier, tint: theme.accent)
         multiplierCard(planned.goldMultiplier, tint: theme.metricTint(.currency))
-        movementSpeedCard
+        liveMultiplierCard(planned.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))
     }
 
     private func amountCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
@@ -211,33 +211,35 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
     }
 
-    private var movementSpeedCard: some View {
-        let function = DeadCellsPlannedFunctions.movementSpeed
+    private func liveMultiplierCard(
+        _ function: DeadCellsPlannedFunction, field: DeadCellsLocalMultiplier, tint: Color
+    ) -> some View {
         let generation = model.editGeneration
-        let unavailable = model.movementSpeedUnavailableReason
+        let unavailable = model.localMultiplierUnavailableReason(field)
         return TrainerMultiplierMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
-            tint: theme.metricTint(.mobility),
-            text: $drafts.binding(.movementSpeed, default: model.gameSpeedText(model.movementSpeed)),
+            tint: tint,
+            text: $drafts.binding(.multiplier(field), default: model.gameSpeedText(model.localMultiplier(field))),
             focus: $focusedField,
-            focusValue: .movementSpeed,
+            focusValue: .multiplier(field),
             suffix: "×",
             editable: unavailable == nil,
             onCommit: { input in
-                let current = model.gameSpeedText(model.movementSpeed)
+                let current = model.gameSpeedText(model.localMultiplier(field))
                 guard input.changed, generation == model.editGeneration,
-                      model.movementSpeedUnavailableReason == nil else { return current }
+                      model.localMultiplierUnavailableReason(field) == nil else { return current }
                 let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let value = raw.isEmpty ? 1.0 : Double(raw)
-                guard let value, model.movementSpeedRange.contains(value) else {
-                    return input.rejected(message: text("deadcells.error.movementSpeedRange"), restoring: current)
+                guard let value, DeadCellsLocalMultiplier.range.contains(value) else {
+                    let error = "deadcells.error.\(field.rawValue)Range"
+                    return input.rejected(message: text(error), restoring: current)
                 }
-                model.setMovementSpeed(value)
-                return model.gameSpeedText(model.movementSpeed)
+                model.setLocalMultiplier(field, value)
+                return model.gameSpeedText(model.localMultiplier(field))
             }
         )
-        .help(text("deadcells.movementSpeed.help"))
+        .help(text("deadcells.\(field.rawValue).help"))
         .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -249,7 +251,9 @@ struct DeadCellsValuesSection: View {
 
     private var observedDrafts: [Field: String] {
         var observed = Dictionary(uniqueKeysWithValues: LiveField.allCases.map { (Field.live($0), observedText($0)) })
-        observed[.movementSpeed] = model.gameSpeedText(model.movementSpeed)
+        for field in DeadCellsLocalMultiplier.allCases {
+            observed[.multiplier(field)] = model.gameSpeedText(model.localMultiplier(field))
+        }
         return observed
     }
 

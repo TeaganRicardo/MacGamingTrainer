@@ -309,7 +309,9 @@ extension DeadCellsModel {
         case "blueprintDropChance":
             return desiredUnavailableReason
         case "movementSpeed":
-            return movementSpeedUnavailableReason
+            return localMultiplierUnavailableReason(.movementSpeed)
+        case "damageMultiplier":
+            return localMultiplierUnavailableReason(.damageMultiplier)
         case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":

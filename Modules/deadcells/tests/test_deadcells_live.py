@@ -28,7 +28,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
-    SPEED_PERCENT_BITS, SPEED_PERCENT_MASK,
+    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     MAKE_LEGENDARY,
 )
 
@@ -42,6 +42,7 @@ class GameFixture:
         self.run_id = 12
         self.operations = []
         self.preferences = {}
+        self.packed_multipliers = None
         self.malaise = "-"
         self.immune_malaise = False
         self.confirm_immunity = True
@@ -163,14 +164,17 @@ class GameFixture:
                     if operation == APPLY_PREFERENCES:
                         self.preferences = {field: str(bool(value & (1 << bit))).lower()
                                             for bit, field in enumerate(PREFERENCE_FLAGS)}
-                        self.preferences["gameSpeed"] = str((target & SPEED_PERCENT_MASK) / 100)
-                        self.preferences["movementSpeed"] = str((target >> SPEED_PERCENT_BITS) / 100)
+                        self.packed_multipliers = target
+                        for slot, field in enumerate(PREFERENCE_MULTIPLIERS):
+                            value_at_slot = (target >> (slot * PREFERENCE_MULTIPLIER_BITS)) & PREFERENCE_MULTIPLIER_MASK
+                            self.preferences[field] = str(value_at_slot / 100)
                         self.preferences["blueprintDropChance"] = str((value >> len(PREFERENCE_FLAGS)) - 1)
                         outcome = "ok"
                     if operation == EDITABLE["blueprintDropChance"][0]:
                         self.preferences["blueprintDropChance"] = str(value)
-                    if operation == EDITABLE["movementSpeed"][0]:
-                        self.preferences["movementSpeed"] = str(value / 100)
+                    for field in ("movementSpeed", "damageMultiplier"):
+                        if operation == EDITABLE[field][0]:
+                            self.preferences[field] = str(value / 100)
                     if operation == EDITABLE["freeMovement"][0]:
                         self.preferences["freeMovement"] = str(bool(value)).lower()
                     if operation == IMMUNE_MALAISE:
@@ -318,7 +322,7 @@ class GameFixture:
                 observations = [
                     self.preferences[field.name] if field.name in self.preferences else
                     "-1" if field.name == "blueprintDropChance" else
-                    "1" if field.name == "movementSpeed" else
+                    "1" if field.name in ("movementSpeed", "damageMultiplier") else
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
@@ -1296,6 +1300,7 @@ class DeadCellsLiveTests(unittest.TestCase):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
             adapter.dispatch("set_desired", {"feature": "movementSpeed", "value": 1.75}, None)
+            adapter.dispatch("set_desired", {"feature": "damageMultiplier", "value": 2.0}, None)
             adapter.dispatch("set_desired", {"feature": "blueprintDropChance", "value": 20}, None)
             self.assertEqual(game.operations, [])
             selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
@@ -1304,6 +1309,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
             self.assertEqual(observed["gameSpeed"], 0.25)
             self.assertEqual(observed["movementSpeed"], 1.75)
+            self.assertEqual(observed["damageMultiplier"], 2.0)
+            self.assertEqual(game.packed_multipliers, 25 | (175 << 9) | (200 << 18))
             self.assertEqual(observed["blueprintDropChance"], 20)
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
@@ -1317,10 +1324,15 @@ class DeadCellsLiveTests(unittest.TestCase):
             changed_values = {row["id"]: row["value"] for row in changed["rows"]}
             self.assertEqual(changed_values["movementSpeed"], 2.25)
             self.assertEqual(changed_values["gameSpeed"], 0.25)
+            damage = session.change("damageMultiplier", 0.75)
+            self.assertEqual(game.operations[-1], (154, 75))
+            observed = {row["id"]: row["value"] for row in damage["rows"]}
+            self.assertEqual((observed["movementSpeed"], observed["damageMultiplier"]), (2.25, 0.75))
             disabled = session.disable_effects()
             cleared = {row["id"]: row["value"] for row in disabled["rows"]}
             self.assertIs(cleared["freeMovement"], False)
             self.assertEqual(cleared["movementSpeed"], 1.0)
+            self.assertEqual(cleared["damageMultiplier"], 1.0)
 
     def test_diagnostics_use_the_owned_runtime_without_issuing_a_request(self):
         from types import SimpleNamespace

@@ -102,6 +102,7 @@ FIELDS = (
     integer('world', 'activeBossCells', 5),
     RuntimeField('world', 'freeMovement', 'boolean'),
     RuntimeField('world', 'movementSpeed', 'number', 0.25, 3),
+    RuntimeField('combat', 'damageMultiplier', 'number', 0.25, 3),
 )
 
 _EFFECT_OPERATIONS = {
@@ -119,6 +120,7 @@ _EFFECT_OPERATIONS = {
     'blueprintDropChance': 143,
     'freeMovement': 144,
     'movementSpeed': 153,
+    'damageMultiplier': 154,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
@@ -165,9 +167,11 @@ RESET_MUTATIONS = 133
 REPLACEABLE_SLOTS = frozenset({"weapon1", "weapon2", "skill1", "skill2", "backpack"})
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100
-# APPLY_PREFERENCES target word carries both independent 25–300% scalars.
-SPEED_PERCENT_BITS = 9
-SPEED_PERCENT_MASK = (1 << SPEED_PERCENT_BITS) - 1
+# APPLY_PREFERENCES target word: three unsigned 9-bit percentages (25–300).
+# Slot order is a wire contract, independent of the observation FIELDS order.
+PREFERENCE_MULTIPLIERS = ('gameSpeed', 'movementSpeed', 'damageMultiplier')
+PREFERENCE_MULTIPLIER_BITS = 9
+PREFERENCE_MULTIPLIER_MASK = (1 << PREFERENCE_MULTIPLIER_BITS) - 1
 
 GRANT_RUNE = 135
 OUTFIT = 141

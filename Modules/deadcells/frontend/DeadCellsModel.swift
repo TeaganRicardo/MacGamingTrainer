@@ -35,13 +35,13 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
     private var desiredBlueprintDropChance = -1
-    private var desiredMovementSpeed = 1.0
+    private var desiredMultipliers: [DeadCellsLocalMultiplier: Double] = [:]
     /// Queued desired edits; each request settles only its own entry.
     private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
     private var desiredToggles: [String: Bool] = [:]
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
-    private var pendingMovementSpeed: TrainerDesiredIntents<Double>?
+    private var pendingMultipliers: [DeadCellsLocalMultiplier: TrainerDesiredIntents<Double>] = [:]
     private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
@@ -487,32 +487,32 @@ final class DeadCellsModel: TrainerHostModel {
         return true
     }
 
-    var movementSpeed: Double {
-        liveReady ? liveValue("movementSpeed") ?? 1.0 : pendingMovementSpeed?.visible ?? desiredMovementSpeed
+    func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
+        liveReady ? liveValue(field.rawValue) ?? 1.0 : pendingMultipliers[field]?.visible ?? desiredMultipliers[field] ?? 1.0
     }
 
-    var movementSpeedRange: ClosedRange<Double> { 0.25 ... 3.0 }
-
-    var movementSpeedUnavailableReason: TrainerTextToken? {
-        liveReady ? liveValueUnavailableReason("movementSpeed") : desiredUnavailableReason
+    func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason(field.rawValue) : desiredUnavailableReason
     }
 
-    func setMovementSpeed(_ rawValue: Double) {
-        guard movementSpeedRange.contains(rawValue), movementSpeedUnavailableReason == nil else { return }
+    func setLocalMultiplier(_ field: DeadCellsLocalMultiplier, _ rawValue: Double) {
+        guard DeadCellsLocalMultiplier.range.contains(rawValue), localMultiplierUnavailableReason(field) == nil else {
+            return
+        }
         let value = normalizedMultiplier(rawValue)
-        guard value != movementSpeed else { return }
-        let operation = "deadcells.feature.movementSpeed"
+        guard value != localMultiplier(field) else { return }
+        let operation = "deadcells.feature.\(field.rawValue)"
         if liveReady {
-            setLive("movementSpeed", value: value, operation: operation, announceSuccess: false)
+            setLive(field.rawValue, value: value, operation: operation, announceSuccess: false)
             return
         }
         let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
-        var intents = pendingMovementSpeed ?? .init(acknowledged: desiredMovementSpeed)
+        var intents = pendingMultipliers[field] ?? .init(acknowledged: desiredMultipliers[field] ?? 1.0)
         intents.enqueue(entry)
-        pendingMovementSpeed = intents
-        send(.setMovementSpeed(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
-            guard let self, var current = self.pendingMovementSpeed, current.settle(entry.id) else { return }
-            self.pendingMovementSpeed = current.pending.isEmpty ? nil : current
+        pendingMultipliers[field] = intents
+        send(.setLocalMultiplier(field, value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingMultipliers[field], current.settle(entry.id) else { return }
+            self.pendingMultipliers[field] = current.pending.isEmpty ? nil : current
         })
     }
 
@@ -791,8 +791,10 @@ final class DeadCellsModel: TrainerHostModel {
             if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
                 desiredBlueprintDropChance = chance
             }
-            if let speed = (desired["movementSpeed"] as? NSNumber)?.doubleValue, speed != desiredMovementSpeed {
-                desiredMovementSpeed = speed
+            for field in DeadCellsLocalMultiplier.allCases {
+                if let value = (desired[field.rawValue] as? NSNumber)?.doubleValue, value != desiredMultipliers[field] {
+                    desiredMultipliers[field] = value
+                }
             }
             let toggles = desired.compactMapValues { $0 as? Bool }
             if desiredToggles != toggles { desiredToggles = toggles }
@@ -903,8 +905,8 @@ final class DeadCellsModel: TrainerHostModel {
         acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
-        pendingMovementSpeed = nil
-        desiredMovementSpeed = 1.0
+        pendingMultipliers = [:]
+        desiredMultipliers = [:]
         pendingBlueprintDropChance = nil
         desiredBlueprintDropChance = -1
         pendingToggles = [:]
