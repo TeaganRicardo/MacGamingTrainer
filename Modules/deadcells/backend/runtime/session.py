@@ -240,6 +240,10 @@ class DeadCellsLiveSession:
         result = self._request(index, argument)
         if identifier == "heroInfection" and not any(row["id"] == identifier for row in result["rows"]):
             raise _error("malaise_unavailable", "malaiseUnavailable")
+        if identifier == "noKnockback" and not any(
+            row["id"] == identifier and row["value"] is value for row in result["rows"]
+        ):
+            raise _error("action_unavailable", "actionUnavailable")
         return result
 
     def spawn(self, item_id: str, level: int) -> dict[str, Any]:

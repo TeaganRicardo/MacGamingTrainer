@@ -81,13 +81,14 @@ def read_live_catalog(path: Path) -> dict:
             continue
         items[identifier] = _choice(identifier, label, names)
         group = row.get("group")
-        if group in range(7) and row.get("droppable") is True:
+        tags = {tag.get("tag") for tag in row.get("tags", ())}
+        if (
+            group in range(7)
+            and row.get("droppable") is True
+            and not tags.intersection({"DualWeaponBase", "DualWeaponOffhand"})
+        ):
             category = "weapon" if group in (4, 5, 6) else "skill"
-            equipment[identifier] = {
-                **_choice(identifier, label, names, category),
-                "dlc": row.get("dlc"),
-                "tags": tuple(tag.get("tag") for tag in row.get("tags", ())),
-            }
+            equipment[identifier] = {**_choice(identifier, label, names, category), "dlc": row.get("dlc")}
         if group == 12:
             mutations[identifier] = {
                 **_choice(identifier, label, names, (row.get("tier1") or "General").lower()),

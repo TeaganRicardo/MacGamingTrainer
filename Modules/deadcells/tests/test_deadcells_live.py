@@ -49,6 +49,8 @@ class GameFixture:
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
         self.flasks = 1
         self.unlimited_flasks = False
+        self.no_knockback = False
+        self.confirm_knockback = True
         self.flask_capacity = 3
         self.heal_skill = True
         self.shop_focus = "none"
@@ -92,6 +94,9 @@ class GameFixture:
                         self.unlimited_flasks = bool(value)
                     if operation == DISABLE_EFFECTS:
                         self.unlimited_flasks = False
+                        self.no_knockback = False
+                    if operation == EDITABLE["noKnockback"][0] and self.confirm_knockback:
+                        self.no_knockback = bool(value)
                     if operation == REFILL_FLASKS:
                         outcome = "ok" if self.heal_skill else "blocked"
                         if self.heal_skill:
@@ -153,6 +158,7 @@ class GameFixture:
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.flasks) if field.name == "healings" else
                     str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
+                    str(self.no_knockback).lower() if field.name == "noKnockback" else
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
