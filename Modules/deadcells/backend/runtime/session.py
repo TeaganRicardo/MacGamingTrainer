@@ -696,8 +696,10 @@ class DeadCellsLiveSession:
         response = self.directory / "response"
         query = (
             operation == AFFIX_OPTIONS
-            or operation in (OUTFIT, HEAD) and value == 0
-            or operation == DISCOVER_BLUEPRINT and value == -1
+            or operation in (OUTFIT, HEAD)
+            and value == 0
+            or operation == DISCOVER_BLUEPRINT
+            and value == -1
         )
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)

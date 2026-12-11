@@ -76,9 +76,12 @@ def discoverable_blueprint_ids(rows: dict) -> set[str]:
     return {
         item["id"]
         for item in rows.get("item", ())
-        if item.get("id") in DISCOVERABLE_BLUEPRINTS and item["id"] in sources
-        and item.get("group") in (4, 5, 6) and item.get("droppable") is True
-        and not item.get("dlc") and item.get("cellCost", 0) > 0
+        if item.get("id") in DISCOVERABLE_BLUEPRINTS
+        and item["id"] in sources
+        and item.get("group") in (4, 5, 6)
+        and item.get("droppable") is True
+        and not item.get("dlc")
+        and item.get("cellCost", 0) > 0
         and not excluded.intersection(tag.get("tag") for tag in item.get("tags", ()))
         and not any(key.startswith("req") or key == "item" for key in item.get("commonProps", {}))
     }
@@ -133,7 +136,9 @@ def read_live_catalog(path: Path) -> dict:
     heads = {row["item"]: items[row["item"]] for row in rows.get("customHead", ()) if row.get("item") in items}
     discovery = discoverable_blueprint_ids(rows)
     return {
-        "discoverableBlueprints": {key: items[key] for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items},
+        "discoverableBlueprints": {
+            key: items[key] for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items
+        },
         "levels": levels,
         "items": items,
         "mutations": mutations,

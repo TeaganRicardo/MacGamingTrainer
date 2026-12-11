@@ -25,7 +25,11 @@ DESIRED_FIELDS = {
     'blueprintDropChance': 'blueprintDropChance',
     **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'},
 }
-DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {'gameSpeed': 1.0, 'movementSpeed': 1.0, 'blueprintDropChance': -1}
+DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {
+    'gameSpeed': 1.0,
+    'movementSpeed': 1.0,
+    'blueprintDropChance': -1,
+}
 
 
 def _invalid_value():
@@ -266,7 +270,8 @@ class DeadCellsAdapter(GameAdapter):
                 raise _invalid_value()
             identifier = params.get('id')
             if action == 'discover' and (
-                not isinstance(identifier, str) or identifier not in self._live_catalog.get('discoverableBlueprints', {})
+                not isinstance(identifier, str)
+                or identifier not in self._live_catalog.get('discoverableBlueprints', {})
             ):
                 raise _invalid_value()
             state = self.live.discover_blueprint(params['runId'], params['profileGeneration'], identifier)
@@ -349,7 +354,9 @@ class DeadCellsAdapter(GameAdapter):
                     rune['choice'] = item_choices.get(rune['id'])
             if discovery := state.get('blueprintDiscovery'):
                 choices = self._live_catalog.get('discoverableBlueprints', {})
-                state['blueprintDiscovery'] = {'choices': [choices[key] for key in discovery['choiceIDs'] if key in choices]}
+                state['blueprintDiscovery'] = {
+                    'choices': [choices[key] for key in discovery['choiceIDs'] if key in choices]
+                }
             if selected := state.get('collectorSelection'):
                 state['collectorSelection'] = {
                     **selected,

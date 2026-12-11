@@ -179,7 +179,16 @@ DISCOVER_BLUEPRINT = 152
 # Base-game, ordinary optional enemy drops at 0 Boss Cells on build 23762174.
 # live_catalog checks source witnesses against the actual installed data.
 DISCOVERABLE_BLUEPRINTS = (
-    "Anathema", "BarrelLauncher", "CupidityDagger", "HeavyAxe", "IceShield", "Misericord",
-    "MoneyShooter", "OilSword", "SpikedBoots", "Tombstone", "Whip",
+    "Anathema",
+    "BarrelLauncher",
+    "CupidityDagger",
+    "HeavyAxe",
+    "IceShield",
+    "Misericord",
+    "MoneyShooter",
+    "OilSword",
+    "SpikedBoots",
+    "Tombstone",
+    "Whip",
 )
 PREFERENCE_FLAGS = tuple(field.name for field in FIELDS if field.kind == 'boolean' and field not in RUNE_STATE)
