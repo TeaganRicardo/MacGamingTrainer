@@ -15,8 +15,13 @@ struct DeadCellsEquipmentSection: View {
             VStack(spacing: 1) {
                 equippedSlot
                 equippedItemSummary(item)
-                DeadCellsPlannedActionRow(model: model, function: planned.gearLevel) {
-                    levelField(id: "equipment.edit.level", reason: reason(planned.gearLevel), observedLevel: item?.level)
+                if let item {
+                    DeadCellsGearLevelRow(model: model, item: item)
+                        .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))
+                } else {
+                    DeadCellsPlannedActionRow(model: model, function: planned.gearLevel) {
+                        levelField(id: "equipment.edit.level", reason: reason(planned.gearLevel))
+                    }
                 }
                 editChoice(planned.quality, labelKey: planned.quality.titleKey)
                 DeadCellsPlannedActionRow(model: model, function: planned.makeLegendary)
@@ -163,8 +168,8 @@ struct DeadCellsEquipmentSection: View {
         }
     }
 
-    private func levelField(id: String, reason: String, observedLevel: Int? = nil) -> some View {
-        TrainerNumberField(text: .constant(""), placeholder: observedLevel.map(String.init) ?? "—",
+    private func levelField(id: String, reason: String) -> some View {
+        TrainerNumberField(text: .constant(""), placeholder: "—",
                            accessibilityLabel: text(DeadCellsPlannedFunctions.gearLevel.titleKey),
                            accessibilityIdentifier: "deadcells.\(id)", width: theme.inlineFieldWidth,
                            enabled: false)
@@ -173,6 +178,71 @@ struct DeadCellsEquipmentSection: View {
 
     private func reason(_ function: DeadCellsPlannedFunction) -> String { localization.string(function.reason) }
     private func text(_ key: String) -> String { localization.string(key) }
+}
+
+/// The existing Apply button writes only an explicit, changed draft.
+private struct DeadCellsGearLevelRow: View {
+    let model: DeadCellsModel
+    let item: DeadCellsLiveEquipment
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft: String?
+
+    var body: some View {
+        let function = DeadCellsPlannedFunctions.gearLevel
+        let editable = model.canEditLiveEquipment
+        let canApply = editable && editedLevel != nil
+        TrainerLabeledControlRow(
+            title: localization.string(function.titleKey), icon: function.icon,
+            tint: editable ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction
+        ) {
+            TrainerNumberField(
+                text: Binding(
+                    get: { draft ?? String(item.level) },
+                    set: { draft = $0 == String(item.level) ? nil : $0 }
+                ),
+                placeholder: "—",
+                accessibilityLabel: localization.string(function.titleKey),
+                accessibilityIdentifier: "deadcells.equipment.edit.level",
+                width: theme.inlineFieldWidth,
+                enabled: editable,
+                onCommit: complete
+            )
+            TrainerShortcutBadgeSlot(text: nil)
+            TrainerSecondaryActionButton(
+                title: localization.string(function.titleKey + ".action"),
+                enabled: canApply,
+                accessibilityLabel: localization.string(function.titleKey)
+            ) {
+                guard model.canEditLiveEquipment, let level = editedLevel else { return }
+                model.setLiveGearLevel(level, item: item)
+                draft = nil
+            }
+            .accessibilityIdentifier("deadcells.gearLevel.action")
+        }
+    }
+
+    private var editedLevel: Int? {
+        guard let draft, let level = parse(draft), level != item.level else { return nil }
+        return level
+    }
+
+    private func complete(_ completion: TrainerTextField.Completion) -> String {
+        guard completion.changed else { return completion.text }
+        guard let level = parse(completion.text) else {
+            return completion.rejected(
+                message: localization.string("deadcells.error.invalidValue"),
+                restoring: String(item.level)
+            )
+        }
+        return String(level)
+    }
+
+    private func parse(_ text: String) -> Int? {
+        guard let level = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (1 ... 50).contains(level) else { return nil }
+        return level
+    }
 }
 
 private struct DeadCellsEquipmentModifierRow: View {
