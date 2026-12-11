@@ -578,6 +578,48 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
+    def wardrobe_screen(self, name, class_global, hero, end):
+        screen = self.frontmost_ui(name, class_global, end)
+        end.extend((
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+            self.emit("JFalse", cond=self.get(screen, "closeOnValidate"), offset=0),
+        ))
+        return screen
+
+    def observe_wardrobe(self, hero, user, profile):
+        result = self.literal("-")
+        outfit = self.get(user, "heroSkin")
+        head = self.get(user, "heroHeadSkin")
+        done = [
+            self.emit("JNull", reg=outfit, offset=0),
+            self.emit("JNull", reg=head, offset=0),
+        ]
+        comma = self.literal(",")
+        for kind, name, class_global, current in (
+            ("outfit", "ui.sel.SkinSelector", 6914, outfit),
+            ("head", "ui.sel.HeadSelector", 7906, head),
+        ):
+            unavailable = []
+            screen = self.wardrobe_screen(name, class_global, hero, unavailable)
+            menu = self.get(screen, "uniqId")
+            unavailable.extend((
+                self.emit("JSGte", a=self.constant(0), b=menu, offset=0),
+                self.emit("JFalse", cond=self.call(5546, profile, current), offset=0),  # hasUnlockedItem
+            ))
+            # Only attest identity. The separate options command still owns
+            # all choice enumeration and revalidates the native selection.
+            witness = self.literal(kind + ",")
+            for token in (self.as_string(menu), comma, outfit, comma, head):
+                witness = self.call(20, witness, token)
+            self.emit("Mov", dst=result, src=witness)
+            done.append(self.emit("JAlways", offset=0))
+            for jump in unavailable:
+                self.jump_to(jump, len(self.instructions))
+        for jump in done:
+            self.jump_to(jump, len(self.instructions))
+        return result
+
     def wardrobe(self, operation, action, identifier, expected, hero, user, outcome, detail, *, head=False):
         # Both selectors record the checked choice on the menu, then close it.
         # HeadSelector.close also disposes and rebuilds the hero's visible head.
@@ -593,12 +635,7 @@ class LiveUpdate:
             unavailable, opcode = "outfit_unavailable", OUTFIT
         end = [self.emit("JNotEq", a=operation, b=self.constant(opcode), offset=0)]
         self.emit("Mov", dst=outcome, src=self.literal(unavailable))
-        screen = self.frontmost_ui(selector, class_global, end)
-        end.extend((
-            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
-            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
-            self.emit("JFalse", cond=self.get(screen, "closeOnValidate"), offset=0),
-        ))
+        screen = self.wardrobe_screen(selector, class_global, hero, end)
         current = self.get(user, user_field)
         end.append(self.emit("JNull", reg=current, offset=0))
         generation = self.get(screen, "uniqId")
@@ -1484,6 +1521,7 @@ class LiveUpdate:
               for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True)),
             self.observe_shop(game, hero, stage),
             collector,
+            self.observe_wardrobe(hero, user, profile),
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)

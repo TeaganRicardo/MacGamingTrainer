@@ -171,7 +171,15 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
         *equipment,
         shop,
         collector,
+        wardrobe,
     ) = numbers[2 + len(FIELDS) :]
+    wardrobe_witness = None
+    if wardrobe != "-":
+        kind, native_menu, outfit, head = wardrobe.split(",")
+        menu_id = int(native_menu)
+        if kind not in ("outfit", "head") or not 0 < menu_id < 2**31 or not outfit or not head:
+            raise ValueError("Invalid wardrobe observation.")
+        wardrobe_witness = {"kind": kind, "menuID": menu_id, "outfitID": outfit, "headID": head}
     collector_selection = None
     if collector != "-":
         menu, blueprint, cost, invested, unlocked, available = collector.split(",")
@@ -218,6 +226,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
             },
             "loadout": loadout,
             "collectorSelection": collector_selection,
+            "wardrobeWitness": wardrobe_witness,
             "ammunition": ammunition,
             "mutations": _identifiers(mutations),
             "ownedDlc": _identifiers(dlc),
@@ -631,7 +640,7 @@ class DeadCellsLiveSession:
         outcome, detail = reply.pop("result")
         if outcome == "outcome_unknown":
             self._unknown_outcome()
-        if outcome == "stale_scene":
+        if outcome in ("stale_scene", "outfit_unavailable", "head_unavailable"):
             raise LiveTargetChanged(reply, outcome, _ATTEMPT_ERRORS[outcome])
         if outcome != "ok":
             raise _error(outcome, _ATTEMPT_ERRORS[outcome])
@@ -661,7 +670,7 @@ class DeadCellsLiveSession:
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 numbers = response.read_text(encoding="ascii").split()
-                if len(numbers) == 2 + len(FIELDS) + 13 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
+                if len(numbers) == 2 + len(FIELDS) + 14 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
                     observation, outcome, detail = _observation(numbers)
                     run_changed = operation != 0 and issued_run != observation["runId"]
                     if include_result:

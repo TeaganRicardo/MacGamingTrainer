@@ -187,6 +187,7 @@ final class DeadCellsModel: TrainerHostModel {
             guard let self else { return }
             self.backendStatus = current
             if self.admission != current.admission { self.admission = current.admission }
+            if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
         }
         installShortcuts()
     }
@@ -207,6 +208,7 @@ final class DeadCellsModel: TrainerHostModel {
     func disconnectFromHost() {
         guard liveReady, hostActionsEnabled, let pid = live?.pid, unavailableReason(.liveDisable) == nil else { return }
         connectionChange = .detach(pid: pid)
+        clearWardrobeChoices()
         send(.liveDisable, operation: "host.disconnectGame", announceSuccess: false,
              completion: { [weak self] _ in self?.connectionChange = nil })
     }
@@ -699,6 +701,10 @@ final class DeadCellsModel: TrainerHostModel {
         reply: ((BackendReply) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
+        switch request {
+        case .liveWearOutfit, .liveWearHead: clearWardrobeChoices()
+        default: break
+        }
         backendSession.send(
             request.command,
             connected: connected,
@@ -776,6 +782,7 @@ final class DeadCellsModel: TrainerHostModel {
             if observation.phase == .stale {
                 guard let live, live.phase == .ready, observation.pid == live.pid,
                       observation.runId == live.runId else { return }
+                clearWardrobeChoices()
                 runtimeIssue = .init(key: "deadcells.live.observationDelayed")
                 return
             }
@@ -810,11 +817,27 @@ final class DeadCellsModel: TrainerHostModel {
                 selectedLiveExitID = nil
             }
             if !detached, let live { observation.retainAffixChoices(from: live) }
+            if detached || !wardrobeOwnershipConfirmed {
+                observation.clearWardrobeChoices()
+            } else if let live {
+                observation.retainWardrobeChoices(from: live)
+            }
             if live != observation { live = observation }
         } catch {
             clearLiveObservation()
             runtimeIssue = .init(key: "host.backend.error.protocolError")
         }
+    }
+
+    private var wardrobeOwnershipConfirmed: Bool {
+        admission.backendAvailable && admission.protocolCompatible
+            && admission.targetOwnershipIssue == nil && !admission.requiresTargetRestart
+    }
+
+    private func clearWardrobeChoices() {
+        guard var current = live, current.outfitSelection != nil || current.headSelection != nil else { return }
+        current.clearWardrobeChoices()
+        live = current
     }
 
     private func clearLiveObservation() {

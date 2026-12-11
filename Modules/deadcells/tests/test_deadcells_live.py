@@ -95,6 +95,7 @@ class GameFixture:
         self.legendary_calls = []
         self.legendary_receipt = None
         self.confirm_head = True
+        self.frontmost_wardrobe = None
         self.collector_menu = None
         self.collector_item = "QuickSword"
         self.collector_cost = 20
@@ -321,6 +322,11 @@ class GameFixture:
                     str(self.collector_purchased).lower(),
                     str(not self.collector_purchased and self.collector_unlocked_prerequisite).lower(),
                 ))
+                wardrobe = "-"
+                if self.frontmost_wardrobe == "outfit" and self.outfit_menu and self.current_outfit in self.wearable_outfits:
+                    wardrobe = f"outfit,{self.outfit_menu},{self.current_outfit},{self.current_head}"
+                elif self.frontmost_wardrobe == "head" and self.head_menu and self.current_head in self.wearable_heads:
+                    wardrobe = f"head,{self.head_menu},{self.current_outfit},{self.current_head}"
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
@@ -329,7 +335,7 @@ class GameFixture:
                     *(self.equipment.get(index, initial) for index, initial in enumerate(
                         (current, "-", "-", "-", "-", backpack)
                     )),
-                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false", collector,
+                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false", collector, wardrobe,
                 ])
                 (self.directory / "response").write_text(receipt, encoding="ascii")
         return None
@@ -610,6 +616,35 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.restock_shop(game.scene)
             self.assertEqual(unknown.exception.code, "outcome_unknown")
             self.assertTrue(session.uncertain)
+
+    def test_status_wardrobe_witness_carries_identity_only_and_clears_when_native_menu_closes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            self.assertIsNone(session.state()["wardrobeWitness"])
+            game.head_menu, game.frontmost_wardrobe = 61, "head"
+            observed = session.state()
+            self.assertEqual(observed["wardrobeWitness"], {
+                "kind": "head", "menuID": 61, "outfitID": "SkinBase", "headID": "BaseFlame",
+            })
+            self.assertNotIn("headSelection", observed)
+            game.current_outfit = "SkinRed"
+            self.assertEqual(session.state()["wardrobeWitness"]["outfitID"], "SkinRed")
+            game.current_head = "Unowned"
+            self.assertIsNone(session.state()["wardrobeWitness"])
+            game.current_head, game.frontmost_wardrobe = "BaseFlame", "confirmation"
+            self.assertIsNone(session.state()["wardrobeWitness"])
+            game.frontmost_wardrobe = "head"
+            changed = session.wardrobe("BobbyFlame", 61, head=True)
+            self.assertIsNone(changed["wardrobeWitness"])
+            self.assertEqual(changed["headSelection"]["choiceIDs"], [])
+            with self.assertRaises(live.LiveTargetChanged) as closed:
+                session.wardrobe(head=True)
+            self.assertEqual(closed.exception.code, "head_unavailable")
+            self.assertIsNone(closed.exception.state["wardrobeWitness"])
 
     def test_outfit_command_uses_current_menu_identity_and_authoritative_owned_choices(self):
         with tempfile.TemporaryDirectory() as directory:

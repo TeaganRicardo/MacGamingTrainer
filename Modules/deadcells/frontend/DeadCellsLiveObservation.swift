@@ -54,8 +54,9 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     private(set) var compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
-    let outfitSelection: WardrobeSelection?
-    let headSelection: WardrobeSelection?
+    private let wardrobeWitness: WardrobeWitness?
+    private(set) var outfitSelection: WardrobeSelection?
+    private(set) var headSelection: WardrobeSelection?
     let collectorSelection: CollectorSelection?
 
     struct CollectorSelection: Decodable, Equatable {
@@ -73,6 +74,13 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         let capacity: Int
 
         var display: String { "\(current) / \(capacity)" }
+    }
+
+    private struct WardrobeWitness: Decodable, Equatable {
+        let kind: DeadCellsWardrobeKind
+        let menuID: Int
+        let outfitID: String
+        let headID: String
     }
 
     struct WardrobeSelection: Decodable, Equatable {
@@ -102,6 +110,30 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
               let item = equipment?.first(where: { $0.slot == loaded.slot && $0.token == loaded.token }),
               previous.equipment?.contains(item) == true else { return }
         compatibleAffixes = loaded
+    }
+
+    mutating func retainWardrobeChoices(from previous: Self) {
+        guard phase == .ready, previous.phase == .ready,
+              let pid, pid == previous.pid, let runId, runId == previous.runId,
+              let profile = permanentRunes?.profileGeneration, profile == previous.permanentRunes?.profileGeneration,
+              let witness = wardrobeWitness, witness == previous.wardrobeWitness else { return }
+        switch witness.kind {
+        case .outfit:
+            if outfitSelection == nil, let loaded = previous.outfitSelection,
+               loaded.menuID == witness.menuID, loaded.currentID == witness.outfitID {
+                outfitSelection = loaded
+            }
+        case .head:
+            if headSelection == nil, let loaded = previous.headSelection,
+               loaded.menuID == witness.menuID, loaded.currentID == witness.headID {
+                headSelection = loaded
+            }
+        }
+    }
+
+    mutating func clearWardrobeChoices() {
+        outfitSelection = nil
+        headSelection = nil
     }
 
     var exits: [DeadCellsLiveExit] { exitChoices ?? [] }

@@ -104,6 +104,8 @@ class Builder:
             return "".join(args)
         if method == 6007:
             return args[0].kind == args[1]
+        if method == 5546:
+            return args[1] in args[0].owned
         screen = args[0]
         assert screen.kind == "head"
         if method == 26378:
@@ -136,17 +138,23 @@ def _stock_menu(*, kind="head", generation=31, destroyed=False, keeps_old_drawab
     )
 
 
-def _exercise(menu, identifier=None, *, generation=31, hero_alive=True, hero_head=True):
-    hero = Record(life=10 if hero_alive else 0, destroyed=False, heroHead=object() if hero_head else None)
-    user = Record(heroHeadSkin="BaseFlame")
-    builder = Builder(menu, hero, user)
+def _install_emitter():
     tree = ast.parse((MODULE / "tools" / "build_live_boot.py").read_text())
     emitter = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "LiveUpdate")
-    for name in ("frontmost_ui", "wardrobe"):
+    for name in ("frontmost_ui", "wardrobe_screen", "observe_wardrobe", "wardrobe"):
         method = next(node for node in emitter.body if isinstance(node, ast.FunctionDef) and node.name == name)
         namespace = {"HEAD": HEAD, "OUTFIT": OUTFIT}
         exec(compile(ast.Module(body=[method], type_ignores=[]), "<wardrobe emitter>", "exec"), namespace)
         setattr(Builder, name, namespace[name])
+
+
+_install_emitter()
+
+
+def _exercise(menu, identifier=None, *, generation=31, hero_alive=True, hero_head=True):
+    hero = Record(life=10 if hero_alive else 0, destroyed=False, heroHead=object() if hero_head else None)
+    user = Record(heroHeadSkin="BaseFlame")
+    builder = Builder(menu, hero, user)
     outcome, detail = builder.constant("blocked"), builder.constant("-")
     builder.wardrobe(
         builder.constant(HEAD), builder.constant(int(identifier is not None)), builder.constant(identifier),
@@ -156,6 +164,24 @@ def _exercise(menu, identifier=None, *, generation=31, hero_alive=True, hero_hea
 
 
 class HeadSelectorTests(unittest.TestCase):
+    def test_refresh_witness_attests_only_the_live_frontmost_owned_selector(self):
+        def observe(menu, owned=("BaseFlame", "SkinBase"), *, life=10):
+            hero = Record(life=life, destroyed=False)
+            user = Record(heroSkin="SkinBase", heroHeadSkin="BaseFlame")
+            builder = Builder(menu, hero, user)
+            result = builder.observe_wardrobe(builder.constant(hero), builder.constant(user),
+                                              builder.constant(Record(owned=owned)))
+            witness = builder.run(result)[0]
+            self.assertEqual(builder.calls, [])
+            return witness
+
+        self.assertEqual(observe(_stock_menu(), ("BaseFlame",)), "head,31,SkinBase,BaseFlame")
+        self.assertEqual(observe(_stock_menu(kind="outfit", generation=34), ("SkinBase",)),
+                         "outfit,34,SkinBase,BaseFlame")
+        self.assertEqual(observe(_stock_menu(), ("SkinBase",)), "-")
+        self.assertEqual(observe(_stock_menu(), life=0), "-")
+        for menu in (None, _stock_menu(destroyed=True), _stock_menu(kind="confirmation"), _stock_menu(generation=0)):
+            self.assertEqual(observe(menu), "-")
     def test_read_lists_only_owned_compatible_choices_from_frontmost_live_head_selector(self):
         self.assertEqual(_exercise(_stock_menu()), (("ok", "31,BaseFlame,BaseFlame,BobbyFlame"), [], "BaseFlame"))
         for menu in (None, _stock_menu(kind="confirmation"), _stock_menu(kind="outfit"), _stock_menu(destroyed=True)):

@@ -192,6 +192,73 @@ wait("a new run inherited the old Gold draft") {
 }
 finish()
 check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
+
+// The equipment section renders loaded wardrobe options from its current
+// observation; a read refresh alone must not close a still-attested picker.
+let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = wardrobeHost
+let wardrobeBase = nextRun as! [String: Any]
+let wardrobeNames = [
+    "outfit": ["SkinBase": "Default Outfit", "SkinRed": "Red Outfit"],
+    "head": ["BaseFlame": "Classic Head", "BobbyFlame": "Bobby Head"],
+]
+func wardrobeView(_ kind: String) -> NSPopUpButton? {
+    func popups(_ view: NSView) -> [NSPopUpButton] {
+        (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
+    }
+    wardrobeHost.layoutSubtreeIfNeeded()
+    let component = kind == "outfit" ? "Outfit" : "Head"
+    return popups(wardrobeHost).first { $0.identifier?.rawValue == "deadcells.wear\(component).choice" }
+}
+func wardrobeStatus(_ kind: String, menu: Int, outfit: String = "SkinBase", head: String = "BaseFlame",
+                    profile: Int = 41) -> [String: Any] {
+    wardrobeBase.merging([
+        "wardrobeWitness": ["kind": kind, "menuID": menu, "outfitID": outfit, "headID": head],
+        "permanentRunes": ["profileGeneration": profile, "grants": []]
+    ]) { _, receipt in receipt }
+}
+func loadWardrobe(_ kind: String, _ menu: Int) -> [String: Any] {
+    var state = wardrobeStatus(kind, menu: menu)
+    let current = kind == "outfit" ? "SkinBase" : "BaseFlame"
+    let choices = wardrobeNames[kind]!.sorted { $0.key < $1.key }.map { ["id": $0.key, "title": $0.value] }
+    state["\(kind)Selection"] = [
+        "menuID": menu, "currentID": current, "current": choices.first { $0["id"] == current }!, "choices": choices
+    ]
+    model.applyBackendPayload(["live": state])
+    return wardrobeStatus(kind, menu: menu)
+}
+for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
+    let status = loadWardrobe(kind, 61)
+    wait("the native \(kind) popup did not display the explicitly loaded choice") {
+        wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
+    }
+    model.applyBackendPayload(["live": status])
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
+          "\(kind) lost loaded choices after a successful refresh of the exact same selector")
+    let mismatches: [[String: Any]] = [
+        wardrobeBase,
+        wardrobeStatus(kind, menu: 62),
+        wardrobeStatus(kind == "head" ? "outfit" : "head", menu: 61),
+        wardrobeStatus(kind, menu: 61, outfit: "SkinRed"),
+        wardrobeStatus(kind, menu: 61, head: "BobbyFlame"),
+        wardrobeStatus(kind, menu: 61, profile: 42),
+        status.merging(["runId": 14]) { _, new in new },
+        status.merging(["phase": "stale"]) { _, new in new },
+    ]
+    for mismatch in mismatches {
+        _ = loadWardrobe(kind, 61)
+        model.applyBackendPayload(["live": mismatch])
+        wait("\(kind) kept choices after the native selector or its owner changed") {
+            wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false
+        }
+        model.applyBackendPayload(["live": status])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+        check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false,
+              "\(kind) repopulated discards without another read")
+    }
+}
 print("deadcells_live_values_ui_ok")
 """
 

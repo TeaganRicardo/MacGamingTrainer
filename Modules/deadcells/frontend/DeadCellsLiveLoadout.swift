@@ -39,7 +39,7 @@ struct DeadCellsLiveCompatibleAffixes: Decodable, Equatable {
     let choices: [DeadCellsLiveChoice]
 }
 
-enum DeadCellsWardrobeKind {
+enum DeadCellsWardrobeKind: String, Decodable {
     case outfit, head
 
     var function: DeadCellsPlannedFunction {
