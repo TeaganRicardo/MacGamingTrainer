@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Union, cast
 
 _OPTIONS = 'dc_options.json'
 _CUSTOM = re.compile(r'customGameData_[0-9]+(?:_customPreset_[0-9]+)?\.json')
@@ -148,7 +148,7 @@ def _read_fields(entries: dict[str, Entry], record: Any, prefix: str, path: tupl
     for field in fields:
         value = record.get(field.name)
         if field.matches(value):
-            entries[f'{prefix}.{field.name}'] = Entry(field, (*path, field.name), value)
+            entries[f'{prefix}.{field.name}'] = Entry(field, (*path, field.name), cast(JsonScalar, value))
 
 
 class SettingsCodec:
