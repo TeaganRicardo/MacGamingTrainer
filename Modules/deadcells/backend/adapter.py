@@ -21,10 +21,11 @@ GAME_SPEED_MAX = 3.0
 DESIRED_FIELDS = {
     'infiniteHealth': 'lifeLock',
     'gameSpeed': 'gameSpeed',
+    'movementSpeed': 'movementSpeed',
     'blueprintDropChance': 'blueprintDropChance',
     **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'},
 }
-DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {'gameSpeed': 1.0, 'blueprintDropChance': -1}
+DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {'gameSpeed': 1.0, 'movementSpeed': 1.0, 'blueprintDropChance': -1}
 
 
 def _invalid_value():
@@ -37,16 +38,15 @@ def desired_value(feature, value):
         if type(value) is not int or not -1 <= value <= 100:
             raise _invalid_value()
         return value
-    if feature in DESIRED_FIELDS and feature != 'gameSpeed':
-        if type(value) is not bool:
-            raise _invalid_value()
-        return value
-    if feature == 'gameSpeed':
+    if feature in {'gameSpeed', 'movementSpeed'}:
         if type(value) not in (int, float) or not math.isfinite(value):
             raise _invalid_value()
         if not GAME_SPEED_MIN <= value <= GAME_SPEED_MAX:
-            raise AdapterError('invalid_value', 'deadcells.error.gameSpeedRange')
+            key = 'gameSpeedRange' if feature == 'gameSpeed' else 'movementSpeedRange'
+            raise AdapterError('invalid_value', f'deadcells.error.{key}')
         return round(float(value), 2)
+    if feature in DESIRED_FIELDS and type(value) is bool:
+        return value
     raise _invalid_value()
 
 

@@ -45,6 +45,7 @@ from .fields import (
     GRANT_RUNE,
     PERMANENT_RUNES,
     PREFERENCE_FLAGS,
+    SPEED_PERCENT_BITS,
     RUNE_STATUS_KEYS,
     REFILL_FLASKS,
     REFORGE_AFFIXES,
@@ -374,11 +375,14 @@ class DeadCellsLiveSession:
         speed = round(fields["gameSpeed"] * DECIMAL_SCALE)
         chance = fields["blueprintDropChance"]
         packed = mask | ((chance + 1) << len(PREFERENCE_FLAGS))
-        state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", speed)
+        movement_speed = round(fields["movementSpeed"] * DECIMAL_SCALE)
+        speeds = speed | (movement_speed << SPEED_PERCENT_BITS)
+        state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", speeds)
         actual = {row["id"]: row["value"] for row in state["rows"]}
         if (
             actual["blueprintDropChance"] != chance
             or round(actual["gameSpeed"] * DECIMAL_SCALE) != speed
+            or round(actual["movementSpeed"] * DECIMAL_SCALE) != movement_speed
             or any(actual[name] is not fields[name] for name in PREFERENCE_FLAGS)
         ):
             self._unknown_outcome()

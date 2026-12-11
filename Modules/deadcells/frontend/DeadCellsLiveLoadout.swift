@@ -308,6 +308,8 @@ extension DeadCellsModel {
             return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
         case "blueprintDropChance":
             return desiredUnavailableReason
+        case "movementSpeed":
+            return movementSpeedUnavailableReason
         case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":

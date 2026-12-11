@@ -98,7 +98,10 @@ enum DeadCellsPlannedFunctions {
     static let damageMultiplier = planned("damageMultiplier", .values, TrainerSemanticIcon.Concept.impact)
     static let cellsMultiplier = planned("cellsMultiplier", .values, TrainerSemanticIcon.Concept.item)
     static let goldMultiplier = planned("goldMultiplier", .values, TrainerSemanticIcon.Concept.currency)
-    static let movementSpeed = planned("movementSpeed", .values, TrainerSemanticIcon.Concept.movement)
+    static let movementSpeed = Function(
+        id: "movementSpeed", titleKey: "deadcells.feature.movementSpeed", icon: TrainerSemanticIcon.Concept.movement,
+        section: .values, blocker: .connection, detailKey: "deadcells.movementSpeed.help"
+    )
 
     // MARK: Common Controls, after Infinite Health.
 

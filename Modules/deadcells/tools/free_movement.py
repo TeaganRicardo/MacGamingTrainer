@@ -105,16 +105,20 @@ class _Block:
         self.emit("GetMem", dst=result, bytes=data, index=byte_index)
 
 
-def _pilot(block, enabled_global):
-    block.jump("JFalse", "stock", cond=block.global_(7, enabled_global))
+def _controllable_owner(block, stock):
     game = block.field(146, block.global_(1013, 429), 5)  # pr.Game.ME
-    block.jump("JNull", "stock", reg=game)
+    block.jump("JNull", stock, reg=game)
     hero = block.field(323, game, 20)  # pr.Game.hero
-    block.jump("JNotEq", "stock", a=hero, b=0)
+    block.jump("JNotEq", stock, a=hero, b=0)
     lock_scope = block.reg(111)  # nullable argument as in Hero.fixedUpdate
     block.emit("Null", dst=lock_scope)
-    block.jump("JTrue", "stock", cond=block.call(7, 2072, hero, lock_scope))
+    block.jump("JTrue", stock, cond=block.call(7, 2072, hero, lock_scope))
     return hero
+
+
+def _pilot(block, enabled_global):
+    block.jump("JFalse", "stock", cond=block.global_(7, enabled_global))
+    return _controllable_owner(block, "stock")
 
 
 def _direction(block, controller, bindings, keyboard, direction_ptr, i0, i2, answer, label):
@@ -206,7 +210,22 @@ def _axis(block, access, controller, bindings, keyboard, pad, direction_ptrs, ve
     return axis
 
 
-def _steer(block, enabled_global):
+def _scale_motion(block, source, percent_global, hundred_ptr, done, *, check_owner=False):
+    """Scale one input-derived value; preserve the exact native path at 1.0×."""
+    percent = block.global_(3, percent_global)
+    hundred = block.const(3, hundred_ptr)
+    block.jump("JEq", done, a=percent, b=block.const(3, 1))  # Initial globals are zero.
+    block.jump("JEq", done, a=percent, b=hundred)
+    if check_owner:
+        _controllable_owner(block, done)
+    numerator, denominator = block.reg(6), block.reg(6)
+    block.emit("ToSFloat", dst=numerator, src=percent)
+    block.emit("ToSFloat", dst=denominator, src=hundred)
+    factor = block.binary("SDiv", 6, numerator, denominator)
+    block.emit("Mul", dst=source, a=source, b=factor)
+
+
+def _steer(block, enabled_global, speed_global, hundred_ptr):
     admitted = block.reg(7)
     block.emit("Bool", dst=admitted, value=False)
     hero = _pilot(block, enabled_global)
@@ -235,6 +254,8 @@ def _steer(block, enabled_global):
     block.emit("SDiv", dst=y, a=y, b=magnitude)
     block.mark("speed")
     speed = block.const(6, 49)  # 0.4 cells per fixed tick, before stock drag
+    _scale_motion(block, speed, speed_global, hundred_ptr, "response")
+    block.mark("response")
     response = block.const(6, 0)  # 0.5: approach target speed; don't erase stock momentum
     for field, direction in ((30, x), (31, y)):
         previous = block.field(6, hero, field)
@@ -247,11 +268,11 @@ def _steer(block, enabled_global):
     return admitted
 
 
-def install_free_movement(code, encode, enabled_global):
+def install_free_movement(code, encode, enabled_global, speed_global):
     """Return the Hero- and Entity-function serialization indices for the recipe."""
     hero, tick, position = (code.fn(i) for i in (_HERO_UPDATE, _ENTITY_UPDATE, _POSITION_UPDATE))
-    if code.global_types[enabled_global].value != 7:
-        raise ValueError("The Dead Cells movement toggle needs a Bool global.")
+    if code.global_types[enabled_global].value != 7 or code.global_types[speed_global].value != 3:
+        raise ValueError("Dead Cells movement needs a Bool toggle and an Int speed factor.")
     _expect(hero, _PRE_PHYSICS, "Call1", dst=1, fun=_ENTITY_UPDATE, arg0=0)
     _expect(hero, _WALK_ACCELERATION, "Add", dst=8, a=8, b=21)
     _expect(hero, _WALK_ACCELERATION + 1, "SetField", obj=0, field=30, src=8)
@@ -262,11 +283,18 @@ def install_free_movement(code, encode, enabled_global):
     _expect(position, 1958, "GetThis", dst=19, field=90)
     _expect(position, 3793, "GetThis", dst=33, field=90)
 
+    hundred_ptr = code.add_i32(100).value
     flight = _Block(hero, encode)
-    admitted = _steer(flight, enabled_global)
-    # Keep stock animation/facing/swim effects, skip only the second horizontal
-    # acceleration when the enabled pilot already applied his own.
-    _splice(hero, _WALK_ACCELERATION, [encode("JTrue", {"cond": admitted, "offset": 2})])
+    admitted = _steer(flight, enabled_global, speed_global, hundred_ptr)
+    walking = _Block(hero, encode)
+    _scale_motion(walking, 21, speed_global, hundred_ptr, "native_add", check_owner=True)
+    walking.mark("native_add")
+    impulse = walking.finish()
+    # Native acceleration r21 already incorporates the game's movement gates
+    # and multipliers. Scale that impulse, not dx, knockback or the frame clock.
+    # Flight scales its target speed exactly once and skips both native writes.
+    skip_walk = encode("JTrue", {"cond": admitted, "offset": len(impulse) + 2})
+    _splice(hero, _WALK_ACCELERATION, [skip_walk, *impulse])
     _splice(hero, _PRE_PHYSICS, flight.finish())
     gravity = _Block(position, encode)
     _pilot(gravity, enabled_global)

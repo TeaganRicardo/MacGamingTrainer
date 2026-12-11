@@ -54,10 +54,13 @@ def fixture():
         (3793, "GetThis", {"dst": 33, "field": 90}),
     ])
     functions = {f.findex.value: f for f in (hero, tick, position)}
-    return SimpleNamespace(fn=functions.__getitem__, functions=list(functions.values()), global_types=[Word(7)])
+    return SimpleNamespace(
+        fn=functions.__getitem__, functions=list(functions.values()), global_types=[Word(7), Word(3)],
+        add_i32=lambda n: Word(n),
+    )
 
 
-_INTS = {1: 0, 14: 2, 15: 3, 4: 11, 0: 13, 10: 12, 7: 10}
+_INTS = {1: 0, 14: 2, 15: 3, 4: 11, 0: 13, 10: 12, 7: 10, 100: 100}
 _FLOATS = {1: 0.0, 3: 1.0, 49: 0.4, 0: 0.5}
 
 
@@ -84,7 +87,7 @@ def execute(ops, start, regs, globals_, calls):
             regs[fields["dst"]] = fields.get("value")
         elif op.op in ("Incr",):
             regs[fields["dst"]] += 1
-        elif op.op in ("Mov", "ToDyn", "SafeCast", "Neg",):
+        elif op.op in ("Mov", "ToDyn", "SafeCast", "Neg", "ToSFloat"):
             value = regs[fields["src"]]
             regs[fields["dst"]] = -value if op.op == "Neg" else value
         elif op.op in ("Add", "Sub", "Mul", "SDiv", "And", "Shl",):
@@ -119,7 +122,7 @@ def execute(ops, start, regs, globals_, calls):
 
 def sample(code, *, enabled=True, locked=False, is_owner=True, game_exists=True, invert=False,
            keys=(), buttons=(), stick=(0, 0, 0, 0), configured=(18, 21), mode=3, deadzone=None,
-           attached_pad=True, velocity=(0.0, 0.0)):
+           attached_pad=True, velocity=(0.0, 0.0), movement_percent=0):
     x, y = velocity
     left, up, right, down = 11, 12, 13, 10
     remaps = [{down: 90}, {left: 91}, {right: 92}, {right: 301}, {left: 777}, {up: 555, down: 888}]
@@ -135,6 +138,7 @@ def sample(code, *, enabled=True, locked=False, is_owner=True, game_exists=True,
     logical = {18: 0, 21: 1, 24: 2, 27: 3}
     globals_ = {
         0: enabled,
+        1: movement_percent,
         429: Object({5: game}),
         184: Object({5: 1, 6: 2}),
         182: Object({7: array([logical.get(i, -1) for i in range(28)], 4)}),
@@ -169,7 +173,7 @@ def same(actual, expected):
 if __name__ == "__main__":
     stock = fixture()
     patched = fixture()
-    assert install_free_movement(patched, encode, 0) == (0, 2)
+    assert install_free_movement(patched, encode, 0, 1) == (0, 2)
 
     # Stock has no controllable vertical movement at the fixed physics seam.
     same(sample(stock, keys=(555,))[0], (0.0, 0.0, 0.08))
@@ -195,6 +199,18 @@ if __name__ == "__main__":
         kwargs = {"keys": (555,), "velocity": (0.16, -0.2), **veto}
         assert sample(patched, **kwargs) == sample(stock, **kwargs)
 
+    # The new factor is independent of flight, and used once when both are on.
+    assert sample(patched, enabled=False, movement_percent=100) == sample(stock, enabled=False)
+    for rate in (25, 100, 175, 300):
+        physics, stock_walk = sample(patched, enabled=False, movement_percent=rate, velocity=(0.1, -0.1))
+        same(physics, (0.1, -0.1, -0.02))
+        assert isclose(stock_walk, 0.1 + 0.031 * rate / 100)
+        physics, flight_walk = sample(patched, keys=(301,), movement_percent=rate)
+        same(physics, (0.2 * rate / 100, 0.0, 0.0))
+        assert isclose(flight_walk, 0.2 * rate / 100)
+    for veto in ({"locked": True}, {"is_owner": False}):
+        assert sample(patched, movement_percent=300, **veto) == sample(stock, **veto)
+
     branches = fn(0, 4, [
         (0, "JAlways", {"offset": 2}),  # Cross the splice forward.
         (1, "JAlways", {"offset": 0}),  # Enter the injected code.
@@ -206,7 +222,7 @@ if __name__ == "__main__":
     bad = fixture()
     bad.fn(949).ops[2063].df["field"].value = 90
     try:
-        install_free_movement(bad, encode, 0)
+        install_free_movement(bad, encode, 0, 1)
     except ValueError:
         pass
     else:

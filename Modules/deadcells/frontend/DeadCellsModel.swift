@@ -35,11 +35,13 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
     private var desiredBlueprintDropChance = -1
+    private var desiredMovementSpeed = 1.0
     /// Queued desired edits; each request settles only its own entry.
     private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
     private var desiredToggles: [String: Bool] = [:]
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
+    private var pendingMovementSpeed: TrainerDesiredIntents<Double>?
     private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
@@ -173,7 +175,7 @@ final class DeadCellsModel: TrainerHostModel {
         return DeadCellsGameSpeed.text(value)
     }
 
-    private func normalizedGameSpeed(_ value: Double) -> Double {
+    private func normalizedMultiplier(_ value: Double) -> Double {
         (value * 100).rounded() / 100
     }
 
@@ -460,7 +462,7 @@ final class DeadCellsModel: TrainerHostModel {
     @discardableResult
     func setGameSpeed(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard desiredUnavailableReason == nil, gameSpeedRange.contains(rawValue) else { return false }
-        let value = normalizedGameSpeed(rawValue)
+        let value = normalizedMultiplier(rawValue)
         guard abs(gameSpeed - value) >= 0.0001 else { return false }
         if liveReady {
             setLive("gameSpeed", value: value, operation: "deadcells.status.updatingGameSpeed",
@@ -483,6 +485,35 @@ final class DeadCellsModel: TrainerHostModel {
             }
         )
         return true
+    }
+
+    var movementSpeed: Double {
+        liveReady ? liveValue("movementSpeed") ?? 1.0 : pendingMovementSpeed?.visible ?? desiredMovementSpeed
+    }
+
+    var movementSpeedRange: ClosedRange<Double> { 0.25 ... 3.0 }
+
+    var movementSpeedUnavailableReason: TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason("movementSpeed") : desiredUnavailableReason
+    }
+
+    func setMovementSpeed(_ rawValue: Double) {
+        guard movementSpeedRange.contains(rawValue), movementSpeedUnavailableReason == nil else { return }
+        let value = normalizedMultiplier(rawValue)
+        guard value != movementSpeed else { return }
+        let operation = "deadcells.feature.movementSpeed"
+        if liveReady {
+            setLive("movementSpeed", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
+        var intents = pendingMovementSpeed ?? .init(acknowledged: desiredMovementSpeed)
+        intents.enqueue(entry)
+        pendingMovementSpeed = intents
+        send(.setMovementSpeed(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingMovementSpeed, current.settle(entry.id) else { return }
+            self.pendingMovementSpeed = current.pending.isEmpty ? nil : current
+        })
     }
 
     var blueprintDropChance: Int {
@@ -760,6 +791,9 @@ final class DeadCellsModel: TrainerHostModel {
             if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
                 desiredBlueprintDropChance = chance
             }
+            if let speed = (desired["movementSpeed"] as? NSNumber)?.doubleValue, speed != desiredMovementSpeed {
+                desiredMovementSpeed = speed
+            }
             let toggles = desired.compactMapValues { $0 as? Bool }
             if desiredToggles != toggles { desiredToggles = toggles }
             if let value = desired[DeadCellsCheats.infiniteHealth.id] as? Bool, value != infiniteHealth {
@@ -869,6 +903,8 @@ final class DeadCellsModel: TrainerHostModel {
         acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
+        pendingMovementSpeed = nil
+        desiredMovementSpeed = 1.0
         pendingBlueprintDropChance = nil
         desiredBlueprintDropChance = -1
         pendingToggles = [:]

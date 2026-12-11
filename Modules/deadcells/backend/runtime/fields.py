@@ -101,6 +101,7 @@ FIELDS = (
     integer('world', 'scrollFragments', 2_147_483_647),
     integer('world', 'activeBossCells', 5),
     RuntimeField('world', 'freeMovement', 'boolean'),
+    RuntimeField('world', 'movementSpeed', 'number', 0.25, 3),
 )
 
 _EFFECT_OPERATIONS = {
@@ -117,6 +118,7 @@ _EFFECT_OPERATIONS = {
     'infiniteCells': 137,
     'blueprintDropChance': 143,
     'freeMovement': 144,
+    'movementSpeed': 153,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
@@ -163,6 +165,9 @@ RESET_MUTATIONS = 133
 REPLACEABLE_SLOTS = frozenset({"weapon1", "weapon2", "skill1", "skill2", "backpack"})
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100
+# APPLY_PREFERENCES target word carries both independent 25–300% scalars.
+SPEED_PERCENT_BITS = 9
+SPEED_PERCENT_MASK = (1 << SPEED_PERCENT_BITS) - 1
 
 GRANT_RUNE = 135
 OUTFIT = 141

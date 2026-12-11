@@ -28,7 +28,7 @@ struct DeadCellsValuesSection: View {
     }
 
     private enum Field: Hashable {
-        case live(LiveField), planned(String)
+        case live(LiveField), planned(String), movementSpeed
     }
 
     private struct RunOwner: Equatable {
@@ -128,7 +128,7 @@ struct DeadCellsValuesSection: View {
         multiplierCard(planned.damageMultiplier, tint: theme.metricTint(.impact))
         multiplierCard(planned.cellsMultiplier, tint: theme.accent)
         multiplierCard(planned.goldMultiplier, tint: theme.metricTint(.currency))
-        multiplierCard(planned.movementSpeed, tint: theme.metricTint(.mobility))
+        movementSpeedCard
     }
 
     private func amountCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
@@ -211,13 +211,46 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
     }
 
+    private var movementSpeedCard: some View {
+        let function = DeadCellsPlannedFunctions.movementSpeed
+        let generation = model.editGeneration
+        let unavailable = model.movementSpeedUnavailableReason
+        return TrainerMultiplierMetricCard(
+            title: text(function.titleKey),
+            icon: function.icon,
+            tint: theme.metricTint(.mobility),
+            text: $drafts.binding(.movementSpeed, default: model.gameSpeedText(model.movementSpeed)),
+            focus: $focusedField,
+            focusValue: .movementSpeed,
+            suffix: "×",
+            editable: unavailable == nil,
+            onCommit: { input in
+                let current = model.gameSpeedText(model.movementSpeed)
+                guard input.changed, generation == model.editGeneration,
+                      model.movementSpeedUnavailableReason == nil else { return current }
+                let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = raw.isEmpty ? 1.0 : Double(raw)
+                guard let value, model.movementSpeedRange.contains(value) else {
+                    return input.rejected(message: text("deadcells.error.movementSpeedRange"), restoring: current)
+                }
+                model.setMovementSpeed(value)
+                return model.gameSpeedText(model.movementSpeed)
+            }
+        )
+        .help(text("deadcells.movementSpeed.help"))
+        .environment(\.trainerDraftGeneration, generation)
+        .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
+    }
+
     private var runOwner: RunOwner? {
         guard model.liveReady, let pid = model.live?.pid, let runID = model.live?.runId else { return nil }
         return RunOwner(pid: pid, runID: runID)
     }
 
     private var observedDrafts: [Field: String] {
-        Dictionary(uniqueKeysWithValues: LiveField.allCases.map { (.live($0), observedText($0)) })
+        var observed = Dictionary(uniqueKeysWithValues: LiveField.allCases.map { (Field.live($0), observedText($0)) })
+        observed[.movementSpeed] = model.gameSpeedText(model.movementSpeed)
+        return observed
     }
 
     private func observedText(_ field: LiveField) -> String {

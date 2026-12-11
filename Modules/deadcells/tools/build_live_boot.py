@@ -39,6 +39,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
+    SPEED_PERCENT_BITS, SPEED_PERCENT_MASK,
 )
 
 
@@ -75,6 +76,7 @@ class LiveUpdate:
         self.unlimited_jumps = self.new_global(7)
         self.free_movement = self.new_global(7)
         self.speed_percent = self.new_global(3)
+        self.movement_speed_percent = self.new_global(3)
         self.invincible = self.new_global(7)
         self.no_skill_cooldown = self.new_global(7)
         self.no_knockback = self.new_global(7)
@@ -309,8 +311,8 @@ class LiveUpdate:
         for jump in done:
             self.jump_to(jump, len(self.instructions))
 
-    def speed_multiplier(self):
-        raw = self.read_global(self.speed_percent, 3)
+    def speed_multiplier(self, slot):
+        raw = self.read_global(slot, 3)
         chosen = self.emit("JNotEq", a=raw, b=self.constant(0), offset=0)
         self.emit("Mov", dst=raw, src=self.constant(DECIMAL_SCALE))
         self.jump_to(chosen, len(self.instructions))
@@ -1320,6 +1322,8 @@ class LiveUpdate:
                 self.jump_to(enabled, len(self.instructions))
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
+        elif name == "movementSpeed":
+            self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": value})
         elif name == "blueprintDropChance":
             stored = self.register(3)
             self.emit("Add", dst=stored, a=value, b=self.constant(1))
@@ -1332,19 +1336,28 @@ class LiveUpdate:
         off = self.boolean_from(self.constant(0))
         for flag in self.feature_flags.values():
             self.emit("SetGlobal", **{"global": flag, "src": off})
-        self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
+        stock_speed = self.constant(DECIMAL_SCALE)
+        self.emit("SetGlobal", **{"global": self.speed_percent, "src": stock_speed})
+        self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": stock_speed})
         self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": self.constant(0)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
 
-    def apply_preferences(self, operation, mask, speed, hero, data, outcome):
+    def apply_preferences(self, operation, mask, speeds, hero, data, outcome):
         end = [
             self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
             self.emit("JUGte", a=mask, b=self.constant(102 << len(PREFERENCE_FLAGS)), offset=0),
-            self.emit("JSLt", a=speed, b=self.constant(25), offset=0),
-            self.emit("JSLt", a=self.constant(300), b=speed, offset=0),
         ]
+        speed, movement = self.register(3), self.register(3)
+        self.emit("And", dst=speed, a=speeds, b=self.constant(SPEED_PERCENT_MASK))
+        self.emit("UShr", dst=movement, a=speeds, b=self.constant(SPEED_PERCENT_BITS))
+        minimum, maximum = self.constant(25), self.constant(300)
+        for percent in (speed, movement):
+            end.extend((
+                self.emit("JSLt", a=percent, b=minimum, offset=0),
+                self.emit("JSLt", a=maximum, b=percent, offset=0),
+            ))
         for bit, name in enumerate(PREFERENCE_FLAGS):
             value = self.register(3)
             self.emit("And", dst=value, a=mask, b=self.constant(1 << bit))
@@ -1353,6 +1366,7 @@ class LiveUpdate:
             else:
                 self.apply_field(name, value, hero, data, None, None, None)
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": speed})
+        self.emit("SetGlobal", **{"global": self.movement_speed_percent, "src": movement})
         percent = self.register(3)
         self.emit("UShr", dst=percent, a=mask, b=self.constant(len(PREFERENCE_FLAGS)))
         self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": percent})
@@ -1374,7 +1388,7 @@ class LiveUpdate:
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
         install_one_hit_guard(self.code, self.encode, self.one_hit_kills)
-        multiplier = self.speed_multiplier()
+        multiplier = self.speed_multiplier(self.speed_percent)
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
             raise ValueError("The supported game frame multiplier was not found.")
@@ -1503,7 +1517,9 @@ class LiveUpdate:
             elif field.name in self.feature_flags:
                 observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
             elif field.name == "gameSpeed":
-                observed = self.as_string(self.speed_multiplier())
+                observed = self.as_string(self.speed_multiplier(self.speed_percent))
+            elif field.name == "movementSpeed":
+                observed = self.as_string(self.speed_multiplier(self.movement_speed_percent))
             elif field.name == "blueprintDropChance":
                 percent = self.register(3)
                 self.emit("Sub", dst=percent, a=self.read_global(self.blueprint_drop_chance, 3), b=self.constant(1))
@@ -1549,7 +1565,9 @@ def recipe(source: bytes) -> list[list]:
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
-    function_indices.extend(install_free_movement(code, update.encode, update.free_movement))
+    function_indices.extend(install_free_movement(
+        code, update.encode, update.free_movement, update.movement_speed_percent,
+    ))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
     function_indices.extend(install_blueprint_drop(code, update.encode, update.blueprint_drop_chance, tIndex))
