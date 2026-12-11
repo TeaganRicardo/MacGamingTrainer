@@ -51,8 +51,8 @@ class NativeLegendaryFixture(OpcodeFixture):
         first, *rest = args
         if method == 490:
             return first.level > 0
-        if method == 499:
-            return rest == ["Legendary"] and "Legendary" not in first.affixes and "RustyItem" not in first.tags
+        if method == 498:
+            return not rest
         if method == 500:
             return rest[0] in first.tags
         if method == 506:
@@ -112,7 +112,7 @@ def exercise(item, *, conflict=None):
 
 class LegendaryConversionTests(unittest.TestCase):
     def test_success_keeps_exact_item_and_runs_full_native_legendary_affix_generation(self):
-        item = Item()
+        item = Item(affixes=["QualityUp", "Leech"])
         result, calls, inventory, user = exercise(item)
         self.assertEqual((result, calls), ("ok", ["prepare", "generate", "finalize", "refresh"]))
         self.assertIs(inventory[0], item)

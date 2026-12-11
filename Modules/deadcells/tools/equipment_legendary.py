@@ -19,10 +19,14 @@ def emit_legendary_conversion(builder, game, hero, inventory, slots, item, outco
         builder.emit("JTrue", cond=builder.get(hero, "destroyed"), offset=0),
         builder.emit("JNotNull", reg=builder.get(item, "pairedItem"), offset=0),
         builder.emit("JFalse", cond=builder.call(490, item), offset=0),  # hasLevels
-        builder.emit("JFalse", cond=builder.call(499, item, legendary), offset=0),  # canReceiveAffix
+        builder.emit("JTrue", cond=builder.call(506, item, legendary), offset=0),  # hasAffix
+        builder.emit("JFalse", cond=builder.call(498, item), offset=0),  # canReceiveAffixes
     ]
+    # RustyItem is Legendary's only intrinsic forbidden tag. Check it without
+    # consulting old modifiers: e.g. Leech forbids Legendary but is rerolled.
     for tag in (NO_AFFIX_TAG, DUAL_BASE_TAG, DUAL_OFFHAND_TAG):
         exits.append(builder.emit("JTrue", cond=builder.call(500, item, builder.read_global(tag, "String")), offset=0))
+    exits.append(builder.emit("JTrue", cond=builder.call(500, item, builder.literal("RustyItem")), offset=0))
     # The stock Wish path substitutes an entirely different item for these
     # native forms. Only support the case whose exact object can stay equipped.
     props = builder.get(builder.get(item, "_itemData"), "commonProps")
