@@ -5,15 +5,12 @@ from crashlink.core import tIndex
 COLLECTOR_CAN_INVEST = 14745
 COLLECTOR_TRY_INVEST = 14754
 FORGE_TRY_INVEST = 14700
-CELL_INVESTMENT_FUNCTIONS = (COLLECTOR_CAN_INVEST, COLLECTOR_TRY_INVEST, FORGE_TRY_INVEST)
+ITEM_INVEST = 5570
+CELL_INVESTMENT_FUNCTIONS = (COLLECTOR_CAN_INVEST, COLLECTOR_TRY_INVEST, FORGE_TRY_INVEST, ITEM_INVEST)
 
 
-def _insert_optional_skip(function, index, target, flag, enabled_global, encode):
-    """When enabled, jump across one known native wallet check/debit."""
-    prefix = (
-        encode('GetGlobal', {'dst': flag, 'global': enabled_global}),
-        encode('JTrue', {'cond': flag, 'offset': target - index}),
-    )
+def _insert(function, index, prefix):
+    """Keep stock jump targets while inserting before a known native seam."""
     for position, operation in enumerate(function.ops):
         offset = operation.df.get('offset')
         if offset is None:
@@ -31,11 +28,20 @@ def _insert_optional_skip(function, index, target, flag, enabled_global, encode)
     function.nops.value = len(function.ops)
 
 
+def _completion_guard(function, progress, scope_global, skip, encode):
+    scoped = len(function.regs)
+    function.regs.append(tIndex(1960))  # tool.ItemProgress
+    return (
+        encode('GetGlobal', {'dst': scoped, 'global': scope_global}),
+        encode('JEq', {'a': scoped, 'b': progress, 'offset': skip}),
+    )
+
+
 def _signature(operation):
     return operation.op, {key: value.value for key, value in operation.df.items()}
 
 
-def install_cell_investment_guards(code, encode, enabled_global):
+def install_cell_investment_guards(code, encode, enabled_global, completion_global):
     # Both admission conditions continue to run their actual progression
     # eligibility checks. Free investments retain the native change/cooldown/
     # post-transaction UI but do not touch the wallet or actual-spent ledger.
@@ -75,4 +81,27 @@ def install_cell_investment_guards(code, encode, enabled_global):
         function.regs.append(tIndex(7))
         function.nregs.value = len(function.regs)
         for position, target, _ in sites:  # descending source offsets
-            _insert_optional_skip(function, position, target, flag, enabled_global, encode)
+            skip = target - position
+            progress = {COLLECTOR_CAN_INVEST: 1, COLLECTOR_TRY_INVEST: 13}.get(identifier)
+            completion = (
+                _completion_guard(function, progress, completion_global, skip, encode) if progress is not None else ()
+            )
+            prefix = (
+                encode('GetGlobal', {'dst': flag, 'global': enabled_global}),
+                encode('JTrue', {'cond': flag, 'offset': skip + len(completion)}),
+                *completion,
+            )
+            _insert(function, position, prefix)
+
+    invest = code.fn(ITEM_INVEST)
+    if (
+        code.full_func_name(invest) != 'tool.ItemMetaManager.investOnItemProgress'
+        or len(invest.ops) != 31
+        or _signature(invest.ops[20]) != ('JSLt', {'a': 4, 'b': 5, 'offset': 8})
+        or _signature(invest.ops[22]) != ('SetField', {'obj': 2, 'field': 1, 'src': 4})
+        or _signature(invest.ops[26]) != ('SetField', {'obj': 2, 'field': 3, 'src': 6})
+    ):
+        raise ValueError('The native Dead Cells Collector completion site was not found.')
+    # Select the real completion branch for exactly this row; the stock
+    # code resets invested cells and marks the original record unlocked.
+    _insert(invest, 20, _completion_guard(invest, 2, completion_global, 1, encode))

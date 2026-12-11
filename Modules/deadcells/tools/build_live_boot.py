@@ -39,6 +39,9 @@ from games.deadcells.runtime.fields import (  # noqa: E402
 )
 
 
+from collector_progress import observe_collector  # noqa: E402
+
+
 HERO_CAN_RECEIVE_ATTACK = 2041
 INVISIBILITY_AFFECT = 48
 # The pinned game's native sources use value 0. Invisibility stacks by value;
@@ -76,6 +79,7 @@ class LiveUpdate:
         self.bow_recovery = self.new_global(7)
         self.infinite_ammo = self.new_global(7)
         self.free_cell_investments = self.new_global(7)
+        self.collector_completion = self.new_global(self.types["tool.ItemProgress"])
         self.free_shop_purchases = self.new_global(7)
         self.blueprint_drop_chance = self.new_global(3)
         self.feature_flags = {
@@ -375,7 +379,7 @@ class LiveUpdate:
         for jump in absent:
             self.jump_to(jump, len(self.instructions))
 
-    def rune_profile(self, user, hero):
+    def active_profile(self, user, hero):
         main = self.get(self.read_global(458, "$Main"), "ME")
         eligible = self.register(7)
         self.emit("Bool", dst=eligible, value=False)
@@ -410,7 +414,7 @@ class LiveUpdate:
         return rune, available, owned, active
 
     def grant_runes(self, operation, argument, generation, expected, user, profile, inventory, hero, stage, hud, outcome):
-        main, eligible = self.rune_profile(user, hero)
+        main, eligible = self.active_profile(user, hero)
         statuses = {"runeProfileGeneration": generation}
         # Pinned globals and scene refreshes from the native rune pickup path.
         definitions = {
@@ -1314,7 +1318,7 @@ class LiveUpdate:
     def install(self):
         install_malaise_guard(self.code, self.encode, self.no_malaise)
         self.install_hero_attack_guard()
-        install_cell_investment_guards(self.code, self.encode, self.free_cell_investments)
+        install_cell_investment_guards(self.code, self.encode, self.free_cell_investments, self.collector_completion)
         install_free_shop_purchases(self.code, self.encode, self.free_shop_purchases, tIndex)
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
@@ -1409,6 +1413,9 @@ class LiveUpdate:
             operation, argument, profile_generation, expected_target, user, profile, inventory, hero, stage, hud, outcome
         )
 
+        collector = observe_collector(self, operation, identifier, argument, expected_target, profile_generation,
+                                      user, profile, hero, stage, outcome, detail)
+
         separator = self.literal(" ")
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
         progression = {
@@ -1460,6 +1467,7 @@ class LiveUpdate:
             self.join_identifiers(self.call(431, inventory), item_kind=True),
             *(self.equipment_record(item, token) for item, token in slots),
             self.observe_shop(game, hero, stage),
+            collector,
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)

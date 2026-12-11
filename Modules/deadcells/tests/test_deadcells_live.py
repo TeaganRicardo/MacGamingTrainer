@@ -27,6 +27,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
+    COLLECTOR_COMPLETE,
 )
 
 
@@ -91,6 +92,14 @@ class GameFixture:
         self.wearable_heads = ("BaseFlame", "BobbyFlame")
         self.head_calls = []
         self.confirm_head = True
+        self.collector_menu = None
+        self.collector_item = "QuickSword"
+        self.collector_cost = 20
+        self.collector_invested = 3
+        self.collector_purchased = False
+        self.collector_unlocked_prerequisite = True
+        self.collector_confirm = True
+        self.collector_actions = []
 
     def choose_scroll(self, tier):
         assert self.scroll_open, "The game has not opened a scroll"
@@ -113,6 +122,19 @@ class GameFixture:
                 identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
+                    if operation == COLLECTOR_COMPLETE:
+                        if value != self.profile_generation:
+                            outcome = "stale_profile"
+                        elif target != self.collector_menu or identifier != self.collector_item:
+                            outcome = "stale_scene"
+                        elif self.collector_purchased or not self.collector_unlocked_prerequisite:
+                            outcome = "blocked"
+                        else:
+                            self.collector_actions.append(identifier)
+                            if self.collector_confirm:
+                                self.collector_purchased = True
+                                self.collector_invested = 0
+                            outcome, detail = "ok", identifier
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = min(value, self.money_limit)
                     if operation == APPLY_PREFERENCES:
@@ -282,6 +304,11 @@ class GameFixture:
                     if 0 in self.gear else "-"
                 )
                 backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-" if 5 in self.gear else "-"
+                collector = "-" if self.collector_menu is None else ",".join((
+                    str(self.collector_menu), self.collector_item, str(self.collector_cost), str(self.collector_invested),
+                    str(self.collector_purchased).lower(),
+                    str(not self.collector_purchased and self.collector_unlocked_prerequisite).lower(),
+                ))
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
@@ -290,7 +317,7 @@ class GameFixture:
                     *(self.equipment.get(index, initial) for index, initial in enumerate(
                         (current, "-", "-", "-", "-", backpack)
                     )),
-                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false",
+                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false", collector,
                 ])
                 (self.directory / "response").write_text(receipt, encoding="ascii")
         return None
@@ -1222,6 +1249,67 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 session.grant_rune(12, 41, "TeleportKey")
             assert game.rune_grants == [(12, 41, "TeleportKey")]
+
+    def test_collector_offers_only_the_selected_existing_blueprint_and_verifies_purchase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            assert session.state()["collectorSelection"] is None
+            game.collector_menu = 66
+            game.collector_unlocked_prerequisite = False
+            blocked = session.state()["collectorSelection"]
+            assert blocked == {"menuID": 66, "id": "QuickSword", "cost": 20, "investedCells": 3,
+                               "unlocked": False, "available": False}
+            count = len(game.operations)
+            with self.assertRaises(AdapterError) as error:
+                session.complete_collector_blueprint(12, 41, 66, "QuickSword")
+            assert error.exception.code == "blocked"
+            assert len(game.operations) == count
+
+            game.collector_unlocked_prerequisite = True
+            session.state()
+            game.profile_generation = 42
+            with self.assertRaises(AdapterError) as error:
+                session.complete_collector_blueprint(12, 41, 66, "QuickSword")
+            assert error.exception.code == "stale_profile"
+            game.collector_menu = 67
+            with self.assertRaises(AdapterError) as error:
+                session.complete_collector_blueprint(12, 42, 66, "QuickSword")
+            assert error.exception.code == "stale_scene"
+            game.collector_item = "HeavySword"
+            with self.assertRaises(AdapterError) as error:
+                session.complete_collector_blueprint(12, 42, 67, "QuickSword")
+            assert error.exception.code == "stale_scene"
+            assert game.collector_actions == []
+
+            state = session.complete_collector_blueprint(12, 42, 67, "HeavySword")
+            assert state["collectorSelection"] == {
+                "menuID": 67, "id": "HeavySword", "cost": 20, "investedCells": 0,
+                "unlocked": True, "available": False,
+            }
+            assert game.collector_actions == ["HeavySword"]
+            count = len(game.operations)
+            with self.assertRaises(AdapterError) as error:
+                session.complete_collector_blueprint(12, 42, 67, "HeavySword")
+            assert error.exception.code == "blocked"
+            assert len(game.operations) == count
+
+    def test_collector_never_retries_an_unconfirmed_purchase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            game.collector_menu = 66
+            game.collector_confirm = False
+            session.state()
+            for _ in range(2):
+                with self.assertRaises(AdapterError) as error:
+                    session.complete_collector_blueprint(12, 41, 66, "QuickSword")
+                assert error.exception.code == "outcome_unknown"
+            assert game.collector_actions == ["QuickSword"]
 
     def test_permanent_progress_reports_only_loaded_profile_values(self):
         with tempfile.TemporaryDirectory() as directory:

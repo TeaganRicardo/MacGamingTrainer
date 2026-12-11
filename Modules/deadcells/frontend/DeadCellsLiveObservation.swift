@@ -55,6 +55,17 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let permanentRunes: PermanentRunes?
     let outfitSelection: WardrobeSelection?
     let headSelection: WardrobeSelection?
+    let collectorSelection: CollectorSelection?
+
+    struct CollectorSelection: Decodable, Equatable {
+        let menuID: Int
+        let id: String
+        let cost: Int
+        let investedCells: Int
+        let unlocked: Bool
+        let available: Bool
+        let choice: DeadCellsLiveChoice?
+    }
 
     struct WardrobeSelection: Decodable, Equatable {
         let menuID: Int?

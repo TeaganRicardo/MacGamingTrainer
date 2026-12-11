@@ -55,7 +55,7 @@ def ready():
     ]
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", "2:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false",
+        "false", "-,TheBadSeed", "-", "2:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", "-",
     ]
     observed, _, _ = _observation(receipt)
     return ScopedReply(

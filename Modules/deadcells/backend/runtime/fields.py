@@ -166,4 +166,5 @@ GRANT_RUNE = 135
 OUTFIT = 141
 HEAD = 145
 APPLY_PREFERENCES = 142
+COLLECTOR_COMPLETE = 147
 PREFERENCE_FLAGS = tuple(field.name for field in FIELDS if field.kind == 'boolean' and field not in RUNE_STATE)

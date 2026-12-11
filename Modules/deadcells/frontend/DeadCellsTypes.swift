@@ -42,6 +42,7 @@ enum DeadCellsRequest {
     case liveHeadOptions(runID: Int)
     case liveWearHead(runID: Int, menuID: Int, id: String)
     case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
+    case liveCompleteCollector(runID: Int, profileGeneration: Int, menuID: Int, id: String)
     case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
@@ -74,6 +75,7 @@ enum DeadCellsRequest {
         case .liveOutfitOptions, .liveWearOutfit: .liveOutfit
         case .liveHeadOptions, .liveWearHead: .liveHead
         case .liveGrantRune: .liveGrantRune
+        case .liveCompleteCollector: .liveCompleteCollector
         case .liveAffix: .liveAffix
         case .exportWorkshop: .exportWorkshop
         }
@@ -133,6 +135,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "action": "wear", "menuID": menuID, "id": id]
         case .liveGrantRune(let runID, let generation, let runeID):
             return ["runId": runID, "profileGeneration": generation, "runeId": runeID]
+        case .liveCompleteCollector(let runID, let generation, let menuID, let id):
+            return ["runId": runID, "profileGeneration": generation, "menuID": menuID, "id": id]
         case .workshopCatalog(let source):
             return ["source": source.path]
         case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:

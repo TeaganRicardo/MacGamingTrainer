@@ -147,6 +147,27 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
     }
 
+    var liveCollectorSelection: DeadCellsLiveObservation.CollectorSelection? {
+        liveReady ? live?.collectorSelection : nil
+    }
+
+    var collectorUnavailable: TrainerTextToken? {
+        guard liveReady else { return liveValueUnavailableReason }
+        guard let selection = liveCollectorSelection, selection.choice != nil else {
+            return .init(key: "deadcells.feature.collectorProgress.help")
+        }
+        if selection.unlocked { return .init(key: "deadcells.feature.collectorProgress.unlocked") }
+        if !selection.available { return .init(key: "deadcells.status.notAvailableInRun") }
+        return unavailableReason(.liveCompleteCollector)
+    }
+
+    func completeCollectorBlueprint() {
+        guard collectorUnavailable == nil, let selection = liveCollectorSelection,
+              let generation = livePermanentRunes?.profileGeneration, let runID = live?.runId else { return }
+        send(.liveCompleteCollector(runID: runID, profileGeneration: generation, menuID: selection.menuID, id: selection.id),
+             operation: DeadCellsPlannedFunctions.collectorProgress.titleKey)
+    }
+
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
         guard liveReady else { return nil }
         return switch kind {
@@ -208,6 +229,7 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
+        case "collectorProgress": return collectorUnavailable
         case "wearOutfit":
             return wardrobeUnavailable(.outfit)
         case "wearHead":

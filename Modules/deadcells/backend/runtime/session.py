@@ -28,6 +28,7 @@ from .fields import (
     ADD_SCROLL,
     AFFIX_OPTIONS,
     CLEAR_ROOM,
+    COLLECTOR_COMPLETE,
     DECIMAL_SCALE,
     DISABLE_EFFECTS,
     EDITABLE,
@@ -146,9 +147,17 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
         else:
             rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
 
-    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop = numbers[
+    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop, collector = numbers[
         2 + len(FIELDS) :
     ]
+    collector_selection = None
+    if collector != "-":
+        menu, blueprint, cost, invested, unlocked, available = collector.split(",")
+        collector_selection = {
+            "menuID": int(menu), "id": blueprint, "cost": int(cost), "investedCells": int(invested),
+            "unlocked": {"true": True, "false": False}[unlocked],
+            "available": {"true": True, "false": False}[available],
+        }
     remaining_enemies = None if remaining == "-" else int(remaining)
     total_enemies = None if total == "-" else int(total)
     if remaining_enemies is not None and total_enemies is not None and 0 <= remaining_enemies <= total_enemies:
@@ -180,6 +189,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
                 ],
             },
             "loadout": loadout,
+            "collectorSelection": collector_selection,
             "mutations": _identifiers(mutations),
             "ownedDlc": _identifiers(dlc),
             "encounter": {
@@ -354,6 +364,28 @@ class DeadCellsLiveSession:
         observed = state["permanentRunes"]
         rune = observed["grants"][ordinal]
         if not (observed["profileGeneration"] == profile_generation and rune["owned"] and rune["active"]):
+            self._unknown_outcome()
+        return state
+
+    def complete_collector_blueprint(self, run_id: int, profile_generation: int, menu_id: int, identifier: str):
+        observed = self.require_observed_run(run_id)
+        if type(profile_generation) is not int or profile_generation != observed["permanentRunes"]["profileGeneration"]:
+            raise _error("stale_profile", "staleProfile")
+        selection = observed["collectorSelection"]
+        if (
+            selection is None or type(menu_id) is not int
+            or menu_id != selection["menuID"] or identifier != selection["id"]
+        ):
+            raise _error("stale_scene", "staleScene")
+        if not selection["available"]:
+            raise _error("blocked", "actionUnavailable")
+        state, detail = self._attempt(COLLECTOR_COMPLETE, profile_generation, identifier.encode("ascii"), menu_id)
+        after = state["collectorSelection"]
+        if (
+            after is None or after["id"] != identifier or after["menuID"] != menu_id
+            or not after["unlocked"] or after["investedCells"] != 0 or detail != identifier
+            or state["permanentRunes"]["profileGeneration"] != profile_generation
+        ):
             self._unknown_outcome()
         return state
 
@@ -564,7 +596,7 @@ class DeadCellsLiveSession:
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 numbers = response.read_text(encoding="ascii").split()
-                if len(numbers) == 2 + len(FIELDS) + 12 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
+                if len(numbers) == 2 + len(FIELDS) + 13 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
                     observation, outcome, detail = _observation(numbers)
                     if include_result and outcome != "ok" and outcome not in (*_ATTEMPT_ERRORS, "outcome_unknown"):
                         raise ValueError("Unrecognized action receipt")

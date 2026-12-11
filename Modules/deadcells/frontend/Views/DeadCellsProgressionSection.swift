@@ -36,11 +36,36 @@ struct DeadCellsProgressionSection: View {
                     plannedPicker(planned.unlockRune, reason: model.liveValueUnavailableReason)
                 }
                 plannedPicker(planned.unlockOutfit)
-                DeadCellsPlannedActionRow(model: model, function: planned.collectorProgress)
+                collectorRow
             }
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
+    }
+
+    private var collectorRow: some View {
+        let function = DeadCellsPlannedFunctions.collectorProgress
+        let title = localization.string(function.titleKey)
+        let reason = model.collectorUnavailable
+        let help = localization.string(reason?.key ?? "deadcells.feature.collectorProgress.help")
+        return TrainerLabeledControlRow(
+            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: false, helpText: help
+        ) {
+            if let selection = model.liveCollectorSelection, let choice = selection.choice {
+                let name = choice.names?[localization.language.rawValue] ?? choice.title
+                let progress = selection.unlocked
+                    ? localization.string("deadcells.feature.collectorProgress.unlocked")
+                    : "\(selection.investedCells)/\(selection.cost)"
+                Text("\(name) · \(progress)")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            TrainerSecondaryActionButton(
+                title: localization.string(function.titleKey + ".action"),
+                enabled: reason == nil, helpText: help, accessibilityLabel: title
+            ) { model.completeCollectorBlueprint() }
+        }
     }
 
     private func plannedPicker(_ function: DeadCellsPlannedFunction, reason: TrainerTextToken? = nil) -> some View {
