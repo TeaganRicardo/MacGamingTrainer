@@ -187,6 +187,8 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_state' and not params:
             state = self.live.state()
         elif command == 'live_set' and params.keys() == {'field', 'value'}:
+            if params['field'] in ('brutalityTier', 'tacticTier', 'survivalTier'):
+                raise _invalid_value()
             state = self.live.change(params['field'], params['value'])
         elif command == 'live_disable' and not params:
             state = self.live.disable_effects()

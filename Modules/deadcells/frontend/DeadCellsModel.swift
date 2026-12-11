@@ -276,7 +276,8 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func setLiveValue(_ field: String, value: Double) {
-        guard value.isFinite, liveValueUnavailableReason(field) == nil else { return }
+        guard value.isFinite, !["brutalityTier", "tacticTier", "survivalTier"].contains(field),
+              liveValueUnavailableReason(field) == nil else { return }
         if let integer = Int(exactly: value) {
             setLive(field, value: integer, operation: "host.refreshStatus")
         } else {

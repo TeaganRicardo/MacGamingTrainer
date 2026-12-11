@@ -13,7 +13,7 @@ struct DeadCellsValuesSection: View {
             case .cells, .curseCounter: 0 ... 99_999
             case .money: 0 ... 99_999_999
             case .healings: 0 ... 99
-            case .brutalityTier, .tacticTier, .survivalTier: 1 ... 75
+            case .brutalityTier, .tacticTier, .survivalTier: nil
             case .heroInfection: 0 ... 500
             case .maxLife, .gameTimeS: nil
             }
