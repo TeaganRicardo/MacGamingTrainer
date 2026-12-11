@@ -45,6 +45,12 @@ for raw in sys.stdin:
     snapshot = log.with_suffix(".snapshot")
     if command == "status" and snapshot.exists():
         result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
+    if command == "set_boon_rarity":
+        params = req["params"]
+        result["result"] = {
+            "connected": False, "heroReady": False,
+            "boonRarityTarget": params["target"], "boonForceLegendary": params["forceLegendary"],
+        }
     if command == "set_feature" and held:
         result.pop("result")
         result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
@@ -160,7 +166,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             catch { fatalError("Cannot stage observation worker: \(error)") }
             let observationLog = observationWorker.deletingPathExtension().appendingPathExtension("commands.jsonl")
             let observationSession = TrainerBackendSession(
-                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
+                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1), maxQueueDepth: 1))
             let observationLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
             observationLocalization.language = .en
             let context = TrainerGameContext<HadesGameModule>(
@@ -355,6 +361,29 @@ func wait(_ reason: String, _ test: () -> Bool) {
             print("hades_observation pending \(pending) rollback \(rollback)")
             check(Set(rollback.keys) == ["HadesCommonInvincibilityRow"],
                   "a refused toggle redrew unrelated sections: \(rollback)")
+
+            // The real queue holds one request during status. A refused newer
+            // rarity edit must leave the older queued edit visible.
+            observed.applyBackendPayload([
+                "connected": false, "heroReady": false, "boonRarityTarget": "Heroic", "boonForceDuo": true,
+            ])
+            startRefresh("rarity queue Refresh")
+            var earlier: Bool?
+            var refused: Bool?
+            observed.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: true) { earlier = $0 }
+            check(earlier == nil && observed.effectiveBoonRarityTarget == "Epic",
+                  "the earlier rarity edit was not queued")
+            observed.setBoonRarity(target: "Rare", forceLegendary: false, forceDuo: false) { refused = $0 }
+            check(refused == false && earlier == nil && observationSession.currentStatus.errorCode == "backend_queue_full",
+                  "the full queue did not refuse only the newest rarity edit")
+            check(observed.effectiveBoonRarityTarget == "Epic" && observed.effectiveBoonForceLegendary
+                    && observed.effectiveBoonForceDuo && observed.boonRarityTarget == "Heroic",
+                  "refusing the newest rarity edit hid the earlier queued edit")
+            finishRefresh()
+            condition("the earlier rarity edit settled") { earlier == true && !observed.busy }
+            check(observed.boonRarityTarget == "Epic" && observed.boonForceLegendary && observed.boonForceDuo
+                    && observed.effectiveBoonRarityTarget == "Epic",
+                  "the earlier rarity edit lost its acknowledgement or reset an omitted field")
         }
 
         func checkNativeReasons(occupied: Bool) {
