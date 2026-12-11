@@ -48,7 +48,9 @@ def _save(chunks: dict[int, bytes]) -> bytes:
     return raw[:5] + hashlib.sha1(raw).digest() + raw[25:]
 
 
-def slot(*, checkpoint: bool = True, opaque_game: bool = False, active_scene: bool = False) -> bytes:
+def slot(
+    *, checkpoint: bool = True, opaque_game: bool = False, active_scene: bool = False, forge: bool = False
+) -> bytes:
     item = (
         "tool.ItemProgress",
         [("itemId", b"\x04"), ("investedCells", b"\x01"), ("isNew", b"\x03"), ("unlocked", b"\x03")],
@@ -66,8 +68,13 @@ def slot(*, checkpoint: bool = True, opaque_game: bool = False, active_scene: bo
             ("itemMeta", b"\x06" + _string(meta[0])),
         ],
     )
+    if forge:
+        meta[1].append(('forgeInvestedCells', b'\x08\x01\x01'))
     known_user = _int(1) + _int(450) + _int(15) + _int(0) + _int(2)
     item_data = _int(2) + _int(3) + _string("FixtureSword") + _int(-2) + b"\0\1" + _int(2) + _string("TeleportKey")
+    if forge:
+        # Tiers 0/+ and 2/S are present. Tier 1/++ is absent, not synthesized.
+        item_data += _int(3) + _int(0) + _int(125) + _int(2) + _int(53)
     user_data = known_user + item_data
     chunks = {1: _hxs((user, meta, item), user_data), 8: struct.pack("<d", 126.0)}
     if checkpoint:
@@ -157,11 +164,40 @@ class BinaryEditorTests(unittest.TestCase):
         with self.assertRaisesRegex(SaveFormatError, 'exceed absorbed'):
             baseline.stage({'progression.bossRuneActivated': 1})
 
+    def test_progression_edits_keep_only_known_runes_existing_blueprints_and_forge_tiers(self):
+        codec = SlotCodec('user_0.dat')
+        baseline = codec.decode(slot(forge=True))
+        self.assertTrue(baseline.entries['progression.rune.TeleportKey'].value)
+        self.assertFalse(baseline.entries['progression.rune.LadderKey'].value)
+        self.assertNotIn('progression.forge.1', baseline.entries)
+        self.assertEqual(baseline.entries['progression.blueprint.0.unlocked'].native_name, 'FixtureSword')
+        self.assertEqual(baseline.entries['progression.blueprint.0.investedCells'].value, -2)
+        updated = baseline.stage(
+            {
+                'progression.rune.TeleportKey': False,
+                'progression.rune.LadderKey': True,
+                'progression.unlockedBossCells': 1,
+                'progression.blueprint.0.unlocked': False,
+                'progression.blueprint.0.investedCells': 24,
+                'progression.forge.0': 333,
+            }
+        )
+        self.assertEqual([node.data for node in updated.permanent_items.data], ['LadderKey', 'BossRune1'])
+        self.assertFalse(updated.entries['progression.blueprint.0.unlocked'].value)
+        self.assertEqual(updated.entries['progression.blueprint.0.investedCells'].value, 24)
+        self.assertEqual(updated.entries['progression.forge.0'].value, 333)
+        self.assertEqual(updated.entries['progression.forge.2'].value, 53)
+        self.assertEqual(updated.container.chunks[2], baseline.container.chunks[2])
+        self.assertEqual(updated.container.chunks[4], baseline.container.chunks[4])
+        for key in ('progression.forge.1', 'progression.rune.UnknownKey', 'progression.blueprint.3.unlocked'):
+            with self.assertRaisesRegex(SaveFormatError, 'Unknown Dead Cells binary slot field'):
+                baseline.stage({key: True})
+
     def test_standard_editor_binary_hot_apply_preserves_the_exact_recovery_copy(self):
         with tempfile.TemporaryDirectory(prefix='mgt-deadcells-binary-') as directory:
             base = Path(directory)
             source = base / 'user_0.dat'
-            original = slot(active_scene=True)
+            original = slot(active_scene=True, forge=True)
             source.write_bytes(original)
             spec = SaveManagementSpec(
                 roots=(SaveRootSpec('fixture', str(base), ('user_*.dat',)),),
@@ -175,15 +211,29 @@ class BinaryEditorTests(unittest.TestCase):
             opened = editor.handle('save_editor_open')
             self.assertEqual(opened['source']['relativePath'], source.name)
             context = {key: opened[key] for key in ('workspaceId', 'baselineGeneration')}
+            progression = editor.handle('save_editor_query', dict(context, domain='progression', language='zh-CN'))
+            rows = {row['id']: row for row in progression['rows']}
+            self.assertEqual(rows['progression.rune.LadderKey']['name'], '藤蔓符文')
+            self.assertEqual(rows['progression.forge.0']['owner'], '+')
+            self.assertEqual(rows['progression.blueprint.0.unlocked']['owner'], 'FixtureSword')
             listed = editor.handle('save_editor_query', dict(context, domain='checkpoint'))
             money = next(row for row in listed['rows'] if row['id'] == 'checkpoint.money')
-            staged = editor.handle('save_editor_stage', dict(context, entryId=money['id'], operation='set', value=4321))
-            self.assertEqual(staged['count'], 1)
+            edits = {
+                money['id']: 4321,
+                'progression.rune.LadderKey': True,
+                'progression.blueprint.0.investedCells': 17,
+                'progression.forge.0': 333,
+            }
+            for field, value in edits.items():
+                staged = editor.handle('save_editor_stage', dict(context, entryId=field, operation='set', value=value))
+            self.assertEqual(staged['count'], len(edits))
             self.assertEqual(source.read_bytes(), original)
-            self.assertEqual(editor.handle('save_editor_review', context)['count'], 1)
+            self.assertEqual(editor.handle('save_editor_review', context)['count'], len(edits))
             receipt = editor.handle('save_editor_apply', context)
             self.assertTrue(receipt['applied'])
-            self.assertEqual(SlotCodec(source.name).load(source).entries[money['id']].value, 4321)
+            reloaded = SlotCodec(source.name).load(source)
+            for field, value in edits.items():
+                self.assertEqual(reloaded.entries[field].value, value)
             previous = service.store.load_verified_snapshot(receipt['previousSnapshotId'])
             self.assertEqual((previous['root'] / 'files/fixture/user_0.dat').read_bytes(), original)
 

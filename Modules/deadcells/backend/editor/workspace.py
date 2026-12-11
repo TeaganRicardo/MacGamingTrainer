@@ -33,6 +33,18 @@ _DOMAINS = {
     'custom': ('Custom Mode', '自定义模式'),
 }
 _NAMES = {
+    'LadderKey': ('Vine Rune', '藤蔓符文'),
+    'TeleportKey': ('Teleportation Rune', '传送符文'),
+    'BreakableGroundKey': ('Ram Rune', '牧羊符文'),
+    'WallJumpKey': ('Spider Rune', '蜘蛛符文'),
+    'HomKey': ('Homunculus Rune', '人造人符文'),
+    'CustomKey': ('Customization Rune', '自定义符文'),
+    'ScoringKey': ("Challenger’s Rune", '挑战者符文'),
+    'ExploKey': ("Explorer’s Rune", '探索者符文'),
+    'BackPackKey': ('Backpack', '背包'),
+    'unlocked': ('Unlocked', '已解锁'),
+    'investedCells': ('Invested cells', '已投入细胞'),
+    'forgeCells': ('Invested cells', '已投入细胞'),
     'deathMoney': ('Carried gold', '继承金币'),
     'deathCells': ('Carried cells', '继承细胞'),
     'unlockedBossCells': ('Absorbed Boss Stem Cells', '已吸收的起源细胞'),
@@ -125,8 +137,21 @@ def _inventory(service: CoreSaveService, snapshot_id: Optional[str]) -> dict[str
 
 
 def _field_spec(identifier: str, entry: Union[Entry, SlotEntry]) -> SaveFieldSpec:
-    domain, _, name = identifier.partition('.')
-    names = _localized(_DOMAINS[domain])
+    domain = identifier.partition('.')[0]
+    group_id = owner_id = domain
+    group_names = owner_names = _localized(_DOMAINS[domain])
+    if isinstance(entry, SlotEntry) and len(entry.path) > 2:
+        group = entry.path[1]
+        group_id = f'{domain}.{group}'
+        group_names = _localized(
+            {
+                'rune': ('Runes', '符文'),
+                'forge': ('Legendary Forge', '传奇铸造所'),
+                'blueprint': ('Existing blueprint entries', '已有蓝图条目'),
+            }[group]
+        )
+        owner_id = f'{group_id}.{entry.path[2]}' if entry.native_name else group_id
+        owner_names = _localized((entry.native_name, entry.native_name)) if entry.native_name else group_names
 
     def read(document: EditorDocument) -> tuple[bool, Any]:
         return True, document.entries[identifier].value
@@ -138,11 +163,11 @@ def _field_spec(identifier: str, entry: Union[Entry, SlotEntry]) -> SaveFieldSpe
         identifier,
         domain,
         entry.path,
-        _localized(_NAMES[name]),
-        domain,
-        names,
-        domain,
-        names,
+        _localized(_NAMES[entry.field.name]),
+        group_id,
+        group_names,
+        owner_id,
+        owner_names,
         entry.field.kind,
         min_value=entry.field.minimum if entry.field.kind != 'boolean' else None,
         max_value=entry.field.maximum if entry.field.kind != 'boolean' else None,

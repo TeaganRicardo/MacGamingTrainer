@@ -16,6 +16,18 @@ from .save_container import SaveContainer, SaveFormatError, read_file
 
 _SLOT = re.compile(r'user_[0-9]+\.dat')
 _USER, _GAME, _RUN = 1, 2, 4
+_RUNES = (
+    'LadderKey',
+    'TeleportKey',
+    'BreakableGroundKey',
+    'WallJumpKey',
+    'HomKey',
+    'CustomKey',
+    'ScoringKey',
+    'ExploKey',
+    'BackPackKey',
+)
+_RUNE_PREFIX = 'progression.rune.'
 _BOSS = tuple(f'BossRune{number}' for number in range(1, 6))
 _BOSS_UNLOCKED = 'progression.unlockedBossCells'
 _BOSS_ACTIVE = 'progression.bossRuneActivated'
@@ -43,8 +55,9 @@ _CHECKPOINT_FIELDS = (
 class SlotEntry:
     field: Field
     path: tuple[str, ...]
-    value: int
+    value: JsonScalar
     binary: tuple[tuple[int, hxbit.Value], ...] = ()
+    native_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,9 +84,19 @@ class SlotDocument:
         for key, value in changes.items():
             for bit, node in self.entries[key].binary:
                 by_chunk.setdefault(bit, []).append((node, hxbit.encode_leaf(node, value)))
-        if (permanent := self.permanent_items) is not None and _BOSS_UNLOCKED in changes:
-            items = [value.data for value in permanent.data or () if value.data not in _BOSS]
-            items.extend(_BOSS[: int(changes[_BOSS_UNLOCKED])])
+        rune_changes = {
+            key[len(_RUNE_PREFIX) :]: value for key, value in changes.items() if key.startswith(_RUNE_PREFIX)
+        }
+        if (permanent := self.permanent_items) is not None and (rune_changes or _BOSS_UNLOCKED in changes):
+            items = [value.data for value in permanent.data or ()]
+            for rune, enabled in rune_changes.items():
+                if enabled and rune not in items:
+                    items.append(rune)
+                elif not enabled:
+                    items = [item for item in items if item != rune]
+            if _BOSS_UNLOCKED in changes:
+                items = [item for item in items if item not in _BOSS]
+                items.extend(_BOSS[: int(changes[_BOSS_UNLOCKED])])
             encoding = hxbit.encode_int(len(items) + 1) + b''.join(hxbit.encode_string(item) for item in items)
             by_chunk.setdefault(_USER, []).append((permanent, encoding))
         edited = self.container.encode(
@@ -125,6 +148,68 @@ def _fields(domain: str, specs: Sequence[Field], copies: Sequence[tuple[int, hxb
     return collected
 
 
+def _item_progress(meta: hxbit.Instance) -> dict[str, SlotEntry]:
+    items = meta.fields.get('itemProgress')
+    if items is None or items.kind != hxbit.ARRAY:
+        return {}
+    fields = (Field('unlocked'), _integer('investedCells', 99_999, -2))
+    resolved: dict[str, tuple[int, hxbit.Instance]] = {}
+    duplicates: set[str] = set()
+    for index, node in enumerate(items.data or ()):
+        item = node.data
+        if not isinstance(item, hxbit.Instance) or item.class_name != 'tool.ItemProgress':
+            continue
+        identifier = item.fields.get('itemId')
+        if (
+            identifier is None
+            or identifier.kind != hxbit.STRING
+            or not isinstance(identifier.data, str)
+            or not identifier.data
+        ):
+            continue
+        old = resolved.get(identifier.data)
+        if old is None:
+            resolved[identifier.data] = (index, item)
+        elif old[1] is not item:
+            duplicates.add(identifier.data)
+    collected = {}
+    for name, (index, item) in resolved.items():
+        if name in duplicates:
+            continue
+        for spec in fields:
+            node = item.fields.get(spec.name)
+            if node is None or not (
+                (spec.kind == 'boolean' and node.kind == hxbit.BOOL and type(node.data) is bool)
+                or (spec.kind == 'integer' and node.kind == hxbit.INT and type(node.data) is int)
+            ):
+                continue
+            path = ('progression', 'blueprint', str(index), spec.name)
+            collected['.'.join(path)] = SlotEntry(spec, path, node.data, ((_USER, node),), name)
+    return collected
+
+
+def _forge_investments(meta: hxbit.Instance) -> dict[str, SlotEntry]:
+    forge = meta.fields.get('forgeInvestedCells')
+    if forge is None or forge.kind != hxbit.MAP:
+        return {}
+    seen: dict[int, hxbit.Value] = {}
+    duplicate_tiers: set[int] = set()
+    for tier, cells in forge.data or ():
+        if tier.kind != hxbit.INT or tier.data not in (0, 1, 2) or cells.kind != hxbit.INT:
+            continue
+        if tier.data in seen:
+            duplicate_tiers.add(tier.data)
+        seen[tier.data] = cells
+    collected = {}
+    for tier, cells in sorted(seen.items()):
+        if tier not in duplicate_tiers:
+            path = ('progression', 'forge', str(tier))
+            collected['.'.join(path)] = SlotEntry(
+                _integer('forgeCells', 99_999), path, cells.data, ((_USER, cells),), ('+', '++', 'S')[tier]
+            )
+    return collected
+
+
 def _checkpoints(container: SaveContainer) -> dict[str, SlotEntry]:
     try:
         copies: list[tuple[int, hxbit.Instance]] = []
@@ -159,16 +244,21 @@ class SlotCodec:
         entries = _fields('progression', _USER_FIELDS, ((_USER, user),))
         permanent = None
         if (meta := _object(user, 'itemMeta')) is not None:
+            entries.update(_item_progress(meta))
+            entries.update(_forge_investments(meta))
             candidate = meta.fields.get('permanentItems')
             if (
                 candidate is not None
                 and candidate.kind == hxbit.ARRAY
                 and all(node.kind == hxbit.STRING and isinstance(node.data, str) for node in candidate.data or ())
             ):
+                permanent = candidate
                 owned = {node.data for node in candidate.data or ()}
+                for rune in _RUNES:
+                    path = ('progression', 'rune', rune)
+                    entries['.'.join(path)] = SlotEntry(Field(rune), path, rune in owned)
                 absorbed = [key for key in _BOSS if key in owned]
                 if absorbed == list(_BOSS[: len(absorbed)]):
-                    permanent = candidate
                     entries[_BOSS_UNLOCKED] = SlotEntry(
                         _integer('unlockedBossCells', 5),
                         ('progression', 'unlockedBossCells'),
