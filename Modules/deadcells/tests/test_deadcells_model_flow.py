@@ -234,6 +234,10 @@ def main() -> None:
         slot.parent.mkdir(parents=True)
         original = b"isolated Dead Cells slot\x00\xff"
         slot.write_bytes(original)
+        # With more than one slot, the Settings Editor selects dc_options.json
+        # instead of implicitly picking one slot to open.
+        other_slot = slot.with_name("user_1.dat")
+        other_slot.write_bytes(original + b"1")
         options = slot.with_name("dc_options.json")
         settings = b'{"showModsUI":false,"opaque":"keep"}'
         options.write_bytes(settings)
@@ -274,6 +278,7 @@ def main() -> None:
         archives = list(home.glob("**/snap-*/files/local/user_0.dat"))
         assert len(archives) == 1 and archives[0].read_bytes() == original, archives
         assert archives[0].with_name(options.name).read_bytes() == settings
+        assert archives[0].with_name(other_slot.name).read_bytes() == original + b"1"
         assert slot.read_bytes() == original, "Backup changed the source save"
         assert options.read_bytes() == settings, "The read-only journey changed native options"
     print("deadcells_model_flow_test_ok")
