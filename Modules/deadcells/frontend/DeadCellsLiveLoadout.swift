@@ -226,6 +226,8 @@ extension DeadCellsModel {
         case "curse": return liveValueUnavailableReason("curseCounter")
         case "malaise": return liveValueUnavailableReason("heroInfection")
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
+        case "ammo":
+            return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
         case "blueprintDropChance":
             return desiredUnavailableReason
         case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":

@@ -119,7 +119,8 @@ struct DeadCellsValuesSection: View {
         statCard(planned.survival, field: .survivalTier, tint: theme.metricTint(.resistance))
         counterCard(planned.curse, field: .curseCounter, tint: theme.metricTint(.charge))
         counterCard(planned.malaise, field: .heroInfection, tint: theme.metricTint(.duration))
-        counterCard(planned.ammo, tint: theme.metricTint(.reach))
+        ammoCard("weapon1", titleKey: "deadcells.metric.ammo.primary")
+        ammoCard("weapon2", titleKey: "deadcells.metric.ammo.secondary")
         counterCard(planned.scrollFragments, field: .scrollFragments, tint: theme.metricTint(.economy))
         counterCard(planned.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
         counterCard(planned.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
@@ -169,22 +170,31 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func counterCard(_ function: DeadCellsPlannedFunction, field: LiveField? = nil,
-                             tint: Color) -> some View {
+    private func counterCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
         TrainerCounterMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
             tint: tint,
-            text: field.map(draft) ?? .constant(""),
+            text: draft(field),
             focus: $focusedField,
-            focusValue: field.map(Field.live) ?? .planned(function.id),
+            focusValue: .live(field),
             detail: nil,
-            onCommit: field.map(completion) ?? { $0.text },
-            editable: field.map(canEdit) ?? false,
-            observed: field.map(isObserved) ?? false
+            onCommit: completion(field),
+            editable: canEdit(field),
+            observed: isObserved(field)
+        )
+        .environment(\.trainerUnavailableFieldHelp, help(field))
+    }
+
+    private func ammoCard(_ slot: String, titleKey: String) -> some View {
+        let ammo = model.liveReady ? model.live?.ammunition?[slot] : nil
+        return TrainerCounterMetricCard(
+            title: text(titleKey), icon: DeadCellsIcon.ammo, tint: theme.metricTint(.reach),
+            text: .constant(ammo?.display ?? ""), focus: $focusedField, focusValue: .planned(titleKey),
+            detail: nil, editable: false, observed: ammo != nil
         )
         .environment(\.trainerUnavailableFieldHelp,
-                     field == nil ? text("deadcells.status.notImplemented") : field.flatMap(help))
+                     ammo == nil ? localization.string(model.liveValueUnavailableReason) : nil)
     }
 
     private func multiplierCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {

@@ -60,7 +60,7 @@ def ready(adapter, *, affix_options=False):
         collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", collector,
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "-", "-", "false", collector,
     ]
     observed, _, _ = _observation(receipt)
     if affix_options:

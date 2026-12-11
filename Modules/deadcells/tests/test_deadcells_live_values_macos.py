@@ -95,6 +95,8 @@ func blueprintField() -> NSTextField? {
     host.layoutSubtreeIfNeeded()
     return fields(host).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
 }
+let primaryAmmo = localization.string("deadcells.metric.ammo.primary")
+let secondaryAmmo = localization.string("deadcells.metric.ammo.secondary")
 let fragmentsLabel = localization.string("deadcells.field.scrollFragments")
 let bossCellsLabel = localization.string("deadcells.field.activeBossCells")
 
@@ -146,6 +148,12 @@ wait("live run counters did not render as observed, read-only values") {
     field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == false
         && field(bossCellsLabel)?.stringValue == "2" && field(bossCellsLabel)?.isEnabled == false
 }
+wait("main weapon ammunition did not render as separate read-only magazines") {
+    field(primaryAmmo)?.stringValue == "0 / 6" && field(primaryAmmo)?.isEnabled == false
+        && field(secondaryAmmo)?.stringValue == "3 / 4" && field(secondaryAmmo)?.isEnabled == false
+}
+check(model.workbenchUnavailableReason(DeadCellsPlannedFunctions.ammo) == nil,
+      "search still treats the observed ammunition as unavailable")
 check(model.workbenchUnavailableReason(DeadCellsPlannedFunctions.scrollFragments) == nil
         && model.workbenchUnavailableReason(DeadCellsPlannedFunctions.activeBossCells) == nil,
       "search still treats the observed run counters as unavailable")
@@ -180,6 +188,7 @@ model.applyBackendPayload(["live": nextRun])
 wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
         && field(fragmentsLabel)?.stringValue == "0" && field(bossCellsLabel)?.stringValue == "0"
+        && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
 check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
@@ -199,6 +208,8 @@ def main() -> None:
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,
+                "ammunition": {"weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4}}
+                if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6}},
                 "rows": [{"id": field, "value": value} for field, value in (rows | {
                     "money": money, "scrollFragments": 3 if run_id == 12 else 0,
                     "activeBossCells": 2 if run_id == 12 else 0,

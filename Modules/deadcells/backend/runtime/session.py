@@ -179,11 +179,14 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     total_enemies = None if total == "-" else int(total)
     if remaining_enemies is not None and total_enemies is not None and 0 <= remaining_enemies <= total_enemies:
         rows.append({**AREA_KILLS.row(AREA_KILLS.name, total_enemies - remaining_enemies), "editable": False})
-    loadout = []
+    loadout, ammunition = [], {}
     for slot, raw in zip(EQUIPMENT_SLOTS, equipment):
         if raw == "-":
             continue
-        token, identifier, gear_level, active, inactive = raw.split(":")
+        token, identifier, gear_level, active, inactive, ammo = raw.split(":")
+        if ammo != "-":
+            current, capacity = map(int, ammo.split(","))
+            ammunition[slot] = {"current": current, "capacity": capacity}
         loadout.append(
             {
                 "slot": slot,
@@ -207,6 +210,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
             },
             "loadout": loadout,
             "collectorSelection": collector_selection,
+            "ammunition": ammunition,
             "mutations": _identifiers(mutations),
             "ownedDlc": _identifiers(dlc),
             "encounter": {

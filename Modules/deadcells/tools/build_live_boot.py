@@ -15,6 +15,7 @@ from pathlib import Path
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
+from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards
 from blueprint_drop import install_blueprint_drop
 from bow_recovery import install_bow_recovery
@@ -1107,7 +1108,7 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return scene
 
-    def equipment_record(self, item, token):
+    def equipment_record(self, item, token, weapons):
         record = self.literal("-")
         missing = self.emit("JNull", reg=item, offset=0)
         separator = self.literal(":")
@@ -1117,6 +1118,7 @@ class LiveUpdate:
             self.as_string(self.call(472, item)),
             self.join_identifiers(item, "affixes"),
             self.join_identifiers(item, "inactiveAffixes"),
+            observe_ammunition(self, weapons, item) if weapons is not None else self.literal("-"),
         )
         value = values[0]
         for next_value in values[1:]:
@@ -1470,6 +1472,7 @@ class LiveUpdate:
                 owner = hero if field.name in ("cells", "life", "maxLife", "curseCounter") else data
                 observed = self.as_string(self.get(owner, field.name))
             text = self.call(20, self.call(20, text, separator), observed)
+        weapons = self.get(hero, "weaponsManager")
         observations = (
             spawned, self.as_string(spawned_level), outcome, detail,
             self.get(map_data, "id"), self.as_string(scene),
@@ -1477,7 +1480,8 @@ class LiveUpdate:
             self.as_string(self.get(hero, "assistMapRevealed")),
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),
-            *(self.equipment_record(item, token) for item, token in slots),
+            *(self.equipment_record(item, token, weapons if slot in ("weapon1", "weapon2") else None)
+              for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True)),
             self.observe_shop(game, hero, stage),
             collector,
         )

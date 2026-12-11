@@ -214,7 +214,7 @@ class GameFixture:
                             outcome = "stale_item"
                         elif self.replace_outcome in ("ok", "ok_no_change"):
                             if self.replace_outcome == "ok":
-                                self.equipment[value] = f"{sequence}:{identifier}:{level}:-:-"
+                                self.equipment[value] = f"{sequence}:{identifier}:{level}:-:-:-"
                             outcome = "ok"
                         else:
                             outcome = self.replace_outcome
@@ -222,7 +222,7 @@ class GameFixture:
                         outcome = "stale_item"
                         if value == 0 and target == self.token:
                             self.legendary_calls.append((value, target))
-                            self.equipment[0] = self.legendary_receipt or f"{self.token}:QuickSword:2:Legendary,Colorless:-"
+                            self.equipment[0] = self.legendary_receipt or f"{self.token}:QuickSword:2:Legendary,Colorless:-:-"
                             outcome = "ok"
                     elif operation == GRANT_RUNE:
                         if target != self.profile_generation:
@@ -312,10 +312,10 @@ class GameFixture:
                     for field in FIELDS
                 ]
                 current = (
-                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-"
+                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-:-"
                     if 0 in self.gear else "-"
                 )
-                backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-" if 5 in self.gear else "-"
+                backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-:-" if 5 in self.gear else "-"
                 collector = "-" if self.collector_menu is None else ",".join((
                     str(self.collector_menu), self.collector_item, str(self.collector_cost), str(self.collector_invested),
                     str(self.collector_purchased).lower(),
@@ -712,8 +712,8 @@ class DeadCellsLiveTests(unittest.TestCase):
 
     def test_legendary_requires_exact_slot_and_a_full_readback_of_same_level(self):
         for receipt in (
-            None, "2:QuickSword:3:Legendary,Colorless:-", "3:QuickSword:2:Legendary,Colorless:-",
-            "2:QuickSword:2:Legendary:-", "2:QuickSword:2:Legendary,Colorless,QualityUp:-",
+            None, "2:QuickSword:3:Legendary,Colorless:-:-", "3:QuickSword:2:Legendary,Colorless:-:-",
+            "2:QuickSword:2:Legendary:-:-", "2:QuickSword:2:Legendary,Colorless,QualityUp:-:-",
         ):
             with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
@@ -1074,7 +1074,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             session = live.DeadCellsLiveSession(None, root)
             session.directory = root
             session.process = game = GameFixture(root)
-            game.equipment = {2: "41:WolfTrap:7:-:-", 4: "42:Necklace:2:-:-", 5: "43:QuickSword:2:-:-"}
+            game.equipment = {2: "41:WolfTrap:7:-:-:-", 4: "42:Necklace:2:-:-:-", 5: "43:QuickSword:2:-:-:-"}
             initial = {item["slot"]: item for item in session.state()["loadout"]}
 
             for slot in ("amulet", "weapon2"):
@@ -1380,6 +1380,28 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert status_requests and all(request == (0, 0) for request in status_requests)
             assert game.operations == status_requests
 
+
+    def test_ammunition_is_per_main_item_and_not_part_of_gear_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            game.equipment.update({0: "2:MagicBow:5:-:-:0,6", 1: "3:FastBow:4:-:-:3,4", 5: "6:StartBow:2:-:-:-"})
+
+            initial = session.state()
+            assert initial["ammunition"] == {
+                "weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4},
+            }
+            game.equipment[1] = "3:FastBow:4:-:-:2,4"
+            fired = session.state()
+            assert fired["ammunition"]["weapon2"]["current"] == 2
+            assert fired["loadout"] == initial["loadout"]
+            game.equipment[0] = "4:QuickSword:5:-:-:-"
+            game.run_id += 1
+            game.equipment[1] = "-"
+            assert session.state()["ammunition"] == {}
+            assert game.operations == [(0, 0)] * 3
 
     def test_run_counters_report_stock_fragments_and_active_difficulty_read_only(self):
         with tempfile.TemporaryDirectory() as directory:

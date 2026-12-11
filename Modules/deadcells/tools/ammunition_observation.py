@@ -1,0 +1,37 @@
+"""Read the pinned game's finite main-slot bow magazines without mutating them."""
+
+# Each class uses a finite InventItem magazine. Linked offhands, backpack
+# weapons and special charge meters do not share this observation contract.
+_FINITE_BOWS = (
+    (15742, "CloseCombatBow"), (15757, "DualBow"), (15763, "FastBow"), (15766, "FrostBow"),
+    (15778, "HeavyBow"), (15793, "LongBow"), (15796, "MagicBow"), (15798, "MarkBow"),
+    (15811, "PreciseBow"), (15837, "StartBow"),
+)
+
+
+def observe_ammunition(update, weapons, item):
+    result = update.literal("-")
+    missing = [update.emit("JNull", reg=weapons, offset=0)]
+    weapon = update.call(4799, weapons, item)  # HeroWeaponsManager.findItemInMain
+    missing.append(update.emit("JNull", reg=weapon, offset=0))
+    eligible = []
+    for global_id, name in _FINITE_BOWS:
+        kind = f"tool.weap.bow.${name}"
+        if update.code.global_types[global_id].value != update.types[kind]:
+            raise ValueError(f"The stock ammunition source for {name} changed.")
+        cls = update.read_global(global_id, kind)
+        eligible.append(update.emit("JTrue", cond=update.call(6007, weapon, cls), offset=0))  # Std.is
+    missing.append(update.emit("JAlways", offset=0))
+    for jump in eligible:
+        update.jump_to(jump, len(update.instructions))
+
+    # Same getter as the stock HUD: zero means no finite magazine in this
+    # mode; perks and affixes are included in the native result.
+    capacity = update.call(494, item)  # InventItem.getMaxAmmo
+    missing.append(update.emit("JSGte", a=update.constant(0), b=capacity, offset=0))
+    current = update.get(item, "ammo")
+    count = update.call(20, update.as_string(current), update.literal(","))
+    update.emit("Mov", dst=result, src=update.call(20, count, update.as_string(capacity)))
+    for jump in missing:
+        update.jump_to(jump, len(update.instructions))
+    return result

@@ -50,6 +50,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let activeMutations: [DeadCellsLiveChoice]?
     let equipment: [DeadCellsLiveEquipment]?
     let replacementChoices: [DeadCellsLiveChoice]?
+    let ammunition: [String: Ammunition]?
     private(set) var compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
@@ -65,6 +66,13 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         let unlocked: Bool
         let available: Bool
         let choice: DeadCellsLiveChoice?
+    }
+
+    struct Ammunition: Decodable, Equatable {
+        let current: Int
+        let capacity: Int
+
+        var display: String { "\(current) / \(capacity)" }
     }
 
     struct WardrobeSelection: Decodable, Equatable {

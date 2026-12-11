@@ -76,6 +76,8 @@
     "deadcells.section.equipment": "装备",
     "deadcells.section.progression": "永久进度",
     "deadcells.metric.ammo": "弹药",
+    "deadcells.metric.ammo.primary": "主武器弹药",
+    "deadcells.metric.ammo.secondary": "副武器弹药",
     "deadcells.field.scrollFragments": "卷轴碎片",
     "deadcells.metric.levelTime": "本局用时（秒）",
     "deadcells.field.activeBossCells": "激活的Boss细胞数",

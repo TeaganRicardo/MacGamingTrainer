@@ -76,6 +76,8 @@
     "deadcells.section.equipment": "Equipment",
     "deadcells.section.progression": "Progression",
     "deadcells.metric.ammo": "Ammo",
+    "deadcells.metric.ammo.primary": "Primary Ammo",
+    "deadcells.metric.ammo.secondary": "Secondary Ammo",
     "deadcells.field.scrollFragments": "Scroll Fragments",
     "deadcells.metric.levelTime": "Run time (seconds)",
     "deadcells.field.activeBossCells": "Active Boss Cells",
