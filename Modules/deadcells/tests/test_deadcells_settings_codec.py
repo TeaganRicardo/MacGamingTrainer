@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'Backend'))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
 from core.structured_save_edit import StructuredSaveEditSession  # noqa: E402
-from games.deadcells.editor import SettingsCodec, SettingsFormatError, supports_settings  # noqa: E402
+from games.deadcells.editor import SettingsCodec, SettingsFormatError, make_settings_editor, supports_settings  # noqa: E402
 
 
 class SettingsCodecTests(unittest.TestCase):
@@ -81,6 +81,55 @@ class SettingsCodecTests(unittest.TestCase):
             previous = service.store.load_verified_snapshot(receipt['previousSnapshotId'])
             self.assertEqual((previous['root'] / 'files/fixture/dc_options.json').read_bytes(), original)
             self.assertEqual(json.loads(source.read_bytes())['opaque'], 'keep')
+
+    def test_standard_editor_inventory_stage_and_apply(self):
+        with tempfile.TemporaryDirectory(prefix='mgt-dc-editor-') as directory:
+            base = Path(directory)
+            options = base / 'dc_options.json'
+            original = b'{"savedAssistMode":{"revealMap":false},"showModsUI":false,"opaque":[1]}'
+            options.write_bytes(original)
+            (base / 'customGameData_0.json').write_text('{"startingMoney":5}')
+            (base / 'user_0.dat').write_bytes(b'untouched')
+            spec = SaveManagementSpec(
+                roots=(SaveRootSpec('fixture', str(base), ('*.json', '*.dat')),),
+                provider=None,
+                hot_backup=True,
+                restore_policy='hotPreferred',
+                staged_restore=True,
+            )
+            service = CoreSaveService('deadcells', spec, base / 'data', lambda: True)
+            handle = make_settings_editor(lambda: service).handle
+            inventory = handle('save_editor_inventory')
+            option_identity = {'rootId': 'fixture', 'relativePath': options.name}
+            self.assertEqual(inventory['defaultSource'], option_identity)
+            self.assertCountEqual(
+                [item['relativePath'] for item in inventory['sources']],
+                ['dc_options.json', 'customGameData_0.json'],
+            )
+            opened = handle('save_editor_open', {'source': option_identity})
+            context = {key: opened[key] for key in ('workspaceId', 'baselineGeneration')}
+            self.assertEqual(opened['target'], option_identity)
+            listing = handle('save_editor_query', dict(context, domain='assist', language='zh-CN'))
+            row = listing['rows'][0]
+            self.assertEqual((row['id'], row['name'], row['value']), ('assist.revealMap', '揭示地图', False))
+            staged = handle('save_editor_stage', dict(context, entryId=row['id'], operation='set', value=True))
+            self.assertEqual(staged['count'], 1)
+            self.assertEqual(options.read_bytes(), original)
+            reviewed = handle('save_editor_review', context)
+            self.assertEqual(reviewed['count'], 1)
+            receipt = handle('save_editor_apply', context)
+            self.assertTrue(receipt['applied'])
+            self.assertTrue(json.loads(options.read_bytes())['savedAssistMode']['revealMap'])
+            previous = service.store.load_verified_snapshot(receipt['previousSnapshotId'])
+            self.assertEqual((previous['root'] / 'files/fixture/dc_options.json').read_bytes(), original)
+
+            custom_identity = {'rootId': 'fixture', 'relativePath': 'customGameData_0.json'}
+            switched = handle('save_editor_open', {'source': custom_identity, 'target': option_identity})
+            self.assertEqual(switched['target'], custom_identity)
+            baseline = {key: switched[key] for key in ('workspaceId', 'baselineGeneration')}
+            with self.assertRaisesRegex(ValueError, 'target is missing or unsupported'):
+                handle('save_editor_target', dict(baseline, target=option_identity))
+            self.assertEqual((base / 'user_0.dat').read_bytes(), b'untouched')
 
     def test_malformed_settings_do_not_produce_editable_candidates(self):
         self.assertFalse(supports_settings('user_0.dat'))

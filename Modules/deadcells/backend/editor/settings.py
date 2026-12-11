@@ -10,7 +10,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any, Union, cast
 
@@ -66,12 +66,29 @@ _CUSTOM_FIELDS = (
     Field('numBossCells', 'integer', 0, 5),
     Field('startingMoney', 'integer', 0, 9_999_999),
     Field('mutationLimit', 'integer', 0, 20),
-    *(Field(name) for name in (
-        'colorless', 'legendary', 'unlimitedAmmo', 'legendariesDisabled', 'forgeUndergroundDisabled',
-        'perkDisabled', 'chargedObjectDisabled', 'freeObjectDisabled', 'affixesDisabled', 'authorizeDoublons',
-        'unlockFountain', 'oldShopCategories', 'curseHitOnePercent', 'hasInfection',
-        'randomSkin', 'randomSkinEveryLevel', 'randomHead', 'randomHeadEveryLevel',
-    )),
+    *(
+        Field(name)
+        for name in (
+            'colorless',
+            'legendary',
+            'unlimitedAmmo',
+            'legendariesDisabled',
+            'forgeUndergroundDisabled',
+            'perkDisabled',
+            'chargedObjectDisabled',
+            'freeObjectDisabled',
+            'affixesDisabled',
+            'authorizeDoublons',
+            'unlockFountain',
+            'oldShopCategories',
+            'curseHitOnePercent',
+            'hasInfection',
+            'randomSkin',
+            'randomSkinEveryLevel',
+            'randomHead',
+            'randomHeadEveryLevel',
+        )
+    ),
     Field('fixedSeed', 'integer', -1, 2**31 - 1),
 )
 
@@ -97,8 +114,9 @@ def _finite_number(text: str) -> float:
 
 def _parse(payload: bytes) -> dict[str, Any]:
     try:
-        value = json.loads(payload, object_pairs_hook=_unique_object, parse_float=_finite_number,
-                           parse_constant=_finite_number)
+        value = json.loads(
+            payload, object_pairs_hook=_unique_object, parse_float=_finite_number, parse_constant=_finite_number
+        )
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise SettingsFormatError('Invalid Dead Cells settings JSON.') from error
     if not isinstance(value, dict):
@@ -118,6 +136,7 @@ class SettingsDocument:
     filename: str
     raw: bytes
     entries: dict[str, Entry]
+    draft: dict[str, JsonScalar] = dataclass_field(default_factory=dict, compare=False, repr=False)
 
     def stage(self, changes: Mapping[str, JsonScalar]) -> SettingsDocument:
         """Return a re-decoded candidate with all requested changes read back."""
@@ -141,8 +160,9 @@ class SettingsDocument:
         return candidate
 
 
-def _read_fields(entries: dict[str, Entry], record: Any, prefix: str, path: tuple[str, ...],
-                 fields: tuple[Field, ...]) -> None:
+def _read_fields(
+    entries: dict[str, Entry], record: Any, prefix: str, path: tuple[str, ...], fields: tuple[Field, ...]
+) -> None:
     if not isinstance(record, dict):
         return
     for field in fields:
