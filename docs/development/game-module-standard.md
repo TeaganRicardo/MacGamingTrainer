@@ -281,7 +281,7 @@ Rules are tagged by how they are enforced:
 
 4. **Required Checks & Per-Game CI Workflow** `[CI-enforced]` `[Hard review rule]`
    - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, which covers the module's backend package and declared Save provider from its manifest. CI verifies generated Swift bindings through the parity test in §2.2.
-   - Build & runtime lanes: `bash Tools/run_linux_checks.sh [--scope core|<id>]`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh [--scope core|<id>]`. On single-module PRs, `Tools/ci_scope.py` scopes `backend-contracts` and `build` exclusively to the changed module (`--scope <id>` + diagnostic App verification); both Linux portable Swift checks and macOS Swift test modules cache compiled test artifacts per scope.
+   - Build & runtime lanes: `bash Tools/run_linux_checks.sh [--scope core|<id>]`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh [--scope core|<id>]`. `Tools/ci_scope.py` scopes tests on single-module PRs to the changed module. Build inputs owned only by a module in `app.json` select its diagnostic App; build inputs owned by a standalone module outside `app.json` select the full product App build plan. Linux and macOS Swift tests cache compiled artifacts per scope.
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
 
 ---

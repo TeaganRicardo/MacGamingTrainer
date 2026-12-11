@@ -4,7 +4,7 @@ This runbook updates **native game compatibility**, not the MacGamingTrainer pro
 
 ## Identify and preserve the input
 
-1. Capture the untouched original game executable before Trainer preparation or patching. Record its SHA-256, exact Mach-O UUID for the game architecture, Steam appmanifest build ID and the game's real bundle or content build identifier. Do not infer a bundle version for a game that only exposes content build information.
+1. Capture the untouched original game executable before Trainer preparation or patching. Record its SHA-256, exact Mach-O UUID for the game architecture, and the game's actual build identifier. For Steam installs, also record the appmanifest build ID. Use the source-backed identifier the game actually exposes.
 2. Preserve the actual game source/text tree and a file-hash manifest. Store any new research/reference snapshot under the owning game in `Modules/<id>/evidence/`; do not overwrite a frozen earlier-build snapshot. Name the new directory from the actual source build only when a versioned directory is useful.
 3. Verify the new image's ABI, symbol RVAs/signatures and native C/Lua offsets against the captured original. A matching UUID or a regenerated header does not verify these addresses.
 
