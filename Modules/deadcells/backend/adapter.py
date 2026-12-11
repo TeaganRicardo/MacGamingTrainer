@@ -68,7 +68,7 @@ class DeadCellsAdapter(GameAdapter):
         self.desired = dict(DESIRED_DEFAULTS)
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
-        self._live_levels = {}
+        self._live_catalog = {}
         self.save_workspaces = make_settings_editor(lambda: self.save_service)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
@@ -180,9 +180,9 @@ class DeadCellsAdapter(GameAdapter):
 
     def _dispatch_live(self, command, params):
         if command == 'live_launch' and not params:
-            from .workshop.live_catalog import read_levels
+            from .workshop.live_catalog import read_live_catalog
 
-            self._live_levels = read_levels(self.game_directory / 'res.pak')
+            self._live_catalog = read_live_catalog(self.game_directory / 'res.pak')
             state = self.live.launch()
         elif command == 'live_state' and not params:
             state = self.live.state()
@@ -192,11 +192,21 @@ class DeadCellsAdapter(GameAdapter):
             state = self.live.disable_effects()
         elif command == 'live_encounter':
             state = self._live_encounter(params)
+        elif command == 'live_mutation':
+            state = self._live_mutation(params)
+        elif command == 'live_affix':
+            state = self._live_affix(params)
         else:
             raise _invalid_value()
         ready = state['phase'] == 'ready'
         if ready:
             state['exitChoices'] = self._exit_choices(state)
+            known_mutations = self._live_catalog.get('mutations', {})
+            state['mutationChoices'] = [item for item in known_mutations.values() if item['canAdd']]
+            state['activeMutations'] = [known_mutations[key] for key in state['mutations'] if key in known_mutations]
+            state['equipment'] = [self._decorate_equipment(item) for item in state['loadout']]
+            if options := state.get('affixOptions'):
+                state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
         if ready:
             target = observation_target(state.get('pid'))
         else:
@@ -206,9 +216,7 @@ class DeadCellsAdapter(GameAdapter):
     def _exit_choices(self, state):
         from .workshop.live_catalog import exit_choices
 
-        return exit_choices(
-            self._live_levels, state['encounter']['levelId'], state['ownedDlc']
-        )
+        return exit_choices(self._live_catalog.get('levels', {}), state['encounter']['levelId'], state['ownedDlc'])
 
     def _live_encounter(self, params):
         action, scene = params.get('action'), params.get('sceneId')
@@ -226,6 +234,65 @@ class DeadCellsAdapter(GameAdapter):
         if identifier not in {row['id'] for row in self._exit_choices(observed)}:
             raise AdapterError('exit_unavailable', 'deadcells.live.exitUnavailable')
         return self.live.encounter(action, scene, identifier)
+
+    def _live_mutation(self, params):
+        if params.keys() != {'runId', 'action', 'id'} or not isinstance(params.get('id'), str):
+            raise _invalid_value()
+        action, identifier = params['action'], params['id']
+        observed = self.live.require_observed_run(params['runId'])
+        candidate = self._live_catalog.get('mutations', {}).get(identifier)
+        if not candidate or not (
+            action == 'add'
+            and candidate['canAdd']
+            and identifier not in observed['mutations']
+            or action == 'remove'
+            and identifier in observed['mutations']
+        ):
+            raise AdapterError('action_unavailable', 'deadcells.live.actionUnavailable')
+        return self.live.mutation(action, identifier)
+
+    def _affix_choices(self, ids):
+        choices = self._live_catalog.get('affixes', {})
+        return [choices[identifier] for identifier in ids if identifier in choices]
+
+    def _decorate_equipment(self, item):
+        name = self._live_catalog.get('items', {}).get(item['itemId'])
+        return {
+            **item,
+            'title': name['title'] if name else '',
+            'names': name['names'] if name else {},
+            'affixes': self._affix_choices(item['affixes']),
+            'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
+        }
+
+    def _live_affix(self, params):
+        action = params.get('action')
+        keys = {'runId', 'action', 'slot', 'token'}
+        if action in ('add', 'remove'):
+            keys.add('id')
+        if action not in ('options', 'add', 'remove') or params.keys() != keys:
+            raise _invalid_value()
+        observed = self.live.require_observed_run(params['runId'])
+        slot, token, identifier = params['slot'], params['token'], params.get('id')
+        item = next((row for row in observed['loadout'] if row['slot'] == slot and row['token'] == token), None)
+        if item is None or type(token) is not int:
+            raise AdapterError('stale_item', 'deadcells.live.staleItem')
+        choices = self._live_catalog.get('affixes', {})
+        candidate_ids = [
+            key
+            for key, choice in choices.items()
+            if choice['category'] in ('common', 'rare') or (choice['category'] == 'stats' and slot == 'amulet')
+        ]
+        # Native options and mutation commands both check the exact item token.
+        if action == 'add' and identifier not in candidate_ids:
+            raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
+        if action == 'remove' and (
+            identifier not in item['affixes'] + item['inactiveAffixes']
+            or not isinstance(identifier, str)
+            or choices.get(identifier, {}).get('category') in (None, 'traits')
+        ):
+            raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
+        return self.live.affix(action, slot, token, identifier, candidate_ids)
 
     @staticmethod
     def _workshop_catalog(params):

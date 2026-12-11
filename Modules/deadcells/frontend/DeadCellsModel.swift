@@ -474,34 +474,6 @@ final class DeadCellsModel: TrainerHostModel {
         )
     }
 
-    private(set) var workshopExportBusy = false
-    private(set) var workshopExportReceipt: URL?
-    private(set) var workshopExportFailure: TrainerTextToken?
-
-    func exportWorkshop(source: URL, destination: URL, health: Double) {
-        guard !workshopExportBusy else { return }
-        workshopExportBusy = true
-        workshopExportReceipt = nil
-        workshopExportFailure = nil
-        send(.exportWorkshop(source: source, destination: destination, changes: ["health": health]),
-             operation: "deadcells.workshop.title", announceSuccess: false,
-             reply: { [weak self] reply in
-                if reply.success, let folder = reply.result?["folder"] as? String {
-                    self?.workshopExportReceipt = URL(fileURLWithPath: folder, isDirectory: true)
-                } else if let failure = reply.failure {
-                    self?.workshopExportFailure = TrainerTextToken(
-                        key: failure.presentation, arguments: failure.presentationArguments
-                    )
-                }
-             }, completion: { [weak self] succeeded in
-                guard let self else { return }
-                self.workshopExportBusy = false
-                if (!succeeded || self.workshopExportReceipt == nil) && self.workshopExportFailure == nil {
-                    self.workshopExportFailure = TrainerTextToken(key: "deadcells.workshop.exportFailed")
-                }
-             })
-    }
-
     // MARK: Shortcuts
 
     func shortcutText(_ action: DeadCellsShortcutAction) -> String {

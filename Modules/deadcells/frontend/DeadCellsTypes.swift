@@ -30,6 +30,8 @@ enum DeadCellsRequest {
     case liveSet(field: String, value: Any)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
+    case liveMutation(action: String, runID: Int, id: String)
+    case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
     var command: DeadCellsCommand {
@@ -48,6 +50,8 @@ enum DeadCellsRequest {
         case .liveSet: .liveSet
         case .liveEncounter: .liveEncounter
         case .workshopCatalog: .workshopCatalog
+        case .liveMutation: .liveMutation
+        case .liveAffix: .liveAffix
         case .exportWorkshop: .exportWorkshop
         }
     }
@@ -69,6 +73,12 @@ enum DeadCellsRequest {
         case .liveEncounter(let action, let runID, let sceneID, let exitID):
             var params: [String: Any] = ["action": action, "runId": runID, "sceneId": sceneID]
             if let exitID { params["id"] = exitID }
+            return params
+        case .liveMutation(let action, let runID, let id):
+            return ["action": action, "runId": runID, "id": id]
+        case .liveAffix(let action, let runID, let slot, let token, let id):
+            var params: [String: Any] = ["action": action, "runId": runID, "slot": slot, "token": token]
+            if let id { params["id"] = id }
             return params
         case .workshopCatalog(let source):
             return ["source": source.path]

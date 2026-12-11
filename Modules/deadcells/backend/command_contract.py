@@ -39,6 +39,8 @@ _COMMAND_SPECS = (
     _spec('live_set', inner=2.5),
     _spec('live_disable', inner=2.5),
     _spec('live_encounter', inner=2.5),
+    _spec('live_mutation', inner=2.5),
+    _spec('live_affix', inner=2.5),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}

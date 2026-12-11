@@ -292,7 +292,7 @@ private struct DeadCellsEquipmentModifierRow: View {
     private func text(_ name: String) -> String { localization.string(Self.keyPrefix + name) }
 
     private func name(_ choice: DeadCellsLiveChoice) -> String {
-        choice.names[localization.language.rawValue] ?? choice.title
+        choice.names?[localization.language.rawValue] ?? choice.title
     }
 
     private func ordered(_ options: [Option]) -> [Option] {

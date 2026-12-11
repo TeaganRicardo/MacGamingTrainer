@@ -18,7 +18,7 @@ final class DeadCellsWorkshopWindowState {
         catalog = nil
         perform(.workshopCatalog(source: source), fallback: "deadcells.workshop.readFailed") { result in
             let encoded = try JSONSerialization.data(withJSONObject: result)
-            catalog = try JSONDecoder().decode(DeadCellsWorkshopCatalog.self, from: encoded)
+            self.catalog = try JSONDecoder().decode(DeadCellsWorkshopCatalog.self, from: encoded)
         }
     }
 
@@ -26,7 +26,7 @@ final class DeadCellsWorkshopWindowState {
         perform(.exportWorkshop(source: source, destination: folder, changes: changes.mapValues(\.payload)),
                 fallback: "deadcells.workshop.exportFailed") { result in
             guard let path = result["folder"] as? String else { throw CocoaError(.fileReadCorruptFile) }
-            receipt = URL(fileURLWithPath: path, isDirectory: true)
+            self.receipt = URL(fileURLWithPath: path, isDirectory: true)
         }
     }
 

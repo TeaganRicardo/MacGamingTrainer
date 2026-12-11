@@ -314,6 +314,14 @@
     "deadcells.status.exitBeforeLaunch": "退出当前游戏，再从修改器启动。",
     "deadcells.status.noExitSelected": "请先选择出口。",
     "deadcells.status.notAvailableInRun": "当前局内不可用。",
-    "deadcells.error.liveGameSpeedRange": "请输入 0.25 到 3 之间的速度。"
+    "deadcells.error.liveGameSpeedRange": "请输入 0.25 到 3 之间的速度。",
+    "deadcells.feature.equipment.emptySlot": "空栏位",
+    "deadcells.feature.equipment.currentModifiers": "当前词条",
+    "deadcells.feature.equipment.compatibleModifiers": "可用词条",
+    "deadcells.feature.equipment.inactiveModifier": "未生效",
+    "deadcells.feature.equipment.selectModifier": "选择词条",
+    "deadcells.feature.equipment.addModifier": "添加",
+    "deadcells.feature.equipment.removeModifier": "移除",
+    "deadcells.feature.equipment.loadModifiers": "检查适配"
   }
 }

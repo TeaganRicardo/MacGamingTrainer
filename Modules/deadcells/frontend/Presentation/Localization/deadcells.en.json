@@ -314,6 +314,14 @@
     "deadcells.status.exitBeforeLaunch": "Quit the current game, then launch it from the trainer.",
     "deadcells.status.noExitSelected": "Choose an exit first.",
     "deadcells.status.notAvailableInRun": "Unavailable in this run.",
-    "deadcells.error.liveGameSpeedRange": "Enter a speed from 0.25 to 3."
+    "deadcells.error.liveGameSpeedRange": "Enter a speed from 0.25 to 3.",
+    "deadcells.feature.equipment.emptySlot": "Empty slot",
+    "deadcells.feature.equipment.currentModifiers": "Current Modifiers",
+    "deadcells.feature.equipment.compatibleModifiers": "Compatible Modifiers",
+    "deadcells.feature.equipment.inactiveModifier": "Inactive",
+    "deadcells.feature.equipment.selectModifier": "Select a modifier",
+    "deadcells.feature.equipment.addModifier": "Add",
+    "deadcells.feature.equipment.removeModifier": "Remove",
+    "deadcells.feature.equipment.loadModifiers": "Check compatibility"
   }
 }

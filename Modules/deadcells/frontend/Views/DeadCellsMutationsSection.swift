@@ -153,7 +153,7 @@ private struct DeadCellsMutationControls: View {
     private func text(_ key: String) -> String { localization.string(key) }
 
     private func name(_ choice: DeadCellsLiveChoice) -> String {
-        choice.names[language] ?? choice.title
+        choice.names?[language] ?? choice.title
     }
 
     private func ordered(_ choices: [DeadCellsLiveChoice]) -> [DeadCellsLiveChoice] {

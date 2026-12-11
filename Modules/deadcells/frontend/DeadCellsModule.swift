@@ -33,14 +33,16 @@ struct DeadCellsGameModule: TrainerGameModule {
             let common = DeadCellsWorkbenchSection.common
             let management = DeadCellsWorkbenchSection.management
             let plannedResults = DeadCellsPlannedFunctions.all.map { function in
-                TrainerWorkbenchSearchCatalog.Result(
+                let reason = model.workbenchUnavailableReason(function)
+                return TrainerWorkbenchSearchCatalog.Result(
                     id: "deadcells.search.\(function.id)",
                     title: localization.string(function.titleKey),
                     detail: localization.string(function.detailKey ?? function.section.titleKey),
                     icon: function.icon,
                     sectionID: function.section.id,
-                    isAvailable: false,
-                    unavailableReason: localization.string(function.reason),
+                    isAvailable: reason == nil,
+                    canNavigate: true,
+                    unavailableReason: reason.map { localization.string($0) },
                     onNavigate: {
                         if DeadCellsPlannedFunctions.expandedValues.contains(where: { $0.id == function.id }) {
                             model.numericControlsExpanded = true
@@ -72,6 +74,16 @@ struct DeadCellsGameModule: TrainerGameModule {
                 nil
             }
             let managementResults = [
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.saveEditor",
+                    title: localization.string("deadcells.saveEditor.title"),
+                    detail: localization.string(management.titleKey),
+                    icon: TrainerSemanticIcon.Tool.saveEditor,
+                    sectionID: management.id, isAvailable: diagnosticsUnavailableKey == nil,
+                    canNavigate: true,
+                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
+                    onNavigate: {}
+                ),
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "deadcells.search.diagnostics",
                     title: localization.string("deadcells.manage.diagnostics"),

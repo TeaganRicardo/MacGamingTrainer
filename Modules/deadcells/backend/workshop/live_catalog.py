@@ -44,23 +44,49 @@ def _render_name(name: str) -> str:
     return re.sub(r"\{([^{}@]+)@[^{}]+\}", r"\1", name)
 
 
-def read_levels(path: Path) -> dict:
+def _choice(identifier, label, names, category=None):
+    localized = {language: _render_name(table[label]) for language, table in names.items() if label in table}
+    localized.setdefault("en", _render_name(label))
+    return {"id": identifier, "title": localized["en"], "names": localized, "category": category}
+
+
+def read_live_catalog(path: Path) -> dict:
     names = _localization(Pak(path))
+    rows = _sheet_rows(_read_database(path))
     levels = {}
-    for row in _sheet_rows(_read_database(path)).get("level", ()):
+    for row in rows.get("level", ()):
         identifier, label = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(label, str) or not label:
             continue
-        localized = {language: _render_name(table[label]) for language, table in names.items() if label in table}
-        localized.setdefault("en", _render_name(label))
         levels[identifier] = {
-            "id": identifier,
-            "title": localized["en"],
-            "names": localized,
+            **_choice(identifier, label, names),
             "dlc": row.get("dlc"),
             "exits": tuple(link["level"] for link in row.get("nextLevels", ())),
         }
-    return levels
+    items, mutations = {}, {}
+    for row in rows.get("item", ()):
+        identifier, label = row.get("id"), row.get("name")
+        if not isinstance(identifier, str) or not isinstance(label, str) or not label:
+            continue
+        items[identifier] = _choice(identifier, label, names)
+        if row.get("group") == 12:
+            mutations[identifier] = {
+                **_choice(identifier, label, names, (row.get("tier1") or "General").lower()),
+                "canAdd": not identifier.endswith("Depleted")
+                and not any(tag.get("tag") == "Deprecated" for tag in row.get("tags", ())),
+            }
+    affixes = {}
+    groups = ("stats", "traits", "common", "rare", "legendary")
+    for row in rows.get("affix", ()):
+        identifier, label, group = row.get("id"), row.get("desc"), row.get("group")
+        if isinstance(identifier, str) and isinstance(label, str) and group in range(len(groups)):
+            affixes[identifier] = _choice(identifier, label, names, groups[group])
+    legendary = {
+        row["id"]: row["legendaryAffixes"]
+        for row in rows.get("item", ())
+        if isinstance(row.get("id"), str) and isinstance(row.get("legendaryAffixes"), list)
+    }
+    return {"levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "legendary": legendary}
 
 
 def exit_choices(levels: dict, level_id: str, owned_dlc: list[str]) -> list[dict]:

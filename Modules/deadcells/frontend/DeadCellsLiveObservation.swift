@@ -47,6 +47,9 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let encounter: Encounter?
     let mutations: [String]?
     let mutationChoices: [DeadCellsLiveChoice]?
+    let activeMutations: [DeadCellsLiveChoice]?
+    let equipment: [DeadCellsLiveEquipment]?
+    let compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
 
     var exits: [DeadCellsLiveExit] { exitChoices ?? [] }

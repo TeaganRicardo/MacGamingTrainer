@@ -214,7 +214,7 @@ enum DeadCellsPlannedFunctions {
     static let progressionActions = [unlockBlueprint, unlockRune, unlockOutfit, collectorProgress]
     static let all = primaryValues + expandedValues + commonToggles.compactMap(\.plannedFunction)
         + runToggles + runActions + mutations + equipment + progressionValues + progressionActions
-        + [saveEditor] + saveEditorFields
+
 
     // MARK: Picker choices known without the game. Anything read from the
     // game's data (mutations, gear, modifiers, outfits, runes) stays empty.
