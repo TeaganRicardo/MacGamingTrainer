@@ -1,0 +1,360 @@
+"""Start a Dead Cells game with a local HashLink gameplay overlay and exchange receipts."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from struct import Struct
+from typing import Any
+
+from core.adapter import AdapterError, GameAdapterContext
+from core.target_probe import target_process_running
+
+from .fields import (
+    ADD_AFFIX,
+    ADD_MUTATION,
+    AFFIX_OPTIONS,
+    CLEAR_ROOM,
+    DECIMAL_SCALE,
+    DISABLE_EFFECTS,
+    EDITABLE,
+    EQUIPMENT_SLOTS,
+    FIELDS,
+    REMOVE_AFFIX,
+    REMOVE_MUTATION,
+    REPLY_SECONDS,
+    REQUEST_HEADER,
+    REVEAL_MAP,
+    SESSION_PLACEHOLDER,
+    SPAWN_ENEMY,
+    SPAWN_EQUIPMENT,
+    STATE_REPLY_SECONDS,
+    TAKE_EXIT,
+)
+
+_LENGTH = Struct("<i")
+_LIVE_BOOT_RECIPE = Path(__file__).with_name("live_boot_patch.json")
+_ATTEMPT_ERRORS = {
+    "stale_item": "staleItem",
+    "stale_scene": "staleScene",
+    "blocked": "actionUnavailable",
+}
+
+
+def _error(code, key, detail=None):
+    return AdapterError(code, "deadcells.live." + key, diagnostic=detail)
+
+
+def _identifiers(raw: str) -> list[str]:
+    return [value for value in raw.split(",") if value and value != "-"]
+
+
+def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
+    rows = []
+    for field, raw in zip(FIELDS, numbers[2:]):
+        if field.name == "heroInfection" and raw == "-":
+            continue
+        if field.kind == "boolean":
+            value = {"true": True, "false": False}[raw]
+        elif field.kind == "number":
+            value = float(raw)
+            if not math.isfinite(value):
+                raise ValueError("Non-finite observation")
+        else:
+            value = int(raw)
+        rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
+
+    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment = numbers[
+        2 + len(FIELDS) :
+    ]
+    loadout = []
+    for slot, raw in zip(EQUIPMENT_SLOTS, equipment):
+        if raw == "-":
+            continue
+        token, identifier, gear_level, active, inactive = raw.split(":")
+        loadout.append(
+            {
+                "slot": slot,
+                "token": int(token),
+                "itemId": identifier,
+                "level": int(gear_level),
+                "affixes": _identifiers(active),
+                "inactiveAffixes": _identifiers(inactive),
+            }
+        )
+    return (
+        {
+            "runId": int(numbers[1]),
+            "rows": rows,
+            "loadout": loadout,
+            "mutations": _identifiers(mutations),
+            "ownedDlc": _identifiers(dlc),
+            "encounter": {
+                "sceneId": int(scene),
+                "levelId": biome,
+                "remainingEnemies": int(remaining),
+                "totalEnemies": int(total),
+                "mapRevealed": {"true": True, "false": False}[revealed],
+            },
+            "spawnedItem": None if item == "-" else item,
+            "spawnedLevel": int(level) if item != "-" else None,
+        },
+        outcome,
+        detail,
+    )
+
+
+def assemble_live_asset(original: bytes, patch: dict[str, Any], session: Path) -> bytes:
+    if hashlib.sha256(original).hexdigest() != patch["sourceSHA256"]:
+        raise _error("unsupported_build", "unsupportedBuild")
+    marker = SESSION_PLACEHOLDER.encode()
+    session_path = os.fsencode(session)
+    if len(session_path) != len(marker):
+        raise ValueError("Live session path has the wrong encoded length.")
+    result = bytearray()
+    cursor = 0
+    for start, end, encoded in patch["patches"]:
+        if not cursor <= start <= end <= len(original):
+            raise ValueError("Live asset patch range is invalid.")
+        payload = base64.b64decode(encoded, validate=True)
+        result.extend(original[cursor:start])
+        result.extend(payload.replace(marker, session_path))
+        cursor = end
+    result.extend(original[cursor:])
+    return bytes(result)
+
+
+class DeadCellsLiveSession:
+    def __init__(self, context: GameAdapterContext, game_directory: Path) -> None:
+        self.context = context
+        self.game_directory = game_directory
+        self.process: subprocess.Popen | None = None
+        self.directory: Path | None = None
+        self.sequence = 0
+        self.run_id: int | None = None
+        self.uncertain = False
+        self.observed: dict[str, Any] = {}
+
+    def _installation(self):
+        executable = self.game_directory / self.context.process_name
+        boot = self.game_directory / "hlboot.dat"
+        try:
+            manifest = json.loads((self.context.module_dir / "module.json").read_bytes())
+            supported = manifest["supportedBuild"]
+            if hashlib.sha256(executable.read_bytes()).hexdigest() != supported["originalExecutableSHA256"]:
+                raise _error("unsupported_build", "unsupportedBuild")
+            patch = json.loads(_LIVE_BOOT_RECIPE.read_bytes())
+            original = boot.read_bytes()
+        except FileNotFoundError as error:
+            raise _error("live_install_missing", "installMissing", str(error)) from error
+        return executable, manifest, patch, original
+
+    def build_check(self):
+        try:
+            _, manifest, patch, original = self._installation()
+            if hashlib.sha256(original).hexdigest() != patch["sourceSHA256"]:
+                raise _error("unsupported_build", "unsupportedBuild")
+        except AdapterError as error:
+            return False, error.presentation, []
+        except OSError:
+            return False, "deadcells.live.ioError", []
+        return True, "deadcells.diagnostics.buildID", [manifest["supportedBuild"]["steamBuildID"]]
+
+    def launch(self):
+        if sys.platform != "darwin":
+            raise _error("unsupported_platform", "unsupportedPlatform")
+        if target_process_running(
+            self.context.process_name, self.context.executable_path_suffix, self.context.bundle_identifier
+        ):
+            raise _error("game_running", "alreadyRunning")
+        self.close()
+        executable, manifest, patch, original = self._installation()
+        supported = manifest["supportedBuild"]
+
+        directory = Path(tempfile.mkdtemp(prefix="mgt-dc-", dir="/private/tmp"))
+        try:
+            asset = directory / "DeadCellsTrainer.hl"
+            asset.write_bytes(assemble_live_asset(original, patch, directory))
+            app_id = manifest["steamAppId"]
+            self.process = subprocess.Popen(
+                ["/usr/bin/arch", "-" + supported["architecture"], str(executable), str(asset)],
+                cwd=self.game_directory,
+                env={**os.environ, "SteamAppId": app_id, "SteamGameId": app_id},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except BaseException:
+            shutil.rmtree(directory)
+            raise
+        self.directory = directory
+        self.sequence = 0
+        self.run_id = None
+        self.uncertain = False
+        self.observed = {}
+        return self._waiting()
+
+    def state(self):
+        if self.process is None or self.process.poll() is not None:
+            self.close()
+            return {"phase": "stopped", "rows": []}
+        if self.uncertain:
+            raise _error("outcome_unknown", "unknownOutcome")
+        return self._request(0, 0)
+
+    def _waiting(self):
+        return {"phase": "waiting", "pid": self.process.pid, "rows": []}
+
+    def change(self, identifier, value):
+        if not isinstance(identifier, str) or identifier not in EDITABLE:
+            raise ValueError("Unknown Dead Cells live control.")
+        index, field = EDITABLE[identifier]
+        field.validate(value)
+        self._require_ready()
+        argument = round(value * DECIMAL_SCALE) if field.kind == "number" else int(value)
+        result = self._request(index, argument)
+        if identifier == "heroInfection" and not any(row["id"] == identifier for row in result["rows"]):
+            raise _error("malaise_unavailable", "malaiseUnavailable")
+        return result
+
+    def spawn(self, item_id: str, level: int) -> dict[str, Any]:
+        if type(level) is not int or not 1 <= level <= 50:
+            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+        self._require_ready()
+        receipt = self._request(SPAWN_EQUIPMENT, level, item_id.encode("ascii"))
+        if receipt.get("spawnedItem") != item_id:
+            raise _error("spawn_unavailable", "spawnUnavailable")
+        return receipt
+
+    def disable_effects(self):
+        self._require_ready()
+        return self._request(DISABLE_EFFECTS, 0)
+
+    def require_observed_run(self, run_id):
+        self._require_ready()
+        if type(run_id) is not int or self.run_id != run_id:
+            raise _error("stale_run", "staleRun")
+        return self.observed
+
+    def mutation(self, action, identifier):
+        self._require_ready()
+        operation = {"add": ADD_MUTATION, "remove": REMOVE_MUTATION}[action]
+        state, _ = self._attempt(operation, 0, identifier.encode("ascii"))
+        if (identifier in state["mutations"]) != (action == "add"):
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def affix(self, action, slot, token, identifier=None, choices=()):
+        self._require_ready()
+        slot_index = EQUIPMENT_SLOTS.index(slot)
+        if action == "options":
+            payload = b"".join(_LENGTH.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
+            state, detail = self._attempt(AFFIX_OPTIONS, slot_index, payload, token)
+            state["affixOptions"] = {"slot": slot, "token": token, "ids": _identifiers(detail)}
+            return state
+        operation = {"add": ADD_AFFIX, "remove": REMOVE_AFFIX}[action]
+        previous = next(
+            (item for item in self.observed["loadout"] if item["slot"] == slot and item["token"] == token), None
+        )
+        if previous is None:
+            raise _error("stale_item", "staleItem")
+        previous_count = (previous["affixes"] + previous["inactiveAffixes"]).count(identifier)
+        state, _ = self._attempt(operation, slot_index, identifier.encode("ascii"), token)
+        observed = next((item for item in state["loadout"] if item["slot"] == slot and item["token"] == token), None)
+        if observed is None:
+            raise _error("stale_item", "staleItem")
+        count = (observed["affixes"] + observed["inactiveAffixes"]).count(identifier)
+        if (action == "add" and count <= previous_count) or (action == "remove" and count >= previous_count):
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def encounter(self, action, scene, identifier=None, elite=False):
+        self._require_ready()
+        operation = {"reveal": REVEAL_MAP, "spawn": SPAWN_ENEMY, "clear": CLEAR_ROOM, "exit": TAKE_EXIT}[action]
+        state, detail = self._attempt(operation, int(elite), identifier.encode("ascii") if identifier else b"", scene)
+        if action == "spawn":
+            enemy, observed_elite = detail.split(",")
+            state["spawnedEnemy"] = {"id": enemy, "elite": observed_elite == "true"}
+        elif action == "exit":
+            state["travelTo"] = detail
+        elif action == "clear":
+            state["clearedEnemies"] = int(detail)
+        elif not state["encounter"]["mapRevealed"]:
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
+
+    def _attempt(self, operation, value, payload, target=0):
+        reply = self._request(operation, value, payload, target, include_result=True)
+        outcome, detail = reply.pop("result")
+        if outcome != "ok":
+            raise _error(outcome, _ATTEMPT_ERRORS[outcome])
+        return reply, detail
+
+    def _require_ready(self):
+        if self.uncertain:
+            raise _error("outcome_unknown", "unknownOutcome")
+        if self.process is None or self.process.poll() is not None or self.run_id is None:
+            raise _error("runtime_unavailable", "waitingForRun")
+
+    def _request(
+        self, operation: int, value: int, payload: bytes = b"", target: int = 0, include_result: bool = False
+    ) -> dict[str, Any]:
+        if self.directory is None or self.process is None:
+            raise _error("runtime_unavailable", "waitingForRun")
+        self.sequence += 1
+        request = self.directory / "request"
+        pending = self.directory / "pending"
+        issued_run = self.run_id
+        pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
+        os.replace(pending, request)
+        response = self.directory / "response"
+        changes_game = operation not in (0, AFFIX_OPTIONS)
+        deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                numbers = response.read_text(encoding="ascii").split()
+                if len(numbers) == 2 + len(FIELDS) + 11 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
+                    observation, outcome, detail = _observation(numbers)
+                    if include_result and outcome != "ok" and outcome not in _ATTEMPT_ERRORS:
+                        raise ValueError("Unrecognized action receipt")
+                    self.run_id = observation["runId"]
+                    self.observed = observation
+                    if operation and issued_run != self.run_id:
+                        raise _error("stale_run", "staleRun")
+                    reply = {"phase": "ready", "pid": self.process.pid, **observation}
+                    if include_result:
+                        reply["result"] = (outcome, detail)
+                    return reply
+            except (FileNotFoundError, UnicodeError, ValueError, KeyError):
+                pass
+            except OSError:
+                if not changes_game:
+                    raise
+                break
+            time.sleep(0.025)
+        if operation == AFFIX_OPTIONS:
+            raise _error("runtime_unavailable", "waitingForRun")
+        self.run_id = None
+        self.observed = {}
+        if changes_game:
+            self.uncertain = True
+            raise _error("outcome_unknown", "unknownOutcome")
+        return self._waiting() if self.process.poll() is None else {"phase": "stopped", "rows": []}
+
+    def close(self):
+        if self.directory is not None and (self.process is None or self.process.poll() is not None):
+            shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory = None
+        self.process = None
+        self.run_id = None
+        self.observed = {}

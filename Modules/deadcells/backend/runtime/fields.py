@@ -1,0 +1,83 @@
+"""Versioned fields and packet constants for the Dead Cells runtime overlay."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from struct import Struct
+
+
+@dataclass(frozen=True)
+class RuntimeField:
+    category: str
+    name: str
+    kind: str
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+
+    def row(self, identifier, value):
+        return {
+            'id': identifier,
+            'category': self.category,
+            'titleKey': f'deadcells.field.{self.name}',
+            'nativeName': None,
+            'kind': self.kind,
+            'minimum': self.minimum,
+            'maximum': self.maximum,
+            'value': value,
+        }
+
+    def validate(self, value):
+        if self.kind == 'boolean':
+            valid = type(value) is bool
+        else:
+            kinds = (int,) if self.kind == 'integer' else (int, float)
+            assert self.minimum is not None and self.maximum is not None
+            valid = type(value) in kinds and self.minimum <= value <= self.maximum
+        if not valid:
+            raise ValueError(f'Invalid Dead Cells runtime value: {self.name}.')
+
+
+def integer(category, name, maximum, minimum=0):
+    return RuntimeField(category, name, 'integer', minimum, maximum)
+
+
+# Ordering and numerical bounds are part of the existing versioned overlay.
+FIELDS = (
+    integer('resources', 'money', 99_999_999),
+    integer('resources', 'cells', 99_999),
+    integer('resources', 'debt', 99_999_999),
+    integer('combat', 'life', 99_999_999, 1),
+    integer('combat', 'maxLife', 99_999_999, 1),
+    integer('combat', 'healings', 99),
+    integer('combat', 'tacticTier', 75, 1),
+    integer('combat', 'brutalityTier', 75, 1),
+    integer('combat', 'survivalTier', 75, 1),
+    integer('world', 'curseCounter', 99_999),
+    RuntimeField('world', 'heroInfection', 'number', 0, 500),
+    RuntimeField('world', 'gameTimeS', 'number', 0, 604_800),
+    RuntimeField('world', 'stopGameTime', 'boolean'),
+    RuntimeField('combat', 'lifeLock', 'boolean'),
+    RuntimeField('world', 'gameSpeed', 'number', 0.25, 3),
+)
+
+EDITABLE = {
+    field.name: (index, field) for index, field in enumerate(FIELDS, 1) if field.name not in {'maxLife', 'gameTimeS'}
+}
+SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
+REQUEST_HEADER = Struct("<iiiii")
+REPLY_SECONDS = 2.5
+STATE_REPLY_SECONDS = 0.35
+SPAWN_EQUIPMENT = 100
+DISABLE_EFFECTS = 101
+ADD_MUTATION = 102
+REMOVE_MUTATION = 103
+ADD_AFFIX = 104
+REMOVE_AFFIX = 105
+REVEAL_MAP = 106
+SPAWN_ENEMY = 107
+TAKE_EXIT = 108
+AFFIX_OPTIONS = 109
+CLEAR_ROOM = 110
+EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
+DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
+DECIMAL_SCALE = 100

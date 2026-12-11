@@ -1,0 +1,322 @@
+"""Check live observations and timeouts with disposable request files."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import itertools
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "Backend"))
+
+from core.adapter import AdapterError  # noqa: E402
+from games.deadcells.runtime import session as live  # noqa: E402
+from games.deadcells.runtime.fields import (  # noqa: E402
+    ADD_AFFIX, ADD_MUTATION, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REMOVE_MUTATION, REQUEST_HEADER,
+    SESSION_PLACEHOLDER, TAKE_EXIT,
+)
+
+
+class GameFixture:
+    def __init__(self, directory):
+        self.directory = directory
+        self.accepting = True
+        self.pid = 1234
+        self.sequence = 0
+        self.run_id = 12
+        self.operations = []
+        self.malaise = "-"
+        self.mutations = []
+        self.scene = 35
+        self.biome = "PrisonStart"
+        self.token = 2
+        self.affixes = []
+        self.money = 7
+        self.apply_money = False
+
+    def poll(self):
+        path = self.directory / "request"
+        if self.accepting and path.is_file():
+            packet = path.read_bytes()
+            sequence, operation, value, requested_run, target = REQUEST_HEADER.unpack_from(packet)
+            if sequence > self.sequence:
+                self.sequence = sequence
+                outcome = detail = "-"
+                identifier = packet[REQUEST_HEADER.size:].decode("ascii")
+                if operation == 0 or requested_run == self.run_id:
+                    self.operations.append((operation, value))
+                    if operation == EDITABLE["money"][0] and self.apply_money:
+                        self.money = value
+                    if operation == ADD_MUTATION:
+                        self.mutations.append(identifier)
+                        outcome = "ok"
+                    elif operation == REMOVE_MUTATION:
+                        self.mutations.remove(identifier)
+                        outcome = "ok"
+                    elif operation in (ADD_AFFIX, AFFIX_OPTIONS):
+                        outcome = "stale_item"
+                        if target == self.token:
+                            outcome = "ok"
+                            if operation == ADD_AFFIX:
+                                self.affixes.append(identifier)
+                            else:
+                                detail = "-,FireDamage"
+                    elif operation == TAKE_EXIT:
+                        outcome = "stale_scene"
+                        if target == self.scene:
+                            outcome, detail = "ok", identifier
+                observations = [
+                    self.malaise if field.name == "heroInfection" else
+                    str(self.money) if field.name == "money" else
+                    ("false" if field.kind == "boolean" else "7")
+                    for field in FIELDS
+                ]
+                current = f"{self.token}:QuickSword:2:-{''.join(',' + affix for affix in self.affixes)}:-"
+                receipt = " ".join([
+                    str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
+                    self.biome, str(self.scene), "23", "43", "false", "-,TheBadSeed",
+                    ",".join(self.mutations) or "-", current, "-", "-", "-", "-", "-",
+                ])
+                (self.directory / "response").write_text(receipt, encoding="ascii")
+        return None
+
+
+class DeadCellsLiveTests(unittest.TestCase):
+
+    def test_launch_loads_only_the_separate_asset_and_exchanges_real_child_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            install = root / "installed-game"
+            install.mkdir()
+            mailbox = root / "mailbox"
+            mailbox.mkdir()
+            module = root / "manifest"
+            module.mkdir()
+            executable = install / "fixture"
+            executable.write_bytes(b"placeholder executable")
+            original = install / "hlboot.dat"
+            original.write_bytes(b"the base asset")
+            manifest = {
+                "steamAppId": "588650",
+                "supportedBuild": {
+                    "architecture": "x86_64",
+                    "steamBuildID": "fixture",
+                    "originalExecutableSHA256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                },
+            }
+            (module / "module.json").write_text(json.dumps(manifest), encoding="utf-8")
+            recipe = module / "recipe.json"
+            marker = "/" + "x" * (len(str(mailbox)) - 1)
+            recipe.write_text(json.dumps({
+                "sourceSHA256": hashlib.sha256(original.read_bytes()).hexdigest(),
+                "patches": [[14, 14, base64.b64encode(marker.encode()).decode()]],
+            }), encoding="utf-8")
+            context = SimpleNamespace(module_dir=module, process_name="fixture", executable_path_suffix="",
+                                      bundle_identifier="")
+            session = live.DeadCellsLiveSession(context, install)
+            launch_child = subprocess.Popen
+            launched = []
+
+            def launch_fixture(args, **kwargs):
+                assert args[:3] == ["/usr/bin/arch", "-x86_64", str(executable)]
+                asset = Path(args[3])
+                assert asset.parent == mailbox
+                assert asset.read_bytes() == original.read_bytes() + str(mailbox).encode()
+                assert kwargs["cwd"] == install
+                assert kwargs["env"]["SteamAppId"] == kwargs["env"]["SteamGameId"] == "588650"
+                process = launch_child([sys.executable, "-B", __file__, "--fixture", str(mailbox)], cwd=root)
+                launched.append(process)
+                return process
+
+            try:
+                with (
+                    patch.object(live, "_LIVE_BOOT_RECIPE", recipe),
+                    patch.object(live, "SESSION_PLACEHOLDER", marker),
+                    patch.object(live, "target_process_running", return_value=False),
+                    patch.object(live.sys, "platform", "darwin"),
+                    patch.object(live.tempfile, "mkdtemp", return_value=str(mailbox)),
+                    patch.object(live.subprocess, "Popen", side_effect=launch_fixture),
+                ):
+                    self.assertEqual(session.build_check()[0], True)
+                    self.assertEqual(session.launch()["phase"], "waiting")
+                deadline = time.monotonic() + 3
+                while not (mailbox / "fixture-ready").is_file() and time.monotonic() < deadline:
+                    time.sleep(0.025)
+                initial = session.state()
+                self.assertEqual(initial["phase"], "ready")
+                self.assertEqual(initial["pid"], launched[0].pid)
+                initial_money = next(row["value"] for row in initial["rows"] if row["id"] == "money")
+                self.assertEqual(initial_money, 7)
+                receipt = session.change("money", 723)
+                self.assertEqual(next(row["value"] for row in receipt["rows"] if row["id"] == "money"), 723)
+                self.assertEqual(original.read_bytes(), b"the base asset")
+                self.assertEqual(executable.read_bytes(), b"placeholder executable")
+            finally:
+                for process in launched:
+                    process.terminate()
+                    process.wait(timeout=5)
+                session.close()
+            self.assertFalse(mailbox.exists())
+
+    def test_live_asset_uses_the_declared_base_and_session(self):
+        original = b"fixture"
+        overlay = {
+            "sourceSHA256": hashlib.sha256(original).hexdigest(),
+            "patches": [[1, 2, base64.b64encode(SESSION_PLACEHOLDER.encode()).decode()]],
+        }
+        session = Path("/private/tmp/mgt-dc-fixture1")
+        assert live.assemble_live_asset(original, overlay, session) == b"f" + str(session).encode() + b"xture"
+        with self.assertRaises(AdapterError):
+            live.assemble_live_asset(b"unknown", overlay, session)
+
+    def test_the_live_panel_receives_the_games_value_and_blocks_changes_after_a_lost_reply(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test = live.DeadCellsLiveSession(None, root)
+            test.directory = root
+            game = GameFixture(root)
+            test.process = game
+            assert test.state()["phase"] == "ready"
+            after = test.change("money", 50)
+            assert after["pid"] == game.pid
+            assert game.operations == [(0, 0), (EDITABLE["money"][0], 50)]
+            assert after["rows"][0]["value"] == 7
+
+            game.accepting = False
+            ticks = itertools.count(step=1.0)
+            with patch.object(live.time, "monotonic", side_effect=lambda: next(ticks)), patch.object(live.time, "sleep"):
+                with self.assertRaises(AdapterError) as failed:
+                    test.change("money", 99)
+            assert failed.exception.code == "outcome_unknown"
+            previous = (root / "request").read_bytes()
+            with self.assertRaises(AdapterError):
+                test.change("money", 123)
+            assert (root / "request").read_bytes() == previous
+
+    def test_disable_effects_is_one_acknowledged_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = GameFixture(root)
+            assert session.state()["phase"] == "ready"
+            assert session.disable_effects()["phase"] == "ready"
+            assert session.process.operations == [(0, 0), (DISABLE_EFFECTS, 0)]
+
+    def test_action_cannot_cross_into_a_new_run_in_the_same_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = GameFixture(root)
+            assert session.state()["runId"] == 12
+            session.process.run_id = 13
+            with self.assertRaises(AdapterError) as stale:
+                session.change("money", 50)
+            assert stale.exception.code == "stale_run"
+            assert session.process.operations == [(0, 0)]
+            assert session.state()["runId"] == 13
+            session.change("money", 60)
+            assert session.process.operations[-1] == (EDITABLE["money"][0], 60)
+
+    def test_malaise_is_editable_only_when_the_game_reports_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test = live.DeadCellsLiveSession(None, root)
+            test.directory = root
+            game = GameFixture(root)
+            test.process = game
+
+            assert all(row["id"] != "heroInfection" for row in test.state()["rows"])
+            with self.assertRaises(AdapterError) as unavailable:
+                test.change("heroInfection", 126.75)
+            assert unavailable.exception.code == "malaise_unavailable"
+
+            game.malaise = "126.75"
+            receipt = test.change("heroInfection", 142.25)
+            assert game.operations[-1] == (EDITABLE["heroInfection"][0], 14225)
+            observed = next(row for row in receipt["rows"] if row["id"] == "heroInfection")
+            assert observed["value"] == 126.75
+            assert observed["editable"] is True
+
+    def test_inventory_reads_and_edits_use_the_observed_item_and_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = GameFixture(root)
+            initial = session.state()
+            assert initial["ownedDlc"] == ["TheBadSeed"]
+            run = initial["runId"]
+            session.require_observed_run(run)
+            assert session.mutation("add", "P_CDR_Kill")["mutations"] == ["P_CDR_Kill"]
+            assert session.mutation("remove", "P_CDR_Kill")["mutations"] == []
+            item = initial["loadout"][0]
+            choices = session.affix("options", item["slot"], item["token"], choices=["FireDamage", "Pierce"])
+            assert choices["affixOptions"] == {"slot": "weapon1", "token": 2, "ids": ["FireDamage"]}
+
+            session.process.token += 1
+            with self.assertRaises(AdapterError) as changed:
+                session.affix("add", item["slot"], item["token"], "FireDamage")
+            assert changed.exception.code == "stale_item"
+            assert session.process.affixes == []
+            current = session.affix("add", item["slot"], session.process.token, "FireDamage")
+            assert current["loadout"][0]["affixes"] == ["FireDamage"]
+
+    def test_travel_is_acknowledged_before_the_new_scene_is_observed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = GameFixture(root)
+            scene = session.state()["encounter"]["sceneId"]
+            receipt = session.encounter("exit", scene, "T_Courtyard")
+            assert receipt["encounter"]["levelId"] == "PrisonStart"
+            assert receipt["travelTo"] == "T_Courtyard"
+            session.process.scene += 1
+            session.process.biome = "T_Courtyard"
+            with self.assertRaises(AdapterError) as changed:
+                session.encounter("exit", scene, "T_Courtyard")
+            assert changed.exception.code == "stale_scene"
+            assert session.state()["encounter"]["levelId"] == "T_Courtyard"
+
+    def test_missing_affix_choices_reply_does_not_block_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+            item = session.state()["loadout"][0]
+            game.accepting = False
+            ticks = itertools.count(step=1.0)
+            with patch.object(live.time, "monotonic", side_effect=lambda: next(ticks)), patch.object(live.time, "sleep"):
+                with self.assertRaises(AdapterError) as failed:
+                    session.affix("options", item["slot"], item["token"], choices=["FireDamage"])
+            assert failed.exception.code == "runtime_unavailable"
+            game.accepting = True
+            assert session.affix("add", item["slot"], item["token"], "FireDamage")["loadout"][0]["affixes"] == [
+                "FireDamage"
+            ]
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--fixture":
+        mailbox = Path(sys.argv[2])
+        game = GameFixture(mailbox)
+        game.apply_money = True
+        (mailbox / "fixture-ready").touch()
+        while True:
+            game.poll()
+            time.sleep(0.005)
+    else:
+        unittest.main()
