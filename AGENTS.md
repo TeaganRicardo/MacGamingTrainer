@@ -80,7 +80,7 @@ Read the [hard UI specification](docs/development/hard-ui-specification.md) and 
 | `appResources` | The App bundles module data. `@supportedBuild/<file>` resolves to the reference directory |
 
 3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
-4. Import `TrainerCore` in the frontend and use its `package` API. Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
+4. Import `TrainerCore` in the frontend and use its `package` API. Before writing shared behavior in the module, check the standard's [list of Core pieces](docs/development/game-module-standard.md#12-reference-scope-for-new-modules). Register sections with `workbenchSections` and use the corresponding control's availability and reason in `workbenchSearch`. Prefix each `UserDefaults` key with `<id>.`.
 5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
 6. Add a macOS behavior test `Modules/<id>/tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
 
