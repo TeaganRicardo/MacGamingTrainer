@@ -76,7 +76,7 @@
     "deadcells.section.progression": "永久进度",
     "deadcells.metric.ammo": "弹药",
     "deadcells.metric.scrollFragments": "卷轴碎片",
-    "deadcells.metric.levelTime": "本关时间",
+    "deadcells.metric.levelTime": "本局用时（秒）",
     "deadcells.metric.activeBossCells": "激活的Boss细胞数",
     "deadcells.metric.bossStemCells": "Boss起源细胞",
     "deadcells.metric.forgeLevel": "锻造等级",

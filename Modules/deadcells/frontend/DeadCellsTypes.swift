@@ -30,7 +30,7 @@ enum DeadCellsRequest {
     case liveSet(field: String, value: Any)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
-    case exportWorkshop(source: URL, destination: URL, health: Double)
+    case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
     var command: DeadCellsCommand {
         switch self {
@@ -62,8 +62,8 @@ enum DeadCellsRequest {
             return ["name": name, "shortcuts": shortcuts]
         case .loadProfile(let name), .deleteProfile(let name):
             return ["name": name]
-        case .exportWorkshop(let source, let destination, let health):
-            return ["source": source.path, "destination": destination.path, "health": health]
+        case .exportWorkshop(let source, let destination, let changes):
+            return ["source": source.path, "destination": destination.path, "changes": changes]
         case .liveSet(let field, let value):
             return ["field": field, "value": value]
         case .liveEncounter(let action, let runID, let sceneID, let exitID):

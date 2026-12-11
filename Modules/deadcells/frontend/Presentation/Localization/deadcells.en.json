@@ -76,7 +76,7 @@
     "deadcells.section.progression": "Progression",
     "deadcells.metric.ammo": "Ammo",
     "deadcells.metric.scrollFragments": "Scroll Fragments",
-    "deadcells.metric.levelTime": "Time in this level",
+    "deadcells.metric.levelTime": "Run time (seconds)",
     "deadcells.metric.activeBossCells": "Active Boss Cells",
     "deadcells.metric.bossStemCells": "Boss Stem Cells",
     "deadcells.metric.forgeLevel": "Forge Level",

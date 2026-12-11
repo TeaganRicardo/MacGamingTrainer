@@ -15,6 +15,8 @@ from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
 from core.reply_target import ScopedReply, observation_target
 
+from .editor import make_settings_editor
+
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -67,6 +69,7 @@ class DeadCellsAdapter(GameAdapter):
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
         self._live_levels = {}
+        self.save_workspaces = make_settings_editor(lambda: self.save_service)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
             schema_version=_PROFILE_SCHEMA_VERSION,
@@ -126,6 +129,11 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
+        if command.startswith('save_editor_'):
+            try:
+                return self.dispatch_save_editor(command, params)
+            except ValueError as error:
+                raise _invalid_value() from error
         if command.startswith('live_'):
             return self._live_command(command, params)
         if command == 'workshop_catalog':
@@ -237,11 +245,11 @@ class DeadCellsAdapter(GameAdapter):
     def _export_workshop(params):
         from .workshop import WorkshopError, export
 
-        source, destination, health = (params.get(key) for key in ('source', 'destination', 'health'))
-        if not isinstance(source, str) or not isinstance(destination, str) or type(health) not in (int, float):
+        source, destination, changes = (params.get(key) for key in ('source', 'destination', 'changes'))
+        if not isinstance(source, str) or not isinstance(destination, str) or not isinstance(changes, dict):
             raise _invalid_value()
         try:
-            return export(Path(source), Path(destination), {'health': health})
+            return export(Path(source), Path(destination), changes)
         except (WorkshopError, OSError) as error:
             raise AdapterError(
                 'workshop_export_failed', 'deadcells.workshop.exportFailed', diagnostic=str(error)

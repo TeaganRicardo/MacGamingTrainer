@@ -140,15 +140,14 @@ struct DeadCellsGameModule: TrainerGameModule {
                 enabled: canStartBackendAction,
                 action: model.openDiagnostics
             ),
-            // Planned: no save codec exists yet, so the entry stays disabled.
-            // Search gives its reason.
             saveEditor: .init(
-                id: DeadCellsPlannedFunctions.saveEditor.id,
-                title: localization.string(DeadCellsPlannedFunctions.saveEditor.titleKey),
-                icon: DeadCellsPlannedFunctions.saveEditor.icon,
-                enabled: { false },
-                action: {}
-            ),
+                id: "saveEditor", title: localization.string("deadcells.saveEditor.title"),
+                icon: TrainerSemanticIcon.Tool.saveEditor, enabled: canStartBackendAction
+            ) {
+                toolWindows.open("deadcells-save-editor", localization.string("deadcells.saveEditor.title")) {
+                    model.makeSettingsEditor()
+                }
+            },
             additionalMaintenance: [.init(
                 id: "workshop",
                 title: localization.string("deadcells.workshop.title"),
@@ -156,12 +155,17 @@ struct DeadCellsGameModule: TrainerGameModule {
                 enabled: canStartBackendAction
             ) {
                 toolWindows.open("deadcells-workshop", localization.string("deadcells.workshop.title")) {
-                    TrainerToolWindowContent(canClose: { !model.workshopExportBusy }) {
-                        DeadCellsWorkshopWindow(model: model)
+                    let export = DeadCellsWorkshopWindowState(model: model)
+                    return TrainerToolWindowContent(canClose: { !export.busy }) {
+                        DeadCellsWorkshopWindow(state: export)
                     }
                 }
             }]
         )
+    }
+
+    static var managedBackupEditor: (@MainActor (DeadCellsModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
+        { model, snapshot in model.makeSettingsEditor(snapshotID: snapshot.id) }
     }
 
     // A module owns its own key namespace and resolves its packaged string

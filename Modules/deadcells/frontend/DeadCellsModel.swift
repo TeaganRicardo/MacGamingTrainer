@@ -275,7 +275,7 @@ final class DeadCellsModel: TrainerHostModel {
         workshopExportBusy = true
         workshopExportReceipt = nil
         workshopExportFailure = nil
-        send(.exportWorkshop(source: source, destination: destination, health: health),
+        send(.exportWorkshop(source: source, destination: destination, changes: ["health": health]),
              operation: "deadcells.workshop.title", announceSuccess: false,
              reply: { [weak self] reply in
                 if reply.success, let folder = reply.result?["folder"] as? String {
