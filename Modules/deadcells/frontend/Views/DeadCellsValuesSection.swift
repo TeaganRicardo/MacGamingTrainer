@@ -1,22 +1,47 @@
+import Foundation
 import SwiftUI
 import TrainerCore
 
-/// Values: Health, Cells, Gold and Health Flask always show; the Scroll of
-/// Power stats, Curse, Malaise, Ammo, Scroll Fragments, Time in this level,
-/// Active Boss Cells (read-only) and the multipliers sit under Expand. The module
-/// cannot reach the game, so every card stays mounted, shows "—" and cannot be
-/// edited or locked. Each field explains why on hover, with the same reason as
-/// its search result.
 struct DeadCellsValuesSection: View {
+    private enum LiveField: String, CaseIterable {
+        case life, maxLife, cells, money, healings, brutalityTier, tacticTier, survivalTier
+        case curseCounter, heroInfection, gameTimeS
+
+        var bounds: ClosedRange<Double>? {
+            switch self {
+            case .life: 1 ... 99_999_999
+            case .cells, .curseCounter: 0 ... 99_999
+            case .money: 0 ... 99_999_999
+            case .healings: 0 ... 99
+            case .brutalityTier, .tacticTier, .survivalTier: 1 ... 75
+            case .heroInfection: 0 ... 500
+            case .maxLife, .gameTimeS: nil
+            }
+        }
+
+        func parse(_ raw: String) -> Double? {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let bounds, let value = Double(text), bounds.contains(value),
+                  self == .heroInfection || Int(exactly: value) != nil else { return nil }
+            return value
+        }
+    }
+
     private enum Field: Hashable {
-        case healthCurrent, healthMax
-        case value(String)
+        case live(LiveField), planned(String)
+    }
+
+    private struct RunOwner: Equatable {
+        let pid: Int32
+        let runID: Int
     }
 
     @Bindable var model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var focusedField: Field?
+    @State private var drafts = TrainerObservedDrafts<Field>()
+    @State private var draftGeneration: UInt64 = 0
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.values
@@ -36,45 +61,63 @@ struct DeadCellsValuesSection: View {
             }
         }
         .trainerSectionTarget(section.id)
+        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
+        .environment(\.trainerDraftGeneration, draftGeneration)
+        .onChange(of: runOwner) {
+            focusedField = nil
+            drafts.reset(to: observedDrafts)
+            draftGeneration &+= 1
+        }
     }
 
     @ViewBuilder
     private var primaryValues: some View {
         let planned = DeadCellsPlannedFunctions.self
-        TrainerVitalMetricCard(
-            title: text(planned.health.titleKey),
-            icon: planned.health.icon,
+        healthCard
+        amountCard(planned.cells, field: .cells, tint: theme.accent)
+        amountCard(planned.gold, field: .money, tint: theme.metricTint(.currency))
+        amountCard(planned.flasks, field: .healings, tint: theme.metricTint(.recovery))
+    }
+
+    private var healthCard: some View {
+        let function = DeadCellsPlannedFunctions.health
+        let owner = runOwner
+        let locked = model.liveReady && model.infiniteHealthEnabled
+        return TrainerVitalMetricCard(
+            title: text(function.titleKey),
+            icon: function.icon,
             tint: theme.metricTint(.vitality),
-            current: .constant(""),
-            maximum: .constant(""),
+            current: draft(.life),
+            maximum: .constant(observedText(.maxLife)),
             focus: $focusedField,
-            currentField: .healthCurrent,
-            maximumField: .healthMax,
-            locked: false,
-            editable: false,
-            maximumFieldEnabled: false,
-            lockEditable: false,
-            currentObserved: false,
-            maximumObserved: false,
-            onLock: {}
+            currentField: .live(.life),
+            onCurrentCommit: completion(.life),
+            maximumField: .live(.maxLife),
+            locked: locked,
+            editable: canEdit(.life),
+            maximumEditable: false,
+            lockEditable: canEdit(.life) && model.live?.flag("lifeLock") != nil,
+            currentObserved: isObserved(.life),
+            maximumObserved: isObserved(.maxLife),
+            onLock: {
+                guard let owner, owner == runOwner, canEdit(.life) else { return }
+                model.setInfiniteHealth(!locked)
+            }
         )
-        .unavailable(planned.health, localization)
-        amountCard(planned.cells, tint: theme.accent)
-        amountCard(planned.gold, tint: theme.metricTint(.currency))
-        amountCard(planned.flasks, tint: theme.metricTint(.recovery))
+        .environment(\.trainerUnavailableFieldHelp, help(.life))
     }
 
     @ViewBuilder
     private var expandedValues: some View {
         let planned = DeadCellsPlannedFunctions.self
-        statCard(planned.brutality, tint: theme.metricTint(.impact))
-        statCard(planned.tactics, tint: theme.metricTint(.precision))
-        statCard(planned.survival, tint: theme.metricTint(.resistance))
-        counterCard(planned.curse, tint: theme.metricTint(.charge))
-        counterCard(planned.malaise, tint: theme.metricTint(.duration))
+        statCard(planned.brutality, field: .brutalityTier, tint: theme.metricTint(.impact))
+        statCard(planned.tactics, field: .tacticTier, tint: theme.metricTint(.precision))
+        statCard(planned.survival, field: .survivalTier, tint: theme.metricTint(.resistance))
+        counterCard(planned.curse, field: .curseCounter, tint: theme.metricTint(.charge))
+        counterCard(planned.malaise, field: .heroInfection, tint: theme.metricTint(.duration))
         counterCard(planned.ammo, tint: theme.metricTint(.reach))
         counterCard(planned.scrollFragments, tint: theme.metricTint(.economy))
-        counterCard(planned.levelTime, tint: theme.metricTint(.tempo))
+        counterCard(planned.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
         counterCard(planned.activeBossCells, tint: theme.metricTint(.stability))
         multiplierCard(planned.damageMultiplier, tint: theme.metricTint(.impact))
         multiplierCard(planned.cellsMultiplier, tint: theme.accent)
@@ -82,56 +125,61 @@ struct DeadCellsValuesSection: View {
         multiplierCard(planned.movementSpeed, tint: theme.metricTint(.mobility))
     }
 
-    private func amountCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {
+    private func amountCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
         TrainerAmountMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
             tint: tint,
-            text: .constant(""),
+            text: draft(field),
             focus: $focusedField,
-            focusValue: .value(function.id),
+            focusValue: .live(field),
             locked: false,
-            editable: false,
-            lockEditable: false,
-            observed: false,
-            onLock: {}
+            editable: canEdit(field),
+            lockEnabled: false,
+            observed: isObserved(field),
+            onLock: {},
+            onCommit: completion(field)
         )
-        .unavailable(function, localization)
+        .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func statCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {
+    private func statCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
         TrainerStatMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
             tint: tint,
-            text: .constant(""),
+            text: draft(field),
             focus: $focusedField,
-            focusValue: .value(function.id),
+            focusValue: .live(field),
             suffix: "",
             locked: false,
             supported: true,
-            available: false,
-            editable: false,
+            available: isObserved(field),
+            editable: canEdit(field),
             lockEnabled: false,
-            observed: false,
-            onLock: {}
+            observed: isObserved(field),
+            onLock: {},
+            onCommit: completion(field)
         )
-        .unavailable(function, localization)
+        .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func counterCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {
+    private func counterCard(_ function: DeadCellsPlannedFunction, field: LiveField? = nil,
+                             tint: Color) -> some View {
         TrainerCounterMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
             tint: tint,
-            text: .constant(""),
+            text: field.map(draft) ?? .constant(""),
             focus: $focusedField,
-            focusValue: .value(function.id),
+            focusValue: field.map(Field.live) ?? .planned(function.id),
             detail: nil,
-            editable: false,
-            observed: false
+            onCommit: field.map(completion) ?? { $0.text },
+            editable: field.map(canEdit) ?? false,
+            observed: field.map(isObserved) ?? false
         )
-        .unavailable(function, localization)
+        .environment(\.trainerUnavailableFieldHelp,
+                     field == nil ? text("deadcells.status.notImplemented") : field.flatMap(help))
     }
 
     private func multiplierCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {
@@ -141,21 +189,58 @@ struct DeadCellsValuesSection: View {
             tint: tint,
             text: .constant(""),
             focus: $focusedField,
-            focusValue: .value(function.id),
+            focusValue: .planned(function.id),
             suffix: "×",
             editable: false
         )
-        .unavailable(function, localization)
+        .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
     }
 
-    private func text(_ key: String) -> String {
-        localization.string(key)
+    private var runOwner: RunOwner? {
+        guard model.liveReady, let pid = model.live?.pid, let runID = model.live?.runId else { return nil }
+        return RunOwner(pid: pid, runID: runID)
     }
-}
 
-private extension View {
-    /// The hover reason a disabled field gives, the same as its search result.
-    func unavailable(_ function: DeadCellsPlannedFunction, _ localization: TrainerLocalizationStore) -> some View {
-        environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
+    private var observedDrafts: [Field: String] {
+        Dictionary(uniqueKeysWithValues: LiveField.allCases.map { (.live($0), observedText($0)) })
     }
+
+    private func observedText(_ field: LiveField) -> String {
+        guard let value = model.liveValue(field.rawValue) else { return "" }
+        return value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never)
+            .precision(.fractionLength(0 ... 2)))
+    }
+
+    private func isObserved(_ field: LiveField) -> Bool {
+        model.liveValue(field.rawValue) != nil
+    }
+
+    private func canEdit(_ field: LiveField) -> Bool {
+        field.bounds != nil && model.liveValueUnavailableReason(field.rawValue) == nil
+    }
+
+    private func help(_ field: LiveField) -> String? {
+        model.liveValueUnavailableReason(field.rawValue).map { localization.string($0) }
+    }
+
+    private func draft(_ field: LiveField) -> Binding<String> {
+        $drafts.binding(.live(field), default: observedText(field))
+    }
+
+    private func completion(_ field: LiveField) -> (TrainerTextField.Completion) -> String {
+        let owner = runOwner
+        return { input in
+            let current = observedText(field)
+            guard input.changed, owner == runOwner, canEdit(field) else { return current }
+            guard let value = field.parse(input.text) else {
+                return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
+            }
+            if value != model.liveValue(field.rawValue) {
+                model.setLiveValue(field.rawValue, value: value)
+            }
+            return current
+        }
+    }
+
+    private func text(_ key: String) -> String { localization.string(key) }
 }
