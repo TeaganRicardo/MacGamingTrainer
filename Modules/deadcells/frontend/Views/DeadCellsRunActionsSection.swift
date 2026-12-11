@@ -4,6 +4,7 @@ import TrainerCore
 /// In-run toggles and one-shot actions.
 struct DeadCellsRunActionsSection: View {
     let model: DeadCellsModel
+    @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
@@ -19,8 +20,8 @@ struct DeadCellsRunActionsSection: View {
             .trainerGroupedRows()
             VStack(spacing: 1) {
                 DeadCellsPlannedActionRow(model: model, function: planned.refillFlasks)
-                DeadCellsPlannedActionRow(model: model, function: planned.liftCurse)
-                DeadCellsPlannedActionRow(model: model, function: planned.clearMalaise)
+                liveActionRow(planned.liftCurse)
+                liveActionRow(planned.clearMalaise)
                 // Choose a stat, then add one Scroll of Power to it.
                 DeadCellsPlannedActionRow(model: model, function: planned.addScroll) {
                     DeadCellsPlannedPicker(
@@ -31,21 +32,73 @@ struct DeadCellsRunActionsSection: View {
                         reason: localization.string(planned.addScroll.reason)
                     )
                 }
-                DeadCellsPlannedActionRow(model: model, function: planned.revealMap)
+                liveActionRow(planned.revealMap)
                 DeadCellsPlannedActionRow(model: model, function: planned.refreshShop)
-                DeadCellsPlannedActionRow(model: model, function: planned.teleportToExit) {
-                    DeadCellsPlannedPicker(
-                        labelKey: "deadcells.feature.teleportToExit.exit",
-                        identifier: "teleportToExit.exit",
-                        role: .rowAction,
-                        reason: localization.string(planned.teleportToExit.reason),
-                        emptyTitle: "—"
-                    )
+                liveActionRow(planned.teleportToExit, layout: .pickerAction) {
+                    exitPicker
                 }
             }
-            .trainerShortcutBadgeLane(planned.runActions.map(DeadCellsShortcutStore.plannedShortcutText))
+            .trainerShortcutBadgeLane(planned.runActions.map(shortcutText))
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
+    }
+
+    private func shortcutText(_ function: DeadCellsPlannedFunction) -> String? {
+        switch function.id {
+        case DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
+             DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.teleportToExit.id:
+            model.runShortcutText(function.id)
+        default:
+            DeadCellsShortcutStore.plannedShortcutText(function)
+        }
+    }
+
+    private func liveActionRow(_ function: DeadCellsPlannedFunction) -> some View {
+        liveActionRow(function, layout: .natural) { EmptyView() }
+    }
+
+    private func liveActionRow<Picker: View>(
+        _ function: DeadCellsPlannedFunction,
+        layout: TrainerLabeledControlLayout,
+        @ViewBuilder picker: () -> Picker
+    ) -> some View {
+        let unavailable = model.runActionUnavailableReason(function.id).map { localization.string($0) }
+        return TrainerLabeledControlRow(
+            title: localization.string(function.titleKey),
+            icon: function.icon,
+            tint: unavailable == nil ? theme.accent : theme.inactive,
+            emphasized: false,
+            helpText: unavailable ?? "",
+            layout: layout
+        ) {
+            picker()
+            TrainerShortcutBadgeSlot(text: model.runShortcutText(function.id))
+            TrainerSecondaryActionButton(
+                title: localization.string(function.titleKey + ".action"),
+                enabled: unavailable == nil,
+                helpText: unavailable,
+                accessibilityLabel: localization.string(function.titleKey)
+            ) {
+                model.performRunShortcut(function.id)
+            }
+            .accessibilityIdentifier("deadcells.\(function.id).action")
+        }
+    }
+
+    private var exitPicker: some View {
+        let exits = model.liveExits
+        let selection = model.selectedLiveExitID
+        return TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: exits.first { $0.id == selection }?.title ?? "—"),
+            entries: exits.map { exit in
+                .item(id: exit.id, label: TrainerPopupLabel(primary: exit.title), selected: exit.id == selection)
+            },
+            accessibilityLabel: localization.string("deadcells.feature.teleportToExit.exit"),
+            accessibilityIdentifier: "deadcells.teleportToExit.exit"
+        ) { id in
+            model.selectedLiveExitID = id
+        }
+        .trainerPicker(.rowAction, state: exits.isEmpty ? .unavailable : .interactive)
     }
 }
