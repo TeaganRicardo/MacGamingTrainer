@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from core.adapter import AdapterError  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REMOVE_MUTATION, REQUEST_HEADER,
-    SESSION_PLACEHOLDER, TAKE_EXIT,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REFILL_FLASKS,
+    REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER, TAKE_EXIT,
 )
 
 
@@ -42,6 +42,10 @@ class GameFixture:
         self.affixes = []
         self.money = 7
         self.apply_money = False
+        self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
+        self.flasks = 1
+        self.flask_capacity = 3
+        self.heal_skill = True
 
     def poll(self):
         path = self.directory / "request"
@@ -56,6 +60,13 @@ class GameFixture:
                     self.operations.append((operation, value))
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = value
+                    if operation == ADD_SCROLL:
+                        self.tiers[tuple(SCROLL_ITEMS)[value]] += 1
+                        outcome = "ok"
+                    if operation == REFILL_FLASKS:
+                        outcome = "ok" if self.heal_skill else "blocked"
+                        if self.heal_skill:
+                            self.flasks = max(self.flasks, self.flask_capacity)
                     if operation == ADD_MUTATION:
                         self.mutations.append(identifier)
                         outcome = "ok"
@@ -77,6 +88,8 @@ class GameFixture:
                 observations = [
                     self.malaise if field.name == "heroInfection" else
                     str(self.money) if field.name == "money" else
+                    str(self.tiers[field.name]) if field.name in self.tiers else
+                    str(self.flasks) if field.name == "healings" else
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
@@ -158,6 +171,11 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(initial_money, 7)
                 receipt = session.change("money", 723)
                 self.assertEqual(next(row["value"] for row in receipt["rows"] if row["id"] == "money"), 723)
+                session.add_scroll("survival")
+                scroll = session.add_scroll("survival")
+                self.assertEqual(next(row["value"] for row in scroll["rows"] if row["id"] == "survivalTier"), 3)
+                refill = session.refill_flasks()
+                self.assertEqual(next(row["value"] for row in refill["rows"] if row["id"] == "healings"), 3)
                 self.assertEqual(original.read_bytes(), b"the base asset")
                 self.assertEqual(executable.read_bytes(), b"placeholder executable")
             finally:
@@ -166,6 +184,39 @@ class DeadCellsLiveTests(unittest.TestCase):
                     process.wait(timeout=5)
                 session.close()
             self.assertFalse(mailbox.exists())
+
+
+    def test_scroll_uses_a_separate_request_for_each_press_and_only_the_selected_stat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            session.state()
+            for stat in ("tactics", "tactics", "brutality", "survival"):
+                value = session.add_scroll(stat)
+            tiers = {row["id"]: (row["value"], row["editable"]) for row in value["rows"] if row["id"] in SCROLL_ITEMS}
+            self.assertEqual(tiers, {"tacticTier": (3, False), "brutalityTier": (2, False), "survivalTier": (2, False)})
+            self.assertEqual(game.operations, [(0, 0), (ADD_SCROLL, 1), (ADD_SCROLL, 1), (ADD_SCROLL, 0), (ADD_SCROLL, 2)])
+
+    def test_refill_uses_reported_capacity_and_refuses_when_no_skill_is_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            session.state()
+            game.flask_capacity = 5
+            receipt = session.refill_flasks()
+            self.assertEqual(next(row["value"] for row in receipt["rows"] if row["id"] == "healings"), 5)
+            game.heal_skill = False
+            with self.assertRaises(AdapterError) as error:
+                session.refill_flasks()
+            self.assertEqual(error.exception.code, "blocked")
+            self.assertEqual(game.flasks, 5)
+            self.assertEqual(game.operations, [(0, 0), (REFILL_FLASKS, 0), (REFILL_FLASKS, 0)])
 
     def test_live_asset_uses_the_declared_base_and_session(self):
         original = b"fixture"

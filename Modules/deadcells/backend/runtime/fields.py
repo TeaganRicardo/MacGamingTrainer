@@ -41,6 +41,13 @@ def integer(category, name, maximum, minimum=0):
     return RuntimeField(category, name, 'integer', minimum, maximum)
 
 
+SCROLL_ITEMS = {
+    'brutalityTier': 'BrutalityUp',
+    'tacticTier': 'TacticUp',
+    'survivalTier': 'SurvivalUp',
+}
+SCROLL_STATS = {'brutality': 'brutalityTier', 'tactics': 'tacticTier', 'survival': 'survivalTier'}
+
 # Ordering and numerical bounds are part of the existing versioned overlay.
 FIELDS = (
     integer('resources', 'money', 99_999_999),
@@ -61,7 +68,9 @@ FIELDS = (
 )
 
 EDITABLE = {
-    field.name: (index, field) for index, field in enumerate(FIELDS, 1) if field.name not in {'maxLife', 'gameTimeS'}
+    field.name: (index, field)
+    for index, field in enumerate(FIELDS, 1)
+    if field.name not in {'maxLife', 'gameTimeS', *SCROLL_ITEMS}
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
@@ -78,6 +87,8 @@ SPAWN_ENEMY = 107
 TAKE_EXIT = 108
 AFFIX_OPTIONS = 109
 CLEAR_ROOM = 110
+ADD_SCROLL = 111
+REFILL_FLASKS = 112
 EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100

@@ -22,6 +22,7 @@ from core.target_probe import target_process_running
 from .fields import (
     ADD_AFFIX,
     ADD_MUTATION,
+    ADD_SCROLL,
     AFFIX_OPTIONS,
     CLEAR_ROOM,
     DECIMAL_SCALE,
@@ -29,11 +30,14 @@ from .fields import (
     EDITABLE,
     EQUIPMENT_SLOTS,
     FIELDS,
+    REFILL_FLASKS,
     REMOVE_AFFIX,
     REMOVE_MUTATION,
     REPLY_SECONDS,
     REQUEST_HEADER,
     REVEAL_MAP,
+    SCROLL_ITEMS,
+    SCROLL_STATS,
     SESSION_PLACEHOLDER,
     SPAWN_ENEMY,
     SPAWN_EQUIPMENT,
@@ -245,6 +249,17 @@ class DeadCellsLiveSession:
         if type(run_id) is not int or self.run_id != run_id:
             raise _error("stale_run", "staleRun")
         return self.observed
+
+    def add_scroll(self, stat):
+        self._require_ready()
+        field = SCROLL_STATS[stat]
+        state, _ = self._attempt(ADD_SCROLL, tuple(SCROLL_ITEMS).index(field), b"")
+        return state
+
+    def refill_flasks(self):
+        self._require_ready()
+        state, _ = self._attempt(REFILL_FLASKS, 0, b"")
+        return state
 
     def mutation(self, action, identifier):
         self._require_ready()

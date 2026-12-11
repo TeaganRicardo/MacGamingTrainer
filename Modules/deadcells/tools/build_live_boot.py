@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS,
-    REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
+    REFILL_FLASKS, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
     TAKE_EXIT,
 )
 
@@ -209,7 +209,7 @@ class LiveUpdate:
 
     def refresh_inventory(self, game, hero, is_mutation=False):
         self.call(1961, hero)  # Hero.computeTiers
-        hud = self.get(game, "hud")
+        hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
         no_hud = self.emit("JNull", reg=hud, offset=0)
         if is_mutation:
             self.call(2173, hero)  # Hero.hudUpdatePerkStock
@@ -357,7 +357,7 @@ class LiveUpdate:
             end.append(self.emit("JTrue", cond=cinematic, offset=0))
             end.append(self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0))
             if action == REVEAL_MAP:
-                hud = self.get(game, "hud")
+                hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
                 end.append(self.emit("JNull", reg=hud, offset=0))
                 minimap = self.get(hud, "minimap")
                 end.append(self.emit("JNull", reg=minimap, offset=0))
@@ -442,7 +442,65 @@ class LiveUpdate:
         for jump in (unchanged, increased):
             self.jump_to(jump, len(self.instructions))
 
-    def apply_field(self, name, value, hero, data, has_infection):
+    def base_tier(self, inventory, scroll):
+        count = self.call(448, inventory, scroll)  # Inventory.countItemKind
+        tier = self.register(3)
+        self.emit("Add", dst=tier, a=count, b=self.constant(1))
+        return tier
+
+    def enabled_heal_skill(self, hero):
+        manager = self.get(hero, "mainSkillsManager")
+        heal_class = self.read_global(3302, "tool.mainSkills.$Heal")
+        skill = self.call(4719, manager, heal_class)  # HeroMainSkillsManager.getEnabledMainSkill
+        heal = self.register("tool.mainSkills.Heal")
+        self.emit("UnsafeCast", dst=heal, src=skill)
+        return heal
+
+    def observe_healings(self, heal):
+        count = self.constant(0)
+        disabled = self.emit("JNull", reg=heal, offset=0)
+        self.emit("Mov", dst=count, src=self.call(13794, heal))  # Heal.get_healings
+        self.jump_to(disabled, len(self.instructions))
+        return count
+
+    def use_scroll(self, operation, argument, hero, inventory, data, hud, outcome):
+        other = self.emit("JNotEq", a=operation, b=self.constant(ADD_SCROLL), offset=0)
+        for index, kind in enumerate(SCROLL_ITEMS.values()):
+            different = self.emit("JNotEq", a=argument, b=self.constant(index), offset=0)
+            wanted = self.literal(kind)
+            before = self.base_tier(inventory, wanted)
+            item = self.call(552, wanted, self.none(552, 1))  # InventItem.fromItem
+            self.call(422, inventory, item)  # Inventory.add
+            after = self.base_tier(inventory, wanted)
+            self.emit("Incr", dst=before)
+            no_change = self.emit("JNotEq", a=after, b=before, offset=0)
+            # The game executes these same stages when a tier is chosen in the
+            # native scroll picker, without needing a temporary world pickup.
+            no_hud = self.emit("JNull", reg=hud, offset=0)
+            self.call(2171, hero, item, self.call(749, hero), self.call(750, hero))  # Hero.hudOnItemPick
+            self.jump_to(no_hud, len(self.instructions))
+            self.call(1961, hero)  # Hero.computeTiers (including max health)
+            self.call(589, self.get(data, "tierDistribution"), wanted, self.none(589, 2))
+            self.emit("Mov", dst=outcome, src=self.literal("ok"))
+            self.jump_to(no_change, len(self.instructions))
+            self.jump_to(different, len(self.instructions))
+        self.jump_to(other, len(self.instructions))
+
+    def refill_flasks(self, operation, heal, hud, outcome):
+        other = self.emit("JNotEq", a=operation, b=self.constant(REFILL_FLASKS), offset=0)
+        disabled = self.emit("JNull", reg=heal, offset=0)
+        no_hud = self.emit("JNull", reg=hud, offset=0)
+        capacity = self.call(13796, heal)  # Heal.get_maxHealings
+        no_capacity = self.emit("JSGte", a=self.constant(0), b=capacity, offset=0)
+        full = self.emit("JSGte", a=self.call(13794, heal), b=capacity, offset=0)
+        self.call(13807, heal)  # Base Heal.onFountainRefill fills flask and updates HUD only.
+        self.jump_to(full, len(self.instructions))
+        still_low = self.emit("JSLt", a=self.call(13794, heal), b=capacity, offset=0)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in (other, disabled, no_hud, no_capacity, still_low):
+            self.jump_to(jump, len(self.instructions))
+
+    def apply_field(self, name, value, hero, data, heal, hud, has_infection):
         if name in ("money", "cells", "debt"):
             method = {"money": 1976, "cells": 1982, "debt": 1979}[name]
             current = self.get(hero if name == "cells" else data, name)
@@ -459,10 +517,13 @@ class LiveUpdate:
             disabled = self.emit("JFalse", cond=has_infection, offset=0)
             self.call(1944, hero, self.decimal(value), self.none(1944, 2))  # Hero.setInfection
             self.jump_to(disabled, len(self.instructions))
-        elif name in ("healings", "brutalityTier", "tacticTier", "survivalTier"):
-            self.emit("SetField", obj=data, field=self.field(data, name)[0], src=value)
-            if name != "healings":
-                self.call(1961, hero)  # Recompute tiers with the equipment's bonuses.
+        elif name == "healings":
+            disabled = self.emit("JNull", reg=heal, offset=0)
+            count = self.call(13795, heal, value)  # Heal.set_healings
+            no_hud = self.emit("JNull", reg=hud, offset=0)
+            self.call(5327, hud, count, self.call(13796, heal))
+            self.jump_to(no_hud, len(self.instructions))
+            self.jump_to(disabled, len(self.instructions))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
         elif name == "lifeLock":
@@ -519,9 +580,11 @@ class LiveUpdate:
         self.emit("Mov", dst=operation, src=self.constant(0))
         self.jump_to(same_run, len(self.instructions))
 
+        heal = self.enabled_heal_skill(hero)
+        hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
-            self.apply_field(name, argument, hero, data, has_infection)
+            self.apply_field(name, argument, hero, data, heal, hud, has_infection)
             self.jump_to(next_action, len(self.instructions))
 
         identifier = self.register("String")
@@ -538,6 +601,8 @@ class LiveUpdate:
         self.disable_effects(operation, data)
         spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
         outcome, detail = self.literal("blocked"), self.literal("-")
+        self.use_scroll(operation, argument, hero, inventory, data, hud, outcome)
+        self.refill_flasks(operation, heal, hud, outcome)
         slots = self.observe_equipment(inventory, sequence)
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, slots, argument, expected_target,
@@ -553,6 +618,10 @@ class LiveUpdate:
                 disabled = self.emit("JFalse", cond=has_infection, offset=0)
                 self.emit("Mov", dst=observed, src=self.as_string(self.get(data, field.name)))
                 self.jump_to(disabled, len(self.instructions))
+            elif field.name in SCROLL_ITEMS:
+                observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
+            elif field.name == "healings":
+                observed = self.as_string(self.observe_healings(heal))
             elif field.name == "lifeLock":
                 observed = self.as_string(self.read_global(self.health_lock, 7))
             elif field.name == "gameSpeed":
