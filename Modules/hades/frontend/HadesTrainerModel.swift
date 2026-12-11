@@ -592,7 +592,7 @@ final class HadesTrainerModel: TrainerHostModel {
     func observedFeature(_ feature: HadesFeature) -> HadesFeatureValue? { featureState(feature).value }
     func isEnabled(_ feature: HadesFeature) -> Bool {
         let state = featureState(feature)
-        return state.pending?.enabled ?? state.value?.bool ?? false
+        return state.pending?.visible ?? state.value?.bool ?? false
     }
     func isActive(_ feature: HadesFeature) -> Bool { featureState(feature).active }
     func isDormant(_ feature: HadesFeature) -> Bool { featureState(feature).dormant }
@@ -734,8 +734,13 @@ final class HadesTrainerModel: TrainerHostModel {
             return
         }
         let requestID = UUID()
+        // The observed value stays in the feature state; a queued toggle only
+        // decides what the control shows until its own request settles.
         if feature.isToggle, let enabled = value as? Bool {
-            featureState(feature).pending = PendingFeatureIntent(requestID: requestID, enabled: enabled)
+            let state = featureState(feature)
+            var intents = state.pending ?? .init(acknowledged: isEnabled(feature))
+            intents.enqueue(.init(id: requestID, value: enabled))
+            state.pending = intents
         }
         let speedIntent = feature == .gameSpeed ? (value as? Double).map { (requestID, $0) } : nil
         send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key,
@@ -743,7 +748,9 @@ final class HadesTrainerModel: TrainerHostModel {
             // The reply has been projected; only this request's intent retires.
             if let self {
                 let state = self.featureState(feature)
-                if state.pending?.requestID == requestID { state.pending = nil }
+                if var intents = state.pending, intents.settle(requestID) {
+                    state.pending = intents.pending.isEmpty ? nil : intents
+                }
                 if feature == .gameSpeed,
                    let index = self.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == requestID }) {
                     self.pendingGameSpeedIntents.remove(at: index)
@@ -1810,13 +1817,8 @@ private final class HadesFeatureState {
     var value: HadesFeatureValue?
     var active = false
     var dormant = false
-    /// An optimistic toggle is retired only by its own request.
-    var pending: PendingFeatureIntent?
-}
-
-private struct PendingFeatureIntent: Equatable {
-    let requestID: UUID
-    let enabled: Bool
+    /// Queued toggles; each request settles only its own entry.
+    var pending: TrainerDesiredIntents<Bool>?
 }
 
 private struct PendingGameSpeed: Equatable {
