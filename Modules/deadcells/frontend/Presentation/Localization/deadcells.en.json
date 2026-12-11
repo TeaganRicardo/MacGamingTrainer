@@ -362,7 +362,7 @@
     "deadcells.feature.oneHitKills.help": "Lethal direct weapon hits on ordinary enemies. Bosses, traps, and capped enemies retain stock rules.",
     "deadcells.feature.invisible.help": "Uses native invisibility and resumes after the game’s normal reveal cooldown.",
     "deadcells.feature.reforge.help": "Reroll the selected eligible equipment’s modifiers without spending gold or changing quality.",
-    "deadcells.feature.rapidFire.help": "Halves the recovery between shots from an equipped Marksman’s Bow or Infantry Bow.",
+    "deadcells.feature.rapidFire.help": "Halves automatic recovery for the equipped Marksman’s Bow, Infantry Bow, Ice Bow, Hokuto’s Bow, Magic Bow or Alchemic Carbine. Charge time and active skill cooldowns stay unchanged.",
     "deadcells.feature.resetMutations.help": "Open the game’s Mutation menu. The usual gold cost and mutation exceptions apply.",
     "deadcells.live.mutationResetUnavailable": "Open the game’s Mutation menu and check that a reset is available.",
     "deadcells.feature.infiniteGold.help": "Take items from normal shops without spending gold. Other gold costs are unchanged.",

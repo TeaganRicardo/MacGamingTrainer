@@ -1,9 +1,12 @@
-"""Shorten only the ordinary automatic recovery of an equipped Infantry or Sniper Bow."""
+"""Shorten only the ordinary automatic recovery of verified ranged weapons."""
 
 BOW_RECOVERY_ACTION = 129
 OLD_SKILL_EXECUTE = 1505
 _INSERT = 22
 _AUTO_COOLDOWN_BRANCH = 19
+# Stock attacks with positive automatic cooldown longer than control lock:
+# Alchemic Carbine, Infantry Bow, Ice Bow, Marksman's Bow, Magic Bow, Hokuto's Bow.
+_WEAPON_CLASSES = ((15723, 3848), (15742, 3867), (15766, 3891), (15793, 3918), (15796, 3921), (15798, 3923))
 
 
 def _shape(operation):
@@ -19,14 +22,17 @@ def install_bow_recovery(code, encode, enabled_global: int) -> int:
             or _shape(function.ops[21]) != ("Call2", {"dst": 3, "fun": 1507, "arg0": 0, "arg1": 6})
             or _shape(function.ops[_INSERT]) != ("GetThis", {"dst": 7, "field": 44})
             or code.global_types[enabled_global].value != 7
+            or any(code.global_types[index].value != kind for index, kind in _WEAPON_CLASSES)
             or (code.floats[0].value, code.floats[1].value) != (0.5, 0.0)):
         raise ValueError("The native Dead Cells automatic weapon cooldown does not match.")
 
-    enabled, skill_class, skill, weapon, long_bow, infantry_bow, game_class, game, owner, hero, manager, item, current, duration, factor = range(
-        len(function.regs), len(function.regs) + 15
+    start = len(function.regs)
+    enabled, skill_class, skill, weapon, game_class, game, owner, hero, manager, item, current, duration, factor = range(
+        start, start + 13
     )
     instructions = []
     exits = []
+    eligible = []
 
     def emit(op, **operands):
         instructions.append((op, operands))
@@ -44,12 +50,13 @@ def install_bow_recovery(code, encode, enabled_global: int) -> int:
     skip("JFalse", cond=enabled)
     emit("SafeCast", dst=skill, src=0)
     emit("Field", dst=weapon, obj=skill, field=51)  # WeaponSkill.weapon
-    emit("GetGlobal", dst=long_bow, **{"global": 15793})  # Sniper Bow
-    emit("Call2", dst=enabled, fun=6007, arg0=weapon, arg1=long_bow)
-    emit("JTrue", cond=enabled, offset=3)
-    emit("GetGlobal", dst=infantry_bow, **{"global": 15742})
-    emit("Call2", dst=enabled, fun=6007, arg0=weapon, arg1=infantry_bow)
-    skip("JFalse", cond=enabled)
+    for slot, (index, _) in enumerate(_WEAPON_CLASSES, start + 13):
+        emit("GetGlobal", dst=slot, **{"global": index})
+        emit("Call2", dst=enabled, fun=6007, arg0=weapon, arg1=slot)
+        eligible.append(emit("JTrue", cond=enabled, offset=0))
+    skip("JAlways")
+    for branch in eligible:
+        instructions[branch][1]["offset"] = len(instructions) - branch - 1
 
     # The actively equipped native weapon instance must be the one firing;
     # a backpack/previously equipped bow or a non-player owner stays stock.
@@ -76,7 +83,7 @@ def install_bow_recovery(code, encode, enabled_global: int) -> int:
 
     register_type = type(function.regs[0])
     function.regs.extend(register_type(kind) for kind in (
-        7, 656, 21760, 322, 3918, 3867, 1013, 146, 323, 323, 343, 83, 322, 6, 6
+        7, 656, 21760, 322, 1013, 146, 323, 323, 343, 83, 322, 6, 6, *(kind for _, kind in _WEAPON_CLASSES)
     ))
     function.ops[_AUTO_COOLDOWN_BRANCH].df["offset"].value += len(instructions)
     function.ops[_INSERT:_INSERT] = [encode(op, args) for op, args in instructions]

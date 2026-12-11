@@ -9,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bow_recovery import OLD_SKILL_EXECUTE, install_bow_recovery  # noqa: E402
 
 
+RAPID_FIRE_CLASSES = {15723: 3848, 15742: 3867, 15766: 3891, 15793: 3918, 15796: 3921, 15798: 3923}
+
+
 class Operand:
     def __init__(self, value):
         self.value = value
@@ -28,9 +31,12 @@ def fixture():
         ops=stock, regs=[Operand(3) for _ in range(14)], nops=Operand(57),
         nregs=Operand(14), debuginfo=Operand([1] * 57),
     )
+    globals_ = [Operand(7)] + [Operand(-1) for _ in range(max(RAPID_FIRE_CLASSES))]
+    for index, kind in RAPID_FIRE_CLASSES.items():
+        globals_[index] = Operand(kind)
     return SimpleNamespace(
         fn=lambda index: {OLD_SKILL_EXECUTE: fn}[index], functions=[fn],
-        global_types=[Operand(7)], floats=[Operand(0.5), Operand(0.0)],
+        global_types=globals_, floats=[Operand(0.5), Operand(0.0)],
     ), fn
 
 
@@ -45,7 +51,7 @@ def run_shot(code, fn, *, weapon_class=15793, slot=0, enabled=True, from_player=
     skill = {21: 9.0, 22: recovery, 44: object(), 51: weapon,
              "class": 158 if is_weapon_skill else 0}
     regs = {0: skill, 4: automatic}
-    globals_ = {0: enabled, 158: 158, 15742: 15742, 15793: 15793,
+    globals_ = {0: enabled, 158: 158, **{index: index for index in RAPID_FIRE_CLASSES},
                 429: {5: {20: hero} if has_game else None}}
     pc = 19
     cooldowns = []
@@ -95,6 +101,8 @@ def run_shot(code, fn, *, weapon_class=15793, slot=0, enabled=True, from_player=
                 branch = regs[a["reg"]] is None
             elif op == "JNotEq":
                 branch = regs[a["a"]] is not regs[a["b"]]
+            elif op == "JAlways":
+                branch = True
             else:
                 assert op == "JNotLt"
                 branch = not (regs[a["a"]] < regs[a["b"]])
@@ -107,12 +115,12 @@ class BowRecoveryTests(unittest.TestCase):
         code, fn = fixture()
         assert install_bow_recovery(code, opcode, 0) == 0
         shot_callback = 20 + fn.ops[19].df["offset"].value
-        for bow in (15742, 15793):
+        for bow in RAPID_FIRE_CLASSES:
             for slot in (0, 1):
                 assert run_shot(code, fn, weapon_class=bow, slot=slot) == (9.0, 18.0, [21], shot_callback)
 
         for scenario in (
-            dict(enabled=False), dict(weapon_class=500), dict(slot=None), dict(stale=True),
+            dict(enabled=False), dict(weapon_class=15763), dict(weapon_class=500), dict(slot=None), dict(stale=True),
             dict(from_player=False), dict(is_weapon_skill=False), dict(has_game=False),
         ):
             assert run_shot(code, fn, **scenario) == (18.0, 18.0, [21], shot_callback)

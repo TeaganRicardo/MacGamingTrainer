@@ -396,7 +396,7 @@ final class DeadCellsModel: TrainerHostModel {
         let issue = liveToggleUnavailableReason(id)
         let armed = liveReady ? live?.flag(field) == true : desiredToggle(field)
         let itemIDs: [String] = switch id {
-        case "rapidFire": ["LongBow", "CloseCombatBow"]
+        case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
         case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow"]
         default: []
         }
