@@ -147,14 +147,30 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
         else:
             rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
 
-    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop, collector = numbers[
-        2 + len(FIELDS) :
-    ]
+    (
+        item,
+        level,
+        outcome,
+        detail,
+        biome,
+        scene,
+        remaining,
+        total,
+        revealed,
+        dlc,
+        mutations,
+        *equipment,
+        shop,
+        collector,
+    ) = numbers[2 + len(FIELDS) :]
     collector_selection = None
     if collector != "-":
         menu, blueprint, cost, invested, unlocked, available = collector.split(",")
         collector_selection = {
-            "menuID": int(menu), "id": blueprint, "cost": int(cost), "investedCells": int(invested),
+            "menuID": int(menu),
+            "id": blueprint,
+            "cost": int(cost),
+            "investedCells": int(invested),
             "unlocked": {"true": True, "false": False}[unlocked],
             "available": {"true": True, "false": False}[available],
         }
@@ -373,8 +389,10 @@ class DeadCellsLiveSession:
             raise _error("stale_profile", "staleProfile")
         selection = observed["collectorSelection"]
         if (
-            selection is None or type(menu_id) is not int
-            or menu_id != selection["menuID"] or identifier != selection["id"]
+            selection is None
+            or type(menu_id) is not int
+            or menu_id != selection["menuID"]
+            or identifier != selection["id"]
         ):
             raise _error("stale_scene", "staleScene")
         if not selection["available"]:
@@ -382,8 +400,12 @@ class DeadCellsLiveSession:
         state, detail = self._attempt(COLLECTOR_COMPLETE, profile_generation, identifier.encode("ascii"), menu_id)
         after = state["collectorSelection"]
         if (
-            after is None or after["id"] != identifier or after["menuID"] != menu_id
-            or not after["unlocked"] or after["investedCells"] != 0 or detail != identifier
+            after is None
+            or after["id"] != identifier
+            or after["menuID"] != menu_id
+            or not after["unlocked"]
+            or after["investedCells"] != 0
+            or detail != identifier
             or state["permanentRunes"]["profileGeneration"] != profile_generation
         ):
             self._unknown_outcome()

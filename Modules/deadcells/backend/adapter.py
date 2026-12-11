@@ -263,8 +263,9 @@ class DeadCellsAdapter(GameAdapter):
             identifier = params['id']
             if not isinstance(identifier, str) or identifier not in self._live_catalog.get('items', {}):
                 raise _invalid_value()
-            state = self.live.complete_collector_blueprint(params['runId'], params['profileGeneration'], params['menuID'],
-                                                           identifier)
+            state = self.live.complete_collector_blueprint(
+                params['runId'], params['profileGeneration'], params['menuID'], identifier
+            )
         elif command == 'live_affix':
             state = self._live_affix(params)
         elif command in {'live_outfit', 'live_head'}:
@@ -328,7 +329,8 @@ class DeadCellsAdapter(GameAdapter):
                     rune['choice'] = item_choices.get(rune['id'])
             if selected := state.get('collectorSelection'):
                 state['collectorSelection'] = {
-                    **selected, 'choice': self._live_catalog.get('items', {}).get(selected['id']),
+                    **selected,
+                    'choice': self._live_catalog.get('items', {}).get(selected['id']),
                 }
             state['replacementChoices'] = [
                 {k: item[k] for k in ('id', 'title', 'names', 'category')}

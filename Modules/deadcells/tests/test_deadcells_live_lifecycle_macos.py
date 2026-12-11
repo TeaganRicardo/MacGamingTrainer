@@ -121,7 +121,7 @@ class LifecycleFixture(DeadCellsAdapter):
 
 manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
 adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
-adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword"}}
+adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword", "names": {}}}
 adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:

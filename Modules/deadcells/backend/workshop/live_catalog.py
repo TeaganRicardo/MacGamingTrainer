@@ -103,7 +103,11 @@ def read_live_catalog(path: Path) -> dict:
             affixes[identifier] = _choice(identifier, label, names, groups[group], row.get("props"))
     heads = {row["item"]: items[row["item"]] for row in rows.get("customHead", ()) if row.get("item") in items}
     return {
-        "levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "equipment": equipment,
+        "levels": levels,
+        "items": items,
+        "mutations": mutations,
+        "affixes": affixes,
+        "equipment": equipment,
         "heads": heads,
     }
 
