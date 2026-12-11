@@ -805,7 +805,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     sectionID: management.id,
                     isAvailable: diagnosticsUnavailableKey == nil,
                     unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
-                    onNavigate: model.openDiagnostics
+                    // Search reveals the Management entry; the player opens the sheet.
+                    onNavigate: {}
                 ),
             ]
             let results = valueResults + cheatResults + managementResults

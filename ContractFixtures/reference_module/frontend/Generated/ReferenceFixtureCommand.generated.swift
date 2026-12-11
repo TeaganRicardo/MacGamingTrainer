@@ -14,9 +14,33 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
     case deleteProfile = "delete_profile"
     case diagnostics = "diagnostics"
     case fail = "fail"
+    case saveEditorInventory = "save_editor_inventory"
+    case saveEditorOpen = "save_editor_open"
+    case saveEditorTarget = "save_editor_target"
+    case saveEditorQuery = "save_editor_query"
+    case saveEditorDetail = "save_editor_detail"
+    case saveEditorStage = "save_editor_stage"
+    case saveEditorUnstage = "save_editor_unstage"
+    case saveEditorReview = "save_editor_review"
+    case saveEditorCancel = "save_editor_cancel"
+    case saveEditorApply = "save_editor_apply"
+    case saveEditorClose = "save_editor_close"
 
     var timeout: TimeInterval {
-        return 6.0
+        switch self {
+        case .saveEditorInventory: return 30.0
+        case .saveEditorOpen: return 35.0
+        case .saveEditorTarget: return 30.0
+        case .saveEditorQuery: return 30.0
+        case .saveEditorDetail: return 30.0
+        case .saveEditorStage: return 30.0
+        case .saveEditorUnstage: return 30.0
+        case .saveEditorReview: return 30.0
+        case .saveEditorCancel: return 30.0
+        case .saveEditorApply: return 30.0
+        case .saveEditorClose: return 30.0
+        default: return 6.0
+        }
     }
 
     var supportsOfflineIntent: Bool {
@@ -35,7 +59,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .fail: return false
+        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .fail, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
         default: return true
         }
     }

@@ -632,10 +632,10 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
     toggleItem.onNavigate()
     guard !model.busy, !model.enabled else { return false }
     diagItem.onNavigate()
-    return model.diagnosticsPresented
+    return !model.diagnosticsPresented && !model.busy
 }
 guard disconnectedSearchPassed, waitUntil(2.0, { !model.busy && !model.connected }) else {
-    fail("workbench search disagreed with offline controls or did not open diagnostics")
+    fail("workbench search disagreed with offline controls or opened a sheet")
 }
 
 model.setEnabled(true)
