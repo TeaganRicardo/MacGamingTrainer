@@ -221,6 +221,7 @@
     "deadcells.live.ready": "已连接当前局",
     "deadcells.field.lifeLock": "保持满血",
     "deadcells.field.gameSpeed": "游戏速度",
+    "deadcells.live.observationDelayed": "游戏状态更新延迟，当前显示上次确认的数值。",
     "deadcells.live.waitingForRun": "继续 Steam 存档后，局内修改会自动启用。",
     "deadcells.live.alreadyRunning": "请先退出 Dead Cells，再从这里启动实时修改。",
     "deadcells.live.installMissing": "找不到受支持的 Dead Cells Steam 安装。",

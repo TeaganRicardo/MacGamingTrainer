@@ -15,7 +15,7 @@ struct DeadCellsLiveChoice: Decodable, Equatable, Identifiable {
 
 /// A game-side reply, separate from the player's persisted desired settings.
 struct DeadCellsLiveObservation: Decodable, Equatable {
-    enum Phase: String, Decodable { case stopped, waiting, ready }
+    enum Phase: String, Decodable { case stopped, waiting, ready, stale }
 
     struct Encounter: Decodable, Equatable {
         let sceneId: Int

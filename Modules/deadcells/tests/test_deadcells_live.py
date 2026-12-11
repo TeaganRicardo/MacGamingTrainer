@@ -794,6 +794,45 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert game.operations[-1] == (DISABLE_EFFECTS, 0)
 
 
+    def test_one_missed_read_keeps_the_owned_run_and_does_not_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter._live_catalog = {}
+            adapter.desired = dict(DESIRED_DEFAULTS)
+            adapter.preferences_pending = False
+            initial = adapter._dispatch_live("live_state", {})["live"]
+            armed = adapter._dispatch_live("live_set", {"field": "oneHitKills", "value": True})["live"]
+            adapter.preferences_pending = True
+            game.accepting = False
+            with patch.object(live, "STATE_REPLY_SECONDS", 0.05):
+                missed = adapter._dispatch_live("live_state", {})
+            self.assertEqual(missed["live"], {
+                "phase": "stale", "pid": initial["pid"], "runId": initial["runId"], "rows": [],
+            })
+            self.assertTrue(missed["connected"])
+            self.assertEqual(missed.target, {"kind": "process", "pid": game.pid})
+            self.assertTrue(adapter.preferences_pending)
+            self.assertEqual(session.run_id, initial["runId"])
+            self.assertEqual(session.observed["rows"], armed["rows"])
+            self.assertTrue(game.one_hit)
+            self.assertEqual(game.operations, [(0, 0), (EDITABLE["oneHitKills"][0], 1)])
+
+            game.accepting = True
+            adapter.preferences_pending = False
+            resumed = adapter._dispatch_live("live_state", {})["live"]
+            self.assertEqual(resumed, armed)
+            with patch.object(game, "poll", return_value=0):
+                stopped = adapter._dispatch_live("live_state", {})
+            self.assertEqual(stopped["live"], {"phase": "stopped", "rows": []})
+            self.assertFalse(stopped["connected"])
+            self.assertIsNone(session.run_id)
+
     def test_prelaunch_preferences_replay_in_one_request_and_leave_action_values_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

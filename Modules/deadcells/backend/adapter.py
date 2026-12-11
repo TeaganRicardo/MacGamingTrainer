@@ -293,11 +293,12 @@ class DeadCellsAdapter(GameAdapter):
                 catalog = self._live_catalog.get('items', {})
                 outfits['current'] = catalog.get(outfits['currentID'])
                 outfits['choices'] = [catalog[key] for key in outfits.pop('choiceIDs') if key in catalog]
-        if ready:
-            target = observation_target(state.get('pid'))
+        connected = ready or state['phase'] == 'stale'
+        if connected:
+            target = observation_target(state['pid'])
         else:
             target = {'kind': 'independent' if command == 'live_launch' else 'observation'}
-        return ScopedReply({'live': state, 'connected': ready, 'desired': dict(self.desired)}, target)
+        return ScopedReply({'live': state, 'connected': connected, 'desired': dict(self.desired)}, target)
 
     def _exit_choices(self, state):
         from .workshop.live_catalog import exit_choices

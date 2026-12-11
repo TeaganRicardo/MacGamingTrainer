@@ -539,11 +539,15 @@ class DeadCellsLiveSession:
             time.sleep(0.025)
         if query:
             raise _error("runtime_unavailable", "waitingForRun")
-        self.run_id = None
-        self.observed = {}
         if changes_game:
             self._unknown_outcome()
-        return self._waiting() if self.process.poll() is None else {"phase": "stopped", "rows": []}
+        if self.process.poll() is not None:
+            self.close()
+            return {"phase": "stopped", "rows": []}
+        if self.run_id is not None:
+            # A read miss provides no evidence of a new run or disabled effects.
+            return {"phase": "stale", "pid": self.process.pid, "runId": self.run_id, "rows": []}
+        return self._waiting()
 
     def _unknown_outcome(self):
         self.run_id = None

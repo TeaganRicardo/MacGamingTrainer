@@ -219,6 +219,7 @@
     "deadcells.live.title": "Live Run",
     "deadcells.live.description": "Keep Steam running. Launch the game here and continue your usual save.",
     "deadcells.live.ready": "Live run connected",
+    "deadcells.live.observationDelayed": "Game status update delayed. Showing the last confirmed values.",
     "deadcells.live.waitingForRun": "Continue your Steam save to enable the run controls.",
     "deadcells.live.alreadyRunning": "Quit Dead Cells before launching with live controls.",
     "deadcells.live.installMissing": "The supported Dead Cells Steam installation could not be found.",

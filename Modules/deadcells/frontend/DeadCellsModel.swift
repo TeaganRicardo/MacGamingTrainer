@@ -729,6 +729,12 @@ final class DeadCellsModel: TrainerHostModel {
             let observation = try JSONDecoder().decode(DeadCellsLiveObservation.self, from: data)
             if let monitoredPID = target.processIdentifier, let observedPID = observation.pid,
                monitoredPID != observedPID { return }
+            if observation.phase == .stale {
+                guard let live, live.phase == .ready, observation.pid == live.pid,
+                      observation.runId == live.runId else { return }
+                runtimeIssue = .init(key: "deadcells.live.observationDelayed")
+                return
+            }
             runtimeIssue = nil
             if observation.phase == .stopped {
                 clearLiveObservation()

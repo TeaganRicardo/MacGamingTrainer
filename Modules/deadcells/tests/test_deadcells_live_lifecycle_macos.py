@@ -95,6 +95,12 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
+        elif command == "live_state" and (home / "miss-one-status").exists():
+            (home / "miss-one-status").unlink()
+            return ScopedReply(
+                {"live": {"phase": "stale", "pid": pid, "runId": 12, "rows": []}, "connected": True},
+                {"kind": "process", "pid": pid},
+            )
         elif command != "live_state":
             return super().dispatch(command, params, request_id)
         return ready()
@@ -155,6 +161,16 @@ wait("the Host should admit the launch-owned process and read one ready state") 
 precondition(monitor.targetObservation.processIdentifier == 1234)
 precondition(requests().first == "live_launch" && requests().contains("live_state"))
 precondition(model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
+
+try Data().write(to: home.appendingPathComponent("miss-one-status"))
+model.refreshFromHost()
+wait("a missed read reports delayed status") {
+    !model.busy && model.hostCurrentIssues.first?.text.key == "deadcells.live.observationDelayed"
+}
+precondition(model.liveReady && model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
+model.refreshFromHost()
+wait("a complete read clears the delayed status") { !model.busy && model.hostCurrentIssues.isEmpty }
+precondition(model.liveReady && model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
 
 let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode != "unknown" {
