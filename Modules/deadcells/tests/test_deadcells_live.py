@@ -50,6 +50,7 @@ class GameFixture:
         self.rune_grants = []
         self.progression = dict(bossStemCells=4, forgeInvestedPlus=88, forgeInvestedPlusPlus=26,
                                 forgeInvestedS=7, recyclingLevel=2, goldReservesLevel=3)
+        self.run_counters = dict(scrollFragments=3, activeBossCells=2)
         self.scene = 35
         self.biome = "PrisonStart"
         self.remaining_enemies = 23
@@ -265,6 +266,7 @@ class GameFixture:
                     str(self.money) if field.name == "money" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.progression[field.name]) if field.name in self.progression else
+                    str(self.run_counters[field.name]) if field.name in self.run_counters else
                     str(self.profile_generation) if field.name == "runeProfileGeneration" else
                     str(rune_fields[field.name]).lower() if field.name in rune_fields else
                     str(self.flasks) if field.name == "healings" else
@@ -1197,6 +1199,32 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert status_requests and all(request == (0, 0) for request in status_requests)
             assert game.operations == status_requests
 
+
+    def test_run_counters_report_stock_fragments_and_active_difficulty_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+
+            def counters():
+                rows = {row["id"]: row for row in session.state()["rows"]}
+                return {name: (rows[name]["value"], rows[name]["editable"]) for name in
+                        ("scrollFragments", "activeBossCells", "bossStemCells")}
+
+            assert counters() == {"scrollFragments": (3, False), "activeBossCells": (2, False),
+                                  "bossStemCells": (4, False)}
+
+            game.run_counters["scrollFragments"] = 0  # Native fourth pickup consumes the fragment inventory.
+            assert counters()["scrollFragments"] == (0, False)
+            game.run_id += 1
+            game.run_counters["activeBossCells"] = 0
+            assert counters() == {"scrollFragments": (0, False), "activeBossCells": (0, False),
+                                  "bossStemCells": (4, False)}
+            for field in game.run_counters:
+                with self.assertRaises(ValueError):
+                    session.change(field, 1)
+            assert game.operations == [(0, 0)] * 3
 
     def test_one_hit_flag_has_readback_and_disable_all(self):
         with tempfile.TemporaryDirectory() as directory:

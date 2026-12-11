@@ -99,6 +99,8 @@ FIELDS = (
     *PROGRESSION_FIELDS,
     *RUNE_STATE,
     integer('world', 'blueprintDropChance', 100, -1),
+    integer('world', 'scrollFragments', 2_147_483_647),
+    integer('world', 'activeBossCells', 5),
 )
 
 _EFFECT_OPERATIONS = {
@@ -118,7 +120,9 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE) and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
+    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE) and field.name not in {
+        'maxLife', 'gameTimeS', 'noMalaise', 'scrollFragments', 'activeBossCells', *SCROLL_ITEMS,
+    }
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")

@@ -95,6 +95,8 @@ func blueprintField() -> NSTextField? {
     host.layoutSubtreeIfNeeded()
     return fields(host).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
 }
+let fragmentsLabel = localization.string("deadcells.field.scrollFragments")
+let bossCellsLabel = localization.string("deadcells.field.activeBossCells")
 
 func fields(_ view: NSView) -> [NSTextField] {
     ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
@@ -140,6 +142,13 @@ check(field(maximumLabel)?.isEditable != true, "maximum health is editable")
 check(model.liveValue("heroInfection") == nil && field(malaiseLabel)?.isEnabled == false
         && field(malaiseLabel)?.stringValue == "",
       "absent Malaise rendered as an available numeric value")
+wait("live run counters did not render as observed, read-only values") {
+    field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == false
+        && field(bossCellsLabel)?.stringValue == "2" && field(bossCellsLabel)?.isEnabled == false
+}
+check(model.workbenchUnavailableReason(DeadCellsPlannedFunctions.scrollFragments) == nil
+        && model.workbenchUnavailableReason(DeadCellsPlannedFunctions.activeBossCells) == nil,
+      "search still treats the observed run counters as unavailable")
 _ = focus(field(goldLabel)!)
 finish()
 check(writes().isEmpty, "an unchanged Gold edit sent a write")
@@ -170,6 +179,7 @@ let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.app
 model.applyBackendPayload(["live": nextRun])
 wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
+        && field(fragmentsLabel)?.stringValue == "0" && field(bossCellsLabel)?.stringValue == "0"
 }
 finish()
 check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
@@ -189,7 +199,10 @@ def main() -> None:
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,
-                "rows": [{"id": field, "value": value} for field, value in (rows | {"money": money}).items()],
+                "rows": [{"id": field, "value": value} for field, value in (rows | {
+                    "money": money, "scrollFragments": 3 if run_id == 12 else 0,
+                    "activeBossCells": 2 if run_id == 12 else 0,
+                }).items()],
             }
             (folder / filename).write_text(json.dumps(state))
         swift = folder / "LiveValues.swift"

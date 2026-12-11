@@ -1432,6 +1432,11 @@ class LiveUpdate:
                 self.jump_to(disabled, len(self.instructions))
             elif field.name in SCROLL_ITEMS:
                 observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
+            elif field.name == "scrollFragments":
+                # Hero.applyItemPickEffect counts QuarterUp inventory items to open the native scroll picker.
+                observed = self.as_string(self.call(448, inventory, self.literal("QuarterUp")))
+            elif field.name == "activeBossCells":
+                observed = self.as_string(self.call(223, user))  # User.br_numActivated, including mode overrides.
             elif field.name == "healings":
                 observed = self.as_string(self.observe_healings(heal))
             elif field.name in self.feature_flags:

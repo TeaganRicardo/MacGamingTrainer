@@ -88,12 +88,12 @@ enum DeadCellsPlannedFunctions {
     static let curse = value("curse", "deadcells.metric.curse", DeadCellsIcon.curse)
     static let malaise = value("malaise", "deadcells.metric.malaise", DeadCellsIcon.malaise)
     static let ammo = value("ammo", "deadcells.metric.ammo", DeadCellsIcon.ammo)
-    static let scrollFragments = value("scrollFragments", "deadcells.metric.scrollFragments", DeadCellsIcon.scroll)
+    static let scrollFragments = value("scrollFragments", "deadcells.field.scrollFragments", DeadCellsIcon.scroll)
     static let levelTime = value("levelTime", "deadcells.metric.levelTime", TrainerSemanticIcon.Concept.timer)
     static let blueprintDropChance = value("blueprintDropChance", "deadcells.field.blueprintDropChance", DeadCellsIcon.blueprint)
     static let areaKills = value("areaKills", "deadcells.field.areaKills", TrainerSemanticIcon.Concept.impact)
     /// Read-only: difficulty is chosen before a run.
-    static let activeBossCells = value("activeBossCells", "deadcells.metric.activeBossCells",
+    static let activeBossCells = value("activeBossCells", "deadcells.field.activeBossCells",
                                        TrainerSemanticIcon.Concept.level)
     static let damageMultiplier = planned("damageMultiplier", .values, TrainerSemanticIcon.Concept.impact)
     static let cellsMultiplier = planned("cellsMultiplier", .values, TrainerSemanticIcon.Concept.item)

@@ -196,7 +196,7 @@ extension DeadCellsModel {
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
         case "blueprintDropChance":
             return desiredUnavailableReason
-        case "areaKills", "bossStemCells", "recyclingLevel", "goldReservesLevel":
+        case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":
             guard let runes = livePermanentRunes else { return liveValueUnavailableReason }
