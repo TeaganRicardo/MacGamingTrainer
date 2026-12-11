@@ -3,9 +3,10 @@
 BASE_CONSUME_AMMO = 1845
 BULLET_SHOOT_FROM_WEAPON = 1741
 DUAL_BOW_SHOOT = 35307
+BULLET_BLADE_EXECUTE = 35214
 
 _AMMO_CLASSES = (
-    (15735, 3860), (15742, 3867), (15757, 3882), (15763, 3888), (15766, 3891), (15778, 3903),
+    (15735, 3860), (15738, 3863), (15742, 3867), (15757, 3882), (15763, 3888), (15766, 3891), (15778, 3903),
     (15793, 3918), (15796, 3921), (15798, 3923), (15811, 3936), (15831, 3956), (15837, 3962), (15844, 3969),
 )
 
@@ -17,7 +18,7 @@ def _shape(operation):
     }
 
 
-def _insert_guard(function, encode, seam, enabled_global, weapon, *, classes=(), volley_exit=None):
+def _insert_guard(function, encode, seam, enabled_global, weapon, *, classes=(), volley_limit=None):
     start = len(function.regs)
     enabled, game_class, game, hero, owner, item, manager, current, count = range(start, start + 9)
     register_types = [7, 1013, 146, 323, 323, 83, 343, 322, 3]
@@ -57,7 +58,7 @@ def _insert_guard(function, encode, seam, enabled_global, weapon, *, classes=(),
     emit("Call2", dst=current, fun=4799, arg0=manager, arg1=item)  # findItemInMain
     stock("JNotEq", a=current, b=weapon)
 
-    if volley_exit is None:
+    if volley_limit is None:
         zero = start + len(register_types)
         register_types.append(3)
         emit("Field", dst=count, obj=item, field=6)  # InventItem.ammo
@@ -66,8 +67,9 @@ def _insert_guard(function, encode, seam, enabled_global, weapon, *, classes=(),
         # Skip just the debit/credit write, never the rest of the native method.
         emit("JAlways", offset=1)
     else:
-        # Multiple-nocks Bow normally runs the configured volley until a debit fails.
+        # These weapons normally run their configured volley until a debit fails.
         # With the debit skipped, preserve that bound using the stock loop index.
+        shot_index, volley_exit = volley_limit
         # Native Assist Mode allows the full volley even when the stock count is zero.
         context = start + len(register_types)
         assist = context + 1
@@ -78,7 +80,7 @@ def _insert_guard(function, encode, seam, enabled_global, weapon, *, classes=(),
         emit("Field", dst=enabled, obj=assist, field=11)  # Assist Mode infinite ammunition
         stock("JTrue", cond=enabled)
         emit("Field", dst=count, obj=item, field=6)
-        emit("JSGte", a=7, b=count, offset=volley_exit - seam)
+        emit("JSGte", a=shot_index, b=count, offset=volley_exit - seam)
 
     for branch in native_path:
         instructions[branch][1]["offset"] = len(instructions) - branch - 1
@@ -96,6 +98,7 @@ def install_ammo_guards(code, encode, enabled_global):
     debit = code.fn(BASE_CONSUME_AMMO)
     link = code.fn(BULLET_SHOOT_FROM_WEAPON)
     volley = code.fn(DUAL_BOW_SHOOT)
+    shrapnel = code.fn(BULLET_BLADE_EXECUTE)
     if (
         len(debit.ops) != 840
         or _shape(debit.ops[143]) != ("Field", {"dst": 10, "obj": 9, "field": 6})
@@ -110,6 +113,13 @@ def install_ammo_guards(code, encode, enabled_global):
         or _shape(volley.ops[379]) != ("Call1", {"dst": 31, "fun": BASE_CONSUME_AMMO, "arg0": 0})
         or _shape(volley.ops[433]) != ("CallMethod", {"dst": 2, "field": 125, "args": [50, 0, 51, 52, 53]})
         or _shape(volley.ops[730]) != ("JAlways", {"offset": -354})
+        or len(shrapnel.ops) != 984
+        or _shape(shrapnel.ops[274]) != ("JFalse", {"cond": 46, "offset": 708})
+        or _shape(shrapnel.ops[298]) != ("JSGte", {"a": 6, "b": 18, "offset": 684})
+        or _shape(shrapnel.ops[299]) != ("Mov", {"dst": 13, "src": 6})
+        or _shape(shrapnel.ops[301]) != ("Call1", {"dst": 23, "fun": BASE_CONSUME_AMMO, "arg0": 0})
+        or _shape(shrapnel.ops[601]) != ("CallMethod", {"dst": 2, "field": 125, "args": [67, 0, 68, 69, 70]})
+        or _shape(shrapnel.ops[982]) != ("JAlways", {"offset": -687})
         or code.global_types[enabled_global].value != 7
         or any(code.global_types[index].value != kind for index, kind in _AMMO_CLASSES)
     ):
@@ -118,7 +128,13 @@ def install_ammo_guards(code, encode, enabled_global):
     _insert_guard(debit, encode, 301, enabled_global, 0, classes=_AMMO_CLASSES)
     length = _insert_guard(link, encode, 286, enabled_global, 1, classes=_AMMO_CLASSES)
     link.ops[284].df["offset"].value += length
-    length = _insert_guard(volley, encode, 379, enabled_global, 0, volley_exit=731)
+    length = _insert_guard(volley, encode, 379, enabled_global, 0, volley_limit=(7, 731))
     volley.ops[378].df["offset"].value += length
     volley.ops[730 + length].df["offset"].value -= length
-    return [code.functions.index(function) for function in (debit, link, volley)]
+    # Shrapnel Axes strike in melee first. Only its separate ranged volley
+    # needs a bound, and its zero-based shot index is saved before increment.
+    length = _insert_guard(shrapnel, encode, 301, enabled_global, 0, volley_limit=(13, 983))
+    shrapnel.ops[274].df["offset"].value += length
+    shrapnel.ops[298].df["offset"].value += length
+    shrapnel.ops[982 + length].df["offset"].value -= length
+    return [code.functions.index(function) for function in (debit, link, volley, shrapnel)]

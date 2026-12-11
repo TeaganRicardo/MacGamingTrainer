@@ -9,12 +9,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ammo_consume import BASE_CONSUME_AMMO, BULLET_SHOOT_FROM_WEAPON, install_ammo_guards  # noqa: E402
 
 DUAL_BOW_SHOOT = 35307
+BULLET_BLADE_EXECUTE = 35214
+BULLET_BLADE = 15738
 DUAL_BOW = 15757
 MAGIC_BOW = 15796
 INFANTRY_BOW = 15742
 SINGLE_RANGED = {15735: 3860, 15831: 3956, 15844: 3969}
 CLASSES = {
-    15742: 3867, 15757: 3882, 15763: 3888, 15766: 3891, 15778: 3903,
+    BULLET_BLADE: 3863, 15742: 3867, 15757: 3882, 15763: 3888, 15766: 3891, 15778: 3903,
     15793: 3918, 15796: 3921, 15798: 3923, 15811: 3936, 15837: 3962, **SINGLE_RANGED,
 }
 
@@ -61,6 +63,21 @@ def fixture():
             730: ("JAlways", {"offset": -354}),
             731: ("ExampleReturn", {"value": True}),
         }),
+        BULLET_BLADE_EXECUTE: (984, 110, {
+            273: ("ExampleMelee", {}),
+            274: ("JFalse", {"cond": 46, "offset": 708}),
+            296: ("Label", {}),
+            298: ("JSGte", {"a": 6, "b": 18, "offset": 684}),
+            299: ("Mov", {"dst": 13, "src": 6}),
+            300: ("Incr", {"dst": 6}),
+            301: ("Call1", {"dst": 23, "fun": 1845, "arg0": 0}),
+            302: ("JTrue", {"cond": 23, "offset": 1}),
+            303: ("JAlways", {"offset": 679}),
+            596: ("CallN", {"dst": 2, "fun": 4907, "args": [67, 5, 52, 12, 65, 37]}),
+            601: ("CallMethod", {"dst": 2, "field": 125, "args": [67, 0, 68, 69, 70]}),
+            982: ("JAlways", {"offset": -687}),
+            983: ("ExampleReturn", {"value": True}),
+        }),
     }
     functions = {}
     for n, (length, registers, seams) in stock.items():
@@ -79,6 +96,7 @@ class Shot:
         self.code = code
         self.ammo = {6: ammo}
         self.arrows = []
+        self.melee = 0
         slots = [None, None]
         hero = {155: slots}
         self.weapon = {0: hero if player else {}, 1: self.ammo, "class": bow}
@@ -102,6 +120,8 @@ class Shot:
             pc += 1
             if op in ("Nop", "Label"):
                 pass
+            elif op == "ExampleMelee":
+                self.melee += 1
             elif op == "ExampleReturn":
                 return a["value"]
             elif op == "Ret":
@@ -119,6 +139,8 @@ class Shot:
                 state[a["dst"]] = 0
             elif op == "Incr":
                 state[a["dst"]] += 1
+            elif op == "Mov":
+                state[a["dst"]] = state[a["src"]]
             elif op == "PrepareDebit":
                 state[28] = state[10] - 1
             elif op == "CallThis" and a["field"] == 146:
@@ -166,6 +188,9 @@ class Shot:
     def shoot(self, requested_arrows):
         if self.weapon["class"] == DUAL_BOW:
             self.run(DUAL_BOW_SHOOT, 377, r0=self.weapon, r6=requested_arrows, r7=0)
+        elif self.weapon["class"] == BULLET_BLADE:
+            self.run(BULLET_BLADE_EXECUTE, 273, r0=self.weapon, r6=0,
+                     r18=requested_arrows, r46=self.assist or self.ammo[6] > 0)
         else:
             # Magic Bow's stock compute-once cap precedes all debits/links.
             for _ in range(requested_arrows if self.assist else min(requested_arrows, self.ammo[6])):
@@ -187,10 +212,10 @@ class AmmoGuardTests(unittest.TestCase):
                         with self.subTest(bow=bow, arrows=arrows, ammo=ammo, slot=slot):
                             self.assertEqual(Shot(self.code, bow, ammo=ammo, slot=slot).shoot(arrows),
                                              (ammo, [False] * expected))
-        self.assertEqual(self.modified, [0, 1, 2])
+        self.assertEqual(self.modified, [0, 1, 2, 3])
 
     def test_enabled_equipped_weapon_only_and_already_paid_projectiles_stay_paid(self):
-        for bow in DUAL_BOW, MAGIC_BOW, INFANTRY_BOW:
+        for bow in DUAL_BOW, MAGIC_BOW, INFANTRY_BOW, BULLET_BLADE:
             for options in (dict(enabled=False), dict(player=False), dict(slot=None), dict(stale=True),
                             dict(available=False)):
                 self.assertEqual(Shot(self.code, bow, ammo=2, **options).shoot(1), (1, [True]))
@@ -203,11 +228,24 @@ class AmmoGuardTests(unittest.TestCase):
         self.assertIs(paid.arrows[0][150], paid.ammo)
 
     def test_vanilla_assist_ammo_and_stock_non_recovery_branch_are_not_blocked(self):
-        for bow in DUAL_BOW, MAGIC_BOW:
+        for bow in DUAL_BOW, MAGIC_BOW, BULLET_BLADE:
             stock = Shot(self.code, bow, ammo=1, enabled=False, assist=True, credit=False)
             enabled = Shot(self.code, bow, ammo=1, assist=True, credit=False)
             self.assertEqual(stock.shoot(3), (1, [False] * 3))
             self.assertEqual(enabled.shoot(3), (1, [False] * 3))
+
+    def test_hybrid_axe_keeps_melee_and_the_stock_partial_volley(self):
+        for ammo, enabled, expected in (
+            (0, True, (0, [])),
+            (1, True, (1, [False])),
+            (2, True, (2, [False, False])),
+            (1, False, (0, [True])),
+            (9, False, (6, [True, True, True])),
+        ):
+            with self.subTest(ammo=ammo, enabled=enabled):
+                shot = Shot(self.code, BULLET_BLADE, ammo=ammo, enabled=enabled)
+                self.assertEqual(shot.shoot(3), expected)
+                self.assertEqual(shot.melee, 1)
 
     def test_single_projectile_with_poison_bleed_or_dynamic_charge(self):
         for weapon in SINGLE_RANGED:
