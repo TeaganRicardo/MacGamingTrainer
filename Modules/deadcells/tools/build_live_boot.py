@@ -27,7 +27,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER,
     REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
-    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, SET_GEAR_LEVEL, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT,
+    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, SET_GEAR_LEVEL, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT,
 )
 
 
@@ -39,6 +39,7 @@ OVERLAY_INVISIBILITY_VALUE = 131073
 INVISIBILITY_REVEAL_COOLDOWN = 220200960
 
 HEAL_FLASK_ON_END = 34985
+FORGE_REFORGE = 14928
 
 
 class LiveUpdate:
@@ -527,9 +528,35 @@ class LiveUpdate:
         self.jump_to(self.emit("JAlways", offset=0), start)
         self.jump_to(finished, len(self.instructions))
 
-    def edit_affixes(self, operation, identifier, packet, length, game, hero, slots, slot, expected, outcome, detail):
+    def reforge_affixes(self, length, hero, inventory, slots, slot, item, outcome):
+        end = [
+            self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
+            self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("amulet")), offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+            self.emit("JNotNull", reg=self.get(item, "pairedItem"), offset=0),
+            self.emit("JFalse", cond=self.call(485, item), offset=0),  # InventItem.canBeForged
+            self.emit("JSGte", a=self.constant(1), b=self.call(473, item), offset=0),  # InventItem.getAdjustedItemLevel
+        ]
+        # The pinned reforge body never accesses its receiver; null for its
+        # optional quality delta is exactly the stock reroll (not upgrade).
+        identifier = self.call(531, item)
+        level = self.call(472, item)
+        quality = self.call(488, item)
+        self.call(FORGE_REFORGE, self.none(FORGE_REFORGE, 0), item, self.none(FORGE_REFORGE, 2))
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        for (before, _), after in zip(slots, self.read_equipment(inventory), strict=True):
+            end.append(self.emit("JNotEq", a=before, b=after, offset=0))
+        for function, previous in ((531, identifier), (472, level), (488, quality)):
+            end.append(self.emit("JNotEq", a=previous, b=self.call(function, item), offset=0))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
+    def edit_affixes(self, operation, identifier, packet, length, game, hero, inventory, slots, slot, expected,
+                     outcome, detail):
         jumps = []
-        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS):
+        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES):
             jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
         unhandled = self.emit("JAlways", offset=0)
         for jump in jumps:
@@ -549,6 +576,10 @@ class LiveUpdate:
         end = [unhandled, self.emit("JNull", reg=item, offset=0),
                self.emit("JNotEq", a=token, b=expected, offset=0)]
         self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        not_reforge = self.emit("JNotEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0)
+        self.reforge_affixes(length, hero, inventory, slots, slot, item, outcome)
+        end.append(self.emit("JAlways", offset=0))
+        self.jump_to(not_reforge, len(self.instructions))
         edit = self.emit("JNotEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0)
         self.affix_options(packet, length, item, detail)
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
@@ -939,6 +970,7 @@ class LiveUpdate:
             self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0),
             self.emit("JEq", a=operation, b=self.constant(0), offset=0),
         ]
         self.emit("Mov", dst=identifier, src=self.packet_string(packet, length))
@@ -956,7 +988,7 @@ class LiveUpdate:
                                sequence, outcome)
         self.edit_gear_level(operation, packet, length, hero, inventory, slots, argument, expected_target, outcome)
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
-        self.edit_affixes(operation, identifier, packet, length, game, hero, slots, argument, expected_target,
+        self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
                           outcome, detail)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)

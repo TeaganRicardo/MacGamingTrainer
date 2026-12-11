@@ -122,6 +122,7 @@ SET_GEAR_LEVEL = 123
 GEAR_LEVEL_MIN = 1
 GEAR_LEVEL_MAX = 50
 REPLACE_EQUIPMENT = 124
+REFORGE_AFFIXES = 132
 EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
 REPLACEABLE_SLOTS = frozenset({"weapon1", "weapon2", "skill1", "skill2", "backpack"})
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
