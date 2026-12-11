@@ -16,6 +16,7 @@ from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
 from ammo_consume import install_ammo_guards
+from blueprint_drop import install_blueprint_drop
 from bow_recovery import install_bow_recovery
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
@@ -1455,6 +1456,7 @@ def recipe(source: bytes) -> list[list]:
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
+    function_indices.extend(install_blueprint_drop(code, update.encode, update.blueprint_drop_chance, tIndex))
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets
