@@ -375,7 +375,7 @@ final class DeadCellsModel: TrainerHostModel {
         let armed = state == true
         let itemIDs: [String] = switch id {
         case "rapidFire": ["LongBow", "CloseCombatBow"]
-        case "infiniteAmmo": ["FastBow", "PreciseBow", "LongBow", "CloseCombatBow"]
+        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow"]
         default: []
         }
         let equipped = itemIDs.isEmpty || liveEquipment.contains {
