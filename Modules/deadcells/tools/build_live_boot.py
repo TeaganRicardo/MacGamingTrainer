@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
-    EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER,
+    EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, SET_GEAR_LEVEL, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT,
 )
@@ -369,6 +369,59 @@ class LiveUpdate:
         self.refresh_inventory(game, hero, is_mutation=True)
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in skip:
+            self.jump_to(jump, len(self.instructions))
+
+    def reset_mutations(self, operation, length, game, hero, inventory, data, outcome):
+        end = [
+            self.emit("JNotEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
+            self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
+        ]
+        # ui.Process.ALL appends at creation and removes on disposal. Use the
+        # top entry only; a stock confirmation on top already owns the action.
+        screens = self.get(self.read_global(298, "ui.$Process"), "ALL")
+        index = self.get(screens, "length")
+        end.append(self.emit("JSGte", a=self.constant(0), b=index, offset=0))
+        self.emit("Decr", dst=index)
+        candidate = self.register(9)
+        self.emit("GetArray", dst=candidate, array=self.get(screens, "array"), index=index)
+        screen_class = self.read_global(7663, "ui.$PerkSelect")
+        end.append(self.emit("JFalse", cond=self.call(6007, candidate, screen_class), offset=0))  # Std.is
+        screen = self.register("ui.PerkSelect")
+        self.emit("UnsafeCast", dst=screen, src=candidate)
+        end.extend((
+            self.emit("JTrue", cond=self.get(screen, "destroyed"), offset=0),
+            self.emit("JNotEq", a=self.get(screen, "hero"), b=hero, offset=0),
+            self.emit("JFalse", cond=self.call(25972, screen), offset=0),  # isRemainingPerksCanBeRerolled
+        ))
+        perks = self.constant(12)  # The native inventory group for mutations.
+        count = self.call(450, inventory, perks)
+        cost = self.call(25987, screen)  # getResetCost, evaluated before the native reset increments its counter
+        balance, resets = self.get(data, "money"), self.get(data, "perkResetCount")
+
+        # Match both native onReset paths: free training/Boss Rush resets
+        # resize the menu; paid resets use the existing accepted callback.
+        free = [self.emit("JTrue", cond=self.call(626, game), offset=0)]
+        paid = self.emit("JFalse", cond=self.call(627, game), offset=0)
+        free.append(self.emit("JTrue", cond=self.call(5109, self.get(game, "bossRush")), offset=0))
+        self.jump_to(paid, len(self.instructions))
+        self.call(37335, screen)  # accepted paid Confirm callback
+        applied = self.emit("JAlways", offset=0)
+        for jump in free:
+            self.jump_to(jump, len(self.instructions))
+        self.call(25977, screen)  # resetPerks
+        self.call(25989, screen)  # onResize
+        self.jump_to(applied, len(self.instructions))
+
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        self.emit("Sub", dst=balance, a=balance, b=cost)
+        self.emit("Incr", dst=resets)
+        end.extend((
+            self.emit("JNotEq", a=balance, b=self.get(data, "money"), offset=0),
+            self.emit("JNotEq", a=resets, b=self.get(data, "perkResetCount"), offset=0),
+            self.emit("JSGte", a=self.call(450, inventory, perks), b=count, offset=0),
+        ))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
             self.jump_to(jump, len(self.instructions))
 
     EQUIPMENT_GETTERS = ((436, 0), (436, 1), (462, 0), (462, 1), (425, None), (440, None))
@@ -969,6 +1022,7 @@ class LiveUpdate:
         self.emit("Null", dst=identifier)
         payload_end = [
             self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
+            self.emit("JEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
@@ -990,6 +1044,7 @@ class LiveUpdate:
                                sequence, outcome)
         self.edit_gear_level(operation, packet, length, hero, inventory, slots, argument, expected_target, outcome)
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
+        self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
                           outcome, detail)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
