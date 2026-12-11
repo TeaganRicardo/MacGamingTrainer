@@ -319,7 +319,13 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_gear_quality' and params.keys() == {'runId', 'slot', 'token', 'quality'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.set_gear_quality(params['slot'], params['token'], params['quality'])
-        elif command == 'live_replace_equipment' and params.keys() == {'runId', 'slot', 'token', 'id', 'level'}:
+        elif command == 'live_replace_equipment' and params.keys() - {'quality'} == {
+            'runId',
+            'slot',
+            'token',
+            'id',
+            'level',
+        }:
             observed = self.live.require_observed_run(params['runId'])
             slot, identifier = params['slot'], params['id']
             if not isinstance(identifier, str) or not isinstance(slot, str):
@@ -338,7 +344,9 @@ class DeadCellsAdapter(GameAdapter):
                 or (candidate['dlc'] and candidate['dlc'] not in observed['ownedDlc'])
             ):
                 raise AdapterError('action_unavailable', 'deadcells.live.actionUnavailable')
-            state = self.live.replace_equipment(slot, params['token'], identifier, params['level'])
+            state = self.live.replace_equipment(
+                slot, params['token'], identifier, params['level'], quality=params.get('quality', 0)
+            )
         else:
             raise _invalid_value()
         return self._live_payload(state, independent=command == 'live_launch')

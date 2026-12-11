@@ -468,21 +468,25 @@ class DeadCellsLiveSession:
             self._unknown_outcome()
         return state
 
-    def replace_equipment(self, slot: str, token: int, item_id: str, level: int) -> dict[str, Any]:
+    def replace_equipment(self, slot: str, token: int, item_id: str, level: int, *, quality: int = 0) -> dict[str, Any]:
         self._require_ready()
         if type(level) is not int or not 1 <= level <= 50:
             raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+        if type(quality) is not int or quality not in range(4):
+            raise ValueError("Invalid ordinary Dead Cells equipment quality.")
         if slot not in REPLACEABLE_SLOTS:
             raise _error("blocked", "actionUnavailable")
         if not any(item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]):
             raise _error("stale_item", "staleItem")
-        payload = _INT32.pack(level) + item_id.encode("ascii")
+        payload = _INT32.pack(level) + _INT32.pack(quality) + item_id.encode("ascii")
         state, _ = self._attempt(REPLACE_EQUIPMENT, EQUIPMENT_SLOTS.index(slot), payload, token)
         if not any(
             item["slot"] == slot
             and item["token"] == self.sequence
             and item["itemId"] == item_id
             and item["level"] == level
+            and item["affixes"].count("QualityUp") == quality
+            and "Legendary" not in item["affixes"]
             for item in state["loadout"]
         ):
             self._unknown_outcome()

@@ -195,9 +195,9 @@ private struct DeadCellsGearQualityRow: View {
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: item?.legendary == true
-                    ? localization.string("deadcells.feature.quality.legendary") : selected.map(qualityTitle) ?? "—"),
+                    ? localization.string("deadcells.feature.quality.legendary") : selected.map { equipmentQualityTitle($0, localization: localization) } ?? "—"),
                 entries: reason == nil ? (0...3).map { grade in
-                    .item(id: String(grade), label: TrainerPopupLabel(primary: qualityTitle(grade)),
+                    .item(id: String(grade), label: TrainerPopupLabel(primary: equipmentQualityTitle(grade, localization: localization)),
                           enabled: true, selected: grade == selected)
                 } : [],
                 accessibilityLabel: title,
@@ -217,15 +217,6 @@ private struct DeadCellsGearQualityRow: View {
         }
     }
 
-    private func qualityTitle(_ quality: Int) -> String {
-        switch quality {
-        case 0: localization.string("deadcells.feature.quality.normal")
-        case 1: "+"
-        case 2: "++"
-        case 3: "S"
-        default: "—"
-        }
-    }
 }
 
 /// The existing Apply button writes only an explicit, changed draft.
@@ -297,6 +288,17 @@ private func parseEquipmentLevel(_ text: String) -> Int? {
     return level
 }
 
+@MainActor
+private func equipmentQualityTitle(_ quality: Int, localization: TrainerLocalizationStore) -> String {
+    switch quality {
+    case 0: localization.string("deadcells.feature.quality.normal")
+    case 1: "+"
+    case 2: "++"
+    case 3: "S"
+    default: "—"
+    }
+}
+
 private struct DeadCellsEquipmentReplacementRows: View {
     let model: DeadCellsModel
     let item: DeadCellsLiveEquipment?
@@ -306,6 +308,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
     @Environment(\.trainerTheme) private var theme
     @State private var selection: String?
     @State private var levelDraft: String?
+    @State private var quality = 0
 
     var body: some View {
         let planned = DeadCellsPlannedFunctions.self
@@ -338,8 +341,9 @@ private struct DeadCellsEquipmentReplacementRows: View {
                         onCommit: validateLevel
                     )
                 }
-                row(planned.quality.titleKey, icon: planned.quality.icon, help: localization.string(planned.quality.reason)) {
-                    plannedPicker(planned.quality.titleKey, id: "acquireEquipment.quality", function: planned.quality)
+                row("deadcells.feature.acquireEquipment.quality", icon: planned.quality.icon,
+                    enabled: chosen != nil && issue == nil, help: reason) {
+                    qualityPicker(enabled: chosen != nil && issue == nil)
                 }
                 row("deadcells.feature.modifier", icon: planned.setModifier.icon,
                     help: localization.string(planned.setModifier.reason)) {
@@ -362,7 +366,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
                     ) {
                         guard let item, let level, let chosen, matching(model.liveReplacementChoices(for: item))
                             .contains(where: { $0.id == chosen.id }) else { return }
-                        model.replaceLiveEquipment(chosen.id, level: level, item: item)
+                        model.replaceLiveEquipment(chosen.id, level: level, quality: quality, item: item)
                     }
                     .accessibilityIdentifier("deadcells.acquireEquipment.action")
                 }
@@ -372,6 +376,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
         .onChange(of: choices.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil }
         }
+        .onChange(of: selection) { _, _ in quality = 0 }
     }
 
     private var initialLevel: String {
@@ -410,6 +415,23 @@ private struct DeadCellsEquipmentReplacementRows: View {
             accessibilityIdentifier: "deadcells.acquireEquipment.item"
         ) { selection = $0 }
         .trainerPicker(.rowValue, state: choices.isEmpty ? .unavailable : .interactive)
+    }
+
+    private func qualityPicker(enabled: Bool) -> some View {
+        let title = text("deadcells.feature.acquireEquipment.quality")
+        return TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: equipmentQualityTitle(quality, localization: localization)),
+            entries: (0...3).map { grade in
+                .item(id: String(grade),
+                      label: TrainerPopupLabel(primary: equipmentQualityTitle(grade, localization: localization)),
+                      enabled: enabled, selected: grade == quality)
+            },
+            accessibilityLabel: title,
+            accessibilityIdentifier: "deadcells.acquireEquipment.quality"
+        ) { id in
+            if let grade = Int(id) { quality = grade }
+        }
+        .trainerPicker(.rowValue, state: enabled ? .interactive : .unavailable)
     }
 
     private func plannedPicker(_ key: String, id: String, function: DeadCellsPlannedFunction) -> some View {

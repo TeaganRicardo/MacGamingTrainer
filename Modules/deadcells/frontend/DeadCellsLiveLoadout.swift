@@ -171,11 +171,11 @@ extension DeadCellsModel {
         return live?.replacementChoices?.filter { $0.category == category && $0.id != item.itemId } ?? []
     }
 
-    func replaceLiveEquipment(_ id: String, level: Int, item: DeadCellsLiveEquipment) {
-        guard (1...50).contains(level), equipmentUnavailableReason(.liveReplaceEquipment, item: item) == nil,
+    func replaceLiveEquipment(_ id: String, level: Int, quality: Int, item: DeadCellsLiveEquipment) {
+        guard (1...50).contains(level), (0...3).contains(quality), equipmentUnavailableReason(.liveReplaceEquipment, item: item) == nil,
               let runID = liveEquipmentGeneration,
               liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
-        send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level),
+        send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level, quality: quality),
              operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
     }
 

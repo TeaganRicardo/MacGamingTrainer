@@ -1,11 +1,11 @@
 """Exercise the actual Dead Cells Values inputs and scoped write receipt."""
-MGT_PLATFORM = "macos"
-
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+
+MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -38,6 +38,12 @@ for line in sys.stdin:
         row = next(row for row in state["rows"] if row["id"] == params["field"])
         if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
             row["value"] = params["value"]
+    if request["command"] == "live_replace_equipment":
+        (folder / "replace-request.json").write_text(json.dumps(request["params"]))
+        deadline = time.monotonic() + 6
+        while not (folder / "replace-reply.json").exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        state = json.loads((folder / "replace-reply.json").read_text())
     if (folder / "wardrobe-status.json").exists() and request["command"] == "live_state":
         state = json.loads((folder / "wardrobe-status.json").read_text())
         (folder / "wardrobe-status-read").touch()
@@ -206,13 +212,16 @@ let wardrobeNames = [
     "outfit": ["SkinBase": "Default Outfit", "SkinRed": "Red Outfit"],
     "head": ["BaseFlame": "Classic Head", "BobbyFlame": "Bobby Head"],
 ]
-func wardrobeView(_ kind: String) -> NSPopUpButton? {
+func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
         (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
     }
     wardrobeHost.layoutSubtreeIfNeeded()
+    return popups(wardrobeHost).first { $0.identifier?.rawValue == identifier }
+}
+func wardrobeView(_ kind: String) -> NSPopUpButton? {
     let component = kind == "outfit" ? "Outfit" : "Head"
-    return popups(wardrobeHost).first { $0.identifier?.rawValue == "deadcells.wear\(component).choice" }
+    return equipmentPopup("deadcells.wear\(component).choice")
 }
 func wardrobeStatus(_ kind: String, menu: Int, outfit: String = "SkinBase", head: String = "BaseFlame",
                     profile: Int = 41) -> [String: Any] {
@@ -268,6 +277,61 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
         check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false,
               "\(kind) repopulated discards without another read")
     }
+}
+func gear(_ id: String, name: String, token: Int, quality: Int) -> [String: Any] {
+    ["itemId": id, "title": name, "names": ["en": name], "token": token, "slot": "weapon1",
+     "level": 7, "quality": quality, "legendary": false, "canMakeLegendary": true,
+     "affixes": [], "inactiveAffixes": []]
+}
+let initialGear = gear("QuickSword", name: "Balanced Blade", token: 17, quality: 1)
+let nextGear = gear("AssaultShield", name: "Assault Shield", token: 18, quality: 2)
+let replacementState = wardrobeBase.merging([
+    "equipment": [initialGear],
+    "replacementChoices": [["id": "AssaultShield", "title": "Assault Shield", "category": "weapon"]]
+]) { _, receipt in receipt }
+model.applyBackendPayload(["live": replacementState])
+model.selectedEquipmentSlot = .primary
+let itemPickerID = "deadcells.acquireEquipment.item"
+let qualityPickerID = "deadcells.acquireEquipment.quality"
+func selectPopup(_ popup: String, value: String) {
+    guard let option = equipmentPopup(popup)?.itemArray.first(where: { $0.representedObject as? String == value }),
+          option.isEnabled, let action = option.action else { fatalError("\(popup) missing \(value)") }
+    check(NSApp.sendAction(action, to: option.target, from: option), "\(popup) action did not dispatch")
+}
+wait("the New Quality picker did not mount as unavailable before choosing a replacement") {
+    equipmentPopup(itemPickerID)?.isEnabled == true && equipmentPopup(qualityPickerID)?.isEnabled == false
+}
+selectPopup(itemPickerID, value: "AssaultShield")
+wait("the new quality picker did not activate with exactly four ordinary grades") {
+    equipmentPopup(qualityPickerID)?.isEnabled == true
+        && equipmentPopup(qualityPickerID)?.itemTitles == ["Normal", "+", "++", "S"]
+}
+selectPopup(qualityPickerID, value: "2")
+let requestPath = folder.appendingPathComponent("replace-request.json")
+check(!FileManager.default.fileExists(atPath: requestPath.path), "editing the quality draft touched the game")
+func replaceButton() -> NativeAccessibilityControl? {
+    wardrobeHost.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(wardrobeHost).first { $0.identifier == "deadcells.acquireEquipment.action" }
+}
+wait("Replace did not become available for the drafted gear") { replaceButton()?.enabled == true }
+check(replaceButton()?.press() == true, "the actual Replace action did not dispatch")
+wait("the replacement command never arrived") { FileManager.default.fileExists(atPath: requestPath.path) }
+let replacement = try JSONSerialization.jsonObject(with: Data(contentsOf: requestPath)) as! [String: Any]
+check(replacement["runId"] as? Int == 13 && replacement["slot"] as? String == "weapon1"
+        && replacement["token"] as? Int == 17 && replacement["id"] as? String == "AssaultShield"
+        && replacement["level"] as? Int == 7 && replacement["quality"] as? Int == 2,
+      "Replace did not carry the complete preset in one request")
+check(model.selectedLiveEquipment?.token == 17 && model.selectedLiveEquipment?.quality == 1,
+      "the original gear changed before the replacement readback")
+let replacementReply = replacementState.merging(["equipment": [nextGear]]) { _, receipt in receipt }
+try JSONSerialization.data(withJSONObject: replacementReply)
+    .write(to: folder.appendingPathComponent("replace-reply.json"))
+wait("replacement receipt did not update the equipped quality") {
+    model.selectedLiveEquipment?.token == 18 && model.selectedLiveEquipment?.quality == 2 && !model.busy
+}
+model.selectedEquipmentSlot = .backpack
+wait("an empty backpack unexpectedly allows replacement quality or a replacement write") {
+    equipmentPopup(qualityPickerID)?.isEnabled == false && replaceButton()?.enabled == false
 }
 _ = loadWardrobe("head", 63)
 model.wearWardrobeChoice("BobbyFlame", kind: .head)

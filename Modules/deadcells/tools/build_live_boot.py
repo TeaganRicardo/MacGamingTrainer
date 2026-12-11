@@ -731,7 +731,7 @@ class LiveUpdate:
 
     def replace_equipment(self, operation, packet, length, hero, inventory, slots, slot, expected, sequence, outcome):
         packet_start = REQUEST_HEADER.size
-        level_size = 4
+        preset_size = 8  # little-endian i32 level and ordinary quality
         end = [self.emit("JNotEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0)]
         item, token = self.register("tool.InventItem"), self.constant(0)
         self.emit("Null", dst=item)
@@ -748,35 +748,36 @@ class LiveUpdate:
             self.emit("JNotEq", a=token, b=expected, offset=0),
         ))
         self.emit("Mov", dst=outcome, src=self.literal("blocked"))
-        end.append(self.emit("JSGte", a=self.constant(packet_start + level_size), b=length, offset=0))
+        end.append(self.emit("JSGte", a=self.constant(packet_start + preset_size), b=length, offset=0))
         level = self.call(313, packet, self.constant(packet_start))
+        quality = self.call(313, packet, self.constant(packet_start + 4))
         end.extend((
+            self.emit("JUGte", a=quality, b=self.constant(MAX_ORDINARY_QUALITY + 1), offset=0),
             self.emit("JSLt", a=level, b=self.constant(1), offset=0),
             self.emit("JSGt", a=level, b=self.constant(50), offset=0),
             self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
             self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
             self.emit("JNotNull", reg=self.get(item, "pairedItem"), offset=0),
         ))
-        identifier = self.packet_string(packet, length, packet_start + level_size)
+        identifier = self.packet_string(packet, length, packet_start + preset_size)
         catalog = self.get(self.read_global(658, "$Data"), "item")
         by_id = self.get(catalog, "byId")
         registered = self.call(295, by_id, identifier)  # StringMap.get
         end.append(self.emit("JNull", reg=registered, offset=0))
         item_data = self.register(self.field(item, "_itemData")[1])
         self.emit("ToVirtual", dst=item_data, src=registered)
-        replacement = self.call(552, identifier, self.none(552, 1))  # InventItem.fromItem
-        end.extend((
-            self.emit("JNull", reg=replacement, offset=0),
-            self.emit("JNotNull", reg=self.get(replacement, "pairedItem"), offset=0),
-        ))
-        # Dual weapons may not yet have populated pairedItem on a newly constructed item.
-        # A single-slot operation must not create or unlink half of a paired weapon.
+        # Reject paired items from the authoritative catalog before allocating
+        # a new permanent item ID. Fresh dual weapons may not yet have a partner.
         for tag in ("DualWeaponBase", "DualWeaponOffhand"):
             native_tag = self.literal(tag)
-            end.extend(
-                self.emit("JTrue", cond=self.call(500, candidate, native_tag), offset=0)
-                for candidate in (item, replacement)
-            )
+            end.extend((
+                self.emit("JTrue", cond=self.call(500, item, native_tag), offset=0),
+                self.emit("JTrue", cond=self.call(6574, item_data, native_tag), offset=0),  # Cdb.itemHasTag
+            ))
+        stock_quality = self.emit("JEq", a=quality, b=self.constant(0), offset=0)
+        for tag in ("NoAffix", "NoQualityUpgrade"):
+            end.append(self.emit("JTrue", cond=self.call(6574, item_data, self.literal(tag)), offset=0))
+        self.jump_to(stock_quality, len(self.instructions))
         # Inventory.replace accepts native weapon groups 4–6 and active skill groups 0–3.
         group = self.get(item_data, "group")
         end.extend((
@@ -786,21 +787,34 @@ class LiveUpdate:
         skill = self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("skill1")), offset=0)
         skill2 = self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("skill2")), offset=0)
         end.append(self.emit("JSLt", a=group, b=self.constant(4), offset=0))
-        not_backpack = self.emit("JNotEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("backpack")), offset=0)
-        end.append(self.emit("JFalse", cond=self.call(446, inventory, replacement), offset=0))  # Inventory.canPutInBackpack
         preflight_complete = self.emit("JAlways", offset=0)
         for jump in (skill, skill2):
             self.jump_to(jump, len(self.instructions))
         end.append(self.emit("JSGte", a=group, b=self.constant(4), offset=0))
-        for jump in (not_backpack, preflight_complete):
-            self.jump_to(jump, len(self.instructions))
+        self.jump_to(preflight_complete, len(self.instructions))
 
+        replacement = self.call(552, identifier, self.none(552, 1))  # InventItem.fromItem
+        end.extend((
+            self.emit("JNull", reg=replacement, offset=0),
+            self.emit("JNotNull", reg=self.get(replacement, "pairedItem"), offset=0),
+        ))
         self.call(474, replacement, level)  # InventItem.setItemLevel
-        transformed = self.call(2098, hero, item, replacement)  # Hero.transformInventoryItem
-        # Once native code is called, an unexpected readback is an uncertain write, not a refusal.
+        staged_quality, _ = emit_quality_change(self, replacement, quality)
+        end.append(self.emit("JNotEq", a=staged_quality, b=quality, offset=0))
+        not_backpack = self.emit("JNotEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("backpack")), offset=0)
+        end.append(self.emit("JFalse", cond=self.call(446, inventory, replacement), offset=0))  # Inventory.canPutInBackpack
+        self.jump_to(not_backpack, len(self.instructions))
+
+        # Only this callback installs the entirely configured candidate. No
+        # second mutation edits the new slot after the replacement receipt.
         self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        transformed = self.call(2098, hero, item, replacement)  # Hero.transformInventoryItem
         after = self.read_equipment(inventory)
-        mismatch = [self.emit("JNotEq", a=transformed, b=replacement, offset=0)]
+        mismatch = [
+            self.emit("JNotEq", a=transformed, b=replacement, offset=0),
+            self.emit("JNotEq", a=self.call(472, replacement), b=level, offset=0),
+            self.emit("JNotEq", a=self.call(GET_UPGRADE_LEVEL, replacement), b=quality, offset=0),
+        ]
         for index, ((before, _), current) in enumerate(zip(slots, after, strict=True)):
             not_selected = self.emit("JNotEq", a=slot, b=self.constant(index), offset=0)
             mismatch.append(self.emit("JNotEq", a=current, b=replacement, offset=0))

@@ -376,6 +376,7 @@
     "deadcells.live.shopUnavailable": "请对准商店可用的刷新装置。",
     "deadcells.feature.refreshShop.help": "对准商店刷新装置使用，消耗该装置一次刷新次数。",
     "deadcells.feature.acquireEquipment.item": "新装备",
+    "deadcells.feature.acquireEquipment.quality": "新装备品质",
     "deadcells.feature.acquireEquipment.chooseItem": "选择装备",
     "deadcells.feature.acquireEquipment.destinationUnavailable": "请选择已有装备的武器、技能或背包栏位。",
     "deadcells.feature.noSkillCooldowns.help": "普通单次技能使用后立即结束冷却；适用于两个装备技能栏。",

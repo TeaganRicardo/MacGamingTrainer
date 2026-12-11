@@ -239,15 +239,18 @@ class GameFixture:
                             else:
                                 detail = "-,FireDamage"
                     elif operation == REPLACE_EQUIPMENT:
-                        level, = struct.unpack_from("<i", payload)
-                        identifier = payload[4:].decode("ascii")
-                        self.replace_receipt = (requested_run, value, target, identifier, level)
-                        expected = (self.token if value == 0 else int(self.equipment[value].split(":", 1)[0]))
+                        level, quality = struct.unpack_from("<ii", payload)
+                        identifier = payload[8:].decode("ascii")
+                        self.replace_receipt = (requested_run, value, target, identifier, level, quality)
+                        expected = (int(self.equipment[value].split(":", 1)[0])
+                                    if value in self.equipment else self.token if value == 0 else 0)
                         if expected != target:
                             outcome = "stale_item"
-                        elif self.replace_outcome in ("ok", "ok_no_change"):
-                            if self.replace_outcome == "ok":
-                                self.equipment[value] = f"{sequence}:{identifier}:{level}:-:-:-"
+                        elif self.replace_outcome in ("ok", "ok_no_change", "wrong_quality"):
+                            if self.replace_outcome != "ok_no_change":
+                                count = quality if self.replace_outcome == "ok" else 0
+                                affixes = ",".join(["QualityUp"] * count) or "-"
+                                self.equipment[value] = f"{sequence}:{identifier}:{level}:{affixes}:-:-"
                             outcome = "ok"
                         else:
                             outcome = self.replace_outcome
@@ -1199,12 +1202,38 @@ class DeadCellsLiveTests(unittest.TestCase):
                 previous = {item["slot"]: item for item in session.observed["loadout"]}
                 token = previous[slot]["token"]
                 state = session.replace_equipment(slot, token, item_id, level)
-                assert game.replace_receipt == (12, index, token, item_id, level)
+                assert game.replace_receipt == (12, index, token, item_id, level, 0)
                 after = {item["slot"]: item for item in state["loadout"]}
                 replaced = after.pop(slot)
                 previous.pop(slot)
                 assert (replaced["itemId"], replaced["level"], replaced["token"]) == (item_id, level, session.sequence)
                 assert after == previous
+
+    def test_replace_with_quality_is_one_write_and_checks_quality_in_the_postcondition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            before = session.state()["loadout"]
+            with self.assertRaises(ValueError):
+                session.replace_equipment("weapon1", game.token, "AssaultShield", 9, quality=4)
+            self.assertIsNone(game.replace_receipt)
+            result = session.replace_equipment("weapon1", game.token, "AssaultShield", 9, quality=2)
+            changed, *other = result["loadout"]
+            self.assertEqual((changed["itemId"], changed["level"], changed["affixes"]),
+                             ("AssaultShield", 9, ["QualityUp", "QualityUp"]))
+            self.assertEqual(other, before[1:])
+            self.assertEqual(game.replace_receipt, (12, 0, game.token, "AssaultShield", 9, 2))
+            self.assertEqual([operation[0] for operation in game.operations if operation[0]], [REPLACE_EQUIPMENT])
+            game.replace_outcome = "wrong_quality"
+            with self.assertRaises(AdapterError) as error:
+                session.replace_equipment("weapon1", changed["token"], "QuickSword", 3, quality=3)
+            self.assertEqual(error.exception.code, "outcome_unknown")
+            self.assertTrue(session.uncertain)
+            self.assertEqual([operation[0] for operation in game.operations if operation[0]],
+                             [REPLACE_EQUIPMENT, REPLACE_EQUIPMENT])
 
     def test_equipment_replacement_does_not_replay_unknown_writes(self):
         with tempfile.TemporaryDirectory() as directory:

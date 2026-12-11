@@ -43,7 +43,7 @@ enum DeadCellsRequest {
     case liveGearQuality(runID: Int, slot: String, token: Int, quality: Int)
     case liveReforge(runID: Int, slot: String, token: Int)
     case liveMakeLegendary(runID: Int, slot: String, token: Int)
-    case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int)
+    case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int, quality: Int)
     case liveMutation(action: String, runID: Int, id: String)
     case liveResetMutations(runID: Int)
     case liveOutfitOptions(runID: Int)
@@ -139,8 +139,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "slot": slot, "token": token, "level": level]
         case .liveGearQuality(let runID, let slot, let token, let quality):
             return ["runId": runID, "slot": slot, "token": token, "quality": quality]
-        case .liveReplaceEquipment(let runID, let slot, let token, let id, let level):
-            return ["runId": runID, "slot": slot, "token": token, "id": id, "level": level]
+        case .liveReplaceEquipment(let runID, let slot, let token, let id, let level, let quality):
+            return ["runId": runID, "slot": slot, "token": token, "id": id, "level": level, "quality": quality]
         case .liveReforge(let runID, let slot, let token), .liveMakeLegendary(let runID, let slot, let token):
             return ["runId": runID, "slot": slot, "token": token]
         case .liveResetMutations(let runID):
