@@ -36,6 +36,7 @@ from .fields import (
     FIELDS,
     IMMUNE_MALAISE,
     HEAD,
+    MAKE_LEGENDARY,
     OUTFIT,
     GEAR_LEVEL_MAX,
     GEAR_LEVEL_MIN,
@@ -524,6 +525,29 @@ class DeadCellsLiveSession:
             raise _error("stale_item", "staleItem")
         result, _ = self._attempt(REFORGE_AFFIXES, EQUIPMENT_SLOTS.index(slot), b"", token)
         return result
+
+    def make_legendary(self, slot, token):
+        self._require_ready()
+        if not isinstance(slot, str) or slot not in REPLACEABLE_SLOTS or type(token) is not int:
+            raise ValueError("Invalid occupied Dead Cells gear slot.")
+        before = self.observed["loadout"]
+        target = next((item for item in before if item["slot"] == slot and item["token"] == token), None)
+        if target is None:
+            raise _error("stale_item", "staleItem")
+        state, _ = self._attempt(MAKE_LEGENDARY, EQUIPMENT_SLOTS.index(slot), b"", token)
+        converted = next((item for item in state["loadout"] if item["slot"] == slot), None)
+        def other_bindings(loadout):
+            return [(item["slot"], item["token"], item["itemId"], item["level"])
+                    for item in loadout if item["slot"] != slot]
+
+        if (
+            converted is None or converted["itemId"] != target["itemId"] or converted["token"] != token
+            or converted["level"] != target["level"]
+            or not {"Legendary", "Colorless"}.issubset(converted["affixes"]) or "QualityUp" in converted["affixes"]
+            or other_bindings(state["loadout"]) != other_bindings(before)
+        ):
+            self._unknown_outcome()
+        return state
 
     def affix(self, action, slot, token, identifier=None, choices=()):
         self._require_ready()

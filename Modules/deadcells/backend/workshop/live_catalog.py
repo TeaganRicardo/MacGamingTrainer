@@ -74,7 +74,7 @@ def read_live_catalog(path: Path) -> dict:
             "dlc": row.get("dlc"),
             "exits": tuple(link["level"] for link in row.get("nextLevels", ())),
         }
-    items, mutations, equipment = {}, {}, {}
+    items, mutations, equipment, legendary_candidates = {}, {}, {}, set()
     for row in rows.get("item", ()):
         identifier, label = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(label, str) or not label:
@@ -89,6 +89,12 @@ def read_live_catalog(path: Path) -> dict:
         ):
             category = "weapon" if group in (4, 5, 6) else "skill"
             equipment[identifier] = {**_choice(identifier, label, names, category), "dlc": row.get("dlc")}
+        if (
+            group in range(7)
+            and not (row.get("commonProps") or {}).get("legendaryForm")
+            and not tags.intersection({"DualWeaponBase", "DualWeaponOffhand", "NoAffix", "RustyItem"})
+        ):
+            legendary_candidates.add(identifier)
         if group == 12:
             mutations[identifier] = {
                 **_choice(identifier, label, names, (row.get("tier1") or "General").lower()),
@@ -109,6 +115,7 @@ def read_live_catalog(path: Path) -> dict:
         "affixes": affixes,
         "equipment": equipment,
         "heads": heads,
+        "legendaryCandidates": legendary_candidates,
     }
 
 

@@ -126,6 +126,7 @@
     "deadcells.feature.quality.action": "应用",
     "deadcells.feature.makeLegendary": "变为传奇",
     "deadcells.feature.makeLegendary.action": "应用",
+    "deadcells.feature.makeLegendary.help": "将这件装备转为传奇，保留当前等级，重骰生效中的词缀并替换原有品质。成对装备和会改变形态的装备不适用。",
     "deadcells.feature.reforge": "重铸额外特性",
     "deadcells.feature.reforge.action": "重铸",
     "deadcells.feature.setModifier": "设置额外特性",

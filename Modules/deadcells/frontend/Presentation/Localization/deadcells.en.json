@@ -126,6 +126,7 @@
     "deadcells.feature.quality.action": "Apply",
     "deadcells.feature.makeLegendary": "Make Legendary",
     "deadcells.feature.makeLegendary.action": "Apply",
+    "deadcells.feature.makeLegendary.help": "Make this item Legendary at the same level. This rerolls its active modifiers and replaces its current quality. Paired gear and items that change form are unavailable.",
     "deadcells.feature.reforge": "Reforge Modifiers",
     "deadcells.feature.reforge.action": "Reforge",
     "deadcells.feature.setModifier": "Set Modifier",

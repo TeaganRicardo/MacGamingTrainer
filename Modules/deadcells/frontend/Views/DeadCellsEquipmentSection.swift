@@ -29,7 +29,20 @@ struct DeadCellsEquipmentSection: View {
                 } else {
                     editChoice(planned.quality, labelKey: planned.quality.titleKey)
                 }
-                DeadCellsPlannedActionRow(model: model, function: planned.makeLegendary)
+                TrainerLabeledControlRow(
+                    title: text(planned.makeLegendary.titleKey), icon: planned.makeLegendary.icon,
+                    tint: theme.accent, emphasized: false,
+                    helpText: text("deadcells.feature.makeLegendary.help")
+                ) {
+                    TrainerSecondaryActionButton(
+                        title: text(planned.makeLegendary.titleKey + ".action"),
+                        enabled: item.map(model.canMakeLiveEquipmentLegendary) == true,
+                        helpText: text("deadcells.feature.makeLegendary.help"),
+                        accessibilityLabel: text(planned.makeLegendary.titleKey)
+                    ) {
+                        if let item { model.makeLiveEquipmentLegendary(item) }
+                    }
+                }
                 if let item {
                     DeadCellsEquipmentModifierRow(model: model, item: item)
                         .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))

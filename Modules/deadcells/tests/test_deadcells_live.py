@@ -28,6 +28,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE,
+    MAKE_LEGENDARY,
 )
 
 
@@ -91,6 +92,8 @@ class GameFixture:
         self.current_head = "BaseFlame"
         self.wearable_heads = ("BaseFlame", "BobbyFlame")
         self.head_calls = []
+        self.legendary_calls = []
+        self.legendary_receipt = None
         self.confirm_head = True
         self.collector_menu = None
         self.collector_item = "QuickSword"
@@ -215,6 +218,12 @@ class GameFixture:
                             outcome = "ok"
                         else:
                             outcome = self.replace_outcome
+                    elif operation == MAKE_LEGENDARY:
+                        outcome = "stale_item"
+                        if value == 0 and target == self.token:
+                            self.legendary_calls.append((value, target))
+                            self.equipment[0] = self.legendary_receipt or f"{self.token}:QuickSword:2:Legendary,Colorless:-"
+                            outcome = "ok"
                     elif operation == GRANT_RUNE:
                         if target != self.profile_generation:
                             outcome = "stale_profile"
@@ -700,6 +709,34 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(unknown.exception.code, "outcome_unknown")
             self.assertTrue(session.uncertain)
             self.assertEqual(game.head_calls, [(run, 61, "BobbyFlame")])
+
+    def test_legendary_requires_exact_slot_and_a_full_readback_of_same_level(self):
+        for receipt in (
+            None, "2:QuickSword:3:Legendary,Colorless:-", "3:QuickSword:2:Legendary,Colorless:-",
+            "2:QuickSword:2:Legendary:-", "2:QuickSword:2:Legendary,Colorless,QualityUp:-",
+        ):
+            with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                session = live.DeadCellsLiveSession(None, path)
+                session.directory = path
+                game = GameFixture(path)
+                session.process = game
+                run = session.state()["runId"]
+                with self.assertRaises(AdapterError) as stale:
+                    session.make_legendary("weapon1", 3)
+                self.assertEqual(stale.exception.code, "stale_item")
+                self.assertEqual(game.legendary_calls, [])
+                game.legendary_receipt = receipt
+                if receipt is None:
+                    converted = session.make_legendary("weapon1", 2)["loadout"][0]
+                    self.assertEqual((converted["level"], converted["affixes"]), (2, ["Legendary", "Colorless"]))
+                    self.assertEqual(session.run_id, run)
+                else:
+                    with self.assertRaises(AdapterError) as unknown:
+                        session.make_legendary("weapon1", 2)
+                    self.assertEqual(unknown.exception.code, "outcome_unknown")
+                    self.assertTrue(session.uncertain)
+                self.assertEqual(game.legendary_calls, [(0, 2)])
 
     def test_gear_level_edits_only_exact_slot_item_and_quarantines_uncertain_result(self):
         with tempfile.TemporaryDirectory() as directory:

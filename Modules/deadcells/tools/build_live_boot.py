@@ -19,6 +19,7 @@ from ammo_consume import install_ammo_guards
 from blueprint_drop import install_blueprint_drop
 from bow_recovery import install_bow_recovery
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
+from equipment_legendary import emit_legendary_conversion
 from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
 from free_movement import install_free_movement
 from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, SHOP_PURCHASE_TYPES, install_free_shop_purchases
@@ -36,7 +37,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
-    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
 )
 
 
@@ -884,7 +885,7 @@ class LiveUpdate:
     def edit_affixes(self, operation, identifier, packet, length, game, hero, inventory, slots, slot, expected,
                      outcome, detail):
         jumps = []
-        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES, SET_GEAR_QUALITY):
+        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES, SET_GEAR_QUALITY, MAKE_LEGENDARY):
             jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
         unhandled = self.emit("JAlways", offset=0)
         for jump in jumps:
@@ -904,6 +905,14 @@ class LiveUpdate:
         end = [unhandled, self.emit("JNull", reg=item, offset=0),
                self.emit("JNotEq", a=token, b=expected, offset=0)]
         self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        not_legendary = self.emit("JNotEq", a=operation, b=self.constant(MAKE_LEGENDARY), offset=0)
+        end.extend((
+            self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
+            self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("amulet")), offset=0),
+        ))
+        emit_legendary_conversion(self, game, hero, inventory, slots, item, outcome)
+        end.append(self.emit("JAlways", offset=0))
+        self.jump_to(not_legendary, len(self.instructions))
         not_reforge = self.emit("JNotEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0)
         self.reforge_affixes(length, hero, inventory, slots, slot, item, outcome)
         end.append(self.emit("JAlways", offset=0))
@@ -1386,6 +1395,7 @@ class LiveUpdate:
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(MAKE_LEGENDARY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(0), offset=0),
         ]
         self.emit("Mov", dst=identifier, src=self.packet_string(packet, length))

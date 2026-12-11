@@ -9,6 +9,7 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let level: Int
     let quality: Int
     let legendary: Bool
+    let canMakeLegendary: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
 }
@@ -115,6 +116,16 @@ extension DeadCellsModel {
               liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
         send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level),
              operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
+    }
+
+    func canMakeLiveEquipmentLegendary(_ item: DeadCellsLiveEquipment) -> Bool {
+        item.canMakeLegendary && liveEquipment.contains(item) && unavailableReason(.liveMakeLegendary) == nil
+    }
+
+    func makeLiveEquipmentLegendary(_ item: DeadCellsLiveEquipment) {
+        guard canMakeLiveEquipmentLegendary(item), let runID = liveEquipmentGeneration else { return }
+        send(.liveMakeLegendary(runID: runID, slot: item.slot, token: item.token),
+             operation: DeadCellsPlannedFunctions.makeLegendary.titleKey)
     }
 
     func canReforgeLiveEquipment(_ item: DeadCellsLiveEquipment) -> Bool {
@@ -227,6 +238,8 @@ extension DeadCellsModel {
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation", "resetMutations":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
+        case "makeLegendary":
+            return liveEquipment.contains(where: canMakeLiveEquipmentLegendary) ? nil : liveValueUnavailableReason
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
         case "collectorProgress": return collectorUnavailable

@@ -270,6 +270,15 @@ class DeadCellsAdapter(GameAdapter):
             state = self._live_affix(params)
         elif command in {'live_outfit', 'live_head'}:
             state = self._live_wardrobe(params, head=command == 'live_head')
+        elif command == 'live_make_legendary' and params.keys() == {'runId', 'slot', 'token'}:
+            observed = self.live.require_observed_run(params['runId'])
+            slot, token = params['slot'], params['token']
+            before = next((row for row in observed['loadout'] if row['slot'] == slot and row['token'] == token), None)
+            if before is None or type(token) is not int:
+                raise AdapterError('stale_item', 'deadcells.live.staleItem')
+            if not self._legendary_candidate(before):
+                raise AdapterError('blocked', 'deadcells.live.actionUnavailable')
+            state = self.live.make_legendary(slot, token)
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.reforge(params['slot'], params['token'])
@@ -410,6 +419,12 @@ class DeadCellsAdapter(GameAdapter):
             raise AdapterError('outfit_unavailable', 'deadcells.live.outfitUnavailable')
         return self.live.wardrobe(identifier, menu_id, head=head)
 
+    def _legendary_candidate(self, item):
+        return (
+            item['slot'] != 'amulet' and 'Legendary' not in item['affixes']
+            and item['itemId'] in self._live_catalog.get('legendaryCandidates', ())
+        )
+
     def _decorate_equipment(self, item):
         name = self._live_catalog.get('items', {}).get(item['itemId'])
         return {
@@ -418,6 +433,7 @@ class DeadCellsAdapter(GameAdapter):
             'names': name['names'] if name else {},
             'quality': item['affixes'].count('QualityUp'),
             'legendary': 'Legendary' in item['affixes'],
+            'canMakeLegendary': self._legendary_candidate(item),
             'affixes': self._affix_choices(item['affixes']),
             'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
         }
