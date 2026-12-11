@@ -241,9 +241,9 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.reforge(params['slot'], params['token'])
-        elif command == 'live_add_scroll' and params.keys() == {'runId', 'stat'}:
+        elif command == 'live_add_scroll' and params.keys() == {'runId'}:
             self.live.require_observed_run(params['runId'])
-            state = self.live.add_scroll(params['stat'])
+            state = self.live.add_scroll()
         elif command == 'live_refill_flasks' and params.keys() == {'runId'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.refill_flasks()

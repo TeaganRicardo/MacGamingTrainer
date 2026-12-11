@@ -49,7 +49,6 @@ SCROLL_ITEMS = {
     'tacticTier': 'TacticUp',
     'survivalTier': 'SurvivalUp',
 }
-SCROLL_STATS = {'brutality': 'brutalityTier', 'tactics': 'tacticTier', 'survival': 'survivalTier'}
 
 PROGRESSION_FIELDS = (
     integer('progression', 'bossStemCells', 5),

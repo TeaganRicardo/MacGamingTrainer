@@ -53,8 +53,6 @@ from .fields import (
     REQUEST_HEADER,
     RESET_MUTATIONS,
     REVEAL_MAP,
-    SCROLL_ITEMS,
-    SCROLL_STATS,
     SESSION_PLACEHOLDER,
     SET_GEAR_LEVEL,
     SET_GEAR_QUALITY,
@@ -73,6 +71,7 @@ _ATTEMPT_ERRORS = {
     "stale_profile": "staleProfile",
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
+    "scroll_unavailable": "scrollUnavailable",
     "shop_unavailable": "shopUnavailable",
     "shop_restock_unavailable": "shopRestockUnavailable",
     "outfit_unavailable": "outfitUnavailable",
@@ -389,10 +388,9 @@ class DeadCellsLiveSession:
         state, _ = self._attempt(IMMUNE_MALAISE, int(enabled), b"")
         return _confirm_value(state, "noMalaise", enabled, before)
 
-    def add_scroll(self, stat):
+    def add_scroll(self):
         self._require_ready()
-        field = SCROLL_STATS[stat]
-        state, _ = self._attempt(ADD_SCROLL, tuple(SCROLL_ITEMS).index(field), b"")
+        state, _ = self._attempt(ADD_SCROLL, 0, b"")
         return state
 
     def refill_flasks(self):

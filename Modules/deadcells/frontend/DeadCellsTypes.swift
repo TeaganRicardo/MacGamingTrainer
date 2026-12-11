@@ -26,7 +26,7 @@ enum DeadCellsRequest {
     case liveSet(field: String, value: Any)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
-    case liveAddScroll(runID: Int, stat: String)
+    case liveAddScroll(runID: Int)
     case liveRefillFlasks(runID: Int)
     case liveRefreshShop(runID: Int, sceneID: Int)
     case liveRestockShop(runID: Int, sceneID: Int)
@@ -103,8 +103,8 @@ enum DeadCellsRequest {
             var params: [String: Any] = ["action": action, "runId": runID, "slot": slot, "token": token]
             if let id { params["id"] = id }
             return params
-        case .liveAddScroll(let runID, let stat):
-            return ["runId": runID, "stat": stat]
+        case .liveAddScroll(let runID):
+            return ["runId": runID]
         case .liveRefillFlasks(let runID):
             return ["runId": runID]
         case .liveRefreshShop(let runID, let sceneID), .liveRestockShop(let runID, let sceneID):

@@ -82,7 +82,7 @@ class LifecycleFixture(DeadCellsAdapter):
             trace = home / "scroll-requests.jsonl"
             with trace.open("a", encoding="ascii") as stream:
                 stream.write(json.dumps({"id": request_id, "params": params}) + "\n")
-            # Hold the first receipt until the player has queued the burst.
+            # Hold the receipt while the player tries to use more scrolls.
             if scroll_count == 1:
                 release = home / "release-scroll"
                 deadline = time.monotonic() + 8
@@ -176,12 +176,11 @@ let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode != "unknown" {
     precondition(model.runShortcutText("addScroll") == "⌃⌥O")
     precondition(model.canPerformRunAction("addScroll"))
-    model.liveScrollStat = "brutality"
+    model.performRunShortcut("addScroll")
+    precondition(!model.canPerformRunAction("addScroll"))
     model.performRunShortcut("addScroll")
     model.performRunShortcut("addScroll")
-    model.liveScrollStat = "survival"
-    model.performRunShortcut("addScroll")
-    wait("one scroll should be active while later intents are queued") {
+    wait("only one scroll request should reach the game") {
         model.busy && requests().filter { $0 == "live_add_scroll" }.count == 1
     }
     if mode == "scroll-replaced" {
@@ -194,7 +193,7 @@ if mode != "unknown" {
     if mode == "scroll-unknown" {
         precondition(model.backendStatus.requiresTargetRestart && !model.liveReady)
     } else if mode == "clean" {
-        precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 3)
+        precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
     }
 }
 
@@ -248,7 +247,7 @@ switch mode {
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
-    expected = ["live_launch", "live_add_scroll", "live_add_scroll", "live_add_scroll",
+    expected = ["live_launch", "live_add_scroll",
                 "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]
@@ -314,11 +313,7 @@ def main() -> None:
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
                 ]
-                stats = ["brutality", "brutality", "survival"] if mode == "clean" else ["brutality"]
-                assert [record["params"] for record in records] == [{"runId": 12, "stat": stat} for stat in stats], (
-                    records
-                )
-                assert len({record["id"] for record in records}) == len(stats), records
+                assert len(records) == 1 and records[0]["params"] == {"runId": 12}, records
     print("deadcells_live_lifecycle_test_ok")
 
 

@@ -60,6 +60,8 @@ class GameFixture:
         self.apply_money = False
         self.money_limit = 99_999_999
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
+        self.scroll_open = False
+        self.can_open_scroll = True
         self.flasks = 1
         self.unlimited_flasks = False
         self.no_knockback = False
@@ -83,6 +85,11 @@ class GameFixture:
         self.wearable_outfits = ("SkinBase", "SkinRed")
         self.outfit_calls = []
         self.confirm_outfit = True
+
+    def choose_scroll(self, tier):
+        assert self.scroll_open, "The game has not opened a scroll"
+        self.tiers[tier] += 1
+        self.scroll_open = False
 
     def finish_stock_flask(self, *, cancelled=False):
         if not cancelled and self.flasks > 0 and not self.unlimited_flasks:
@@ -114,8 +121,12 @@ class GameFixture:
                     if operation == DISABLE_EFFECTS:
                         self.immune_malaise = False
                     if operation == ADD_SCROLL:
-                        self.tiers[tuple(SCROLL_ITEMS)[value]] += 1
-                        outcome = "ok"
+                        assert value == target == 0 and not payload
+                        if self.can_open_scroll and not self.scroll_open:
+                            self.scroll_open = True
+                            outcome = "ok"
+                        else:
+                            outcome = "scroll_unavailable"
                     if operation == EDITABLE["invisible"][0]:
                         self.invisibility_armed = bool(value)
                     if operation == EDITABLE["unlimitedFlasks"][0]:
@@ -328,9 +339,11 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(initial_money, 7)
                 receipt = session.change("money", 723)
                 self.assertEqual(next(row["value"] for row in receipt["rows"] if row["id"] == "money"), 723)
-                session.add_scroll("survival")
-                scroll = session.add_scroll("survival")
-                self.assertEqual(next(row["value"] for row in scroll["rows"] if row["id"] == "survivalTier"), 3)
+                scroll = session.add_scroll()
+                self.assertEqual(next(row["value"] for row in scroll["rows"] if row["id"] == "survivalTier"), 1)
+                with self.assertRaises(AdapterError) as error:
+                    session.add_scroll()
+                self.assertEqual(error.exception.code, "scroll_unavailable")
                 refill = session.refill_flasks()
                 self.assertEqual(next(row["value"] for row in refill["rows"] if row["id"] == "healings"), 3)
                 flask = session.change("unlimitedFlasks", True)
@@ -350,7 +363,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertFalse(mailbox.exists())
 
 
-    def test_scroll_uses_a_separate_request_for_each_press_and_only_the_selected_stat(self):
+    def test_scroll_opens_one_native_choice_and_refuses_until_it_is_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             session = live.DeadCellsLiveSession(None, path)
@@ -358,11 +371,34 @@ class DeadCellsLiveTests(unittest.TestCase):
             game = GameFixture(path)
             session.process = game
             session.state()
-            for stat in ("tactics", "tactics", "brutality", "survival"):
-                value = session.add_scroll(stat)
-            tiers = {row["id"]: (row["value"], row["editable"]) for row in value["rows"] if row["id"] in SCROLL_ITEMS}
-            self.assertEqual(tiers, {"tacticTier": (3, False), "brutalityTier": (2, False), "survivalTier": (2, False)})
-            self.assertEqual(game.operations, [(0, 0), (ADD_SCROLL, 1), (ADD_SCROLL, 1), (ADD_SCROLL, 0), (ADD_SCROLL, 2)])
+
+            game.can_open_scroll = False
+            with self.assertRaises(AdapterError) as error:
+                session.add_scroll()
+            self.assertEqual(error.exception.code, "scroll_unavailable")
+            self.assertFalse(game.scroll_open)
+
+            game.can_open_scroll = True
+            opened = session.add_scroll()
+            self.assertEqual(
+                {row["id"]: (row["value"], row["editable"]) for row in opened["rows"] if row["id"] in SCROLL_ITEMS},
+                dict.fromkeys(SCROLL_ITEMS, (1, False)),
+            )
+            self.assertTrue(game.scroll_open)
+
+            with self.assertRaises(AdapterError) as error:
+                session.add_scroll()
+            self.assertEqual(error.exception.code, "scroll_unavailable")
+            self.assertEqual(game.tiers, dict.fromkeys(SCROLL_ITEMS, 1))
+
+            game.choose_scroll("tacticTier")
+            opened_again = session.add_scroll()
+            self.assertEqual(
+                {row["id"]: row["value"] for row in opened_again["rows"] if row["id"] in SCROLL_ITEMS},
+                {"tacticTier": 2, "brutalityTier": 1, "survivalTier": 1},
+            )
+            self.assertTrue(game.scroll_open)
+            self.assertEqual(game.operations, [(0, 0), *[(ADD_SCROLL, 0)] * 4])
 
     def test_refill_uses_reported_capacity_and_refuses_when_no_skill_is_enabled(self):
         with tempfile.TemporaryDirectory() as directory:

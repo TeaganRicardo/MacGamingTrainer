@@ -1133,28 +1133,55 @@ class LiveUpdate:
         self.jump_to(disabled, len(self.instructions))
         return count
 
-    def use_scroll(self, operation, argument, hero, inventory, data, hud, outcome):
+    def use_scroll(self, operation, argument, length, game, hero, hud, outcome):
         other = self.emit("JNotEq", a=operation, b=self.constant(ADD_SCROLL), offset=0)
-        for index, kind in enumerate(SCROLL_ITEMS.values()):
-            different = self.emit("JNotEq", a=argument, b=self.constant(index), offset=0)
-            wanted = self.literal(kind)
-            before = self.base_tier(inventory, wanted)
-            item = self.call(552, wanted, self.none(552, 1))  # InventItem.fromItem
-            self.call(422, inventory, item)  # Inventory.add
-            after = self.base_tier(inventory, wanted)
-            self.emit("Incr", dst=before)
-            no_change = self.emit("JNotEq", a=after, b=before, offset=0)
-            # The game executes these same stages when a tier is chosen in the
-            # native scroll picker, without needing a temporary world pickup.
-            no_hud = self.emit("JNull", reg=hud, offset=0)
-            self.call(2171, hero, item, self.call(749, hero), self.call(750, hero))  # Hero.hudOnItemPick
-            self.jump_to(no_hud, len(self.instructions))
-            self.call(1961, hero)  # Hero.computeTiers (including max health)
-            self.call(589, self.get(data, "tierDistribution"), wanted, self.none(589, 2))
-            self.emit("Mov", dst=outcome, src=self.literal("ok"))
-            self.jump_to(no_change, len(self.instructions))
-            self.jump_to(different, len(self.instructions))
-        self.jump_to(other, len(self.instructions))
+        self.emit("Mov", dst=outcome, src=self.literal("scroll_unavailable"))
+        end = [
+            other,
+            self.emit("JNotEq", a=argument, b=self.constant(0), offset=0),
+            self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
+            self.emit("JNull", reg=hud, offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(game, "paused"), offset=0),
+            self.emit("JTrue", cond=self.call(664, game), offset=0),  # Game.hasCinematic
+        ]
+        # The stock selector resumes gameplay before disposal. Refuse a second
+        # scroll even while the old selector is closing or not frontmost.
+        screens = self.get(self.read_global(298, "ui.$Process"), "ALL")
+        index, count, storage = self.constant(0), self.get(screens, "length"), self.get(screens, "array")
+        selector_class = self.read_global(4538, "ui.$TierSelect")
+        scan = self.emit("Label")
+        done = self.emit("JSGte", a=index, b=count, offset=0)
+        candidate = self.register(9)
+        self.emit("GetArray", dst=candidate, array=storage, index=index)
+        different = self.emit("JFalse", cond=self.call(6007, candidate, selector_class), offset=0)  # Std.is
+        screen = self.register("ui.TierSelect")
+        self.emit("UnsafeCast", dst=screen, src=candidate)
+        end.append(self.emit("JFalse", cond=self.get(screen, "destroyed"), offset=0))
+        self.jump_to(different, len(self.instructions))
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), scan)
+        self.jump_to(done, len(self.instructions))
+
+        # The stock free selector also opens AnyUp without a world pickup.
+        # Construct the same stock selector without running the pickup's
+        # unrelated callbacks; the hero supplies the source position.
+        item = self.call(552, self.literal("AnyUp"), self.none(552, 1))  # InventItem.fromItem
+        selector = self.register("ui.TierSelect")
+        self.emit("New", dst=selector)
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        self.call(18952, selector, hero, hero, item)  # TierSelect constructor
+        screen = self.frontmost_ui("ui.TierSelect", 4538, end)
+        end.extend((
+            self.emit("JNotEq", a=screen, b=selector, offset=0),
+            self.emit("JTrue", cond=self.get(screen, "closing"), offset=0),
+            self.emit("JFalse", cond=self.get(game, "paused"), offset=0),
+            self.emit("JNotEq", a=self.get(self.get(screen, "tiers"), "length"), b=self.constant(3), offset=0),
+        ))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
 
     def refill_flasks(self, operation, heal, hud, outcome):
         other = self.emit("JNotEq", a=operation, b=self.constant(REFILL_FLASKS), offset=0)
@@ -1329,7 +1356,7 @@ class LiveUpdate:
         outcome, detail = self.literal("blocked"), self.literal("-")
         self.apply_preferences(operation, argument, expected_target, hero, data, outcome)
         self.set_malaise_immunity(operation, argument, outcome)
-        self.use_scroll(operation, argument, hero, inventory, data, hud, outcome)
+        self.use_scroll(operation, argument, length, game, hero, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
         slots = self.observe_equipment(self.read_equipment(inventory), sequence)
         self.replace_equipment(operation, packet, length, hero, inventory, slots, argument, expected_target,

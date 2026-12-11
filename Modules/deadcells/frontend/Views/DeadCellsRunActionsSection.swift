@@ -30,9 +30,7 @@ struct DeadCellsRunActionsSection: View {
                 liveActionRow(planned.refillFlasks)
                 liveActionRow(planned.liftCurse)
                 liveActionRow(planned.clearMalaise)
-                liveActionRow(planned.addScroll, layout: .pickerAction) {
-                    scrollStatPicker
-                }
+                liveActionRow(planned.addScroll)
                 liveActionRow(planned.revealMap)
                 liveActionRow(planned.refreshShop)
                 liveActionRow(planned.teleportToExit, layout: .pickerAction) {
@@ -68,8 +66,12 @@ struct DeadCellsRunActionsSection: View {
         @ViewBuilder picker: () -> Picker
     ) -> some View {
         let unavailable = model.runActionUnavailableReason(function.id).map { localization.string($0) }
-        let shopActions = [DeadCellsPlannedFunctions.refreshShop.id, DeadCellsPlannedFunctions.restockShop.id]
-        let help = unavailable ?? (shopActions.contains(function.id) ? localization.string(function.titleKey + ".help") : "")
+        let actionsWithHelp = [
+            DeadCellsPlannedFunctions.addScroll.id,
+            DeadCellsPlannedFunctions.refreshShop.id,
+            DeadCellsPlannedFunctions.restockShop.id,
+        ]
+        let help = unavailable ?? (actionsWithHelp.contains(function.id) ? localization.string(function.titleKey + ".help") : "")
         return TrainerLabeledControlRow(
             title: localization.string(function.titleKey),
             icon: function.icon,
@@ -90,29 +92,6 @@ struct DeadCellsRunActionsSection: View {
             }
             .accessibilityIdentifier("deadcells.\(function.id).action")
         }
-    }
-
-    private var scrollStatPicker: some View {
-        let planned = DeadCellsPlannedFunctions.self
-        let stats = [planned.brutality, planned.tactics, planned.survival]
-        let selectedID = model.liveScrollStat
-        let selectedTitle = stats.first { $0.id == selectedID }.map { localization.string($0.titleKey) }
-        return TrainerNestedPopupButton(
-            title: TrainerPopupLabel(primary: selectedTitle ?? "—"),
-            entries: stats.map { stat in
-                .item(
-                    id: stat.id,
-                    label: TrainerPopupLabel(primary: localization.string(stat.titleKey)),
-                    enabled: true,
-                    selected: stat.id == selectedID
-                )
-            },
-            accessibilityLabel: localization.string(planned.addScroll.titleKey),
-            accessibilityIdentifier: "deadcells.addScroll.stat"
-        ) { id in
-            model.liveScrollStat = id
-        }
-        .trainerPicker(.rowAction)
     }
 
     private var exitPicker: some View {
