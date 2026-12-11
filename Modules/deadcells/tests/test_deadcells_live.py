@@ -52,6 +52,8 @@ class GameFixture:
                                 forgeInvestedS=7, recyclingLevel=2, goldReservesLevel=3)
         self.scene = 35
         self.biome = "PrisonStart"
+        self.remaining_enemies = 23
+        self.total_enemies = 43
         self.token = 2
         self.affixes = []
         self.money = 7
@@ -246,7 +248,8 @@ class GameFixture:
                 backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-" if 5 in self.gear else "-"
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
-                    self.biome, str(self.scene), "23", "43", "false", "-,TheBadSeed",
+                    self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
+                    "false", "-,TheBadSeed",
                     ",".join(self.mutations) or "-",
                     *(self.equipment.get(index, initial) for index, initial in enumerate(
                         (current, "-", "-", "-", "-", backpack)
@@ -717,6 +720,36 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.process.apply_money = True
             session.change("money", 60)
             assert session.process.operations[-1] == (EDITABLE["money"][0], 60)
+
+    def test_area_kills_are_read_only_and_keep_native_biome_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+
+            def kills():
+                return next((row for row in session.state()["rows"] if row["id"] == "areaKills"), None)
+
+            # A first observation can be a resumed mid-biome save.
+            assert kills()["value"] == 20
+            assert kills()["editable"] is False
+            with self.assertRaisesRegex(ValueError, "Unknown Dead Cells live control"):
+                session.change("areaKills", 99)
+
+            game.scene += 1  # Inner room; stock counters still describe the same biome.
+            assert kills()["value"] == 20
+            game.remaining_enemies -= 1
+            assert kills()["value"] == 21
+
+            game.biome = "Promenade"
+            game.scene += 1
+            game.remaining_enemies = game.total_enemies = 50
+            assert kills()["value"] == 0
+
+            game.remaining_enemies = game.total_enemies = "-"
+            assert kills() is None
 
     def test_malaise_is_editable_only_when_the_game_reports_it(self):
         with tempfile.TemporaryDirectory() as directory:

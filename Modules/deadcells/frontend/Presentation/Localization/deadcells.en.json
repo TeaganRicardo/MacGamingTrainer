@@ -253,6 +253,7 @@
     "deadcells.field.debt": "Bank debt",
     "deadcells.field.curseCounter": "Curse counter",
     "deadcells.field.heroInfection": "Malaise buildup",
+    "deadcells.field.areaKills": "Enemies Defeated in This Area",
     "deadcells.field.gameTimeS": "Run time in seconds",
     "deadcells.field.stopGameTime": "Freeze Run Timer",
     "deadcells.field.assistEnabled": "Enable Assist Mode",

@@ -253,6 +253,7 @@
     "deadcells.field.debt": "银行欠款",
     "deadcells.field.curseCounter": "剩余诅咒计数",
     "deadcells.field.heroInfection": "疫病累积量",
+    "deadcells.field.areaKills": "本区域击杀敌人数",
     "deadcells.field.gameTimeS": "本局用时（秒）",
     "deadcells.field.stopGameTime": "冻结本局计时",
     "deadcells.field.assistEnabled": "开启辅助模式",

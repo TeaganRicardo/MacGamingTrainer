@@ -23,6 +23,7 @@ from core.target_probe import target_process_running
 from .fields import (
     ADD_AFFIX,
     APPLY_PREFERENCES,
+    AREA_KILLS,
     ADD_MUTATION,
     ADD_SCROLL,
     AFFIX_OPTIONS,
@@ -146,6 +147,10 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop = numbers[
         2 + len(FIELDS) :
     ]
+    remaining_enemies = None if remaining == "-" else int(remaining)
+    total_enemies = None if total == "-" else int(total)
+    if remaining_enemies is not None and total_enemies is not None and 0 <= remaining_enemies <= total_enemies:
+        rows.append({**AREA_KILLS.row(AREA_KILLS.name, total_enemies - remaining_enemies), "editable": False})
     loadout = []
     for slot, raw in zip(EQUIPMENT_SLOTS, equipment):
         if raw == "-":
@@ -178,8 +183,8 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
             "encounter": {
                 "sceneId": int(scene),
                 "levelId": biome,
-                "remainingEnemies": int(remaining),
-                "totalEnemies": int(total),
+                "remainingEnemies": remaining_enemies,
+                "totalEnemies": total_enemies,
                 "mapRevealed": {"true": True, "false": False}[revealed],
                 "shopRerollAvailable": {"true": True, "false": False}[shop],
             },

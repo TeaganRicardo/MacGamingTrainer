@@ -41,6 +41,9 @@ def integer(category, name, maximum, minimum=0):
     return RuntimeField(category, name, 'integer', minimum, maximum)
 
 
+AREA_KILLS = integer("world", "areaKills", 2_147_483_647)
+
+
 SCROLL_ITEMS = {
     'brutalityTier': 'BrutalityUp',
     'tacticTier': 'TacticUp',

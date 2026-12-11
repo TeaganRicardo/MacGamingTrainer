@@ -981,6 +981,22 @@ class LiveUpdate:
         for jump in (unavailable, unchanged):
             self.jump_to(jump, len(self.instructions))
 
+    def observe_area_mobs(self, game, stage):
+        # The stock getters resolve the root biome even from a nested room.
+        remaining, total = self.literal("-"), self.literal("-")
+        levels = self.get(game, "subLevels")
+        unavailable = [self.emit("JNull", reg=levels, offset=0)]
+        index = self.constant(0)
+        unavailable.append(self.emit("JSGte", a=index, b=self.get(levels, "length"), offset=0))
+        root = self.register(9)
+        self.emit("GetArray", dst=root, array=self.get(levels, "array"), index=index)
+        unavailable.append(self.emit("JNull", reg=root, offset=0))
+        self.emit("Mov", dst=remaining, src=self.as_string(self.call(2313, stage)))  # Level.get_mobsLeftCount
+        self.emit("Mov", dst=total, src=self.as_string(self.call(2312, stage)))  # Level.get_totalMobCount
+        for jump in unavailable:
+            self.jump_to(jump, len(self.instructions))
+        return remaining, total
+
     def observe_shop(self, game, hero, stage):
         shop = self.focused_shop(hero, stage, self.call(664, game))
         available = self.register(7)
@@ -1366,7 +1382,7 @@ class LiveUpdate:
         observations = (
             spawned, self.as_string(spawned_level), outcome, detail,
             self.get(map_data, "id"), self.as_string(scene),
-            self.as_string(self.get(stage, "nbMobsLeft")), self.as_string(self.get(stage, "nbTotalMobs")),
+            *self.observe_area_mobs(game, stage),
             self.as_string(self.get(hero, "assistMapRevealed")),
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),

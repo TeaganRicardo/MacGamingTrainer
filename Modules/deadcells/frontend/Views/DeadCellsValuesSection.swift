@@ -5,7 +5,7 @@ import TrainerCore
 struct DeadCellsValuesSection: View {
     private enum LiveField: String, CaseIterable {
         case life, maxLife, cells, money, healings, brutalityTier, tacticTier, survivalTier
-        case curseCounter, heroInfection, gameTimeS
+        case curseCounter, heroInfection, gameTimeS, areaKills
 
         var bounds: ClosedRange<Double>? {
             switch self {
@@ -15,7 +15,7 @@ struct DeadCellsValuesSection: View {
             case .healings: 0 ... 99
             case .brutalityTier, .tacticTier, .survivalTier: nil
             case .heroInfection: 0 ... 500
-            case .maxLife, .gameTimeS: nil
+            case .maxLife, .gameTimeS, .areaKills: nil
             }
         }
 
@@ -118,6 +118,7 @@ struct DeadCellsValuesSection: View {
         counterCard(planned.ammo, tint: theme.metricTint(.reach))
         counterCard(planned.scrollFragments, tint: theme.metricTint(.economy))
         counterCard(planned.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
+        counterCard(planned.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
         counterCard(planned.activeBossCells, tint: theme.metricTint(.stability))
         multiplierCard(planned.damageMultiplier, tint: theme.metricTint(.impact))
         multiplierCard(planned.cellsMultiplier, tint: theme.accent)

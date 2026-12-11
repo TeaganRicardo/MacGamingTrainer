@@ -90,6 +90,7 @@ enum DeadCellsPlannedFunctions {
     static let ammo = value("ammo", "deadcells.metric.ammo", DeadCellsIcon.ammo)
     static let scrollFragments = value("scrollFragments", "deadcells.metric.scrollFragments", DeadCellsIcon.scroll)
     static let levelTime = value("levelTime", "deadcells.metric.levelTime", TrainerSemanticIcon.Concept.timer)
+    static let areaKills = value("areaKills", "deadcells.field.areaKills", TrainerSemanticIcon.Concept.impact)
     /// Read-only: difficulty is chosen before a run.
     static let activeBossCells = value("activeBossCells", "deadcells.metric.activeBossCells",
                                        TrainerSemanticIcon.Concept.level)
@@ -180,7 +181,7 @@ enum DeadCellsPlannedFunctions {
 
     static let primaryValues = [health, cells, gold, flasks]
     static let expandedValues = [
-        brutality, tactics, survival, curse, malaise, ammo, scrollFragments, levelTime, activeBossCells,
+        brutality, tactics, survival, curse, malaise, ammo, scrollFragments, levelTime, areaKills, activeBossCells,
         damageMultiplier, cellsMultiplier, goldMultiplier, movementSpeed,
     ]
     enum CommonToggle: Identifiable {
