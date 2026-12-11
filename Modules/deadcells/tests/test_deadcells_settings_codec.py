@@ -89,7 +89,7 @@ class SettingsCodecTests(unittest.TestCase):
             original = b'{"savedAssistMode":{"revealMap":false},"showModsUI":false,"opaque":[1]}'
             options.write_bytes(original)
             (base / 'customGameData_0.json').write_text('{"startingMoney":5}')
-            (base / 'user_0.dat').write_bytes(b'untouched')
+            (base / 'other_0.dat').write_bytes(b'untouched')
             spec = SaveManagementSpec(
                 roots=(SaveRootSpec('fixture', str(base), ('*.json', '*.dat')),),
                 provider=None,
@@ -129,7 +129,7 @@ class SettingsCodecTests(unittest.TestCase):
             baseline = {key: switched[key] for key in ('workspaceId', 'baselineGeneration')}
             with self.assertRaisesRegex(ValueError, 'target is missing or unsupported'):
                 handle('save_editor_target', dict(baseline, target=option_identity))
-            self.assertEqual((base / 'user_0.dat').read_bytes(), b'untouched')
+            self.assertEqual((base / 'other_0.dat').read_bytes(), b'untouched')
 
     def test_malformed_settings_do_not_produce_editable_candidates(self):
         self.assertFalse(supports_settings('user_0.dat'))

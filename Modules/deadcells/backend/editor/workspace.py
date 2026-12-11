@@ -4,24 +4,43 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
-from core.structured_save_edit import SaveEditorWorkspaceRegistry, StructuredSaveEditSession, StructuredSaveEligibility
+from core.structured_save_edit import (
+    SaveEditorWorkspaceRegistry,
+    StructuredSaveCodec,
+    StructuredSaveEditSession,
+    StructuredSaveEligibility,
+)
 
+from .binary import SlotCodec, SlotDocument, supports_slot
+from .binary.slot import SlotEntry
 from .settings import Entry, JsonScalar, SettingsCodec, SettingsDocument, SettingsFormatError, supports_settings
 
 if TYPE_CHECKING:
     from core.save_resolution import ResolvedSaveFile
     from core.save_service import CoreSaveService
 
+EditorDocument = Union[SettingsDocument, SlotDocument]
+
 _DOMAINS = {
+    'progression': ('Permanent Progression', '永久进度'),
+    'checkpoint': ('Run Checkpoint', '局内检查点'),
     'assist': ('Saved Assist Mode', '已保存的辅助模式'),
     'assistCurrent': ('Current Assist Mode', '当前辅助模式'),
     'options': ('Options', '选项'),
     'custom': ('Custom Mode', '自定义模式'),
 }
 _NAMES = {
+    'deathMoney': ('Carried gold', '继承金币'),
+    'deathCells': ('Carried cells', '继承细胞'),
+    'unlockedBossCells': ('Absorbed Boss Stem Cells', '已吸收的起源细胞'),
+    'bossRuneActivated': ('Active Boss Stem Cells', '启用的起源细胞'),
+    'life': ('Health', '生命'),
+    'maxLife': ('Maximum health', '生命上限'),
+    'money': ('Gold', '金币'),
+    'cells': ('Cells', '细胞'),
     'enabled': ('Enable Assist Mode', '开启辅助模式'),
     'continueEnabled': ('Multiple deaths', '允许多次死亡'),
     'gameContinue': ('Allowed deaths', '允许死亡次数'),
@@ -67,37 +86,52 @@ def _localized(pair: tuple[str, str]) -> dict[str, str]:
     return {'en': pair[0], 'zh-CN': pair[1]}
 
 
+def _file_kind(path: str) -> str:
+    if supports_slot(path):
+        return 'slot'
+    if supports_settings(path):
+        return 'options' if Path(path).name == 'dc_options.json' else 'custom'
+    return ''
+
+
+def _supports_editor(path: str) -> bool:
+    return bool(_file_kind(path))
+
+
 def _editor_files(files: Sequence[ResolvedSaveFile]) -> list[dict[str, Any]]:
     return [
         {'rootId': item.root_id, 'relativePath': item.relative_path}
         for item in files
-        if supports_settings(item.relative_path)
+        if _supports_editor(item.relative_path)
     ]
 
 
 def _default_source(files: Sequence[ResolvedSaveFile]) -> Optional[dict[str, str]]:
     choices = _editor_files(files)
+    slots = [choice for choice in choices if supports_slot(choice['relativePath'])]
+    if len(slots) == 1:
+        return slots[0]
     options = [choice for choice in choices if Path(choice['relativePath']).name == 'dc_options.json']
     if len(options) == 1:
         return options[0]
     return choices[0] if len(choices) == 1 else None
 
 
-_INVENTORY_ELIGIBILITY = StructuredSaveEligibility(_editor_files, supports_settings, _default_source)
+_INVENTORY_ELIGIBILITY = StructuredSaveEligibility(_editor_files, _supports_editor, _default_source)
 
 
 def _inventory(service: CoreSaveService, snapshot_id: Optional[str]) -> dict[str, Any]:
     return CatalogSaveWorkspace.inventory(service, _INVENTORY_ELIGIBILITY, snapshot_id)
 
 
-def _field_spec(identifier: str, entry: Entry) -> SaveFieldSpec:
+def _field_spec(identifier: str, entry: Union[Entry, SlotEntry]) -> SaveFieldSpec:
     domain, _, name = identifier.partition('.')
     names = _localized(_DOMAINS[domain])
 
-    def read(document: SettingsDocument) -> tuple[bool, Any]:
+    def read(document: EditorDocument) -> tuple[bool, Any]:
         return True, document.entries[identifier].value
 
-    def write(document: SettingsDocument, value: JsonScalar) -> None:
+    def write(document: EditorDocument, value: JsonScalar) -> None:
         document.draft[identifier] = value
 
     return SaveFieldSpec(
@@ -123,20 +157,22 @@ def _open(
     snapshot_id: Optional[str] = None,
     source: Optional[Mapping[str, Any]] = None,
     target: Optional[Mapping[str, Any]] = None,
-) -> CatalogSaveWorkspace[SettingsDocument]:
+) -> CatalogSaveWorkspace[EditorDocument]:
     selected = source if source is not None else _default_source(service.source_files(snapshot_id))
     if not isinstance(selected, Mapping) or not isinstance(path := selected.get('relativePath'), str):
-        raise SettingsFormatError('Select one Dead Cells settings document.')
-    codec = SettingsCodec(path)
-    is_options = codec.filename == 'dc_options.json'
+        raise SettingsFormatError('Select one Dead Cells save or settings document.')
+    kind = _file_kind(path)
+    if not kind:
+        raise SettingsFormatError('Select one supported Dead Cells save or settings document.')
+    codec = cast(StructuredSaveCodec[EditorDocument], SlotCodec(path) if kind == 'slot' else SettingsCodec(path))
 
     def same_kind(raw: str) -> bool:
-        return supports_settings(raw) and (Path(raw).name == 'dc_options.json') == is_options
+        return _file_kind(raw) == kind
 
     def targets(files: Sequence[ResolvedSaveFile]) -> list[dict[str, Any]]:
         return [item for item in _editor_files(files) if same_kind(item['relativePath'])]
 
-    eligibility = StructuredSaveEligibility(_editor_files, supports_settings, target_files=targets)
+    eligibility = StructuredSaveEligibility(_editor_files, _supports_editor, target_files=targets)
     # On source selection the generic client can still include the old target.
     # Carry it over only when it belongs to the newly selected native format.
     if isinstance(target, Mapping) and isinstance(target_path := target.get('relativePath'), str):
@@ -167,5 +203,5 @@ def _open(
 
 def make_settings_editor(
     get_save_service: Callable[[], Optional[CoreSaveService]],
-) -> SaveEditorWorkspaceRegistry[CatalogSaveWorkspace[SettingsDocument]]:
+) -> SaveEditorWorkspaceRegistry[CatalogSaveWorkspace[EditorDocument]]:
     return SaveEditorWorkspaceRegistry(get_save_service, inventory=_inventory, open_workspace=_open)
