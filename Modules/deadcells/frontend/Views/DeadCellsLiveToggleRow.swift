@@ -20,11 +20,11 @@ struct DeadCellsLiveToggleRow: View {
         }
     }
 
-    private var behaviorDetail: String? {
+    private var behaviorDetail: String {
         switch function.id {
         case "noSkillCooldowns": localization.string("deadcells.feature.noSkillCooldowns.help")
         case "noKnockback": localization.string("deadcells.feature.noKnockback.help")
-        default: nil
+        default: ""
         }
     }
 }
