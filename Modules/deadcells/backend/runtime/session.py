@@ -30,6 +30,7 @@ from .fields import (
     EDITABLE,
     EQUIPMENT_SLOTS,
     FIELDS,
+    IMMUNE_MALAISE,
     REFILL_FLASKS,
     REFRESH_SHOP,
     REMOVE_AFFIX,
@@ -252,6 +253,15 @@ class DeadCellsLiveSession:
         if type(run_id) is not int or self.run_id != run_id:
             raise _error("stale_run", "staleRun")
         return self.observed
+
+    def set_immune_malaise(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Dead Cells Malaise immunity requires a boolean value.")
+        self._require_ready()
+        state, _ = self._attempt(IMMUNE_MALAISE, int(enabled), b"")
+        if not any(row["id"] == "noMalaise" and row["value"] is enabled for row in state["rows"]):
+            raise _error("action_unavailable", "actionUnavailable")
+        return state
 
     def add_scroll(self, stat):
         self._require_ready()

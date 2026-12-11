@@ -65,12 +65,13 @@ FIELDS = (
     RuntimeField('world', 'stopGameTime', 'boolean'),
     RuntimeField('combat', 'lifeLock', 'boolean'),
     RuntimeField('world', 'gameSpeed', 'number', 0.25, 3),
+    RuntimeField('world', 'noMalaise', 'boolean'),
 )
 
 EDITABLE = {
     field.name: (index, field)
     for index, field in enumerate(FIELDS, 1)
-    if field.name not in {'maxLife', 'gameTimeS', *SCROLL_ITEMS}
+    if field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
@@ -90,6 +91,7 @@ CLEAR_ROOM = 110
 ADD_SCROLL = 111
 REFILL_FLASKS = 112
 REFRESH_SHOP = 113
+IMMUNE_MALAISE = 122
 EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100

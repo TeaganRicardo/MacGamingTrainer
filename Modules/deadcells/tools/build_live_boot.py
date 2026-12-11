@@ -14,14 +14,15 @@ from pathlib import Path
 
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
+from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
-    EQUIPMENT_SLOTS, FIELDS,
-    REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
+    EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER,
+    REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE,
     TAKE_EXIT,
 )
 
@@ -38,6 +39,7 @@ class LiveUpdate:
         self.return_jumps = []
         self.last_sequence = self.new_global(3)
         self.health_lock = self.new_global(7)
+        self.no_malaise = self.new_global(7)
         self.speed_percent = self.new_global(3)
         self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
 
@@ -593,11 +595,19 @@ class LiveUpdate:
         other_action = self.emit("JNotEq", a=operation, b=self.constant(DISABLE_EFFECTS), offset=0)
         off = self.boolean_from(self.constant(0))
         self.emit("SetGlobal", **{"global": self.health_lock, "src": off})
+        self.emit("SetGlobal", **{"global": self.no_malaise, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.jump_to(other_action, len(self.instructions))
 
+    def set_malaise_immunity(self, operation, value, outcome):
+        skip = self.emit("JNotEq", a=operation, b=self.constant(IMMUNE_MALAISE), offset=0)
+        self.emit("SetGlobal", **{"global": self.no_malaise, "src": self.boolean_from(value)})
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        self.jump_to(skip, len(self.instructions))
+
     def install(self):
+        install_malaise_guard(self.code, self.encode, self.no_malaise)
         multiplier = self.speed_multiplier()
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
@@ -657,6 +667,7 @@ class LiveUpdate:
         self.disable_effects(operation, data)
         spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
         outcome, detail = self.literal("blocked"), self.literal("-")
+        self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, hero, inventory, data, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
         slots = self.observe_equipment(inventory, sequence)
@@ -680,6 +691,8 @@ class LiveUpdate:
                 observed = self.as_string(self.observe_healings(heal))
             elif field.name == "lifeLock":
                 observed = self.as_string(self.read_global(self.health_lock, 7))
+            elif field.name == "noMalaise":
+                observed = self.as_string(self.read_global(self.no_malaise, 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
             else:
@@ -714,17 +727,16 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_index = code.functions.index(code.fn(6130))
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION)]
     update = LiveUpdate(code)
     update.install()
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets
-    function_key = f"function {function_index}"
     spans = [(key, next_key) for key, next_key in (
         ("nints", "nfloats"), ("nstrings", "ntypes"), ("nglobals", "nnatives"),
         ("ints", "floats"), ("globals", "natives"),
-        (function_key, f"function {function_index + 1}"),
+        *((f"function {index}", f"function {index + 1}") for index in function_indices),
     )]
     replacements = []
     for first, last in spans:

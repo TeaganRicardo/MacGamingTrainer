@@ -21,7 +21,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from core.adapter import AdapterError  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REFILL_FLASKS, REFRESH_SHOP,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
+    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE,
     REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER, TAKE_EXIT,
 )
 
@@ -35,6 +36,8 @@ class GameFixture:
         self.run_id = 12
         self.operations = []
         self.malaise = "-"
+        self.immune_malaise = False
+        self.confirm_immunity = True
         self.mutations = []
         self.scene = 35
         self.biome = "PrisonStart"
@@ -63,6 +66,12 @@ class GameFixture:
                     self.operations.append((operation, value))
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = value
+                    if operation == IMMUNE_MALAISE:
+                        if self.confirm_immunity:
+                            self.immune_malaise = bool(value)
+                        outcome = "ok"
+                    if operation == DISABLE_EFFECTS:
+                        self.immune_malaise = False
                     if operation == ADD_SCROLL:
                         self.tiers[tuple(SCROLL_ITEMS)[value]] += 1
                         outcome = "ok"
@@ -100,6 +109,7 @@ class GameFixture:
                             outcome, detail = "ok", identifier
                 observations = [
                     self.malaise if field.name == "heroInfection" else
+                    str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.flasks) if field.name == "healings" else
@@ -356,6 +366,32 @@ class DeadCellsLiveTests(unittest.TestCase):
             observed = next(row for row in receipt["rows"] if row["id"] == "heroInfection")
             assert observed["value"] == 126.75
             assert observed["editable"] is True
+
+    def test_malaise_immunity_requires_observed_flag_and_disable_all_clears_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+            game.malaise = "126.75"
+
+            def rows(result):
+                return {row["id"]: row["value"] for row in result["rows"]}
+
+            assert rows(session.state())["noMalaise"] is False
+            assert rows(session.set_immune_malaise(True))["noMalaise"] is True
+            assert game.operations[-1] == (IMMUNE_MALAISE, 1)
+            assert rows(session.state())["heroInfection"] == 126.75
+            assert rows(session.set_immune_malaise(False))["noMalaise"] is False
+            game.confirm_immunity = False
+            with self.assertRaises(AdapterError) as unapplied:
+                session.set_immune_malaise(True)
+            assert unapplied.exception.code == "action_unavailable"
+            game.confirm_immunity = True
+            session.set_immune_malaise(True)
+            assert rows(session.disable_effects())["noMalaise"] is False
+            assert game.operations[-1] == (DISABLE_EFFECTS, 0)
 
     def test_inventory_reads_and_edits_use_the_observed_item_and_run(self):
         with tempfile.TemporaryDirectory() as directory:
