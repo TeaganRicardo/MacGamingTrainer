@@ -193,16 +193,16 @@ Rules are tagged by how they are enforced:
    - **SwiftUI `Picker` `.disabled(...)` vs `.selectionDisabled(...)` pitfall**: On macOS, SwiftUI `Picker` ignores `.disabled(...)` on individual option views — the `NSMenuItem` remains clickable unless styled via `.selectionDisabled(...)` (which still lacks multi-tone muted suffixes). For any selector containing disabled entries with refusal reasons, prefer `TrainerNestedPopupButton` with `.item(id:label:enabled:selected:)`.
    - **Exact-leaf & closed-summary warning attribution**: Attach caveat/warning suffixes both on the **exact selectable leaf entry** in the menu AND in the closed popup button's `TrainerPopupLabel` when selected — **never** place a warning only on a parent `.submenu(...)` header where keyboard selection or closed inspection hides it.
    - **Keep hard-ineligible entries visible & decouple catalog browsing (`#720`, `#728`)**: Keep genuinely hard-ineligible entries visible in the menu as disabled items with a muted reason suffix rather than stripping them out (preserving stable ordering and explaining why an entry is unavailable). Whenever a selector's catalog options are already populated (i.e., browsing does not depend on live-process capture), **browsing and selecting catalog items MUST stay interactive even when the execution button (`Acquire` / `Apply` / `Generate`) is unavailable**.
-   - **Drift Note**: A shared popup does not guarantee muted metadata. Verify both its menu and closed value; see [§11](#11-current-hades-i--ii-ui-drift-watchlist-do-not-copy-blindly).
+   - Verify muted metadata in both the open menu and the closed value; using the shared popup alone does not supply the label hierarchy.
 
 ---
 
 ## 6. Action Buttons, Semantic Icons, 7-Phase Features & Shared Controls
 
 1. **Verb Buttons Are Icon-Free Text-Only & Reversible Leases Latch Subdued (`#721`, `#728`, `#1048`)** `[Hard review rule]`
-   - [`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L132-L165) (`.borderedProminent` + `theme.accent`) and [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L167-L232) (`.bordered`, optional `latched` / `subduedLatched`) MUST own every text-bearing action/verb button — **including destructive buttons such as `Remove` / `Cancel`**. All verb buttons render **text only — never icons** — constrained to 1 line with `allowsTightening(true)` and `minimumScaleFactor(0.78)`.
+   - [`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L132-L165) (`.borderedProminent` + `theme.accent`) and [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L167-L232) (`.bordered`, optional `latched` / `subduedLatched`) MUST own every text-bearing action/verb button — **including destructive buttons such as `Remove` / `Cancel`**. Verb buttons render **text only — never icons**. Labels use `allowsTightening(true)` and `minimumScaleFactor(0.78)`. They are single-line except for secondary actions in a managed row, which may use two lines.
    - Use `latched: true, subduedLatched: true` when an active hook/lease transforms the button from `Apply` / `Queue` into `Cancel` / `Undo`.
-   - Size action buttons exclusively via `TrainerActionWidthRole` (`.automatic`, `.compactRow` = `88pt`, `.connection` = `160pt`, `.sheet` = `minWidth 88pt`). **Never** use `.sheet` on main-workbench controls, and **never** cap label/button containers with hardcoded narrow `maxWidth` values (such as `.frame(maxWidth: 88)`) that clip localized text.
+   - Size action buttons exclusively via `TrainerActionWidthRole` (`.automatic`, `.compactRow` = `88pt`, `.managedRow` = `132pt`, `.connection` = `160pt`, `.sheet` = `minWidth 88pt`). **Never** use `.sheet` on main-workbench controls, and **never** cap label/button containers with hardcoded narrow `maxWidth` values (such as `.frame(maxWidth: 88)`) that clip localized text.
    - Reserve icons for [`TrainerSectionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L35-L84), [`TrainerResetButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L4-L33) (`26 × 24`, `.mini`), [`TrainerSelectionControl`](../../Sources/Core/UI/Components/TrainerListControls.swift#L251-L288) (`24 × 24`), [`TrainerOverflowMenu`](../../Sources/Core/UI/Components/TrainerListControls.swift#L290-L316) (`ellipsis`), and compact toolbar icon buttons.
 
 2. **Semantic Icons** `[Hard review rule]`
@@ -338,16 +338,11 @@ Rules are tagged by how they are enforced:
 
 ---
 
-## 11. Current Hades I / II UI Drift Watchlist (Do Not Copy Blindly)
+## 11. Choosing a UI Reference
 
-`Hades` and `Hades2` still have module-specific exceptions; use [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) for the current completion status. Do not copy either game wholesale:
+Use Hades II as a worked example for game-shaped choices such as section placement, control choice, and wording. Start module code from the [reference fixture](../../ContractFixtures/reference_module) and use Core's shared UI. Follow the rules above rather than copying a shipped page wholesale.
 
-| Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Drift to Avoid Copying |
-| --- | --- | --- |
-| **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` inside [`TrainerNestedPopupButton`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) for all non-primary metadata (levels, rarities, counts, caveats, disabled reasons) | Check both the menu and closed value. Hades II Current Exit styling already migrated in #1247 |
-| **Verb buttons & destructive actions** | Icon-free `TrainerPrimaryActionButton` / `TrainerSecondaryActionButton` sized cleanly via `TrainerActionWidthRole` | Legacy destructive buttons (e.g. `Remove` with an icon) and ad-hoc widths such as `.sheet` on main-workbench controls or hardcoded `maxWidth: 88` |
-| **Declarative cheat views vs hand-rolled rows** | `CheatCatalog` + [`TrainerCheatRenderer`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) with `.key(String)` labels & panel-local shortcut-lane equalization | Hades I Sell Boons still manually composes shared row controls. Hades I resource/action lanes were corrected in #1245 |
-| **Page shape** | One view per workbench section over an `@Observable` model ([§9.3](#9-motion--page-visibility-isolation)) | `HadesTrainerView` observes the whole `ObservableObject` model, so each publish redraws every section |
+[Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) records the completed fixes and native fixture results. Rendered-App acceptance remains the owner check in [§12](#12-ui-verification-matrix).
 
 ---
 
