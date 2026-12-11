@@ -99,7 +99,7 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
                     "swiftModule": "BetaFixture",
                     "moduleType": "BetaFixtureGameModule",
                     "architectures": [],
-                    "minimumMacOS": "14.0",
+                    "minimumMacOS": "26.0",
                 },
                 "targetApplication": {
                     "processName": "Beta Fixture",

@@ -18,7 +18,7 @@
     "architectures": [
       "arm64"
     ],
-    "minimumMacOS": "14.0",
+    "minimumMacOS": "26.0",
     "swiftModule": "Hades2"
   },
   "steamAppId": "1145350",

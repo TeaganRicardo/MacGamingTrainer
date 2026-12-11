@@ -15,7 +15,7 @@
   "frontend": {
     "sourceDirectory": "frontend",
     "moduleType": "HadesGameModule",
-    "minimumMacOS": "14.0",
+    "minimumMacOS": "26.0",
     "swiftModule": "Hades"
   },
   "steamAppId": "1145360",

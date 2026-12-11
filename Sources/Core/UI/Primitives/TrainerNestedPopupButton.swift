@@ -193,13 +193,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         for entry in entries {
             switch entry {
             case let .sectionHeader(header):
-                if #available(macOS 14.0, *) {
-                    menu.addItem(.sectionHeader(title: header))
-                } else {
-                    let item = NSMenuItem(title: header, action: nil, keyEquivalent: "")
-                    item.isEnabled = false
-                    menu.addItem(item)
-                }
+                menu.addItem(.sectionHeader(title: header))
             case let .item(id, label, itemEnabled, selected, toolTip):
                 let effectiveEnabled = controlEnabled && itemEnabled
                 let item = NSMenuItem(

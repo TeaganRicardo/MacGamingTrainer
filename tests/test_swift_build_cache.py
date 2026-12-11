@@ -54,7 +54,7 @@ class SwiftBuildCacheTests(unittest.TestCase):
 
     def compile(
         self, run, *, name="Core", mode="optimized", jobs="8", generated_value="1",
-        dependencies=(), arch="arm64", minimum="14.0", package="Package", extra=(),
+        dependencies=(), arch="arm64", minimum="26.0", package="Package", extra=(),
         sdk="/example/SDK", source=None, env=None, check=True,
     ):
         generated = self.root / run / "generated"
@@ -93,7 +93,7 @@ class SwiftBuildCacheTests(unittest.TestCase):
             {"generated_value": "2"},
             {"mode": "typecheck"},
             {"arch": "x86_64"},
-            {"minimum": "15.0"},
+            {"minimum": "27.0"},
             {"package": "OtherPackage"},
             {"extra": ["-warnings-as-errors"]},
             {"sdk": "/different/SDK"},

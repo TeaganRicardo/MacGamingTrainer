@@ -5,6 +5,6 @@
     "displayName": "Mac Gaming Trainer"
   },
   "architectures": ["arm64"],
-  "minimumMacOS": "14.0",
+  "minimumMacOS": "26.0",
   "modules": ["hades2", "hades"]
 }

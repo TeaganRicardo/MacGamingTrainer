@@ -43,7 +43,7 @@ def test_per_module_app_resource_namespacing() -> None:
                             "swiftModule": mod_id.capitalize(),
                             "moduleType": f"{mod_id.capitalize()}Module",
                             "architectures": ["arm64"],
-                            "minimumMacOS": "14.0",
+                            "minimumMacOS": "26.0",
                         },
                         "targetApplication": {
                             "processName": mod_id.capitalize(),
@@ -62,7 +62,7 @@ def test_per_module_app_resource_namespacing() -> None:
                     "schemaVersion": 1,
                     "app": {"bundleIdentifier": "com.example.test", "displayName": "TestApp"},
                     "architectures": ["arm64"],
-                    "minimumMacOS": "14.0",
+                    "minimumMacOS": "26.0",
                     "modules": ["alpha", "beta"],
                 }
             ),

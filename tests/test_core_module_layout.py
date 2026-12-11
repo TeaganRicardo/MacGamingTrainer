@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
             "displayName": "Mac Gaming Trainer Fixture",
         },
         "architectures": ["arm64"],
-        "minimumMacOS": "14.0",
+        "minimumMacOS": "26.0",
         "modules": [MODULE_ID, "sample_two"],
     }
     (checkout / "app.json").write_text(json.dumps(app_payload), encoding="utf-8")
