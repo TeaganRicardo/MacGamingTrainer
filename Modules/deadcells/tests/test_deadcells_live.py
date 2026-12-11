@@ -6,6 +6,7 @@ import base64
 import hashlib
 import itertools
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,8 @@ from core.adapter import AdapterError  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
-    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE,
-    REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER, TAKE_EXIT,
+    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
+    TAKE_EXIT, SET_GEAR_LEVEL,
 )
 
 
@@ -52,6 +53,9 @@ class GameFixture:
         self.shop_focus = "none"
         self.shop_uses = 2
         self.shop_price = 3
+        self.gear = {0: ["QuickSword", 2, 2], 5: ["BeginnerBow", 3, 3]}
+        self.gear_calls = []
+        self.gear_result_uncertain = False
 
     def poll(self):
         path = self.directory / "request"
@@ -61,7 +65,8 @@ class GameFixture:
             if sequence > self.sequence:
                 self.sequence = sequence
                 outcome = detail = "-"
-                identifier = packet[REQUEST_HEADER.size:].decode("ascii")
+                payload = packet[REQUEST_HEADER.size:]
+                identifier = "" if operation == SET_GEAR_LEVEL else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
                     if operation == EDITABLE["money"][0] and self.apply_money:
@@ -79,6 +84,15 @@ class GameFixture:
                         outcome = "ok" if self.heal_skill else "blocked"
                         if self.heal_skill:
                             self.flasks = max(self.flasks, self.flask_capacity)
+                    if operation == SET_GEAR_LEVEL:
+                        outcome = "stale_item"
+                        item = self.gear.get(value)
+                        token = self.token if value == 0 else item[1] if item else None
+                        if item is not None and target == token:
+                            level, = struct.unpack("<i", payload)
+                            self.gear_calls.append((value, target, level))
+                            item[2] = level
+                            outcome = "outcome_unknown" if self.gear_result_uncertain else "ok"
                     if operation == ADD_MUTATION:
                         self.mutations.append(identifier)
                         outcome = "ok"
@@ -116,11 +130,15 @@ class GameFixture:
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
-                current = f"{self.token}:QuickSword:2:-{''.join(',' + affix for affix in self.affixes)}:-"
+                current = (
+                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-"
+                    if 0 in self.gear else "-"
+                )
+                backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-" if 5 in self.gear else "-"
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
                     self.biome, str(self.scene), "23", "43", "false", "-,TheBadSeed",
-                    ",".join(self.mutations) or "-", current, "-", "-", "-", "-", "-",
+                    ",".join(self.mutations) or "-", current, "-", "-", "-", "-", backpack,
                     "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false",
                 ])
                 (self.directory / "response").write_text(receipt, encoding="ascii")
@@ -203,6 +221,8 @@ class DeadCellsLiveTests(unittest.TestCase):
                 shop = session.refresh_shop(initial["encounter"]["sceneId"])
                 self.assertEqual(shop["shopReroll"], {"previousUses": 2, "remainingUses": 1})
                 self.assertEqual(next(row["value"] for row in shop["rows"] if row["id"] == "money"), 720)
+                gear = session.set_gear_level("backpack", 3, 7)
+                self.assertEqual([(item["slot"], item["level"]) for item in gear["loadout"]], [("weapon1", 2), ("backpack", 7)])
                 self.assertEqual(original.read_bytes(), b"the base asset")
                 self.assertEqual(executable.read_bytes(), b"placeholder executable")
             finally:
@@ -285,6 +305,40 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.refresh_shop(game.scene)
             self.assertEqual(error.exception.code, "shop_unavailable")
             self.assertEqual(game.money, 1)
+
+    def test_gear_level_edits_only_exact_slot_item_and_quarantines_uncertain_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            session.state()
+            result = session.set_gear_level("backpack", 3, 12)
+            items = {item["slot"]: item for item in result["loadout"]}
+            self.assertEqual((items["backpack"]["itemId"], items["backpack"]["token"], items["backpack"]["level"]),
+                             ("BeginnerBow", 3, 12))
+            self.assertEqual(items["weapon1"]["level"], 2)
+
+            game.token = 88  # The once-selected same-slot weapon is now a different instance.
+            with self.assertRaises(AdapterError) as error:
+                session.set_gear_level("weapon1", 2, 11)
+            self.assertEqual(error.exception.code, "stale_item")
+            self.assertEqual(game.gear[0][2], 2)
+            for bad in (0, 51, True, 1.5):
+                with self.assertRaises(ValueError):
+                    session.set_gear_level("weapon1", 88, bad)
+            self.assertEqual(game.gear_calls, [(5, 3, 12)])
+
+            game.gear_result_uncertain = True
+            with self.assertRaises(AdapterError) as error:
+                session.set_gear_level("weapon1", 88, 11)
+            self.assertEqual(error.exception.code, "outcome_unknown")
+            self.assertIsNone(session.run_id)
+            self.assertEqual(session.observed, {})
+            with self.assertRaises(AdapterError):
+                session.set_gear_level("weapon1", 88, 9)
+            self.assertEqual(game.gear_calls, [(5, 3, 12), (0, 88, 11)])
 
     def test_live_asset_uses_the_declared_base_and_session(self):
         original = b"fixture"

@@ -31,6 +31,8 @@ from .fields import (
     EQUIPMENT_SLOTS,
     FIELDS,
     IMMUNE_MALAISE,
+    GEAR_LEVEL_MAX,
+    GEAR_LEVEL_MIN,
     REFILL_FLASKS,
     REFRESH_SHOP,
     REMOVE_AFFIX,
@@ -41,19 +43,21 @@ from .fields import (
     SCROLL_ITEMS,
     SCROLL_STATS,
     SESSION_PLACEHOLDER,
+    SET_GEAR_LEVEL,
     SPAWN_ENEMY,
     SPAWN_EQUIPMENT,
     STATE_REPLY_SECONDS,
     TAKE_EXIT,
 )
 
-_LENGTH = Struct("<i")
+_INT32 = Struct("<i")
 _LIVE_BOOT_RECIPE = Path(__file__).with_name("live_boot_patch.json")
 _ATTEMPT_ERRORS = {
     "stale_item": "staleItem",
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
     "shop_unavailable": "shopUnavailable",
+    "outcome_unknown": "unknownOutcome",
 }
 
 
@@ -289,11 +293,19 @@ class DeadCellsLiveSession:
             raise _error("action_unavailable", "actionUnavailable")
         return state
 
+    def set_gear_level(self, slot, token, level):
+        if type(level) is not int or not GEAR_LEVEL_MIN <= level <= GEAR_LEVEL_MAX:
+            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+        self._require_ready()
+        slot_index = EQUIPMENT_SLOTS.index(slot)
+        state, _ = self._attempt(SET_GEAR_LEVEL, slot_index, _INT32.pack(level), token)
+        return state
+
     def affix(self, action, slot, token, identifier=None, choices=()):
         self._require_ready()
         slot_index = EQUIPMENT_SLOTS.index(slot)
         if action == "options":
-            payload = b"".join(_LENGTH.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
+            payload = b"".join(_INT32.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
             state, detail = self._attempt(AFFIX_OPTIONS, slot_index, payload, token)
             state["affixOptions"] = {"slot": slot, "token": token, "ids": _identifiers(detail)}
             return state
@@ -362,6 +374,11 @@ class DeadCellsLiveSession:
                     observation, outcome, detail = _observation(numbers)
                     if include_result and outcome != "ok" and outcome not in _ATTEMPT_ERRORS:
                         raise ValueError("Unrecognized action receipt")
+                    if include_result and outcome == "outcome_unknown":
+                        self.uncertain = True
+                        self.run_id = None
+                        self.observed = {}
+                        raise _error("outcome_unknown", "unknownOutcome")
                     self.run_id = observation["runId"]
                     self.observed = observation
                     if operation and issued_run != self.run_id:

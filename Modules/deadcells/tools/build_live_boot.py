@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER,
-    REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE,
-    TAKE_EXIT,
+    REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
+    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, SET_GEAR_LEVEL,
 )
 
 
@@ -236,15 +236,16 @@ class LiveUpdate:
         for jump in skip:
             self.jump_to(jump, len(self.instructions))
 
+    EQUIPMENT_GETTERS = ((436, 0), (436, 1), (462, 0), (462, 1), (425, None), (440, None))
+
+    def equipped_at(self, inventory, index):
+        method, argument = self.EQUIPMENT_GETTERS[index]
+        return self.call(method, inventory, *(() if argument is None else (self.constant(argument),)))
+
     def observe_equipment(self, inventory, sequence):
-        slots = (
-            (436, (self.constant(0),)), (436, (self.constant(1),)),
-            (462, (self.constant(0),)), (462, (self.constant(1),)),
-            (425, ()), (440, ()),
-        )
         items = []
-        for (method, args), (item_global, token_global) in zip(slots, self.equipment, strict=True):
-            current = self.call(method, inventory, *args)
+        for index, (item_global, token_global) in enumerate(self.equipment):
+            current = self.equipped_at(inventory, index)
             previous, token = self.read_global(item_global, "tool.InventItem"), self.read_global(token_global, 3)
             unchanged = self.emit("JEq", a=previous, b=current, offset=0)
             self.emit("SetGlobal", **{"global": item_global, "src": current})
@@ -253,6 +254,40 @@ class LiveUpdate:
             self.jump_to(unchanged, len(self.instructions))
             items.append((current, token))
         return items
+
+    def edit_gear_level(self, operation, packet, length, hero, inventory, slots, slot, expected, outcome):
+        other = self.emit("JNotEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0)
+        self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        end = [other, self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size + 4), offset=0)]
+        level = self.call(313, packet, self.constant(REQUEST_HEADER.size))  # Bytes.getI32
+        end.extend((
+            self.emit("JSLt", a=level, b=self.constant(GEAR_LEVEL_MIN), offset=0),
+            self.emit("JSLt", a=self.constant(GEAR_LEVEL_MAX), b=level, offset=0),
+        ))
+        self.emit("Mov", dst=outcome, src=self.literal("stale_item"))
+        for index, (item, token) in enumerate(slots):
+            different = self.emit("JNotEq", a=slot, b=self.constant(index), offset=0)
+            end.extend((
+                self.emit("JNull", reg=item, offset=0),
+                self.emit("JNotEq", a=token, b=expected, offset=0),
+            ))
+            self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+            end.append(self.emit("JFalse", cond=self.call(490, item), offset=0))  # InventItem.hasLevels
+            unchanged = self.emit("JEq", a=self.call(472, item), b=level, offset=0)
+            self.call(474, item, level)  # Native edit to the selected InventItem instance.
+            # Same equipment recalculation as the game's in-place level update.
+            self.call(1998, hero, self.none(1998, 1), self.none(1998, 2), self.none(1998, 3))
+            self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+            end.extend((
+                self.emit("JNotEq", a=self.equipped_at(inventory, index), b=item, offset=0),
+                self.emit("JNotEq", a=self.call(472, item), b=level, offset=0),
+            ))
+            self.jump_to(unchanged, len(self.instructions))
+            self.emit("Mov", dst=outcome, src=self.literal("ok"))
+            end.append(self.emit("JAlways", offset=0))
+            self.jump_to(different, len(self.instructions))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
 
     def affix_options(self, packet, length, item, detail):
         # Concatenated length-prefixed IDs let the runtime test the original eligibility rule.
@@ -658,6 +693,7 @@ class LiveUpdate:
         payload_end = [
             self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
             self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(0), offset=0),
         ]
         self.emit("Mov", dst=identifier, src=self.packet_string(packet, length))
@@ -671,6 +707,7 @@ class LiveUpdate:
         self.use_scroll(operation, argument, hero, inventory, data, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
         slots = self.observe_equipment(inventory, sequence)
+        self.edit_gear_level(operation, packet, length, hero, inventory, slots, argument, expected_target, outcome)
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, slots, argument, expected_target,
                           outcome, detail)
