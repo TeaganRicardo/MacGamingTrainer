@@ -31,6 +31,7 @@ from .fields import (
     EQUIPMENT_SLOTS,
     FIELDS,
     REFILL_FLASKS,
+    REFRESH_SHOP,
     REMOVE_AFFIX,
     REMOVE_MUTATION,
     REPLY_SECONDS,
@@ -51,6 +52,7 @@ _ATTEMPT_ERRORS = {
     "stale_item": "staleItem",
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
+    "shop_unavailable": "shopUnavailable",
 }
 
 
@@ -77,7 +79,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
             value = int(raw)
         rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
 
-    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment = numbers[
+    item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop = numbers[
         2 + len(FIELDS) :
     ]
     loadout = []
@@ -108,6 +110,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
                 "remainingEnemies": int(remaining),
                 "totalEnemies": int(total),
                 "mapRevealed": {"true": True, "false": False}[revealed],
+                "shopRerollAvailable": {"true": True, "false": False}[shop],
             },
             "spawnedItem": None if item == "-" else item,
             "spawnedLevel": int(level) if item != "-" else None,
@@ -261,6 +264,13 @@ class DeadCellsLiveSession:
         state, _ = self._attempt(REFILL_FLASKS, 0, b"")
         return state
 
+    def refresh_shop(self, scene_id):
+        self._require_ready()
+        state, detail = self._attempt(REFRESH_SHOP, 0, b"", scene_id)
+        previous, remaining = map(int, detail.split(","))
+        state["shopReroll"] = {"previousUses": previous, "remainingUses": remaining}
+        return state
+
     def mutation(self, action, identifier):
         self._require_ready()
         operation = {"add": ADD_MUTATION, "remove": REMOVE_MUTATION}[action]
@@ -338,7 +348,7 @@ class DeadCellsLiveSession:
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 numbers = response.read_text(encoding="ascii").split()
-                if len(numbers) == 2 + len(FIELDS) + 11 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
+                if len(numbers) == 2 + len(FIELDS) + 12 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
                     observation, outcome, detail = _observation(numbers)
                     if include_result and outcome != "ok" and outcome not in _ATTEMPT_ERRORS:
                         raise ValueError("Unrecognized action receipt")

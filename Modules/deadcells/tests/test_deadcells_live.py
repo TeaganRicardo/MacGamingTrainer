@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from core.adapter import AdapterError  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REFILL_FLASKS,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS, REFILL_FLASKS, REFRESH_SHOP,
     REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER, TAKE_EXIT,
 )
 
@@ -46,6 +46,9 @@ class GameFixture:
         self.flasks = 1
         self.flask_capacity = 3
         self.heal_skill = True
+        self.shop_focus = "none"
+        self.shop_uses = 2
+        self.shop_price = 3
 
     def poll(self):
         path = self.directory / "request"
@@ -81,6 +84,16 @@ class GameFixture:
                                 self.affixes.append(identifier)
                             else:
                                 detail = "-,FireDamage"
+                    elif operation == REFRESH_SHOP:
+                        outcome = "stale_scene"
+                        if target == self.scene:
+                            outcome = "shop_unavailable"
+                            if self.shop_focus == "reroll" and self.shop_uses > 0 and self.money >= self.shop_price:
+                                before = self.shop_uses
+                                self.money -= self.shop_price
+                                self.shop_uses -= 1
+                                self.shop_focus = "none"  # Native activation clears focus.
+                                outcome, detail = "ok", f"{before},{self.shop_uses}"
                     elif operation == TAKE_EXIT:
                         outcome = "stale_scene"
                         if target == self.scene:
@@ -98,6 +111,7 @@ class GameFixture:
                     str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
                     self.biome, str(self.scene), "23", "43", "false", "-,TheBadSeed",
                     ",".join(self.mutations) or "-", current, "-", "-", "-", "-", "-",
+                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false",
                 ])
                 (self.directory / "response").write_text(receipt, encoding="ascii")
         return None
@@ -176,6 +190,9 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(next(row["value"] for row in scroll["rows"] if row["id"] == "survivalTier"), 3)
                 refill = session.refill_flasks()
                 self.assertEqual(next(row["value"] for row in refill["rows"] if row["id"] == "healings"), 3)
+                shop = session.refresh_shop(initial["encounter"]["sceneId"])
+                self.assertEqual(shop["shopReroll"], {"previousUses": 2, "remainingUses": 1})
+                self.assertEqual(next(row["value"] for row in shop["rows"] if row["id"] == "money"), 720)
                 self.assertEqual(original.read_bytes(), b"the base asset")
                 self.assertEqual(executable.read_bytes(), b"placeholder executable")
             finally:
@@ -217,6 +234,47 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "blocked")
             self.assertEqual(game.flasks, 5)
             self.assertEqual(game.operations, [(0, 0), (REFILL_FLASKS, 0), (REFILL_FLASKS, 0)])
+
+    def test_shop_uses_only_native_focus_scene_and_cost_and_confirms_final_use(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            self.assertFalse(session.state()["encounter"]["shopRerollAvailable"])
+            for focus in ("none", "shop_item"):
+                game.shop_focus = focus
+                with self.assertRaises(AdapterError) as error:
+                    session.refresh_shop(game.scene)
+                self.assertEqual(error.exception.code, "shop_unavailable")
+            self.assertEqual(game.shop_uses, 2)
+            self.assertEqual(game.money, 7)
+
+            game.shop_focus = "reroll"
+            self.assertTrue(session.state()["encounter"]["shopRerollAvailable"])
+            with self.assertRaises(AdapterError) as error:
+                session.refresh_shop(game.scene - 1)
+            self.assertEqual(error.exception.code, "stale_scene")
+            game.money = 2
+            with self.assertRaises(AdapterError) as error:
+                session.refresh_shop(game.scene)
+            self.assertEqual(error.exception.code, "shop_unavailable")
+            self.assertEqual(game.shop_uses, 2)
+            self.assertEqual(game.money, 2)
+
+            game.money = 7
+            self.assertEqual(session.refresh_shop(game.scene)["shopReroll"], {"previousUses": 2, "remainingUses": 1})
+            game.shop_focus = "reroll"
+            last = session.refresh_shop(game.scene)
+            self.assertEqual(last["shopReroll"], {"previousUses": 1, "remainingUses": 0})
+            self.assertFalse(last["encounter"]["shopRerollAvailable"])
+            self.assertEqual(game.money, 1)
+            game.shop_focus = "reroll"
+            with self.assertRaises(AdapterError) as error:
+                session.refresh_shop(game.scene)
+            self.assertEqual(error.exception.code, "shop_unavailable")
+            self.assertEqual(game.money, 1)
 
     def test_live_asset_uses_the_declared_base_and_session(self):
         original = b"fixture"
@@ -365,6 +423,7 @@ if __name__ == "__main__":
         mailbox = Path(sys.argv[2])
         game = GameFixture(mailbox)
         game.apply_money = True
+        game.shop_focus = "reroll"
         (mailbox / "fixture-ready").touch()
         while True:
             game.poll()

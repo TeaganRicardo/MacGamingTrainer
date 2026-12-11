@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS,
-    REFILL_FLASKS, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
+    REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT,
     TAKE_EXIT,
 )
 
@@ -345,11 +345,62 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return self.as_string(count)
 
+    def focused_shop(self, hero, stage, cinematic):
+        shop = self.register("en.inter.ShopReroll")
+        self.emit("Null", dst=shop)
+        focused = self.get(hero, "focused")
+        unavailable = [
+            self.emit("JTrue", cond=cinematic, offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JNull", reg=focused, offset=0),
+        ]
+        shop_class = self.read_global(5176, "en.inter.$ShopReroll")
+        unavailable.append(self.emit("JFalse", cond=self.call(6007, focused, shop_class), offset=0))  # Std.is
+        candidate = self.register("en.inter.ShopReroll")
+        self.emit("UnsafeCast", dst=candidate, src=focused)
+        unavailable.extend((
+            self.emit("JTrue", cond=self.get(candidate, "destroyed"), offset=0),
+            self.emit("JNotEq", a=self.get(candidate, "_level"), b=stage, offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(candidate, "remainUses"), offset=0),
+            self.emit("JFalse", cond=self.call(21427, candidate, hero), offset=0),  # Native canBeActivated.
+        ))
+        self.emit("Mov", dst=shop, src=candidate)
+        for jump in unavailable:
+            self.jump_to(jump, len(self.instructions))
+        return shop
+
+    def refresh_shop(self, hero, stage, cinematic, outcome, detail):
+        self.emit("Mov", dst=outcome, src=self.literal("shop_unavailable"))
+        shop = self.focused_shop(hero, stage, cinematic)
+        unavailable = self.emit("JNull", reg=shop, offset=0)
+        before = self.get(shop, "remainUses")
+        # The native long-press release path clears focus and preserves stock,
+        # costs and use limits. Keep the old object for final-use readback.
+        self.call(2062, hero, self.boolean_from(self.constant(1)))  # Hero.activateFocus(true)
+        after = self.get(shop, "remainUses")
+        expected = self.register(3)
+        self.emit("Sub", dst=expected, a=before, b=self.constant(1))
+        unchanged = self.emit("JNotEq", a=after, b=expected, offset=0)
+        counts = self.call(20, self.call(20, self.as_string(before), self.literal(",")), self.as_string(after))
+        self.emit("Mov", dst=detail, src=counts)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in (unavailable, unchanged):
+            self.jump_to(jump, len(self.instructions))
+
+    def observe_shop(self, game, hero, stage):
+        shop = self.focused_shop(hero, stage, self.call(664, game))
+        available = self.register(7)
+        self.emit("Bool", dst=available, value=False)
+        unavailable = self.emit("JNull", reg=shop, offset=0)
+        self.emit("Bool", dst=available, value=True)
+        self.jump_to(unavailable, len(self.instructions))
+        return self.as_string(available)
+
     def edit_encounter(self, operation, identifier, game, hero, stage, map_data, argument, expected, outcome, detail):
         scene = self.get(stage, "uniqId")
         cinematic = self.call(664, game)  # Game.hasCinematic
         end = []
-        for action in (REVEAL_MAP, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT):
+        for action in (REVEAL_MAP, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP):
             other = self.emit("JNotEq", a=operation, b=self.constant(action), offset=0)
             self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
             end.append(self.emit("JNotEq", a=scene, b=expected, offset=0))
@@ -381,6 +432,11 @@ class LiveUpdate:
                                                           self.as_string(self.get(mob, "elite"))))
             elif action == CLEAR_ROOM:
                 self.emit("Mov", dst=detail, src=self.clear_room(hero, stage))
+            elif action == REFRESH_SHOP:
+                self.refresh_shop(hero, stage, cinematic, outcome, detail)
+                end.append(self.emit("JAlways", offset=0))
+                self.jump_to(other, len(self.instructions))
+                continue
             else:
                 end.append(self.emit("JNull", reg=identifier, offset=0))
                 end.append(self.emit("JNotNull", reg=self.get(game, "training"), offset=0))
@@ -638,6 +694,7 @@ class LiveUpdate:
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),
             *(self.equipment_record(item, token) for item, token in slots),
+            self.observe_shop(game, hero, stage),
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)

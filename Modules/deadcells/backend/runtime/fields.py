@@ -89,6 +89,7 @@ AFFIX_OPTIONS = 109
 CLEAR_ROOM = 110
 ADD_SCROLL = 111
 REFILL_FLASKS = 112
+REFRESH_SHOP = 113
 EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100
