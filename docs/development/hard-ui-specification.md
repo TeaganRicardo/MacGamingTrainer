@@ -14,92 +14,44 @@ Rules are tagged by how they are enforced:
 
 ## 0. Host Shell Blueprint, Ownership Boundaries & Core Component Map
 
-Before sketching a prototype, wireframe, or SwiftUI layout for a new module, understand **what the Host Shell already draws for every game** versus **what the module supplies**. Never redraw, relocate, or reinvent Host-owned chrome inside a module section.
+Use this map before sketching a module. Host renders the shell; the module supplies game presentation, sections, search destinations, and management actions.
 
-### 0.1 Host Chrome vs Module Ownership (`TrainerHost.swift`, `TrainerSidebar.swift`) `[Hard review rule]`
+### 0.1 Host and Module Ownership
 
 ```text
-+---------------------------------------------------------------------------------------------------+
-| SIDEBAR (260pt, .sidebar)        | WORKBENCH VIEWPORT (.canvas, pagePadding: 28, pageSpacing: 22) |
-|----------------------------------|----------------------------------------------------------------|
-| [Unselected Game Card (.panel)]  |  (Floating top overlay: TrainerFeedbackOverlay toasts)         |
-|  [24x24 Icon] [Game Name]   [●]  |                                                                |
-|----------------------------------|  +----------------------------------------------------------+  |
-| [Selected Game Card (.raised)]   |  | 🔍 Search functions…           (Host full-width search)  |  |
-|  [24x24 Icon] [Game Name]   [●]  |  +----------------------------------------------------------+  |
-|                                  |                                                                |
-|  [ Launch/Connect/Disconnect ]↻  |  [1] Values (数值调整)                           [Expand/收起] |
-|  (160pt Primary Btn)  (Refresh)  |  +------------+  +------------+  +------------+  +------------+  |
-|  ──────────────────────────────  |  | ♥ Health 🔒|  | ♦ Mana  🔒|  | 🛡 Armor 🔒|  | 🪙 Gold  🔒|  |
-|  | ◷ Values                      |  |  90 / 100  |  |  50 / 50   |  |    [—]     |  |   [606]    |  |
-|    ⚙ Common Controls             |  +------------+  +------------+  +------------+  +------------+  |
-|    ✦ <Game Domain Section(s)>    |  (TrainerDisclosure: hidden when collapsed, NOT dimmed 45%!)   |
-|  ──────────────────────────────  |                                                                |
-|    ⚙ Game Management             |  [2] Common Controls (常用功能)                                |
-|    ⚠ Current Issues (if active)  |  +----------------------------------------------------------+  |
-|                                  |  | [40x40] Toggle A                        [⌃⌥1]   (Switch) |  |
-+----------------------------------+  | [40x40] Toggle B                        [⌃⌥2]   (Switch) |  |
-                                   |  +----------------------------------------------------------+  |
-                                   |  +----------------------------------------------------------+  |
-                                   |  | [40x40] Game Speed   [1.0] × [⌃⌥−] ━━●━━━━━ [⌃⌥+]       |  |
-                                   |  +----------------------------------------------------------+  |
-                                   |                                                                |
-                                   |  [3] <Game-Specific Domain Sections> (Core panels & rows)      |
-                                   |                                                                |
-                                   |  [4] Game Management (游戏管理)                                |
-                                   |  +----------------------------------------------------------+  |
-                                   |  | Daily:       [Refresh Status] [Save Editor] [Save Mgmt]   |  |
-                                   |  |              [Disable All]                                |  |
-                                   |  | ────────────────────────────────────────────────────────  |  |
-                                   |  | Settings:    [Profiles] [Shortcuts]                       |  |
-                                   |  | ────────────────────────────────────────────────────────  |  |
-                                   |  | Maintenance: [View Log] [Run Diagnostics]                 |  |
-                                   |  |              [View Log History] [Clear Completed Logs]    |  |
-                                   |  +----------------------------------------------------------+  |
-                                   +----------------------------------------------------------------+
+Host sidebar                     Workbench
+------------------------------   --------------------------------------
+Game card, connection, refresh   Host: full-width search, feedback overlay
+Section navigation               Module: Values, Common Controls,
+Current Issues (when active)             and game-specific sections
+                                 Module mounts Game Management
+                                 using Core groups supplied by Host
 ```
 
-- **Host-owned Sidebar Card ([`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift#L29-L179) + [`TrainerConnectionStatusCard`](../../Sources/Core/UI/Components/TrainerStatusControls.swift#L3-L154))**:
-  - Card header shows `[24×24 SidebarIcon.icns] [DisplayName] [Spacer] [8×8 trailing status dot]`. The status dot is **always trailing** (never left of the game name), and the header shows **no inline build/status subtitle** (status & detail live in tooltip/accessibility and `TrainerConnectionStatusCard`).
-  - Expanded inside the selected card by Host: `TrainerConnectionStatusCard` (`160pt` Launch/Connect/Disconnect/Restart primary button + trailing refresh icon button), divider, `TrainerHostSidebarSections` (purple selection bar on the active section row, divider before `management`), and `TrainerHostSidebarIssuesEntry` (shown only while unresolved issues exist).
-  - **Never** place `Connection` / `Connect` / `Disconnect` inside `Game Management`.
-- **Host-owned Workbench Search ([`TrainerHostWorkbenchSearch`](../../Sources/Core/Host/TrainerHost.swift#L91-L118))**:
-  - Mounted automatically at the top of the workbench viewport at **full content width** whenever `workbenchSearch` is returned. Never draw a narrow corner search box and never render a duplicate workbench search field inside a module view.
-- **Host-owned `Game Management` ([`TrainerManagementGroups`](../../Sources/Core/UI/Components/TrainerManagementGroups.swift#L216-L257))**:
-  - Renders inside a single `.trainerPanel()` as **3 titled horizontal-wrapping button groups** (`Daily`, `Settings`, `Maintenance`) separated by dividers using `TrainerSecondaryActionButton` — **never** as a vertical list of `TrainerRow`s with trailing `Open`/`Run` buttons.
-  - `TrainerManagementCatalog.resolvingHostDefaults` automatically supplies `View Log`, `Log History`, `Clear Logs`, and `Save Management`.
-- **Values Grid & Disclosure Integrity**:
-  - When `numericControlsExpanded` is `false`, `TrainerDisclosure` keeps the extra rows mounted in memory for draft stability while hiding them from layout, hit-testing, and accessibility — **never** leave expanded rows visible at reduced opacity (`0.45`), and **never** fill leftover grid cells with prose or roadmap cards.
+Health, mana, and specific management actions are examples chosen per game. See [§3](#3-workbench-information-architecture-copy--player-facing-naming) for section order, [§4](#4-window-geometry-theme-tokens--cross-module-visual-parity) for the sidebar and geometry, and [§10](#10-feedback-current-issues-workbench-search-management--tool-windows) for search and management. Keep Host-owned controls out of module views.
 
-### 0.2 Mandatory Business-Need → Core-Component Map `[Hard review rule]`
+### 0.2 Choose the Core Component
 
-| Business Need | Mandatory Core Component | Fixed Visual Shape |
-| --- | --- | --- |
-| Vital with current + max (Health, Mana, etc.) | [`TrainerVitalMetricCard`](../../Sources/Core/UI/Components/TrainerStatControls.swift#L3-L70) | Header `[icon + title + TrainerLockButton]`; body `[54pt input] / [54pt input or secondary text]` (`maximumEditable: false` if only current is editable) |
-| Lockable single resource / currency / stat card | [`TrainerAmountMetricCard`](../../Sources/Core/UI/Components/TrainerStatControls.swift#L72-L128) / [`TrainerStatMetricCard`](../../Sources/Core/UI/Components/TrainerStatControls.swift#L173-L228) | Header `[icon + title + TrainerLockButton]`; body centered numeric field (+ optional unit suffix on `TrainerStatMetricCard`) |
-| Lockless counter / multiplier card | [`TrainerCounterMetricCard`](../../Sources/Core/UI/Components/TrainerStatControls.swift#L130-L171) / [`TrainerMultiplierMetricCard`](../../Sources/Core/UI/Components/TrainerStatControls.swift#L233-L274) | Header `[icon + title + TrainerLockSlot()]`; centered numeric field (+ optional unit suffix / detail) |
-| Standard toggle / multiplier / one-shot row | [`TrainerCheatToggleRow`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift#L10-L39) / [`TrainerCheatMultiplierRow`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift#L41-L81) / [`TrainerCheatOneShotRow`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift#L129-L167) | `64pt` min height; `40×40` rounded icon badge + title; trailing shortcut badge + switch / `inlineFieldWidth` (`64pt`) multiplier / button inside `VStack(spacing: 1).trainerGroupedRows()` |
-| Game time scale / speed | [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) | Standalone card (never inside `.trainerGroupedRows()`): `[40×40 icon + title] ... [64pt input] × [⌃⌥−] [200pt TrainerMappedSlider] [⌃⌥+]` |
-| Searchable catalog / item / gear / reward acquisition | [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift) | Header `[40×40 icon + title] ... [settings] [TrainerSearchField: minWidth 128, maxWidth 260]`; body rows with `TrainerDualInlinePickerLayout` / `TrainerNestedPopupButton` + shortcut + `TrainerSecondaryActionButton` |
-| Searchable grouped resource / material editor | [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift#L26-L165) | Header `[40×40 icon + title] ... [panelSearchWidth: 260 TrainerSearchField]`; row `[expanding grouped Picker/NestedPopupButton] [resourceFieldWidth: 100 amount field] [optional TrainerLockButton]` |
-| Single/dual selector action row & percentage override | [`TrainerLabeledControlRow(..., layout: .pickerAction)`](../../Sources/Core/UI/Primitives/TrainerRow.swift#L74-L144) / [`TrainerDualPickerActionRow`](../../Sources/Core/UI/Components/TrainerDualPickerActionRow.swift) / [`TrainerPercentageSettingRow`](../../Sources/Core/UI/Components/TrainerPercentageSettingRow.swift) | `64pt` row inside `.trainerGroupedRows()`; percentage row uses `occurrenceFieldWidth` (`82pt`) + `%` + `TrainerResetButton` / `TrainerLockSlot()`; `TrainerNumberField` keeps default `.center` alignment |
-| Management utilities | [`TrainerManagementGroups`](../../Sources/Core/UI/Components/TrainerManagementGroups.swift#L216-L257) | Single `.trainerPanel()` with `Daily`, `Settings`, `Maintenance` horizontal button groups |
+Use the shared component that matches the player's task. Its layout and tokens follow [§4](#4-window-geometry-theme-tokens--cross-module-visual-parity), [§5](#5-native-macos-26-picker--hierarchical-popup-contract), and [§6](#6-action-buttons-semantic-icons-7-phase-features--shared-controls).
 
-### 0.3 Notice & Warning Placement Hierarchy (Anti-Banner Rule) `[Hard review rule]`
+| Player task | Core component |
+| --- | --- |
+| Edit a vital, a lockable amount, or a lockless counter or multiplier | [Metric cards](../../Sources/Core/UI/Components/TrainerStatControls.swift): `TrainerVitalMetricCard`, `TrainerAmountMetricCard` / `TrainerStatMetricCard`, or `TrainerCounterMetricCard` / `TrainerMultiplierMetricCard` |
+| Toggle a feature, edit a multiplier, or run a one-shot action | Typed cheat catalog and [Core cheat rows](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) |
+| Change game speed | [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) |
+| Find and acquire an item or reward | [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift) |
+| Browse grouped resources and edit quantities | [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift) |
+| Choose and act, choose a pair, or override a percentage | `TrainerLabeledControlRow(..., layout: .pickerAction)`, `TrainerDualPickerActionRow`, or `TrainerPercentageSettingRow` (§6) |
+| Supply management actions | `TrainerManagementCatalog`; mount the Host-supplied groups with `TrainerManagementGroups` (§10) |
 
-- **Cross-section / active-run / target-state warnings** (e.g., Daily Challenge / leaderboard taint, unverified build, attach failure, unknown-outcome lock): project into sidebar [`TrainerCurrentIssuesEntry`](../../Sources/Core/UI/TrainerCurrentIssues.swift#L47-L89) via `model.hostCurrentIssues`. **Never** inject custom colored warning banners between a section title and its grouped controls.
-- **Ephemeral operation results or warnings**: emit through [`TrainerFeedbackCenter`](../../Sources/Core/Host/TrainerFeedbackCenter.swift) (`TrainerFeedbackOverlay` top toast).
-- **Local conditional workflow guidance**: use [`TrainerInlineNotice`](../../Sources/Core/UI/Components/TrainerListControls.swift#L348-L370) strictly *inside* the specific panel or Save Editor sheet it qualifies (e.g., pending selection review inside `TrainerAcquisitionPanel`, or recovery guidance inside Save Editor).
-- **Choice-specific caveats & refusal reasons**: attach as `mutedSuffixes` on [`TrainerPopupLabel`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) inside `TrainerNestedPopupButton`.
+### 0.3 Where Feedback Goes
 
-### 0.4 Design & Prototype Pre-Flight Checklist `[Hard review rule]`
-
-Before authoring or reviewing a layout prototype or starting Swift UI for a new module, verify:
-1. All Host-owned chrome (sidebar card + trailing dot + `TrainerConnectionStatusCard`, full-width workbench search, 3-group button `Game Management`, `CurrentIssues`, `FeedbackOverlay`) matches §0.1 with no duplicated or misplaced controls.
-2. Palette uses `TrainerTheme.standard` dark-only graphite surfaces + purple accent (§2), never a light theme, generic blue accent, or bare unbadged icons.
-3. Every planned card, row, picker, speed control, acquisition panel, and resource editor maps 1:1 to a Core component in §0.2.
-4. `Values` metric locks and `Common Controls` toggles avoid redundant or contradictory locks (§1.6), and `Common Controls` toggles are benchmarked against established trainers for that game (§3.1).
-5. Prototypes omit implementation-roadmap or phase tags (`First journey`, `Next`, `Later`) from player-facing UI slots.
+| Scope | Shared surface |
+| --- | --- |
+| Persistent target or session issue | Sidebar Current Issues (§10) |
+| Transient operation result or warning | Host feedback toast (§10) |
+| Guidance or recovery limited to one workflow | Inline notice in that panel or sheet (§10) |
+| Caveat or refusal limited to one dropdown choice | Muted metadata on that choice and, when selected, the closed summary (§5) |
 
 ---
 
@@ -197,7 +149,7 @@ Before authoring or reviewing a layout prototype or starting Swift UI for a new 
    | Current-run Force override | Explicit `强制…（本轮）` | Explicit `Force … for This Run` | Unqualified ambiguous `Force` |
 
 3. **Plain-Language Primary Copy With Concise Troubleshooting Facts** `[Hard review rule]`
-   - Lead player-facing labels, tooltips, status lines, banners, and error messages with plain, non-developer wording and **never** expose internal implementation vocabulary (`params`, `desired-state`, `JSONL`, `Hook`, `Lease`, `Phase`, `Waiting`/`Mismatch`/`Detached`, `ViewThatFits`, `Core`, `TrainerNestedPopupButton`, internal symbol/data IDs such as `SecretPoint`/`StoryResetData`, `"runtime observation"`, or `Dummy Preview`).
+   - Lead player-facing labels, tooltips, status lines, banners, and error messages with plain, non-developer wording and **never** expose internal implementation vocabulary (`params`, `desired-state`, `JSONL`, `Hook`, `Lease`, `Phase`, `Waiting`/`Mismatch`/`Detached`, `ViewThatFits`, `Core`, `TrainerNestedPopupButton`, internal symbol/data IDs such as `SecretPoint`/`StoryResetData`, `"runtime observation"`, or `Dummy Preview`). Keep implementation-roadmap labels such as “First journey,” “Next,” and “Later” out of player-facing UI.
    - On build-mismatch or debugger/launch failure errors, you **may** include concise human-comparable troubleshooting facts alongside the plain-language explanation (such as game version, Steam build ID, image UUID, or a brief failure reason) so players can compare versions or report issues cleanly; reserve deep protocol/diagnostic dumps for `TrainerDiagnosticsView` and logs.
 
 4. **Punctuation & Label Formatting** `[Hard review rule]`
@@ -251,7 +203,7 @@ Before authoring or reviewing a layout prototype or starting Swift UI for a new 
    - **Full-size icon badges**: `TrainerIconLabel` MUST keep its `40 × 40` pt badge footprint with a minimum painted icon span of `≥ 36 × 36` pt without clipping (verified in both `zh-CN` and `en` during owner visual acceptance).
 
 3. **Sidebar Card, Lock & Section Selection Polish (`#639`, `#641`, `#642`, `#645`, `#648`, `#1108`)** `[Hard review rule]`
-   - [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) owns sidebar card chrome: it renders the module's `24 × 24` official game icon declared via [`TrainerGamePresentation`](../../Sources/Core/Host/TrainerGameModule.swift#L32-L43) (`moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns"`, packaged via `appResources`), a single trailing `8×8` status dot, and the expanded [`TrainerConnectionStatusCard`](../../Sources/Core/UI/Components/TrainerStatusControls.swift#L3-L154) above the section list. Header disclosure uses `.focusable(true, interactions: .activate)` + `.focusEffectDisabled()` so no spurious focus ring wraps collapsed/expanded headers, collapsed cards install a full padded click overlay button across the whole card surface, and the purple selection marker bar belongs on the active section row rather than the outer game card.
+   - [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) owns sidebar card chrome: it renders the module's `24 × 24` official game icon declared via [`TrainerGamePresentation`](../../Sources/Core/Host/TrainerGameModule.swift#L32-L43) (`moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns"`, packaged via `appResources`), a single trailing `8×8` status dot, and the expanded [`TrainerConnectionStatusCard`](../../Sources/Core/UI/Components/TrainerStatusControls.swift#L3-L154) above the section list. Header disclosure uses `.focusable(true, interactions: .activate)` + `.focusEffectDisabled()` so no spurious focus ring wraps collapsed/expanded headers, collapsed cards install a full padded click overlay button across the whole card surface, and the purple selection marker bar belongs on the active section row rather than the outer game card. Keep build and status subtitles out of the card header; use the connection card and its help and accessibility detail.
    - Card locks MUST use Core borderless `TrainerLockButton` styling from [`TrainerToggleControl.swift`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift).
 
 ---
@@ -407,6 +359,7 @@ Before authoring or reviewing a layout prototype or starting Swift UI for a new 
 1. **Ephemeral Toasts vs Persistent Current Issues** `[Hard review rule]`
    - [`TrainerFeedbackNotice`](../../Sources/Core/UI/TrainerFeedbackOverlay.swift#L10-L19) is an ephemeral event (`UUID()` identity per event, even for identical copy). [`TrainerFeedbackTiming`](../../Sources/Core/UI/TrainerFeedbackTiming.swift) holds ordinary notices for `6s` and warnings for `8s` (+ `0.25s` fade), pausing on hover, action focus, open Details popover, or hidden game page, and announces once via `NSAccessibility.post(.announcementRequested)`.
    - [`TrainerCurrentIssue`](../../Sources/Core/UI/TrainerCurrentIssues.swift#L5-L15) (`model.hostCurrentIssues`) MUST be a **bounded projection of current unresolved owner state** — never an append-only notification history. The sidebar entry disappears and closes its Details popover as soon as `issues.isEmpty` or the page hides.
+   - Use [`TrainerInlineNotice`](../../Sources/Core/UI/Components/TrainerListControls.swift) inside the panel or sheet that owns workflow-specific guidance or recovery. Keep persistent session warnings in the Host sidebar; do not add a module-wide banner above the controls.
 
 2. **Workbench Search Contract** `[Regression-tested]` `[Hard review rule]`
    - `TrainerWorkbenchSearchCatalog` uses [`TrainerWorkbenchSearch.matches`](../../Sources/Core/UI/TrainerWorkbenchSearch.swift#L5-L14) (case/diacritic-insensitive `en_US_POSIX` multi-word match preserving module destination order) and [`TrainerWorkbenchSearchField`](../../Sources/Core/UI/Components/TrainerWorkbenchSearchField.swift).
@@ -422,6 +375,7 @@ Before authoring or reviewing a layout prototype or starting Swift UI for a new 
 
 4. **Shared Management, Shortcuts, Diagnostics & Core Save Foundation (`#607`, `#749`, `#752`, `#757`, `#758`, `#902`, `#996`)** `[Regression-tested]` `[Hard review rule]`
    - Route sidebar/page/menu management actions through `TrainerManagementCatalog` (`TrainerManagementGroups`), Profiles through `TrainerProfileManagerView` ([`TrainerProfileSelection`](../../Sources/Core/UI/Components/TrainerProfileSelection.swift) + `isNewer` newer-schema visibility), and Diagnostics through [`TrainerDiagnosticsView`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift).
+   - Use one Game Management panel with the shared wrapping text-action groups (`Daily`, `Settings`, `Maintenance`) when they have actions. Use the catalog's Host defaults for log utilities and Save Management where supported. Keep Launch, Connect, and Disconnect in the sidebar connection card.
    - **Save Editor Foundation vs Per-Game Customization**: Because save structures differ deeply per game, Save Editors are expected to be customized per game while relying on Core strictly as the **foundation layer** (Core Save transactions, [`TrainerStructuredSaveEditorClient`](../../Sources/Core/Save/TrainerStructuredSaveEditorClient.swift), `.trainerSaveEditorWindow()`, and reusable [`TrainerSaveEditorShell`](../../Sources/Core/UI/Components/TrainerSaveEditorShell.swift) chrome such as `TrainerSaveEditorWindowHeader`, `TrainerSaveEditorWorkbenchBar`, `TrainerSaveEditorWorkspace`, `TrainerSaveEditorReviewHeader`, and failure/recovery banners). Modules whose save data fits generic tabular catalogs may use [`TrainerSaveEditorModel.makeWindow`](../../Sources/Core/Save/TrainerSaveEditorModel.swift) / [`TrainerSaveEditorView`](../../Sources/Core/Save/TrainerSaveEditorView.swift) directly; customized Save Editors MUST build on those Core foundation controls and transactions rather than re-inventing chrome or transactional semantics. See [`docs/reference/core/management-workflows.md`](../reference/core/management-workflows.md).
    - **Fixed Panic Chord Display (`#607`, `#749`, `#752`)**: [`TrainerShortcutSettingsView`](../../Sources/Core/UI/Components/TrainerShortcutSettingsView.swift) displays the non-editable global Disable-All hotkey `⌃⌥⌫` ([`TrainerHotkeyLayout.disableAllChord`](../../Sources/Core/Input/HotkeyChord.swift)). Never duplicate Disable-All with a menu `.keyboardShortcut(...)` or show an inline badge on row controls.
    - **Honest Diagnostics Counters**: `TrainerDiagnosticsView` (`TrainerDiagnosticStatus`: `.passed`, `.warning`, `.failed`, `.unknown`) MUST compute totals from **actually displayed checks** — `.unknown` MUST NEVER be rolled into `.passed`, and warnings keep distinct warning styling rather than looking like hard failures.

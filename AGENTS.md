@@ -62,33 +62,7 @@ A PR that changes only known non-build documentation (`README.md`, `AGENTS.md`, 
 
 ## Add a game
 
-Read the [hard UI specification](docs/development/hard-ui-specification.md) (especially [§0](docs/development/hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map) before sketching or building UI) and [game module standard](docs/development/game-module-standard.md) before adding a game or changing a module's workbench, UI, connection, commands or Save workflow. Use Hades II to choose the equivalent interaction and show one working player journey before expanding the module.
-
-1. Copy `ContractFixtures/reference_module/` to `Modules/<id>/`. Give `frontend.swiftModule` a unique PascalCase name. Keep the runtime adapter import under `games.<id>.`. Rename the fixture's `reference_fixture`, `ReferenceFixture` and `referenceFixture` identifiers and files, then run `python3 Tools/generate_module_commands.py --all`.
-   - Follow the [directory & decomposition convention](docs/development/game-module-standard.md#3-naming-file-layout--identifier-conventions): keep small backend entry points at the package root, grow cohesive domains into lowercase `snake_case` subpackages only as needed, use relative imports within the package, and keep game-specific tests and evidence in `Modules/<id>/`.
-2. Fill in `Modules/<id>/module.json`. Keep `native/` and `evidence/` under the module root when needed; source paths in the manifest are module-relative. Add optional blocks only when needed.
-
-| Block | Use it when |
-| --- | --- |
-| `targetApplication` | Always. Declare `processName` and at least one of `bundleIdentifier` or `executablePathSuffix` |
-| `steamAppId` | The App launches the game through Steam. A module with `supportedBuild` also declares `steamBuildID` |
-| `supportedBuild` | Code depends on one exact game image for offsets, symbols or injected code. Use `buildVersion` for non-Steam builds |
-| `nativeLibraries` | The module builds C code that loads into the game |
-| `saveManagement` | The module offers backups and a Save Editor |
-| `commandContract` | The module declares typed commands with timeouts. Regenerate the Swift side with `python3 Tools/generate_module_commands.py --all` |
-| `buildRequirements` | The module needs LLDB Python, a debugger entitlement, Process Time Warp (`processTimeWarp`), or build-time verification of shipped Lua files (`luaScripts`) |
-| `appResources` | The App bundles module data, including `SidebarIcon.icns`. `@supportedBuild/<file>` resolves to the reference directory |
-
-3. Add the ID to `modules` in `app.json`. The build generates the catalog and bindings. A normal game needs no change in Core, `Backend/games/`, `Sources/App.swift` or `build.sh`.
-4. Import `TrainerCore` in the frontend and use its `package` API. Before writing shared behavior in the module, check the standard's [list of Core pieces](docs/development/game-module-standard.md#12-reference-scope-for-new-modules). Wire `TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")`, `workbenchSections`, `workbenchSearch` (with control availability and reasons), and `TrainerManagementCatalog`. Prefix each `UserDefaults` key with `<id>.`.
-5. Write trainer-owned labels in English and Simplified Chinese string tables under the module's declared localization prefix. Keep the keys and placeholders aligned. Get native names from the game's own localization.
-6. Add a macOS behavior test `Modules/<id>/tests/test_<id>_model_flow.py` with `MGT_PLATFORM = "macos"`. Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `./build.sh <id>` and `./build.sh`.
-
-Authoritative engineering contracts live in `docs/development/`:
-- **Manifest, resources & layout (`game-module-standard.md` [§3](docs/development/game-module-standard.md#3-naming-file-layout--identifier-conventions), [§4](docs/development/game-module-standard.md#4-manifest-modulejson-infoplist-build--packaging-invariants))**: resolve manifests with `core.module_manifest.module_manifest_path(__package__)` and packaged data via `GameAdapterContext.module_resource_path(destination)`. Host and target architectures are independent (`app.json` vs `supportedBuild`).
-- **Command Mailbox & Core pieces (`game-module-standard.md` [§8.3](docs/development/game-module-standard.md#8-wire-protocol-command-contracts-sidecars--recovery-journal), [§12](docs/development/game-module-standard.md#12-reference-scope-for-new-modules))**: start from `native/CommandMailbox.c` and `mailbox.py`, inject with `load_native_image` (`Backend/debugger/`), and reuse Core admission/intents/mailbox primitives instead of module copies.
-- **Save Editor (`game-module-standard.md` [§10](docs/development/game-module-standard.md#10-persistence-schema-evolution--core-save-transactions))**: plug module codecs/catalogs into `SaveEditorSpec`, `CatalogSaveWorkspace`, `SaveEditorWorkspaceRegistry`, and `TrainerSaveEditorModel.makeWindow` (or `TrainerSaveEditorShell`), raising `SaveEditorRequestError` for inline validation.
-- **UI Blueprint & Core Controls (`hard-ui-specification.md` [§0](docs/development/hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map))**: Host owns the sidebar game/connection card, full-width search bar, 3-group button `Game Management`, `CurrentIssues`, and `FeedbackOverlay`; map module controls 1:1 to Core components.
+Follow the [new-module checklist](docs/development/game-module-standard.md#13-new-module-end-to-end-checklist) from the first standalone journey through product integration. Before drawing the UI, use the [Host shell and Core component map](docs/development/hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map). Start with the Reference fixture, use Core for shared behavior, and use Hades II as an interaction example.
 
 ## Versions
 
