@@ -19,18 +19,11 @@ struct DeadCellsRunActionsSection: View {
             .trainerShortcutBadgeLane(planned.runToggles.map(DeadCellsShortcutStore.plannedShortcutText))
             .trainerGroupedRows()
             VStack(spacing: 1) {
-                DeadCellsPlannedActionRow(model: model, function: planned.refillFlasks)
+                liveActionRow(planned.refillFlasks)
                 liveActionRow(planned.liftCurse)
                 liveActionRow(planned.clearMalaise)
-                // Choose a stat, then add one Scroll of Power to it.
-                DeadCellsPlannedActionRow(model: model, function: planned.addScroll) {
-                    DeadCellsPlannedPicker(
-                        labelKey: planned.addScroll.titleKey,
-                        optionKeys: planned.scrollStats,
-                        identifier: "addScroll.stat",
-                        role: .rowAction,
-                        reason: localization.string(planned.addScroll.reason)
-                    )
+                liveActionRow(planned.addScroll, layout: .pickerAction) {
+                    scrollStatPicker
                 }
                 liveActionRow(planned.revealMap)
                 DeadCellsPlannedActionRow(model: model, function: planned.refreshShop)
@@ -46,7 +39,8 @@ struct DeadCellsRunActionsSection: View {
 
     private func shortcutText(_ function: DeadCellsPlannedFunction) -> String? {
         switch function.id {
-        case DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
+        case DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
+             DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
              DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.teleportToExit.id:
             model.runShortcutText(function.id)
         default:
@@ -84,6 +78,29 @@ struct DeadCellsRunActionsSection: View {
             }
             .accessibilityIdentifier("deadcells.\(function.id).action")
         }
+    }
+
+    private var scrollStatPicker: some View {
+        let planned = DeadCellsPlannedFunctions.self
+        let stats = [planned.brutality, planned.tactics, planned.survival]
+        let selectedID = model.liveScrollStat
+        let selectedTitle = stats.first { $0.id == selectedID }.map { localization.string($0.titleKey) }
+        return TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: selectedTitle ?? "—"),
+            entries: stats.map { stat in
+                .item(
+                    id: stat.id,
+                    label: TrainerPopupLabel(primary: localization.string(stat.titleKey)),
+                    enabled: true,
+                    selected: stat.id == selectedID
+                )
+            },
+            accessibilityLabel: localization.string(planned.addScroll.titleKey),
+            accessibilityIdentifier: "deadcells.addScroll.stat"
+        ) { id in
+            model.liveScrollStat = id
+        }
+        .trainerPicker(.rowAction)
     }
 
     private var exitPicker: some View {
