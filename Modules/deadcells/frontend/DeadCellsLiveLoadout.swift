@@ -19,6 +19,24 @@ struct DeadCellsLiveCompatibleAffixes: Decodable, Equatable {
     let choices: [DeadCellsLiveChoice]
 }
 
+enum DeadCellsWardrobeKind {
+    case outfit, head
+
+    var function: DeadCellsPlannedFunction {
+        switch self {
+        case .outfit: DeadCellsPlannedFunctions.wearOutfit
+        case .head: DeadCellsPlannedFunctions.wearHead
+        }
+    }
+
+    var command: DeadCellsCommand {
+        switch self {
+        case .outfit: .liveOutfit
+        case .head: .liveHead
+        }
+    }
+}
+
 extension DeadCellsModel {
     var liveMutationGeneration: Int? { liveReady ? live?.runId : nil }
     var liveMutations: [DeadCellsLiveChoice] { liveReady ? live?.activeMutations ?? [] : [] }
@@ -129,25 +147,36 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
     }
 
-    var liveOutfitSelection: DeadCellsLiveObservation.OutfitSelection? {
-        liveReady ? live?.outfitSelection : nil
+    func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
+        guard liveReady else { return nil }
+        return switch kind {
+        case .outfit: live?.outfitSelection
+        case .head: live?.headSelection
+        }
     }
 
-    var outfitMenuUnavailable: TrainerTextToken? {
-        liveReady ? unavailableReason(.liveOutfit) : liveValueUnavailableReason
+    func wardrobeUnavailable(_ kind: DeadCellsWardrobeKind) -> TrainerTextToken? {
+        liveReady ? unavailableReason(kind.command) : liveValueUnavailableReason
     }
 
-    func loadLiveOutfits() {
-        guard outfitMenuUnavailable == nil, let runID = live?.runId else { return }
-        send(.liveOutfitOptions(runID: runID), operation: "deadcells.feature.wearOutfit.load", announceSuccess: false)
+    func loadWardrobe(_ kind: DeadCellsWardrobeKind) {
+        guard wardrobeUnavailable(kind) == nil, let runID = live?.runId else { return }
+        let request: DeadCellsRequest = switch kind {
+        case .outfit: .liveOutfitOptions(runID: runID)
+        case .head: .liveHeadOptions(runID: runID)
+        }
+        send(request, operation: kind.function.titleKey + ".load", announceSuccess: false)
     }
 
-    func wearLiveOutfit(_ id: String) {
-        guard outfitMenuUnavailable == nil, let runID = live?.runId, let outfits = liveOutfitSelection,
-              let menuID = outfits.menuID, id != outfits.currentID,
-              outfits.choices.contains(where: { $0.id == id }) else { return }
-        send(.liveWearOutfit(runID: runID, menuID: menuID, id: id),
-             operation: DeadCellsPlannedFunctions.wearOutfit.titleKey)
+    func wearWardrobeChoice(_ id: String, kind: DeadCellsWardrobeKind) {
+        guard wardrobeUnavailable(kind) == nil, let runID = live?.runId, let selection = wardrobeSelection(for: kind),
+              let menuID = selection.menuID, id != selection.currentID,
+              selection.choices.contains(where: { $0.id == id }) else { return }
+        let request: DeadCellsRequest = switch kind {
+        case .outfit: .liveWearOutfit(runID: runID, menuID: menuID, id: id)
+        case .head: .liveWearHead(runID: runID, menuID: menuID, id: id)
+        }
+        send(request, operation: kind.function.titleKey)
     }
 
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
@@ -180,7 +209,9 @@ extension DeadCellsModel {
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
         case "wearOutfit":
-            return outfitMenuUnavailable
+            return wardrobeUnavailable(.outfit)
+        case "wearHead":
+            return wardrobeUnavailable(.head)
         case "quality":
             return liveEquipment.contains(where: canEditLiveGearQuality) ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":

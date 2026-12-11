@@ -35,7 +35,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
-    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, OUTFIT, PREFERENCE_FLAGS,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS,
 )
 
 
@@ -570,16 +570,28 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
-    def outfit(self, operation, action, identifier, expected, hero, user, outcome, detail):
-        end = [self.emit("JNotEq", a=operation, b=self.constant(OUTFIT), offset=0)]
-        self.emit("Mov", dst=outcome, src=self.literal("outfit_unavailable"))
-        screen = self.frontmost_ui("ui.sel.SkinSelector", 6914, end)
+    def wardrobe(self, operation, action, identifier, expected, hero, user, outcome, detail, *, head=False):
+        # Both selectors record the checked choice on the menu, then close it.
+        # HeadSelector.close also disposes and rebuilds the hero's visible head.
+        if head:
+            selector, class_global, choice_type = "ui.sel.HeadSelector", 7906, 24755
+            choices_field, selected_field, user_field = "heads", "userHead", "heroHeadSkin"
+            locked, incompatible, close = 26378, 26379, 26388
+            unavailable, opcode = "head_unavailable", HEAD
+        else:
+            selector, class_global, choice_type = "ui.sel.SkinSelector", 6914, 24795
+            choices_field, selected_field, user_field = "skins", "userSkin", "heroSkin"
+            locked, incompatible, close = 24607, 24608, 24616
+            unavailable, opcode = "outfit_unavailable", OUTFIT
+        end = [self.emit("JNotEq", a=operation, b=self.constant(opcode), offset=0)]
+        self.emit("Mov", dst=outcome, src=self.literal(unavailable))
+        screen = self.frontmost_ui(selector, class_global, end)
         end.extend((
             self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
             self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
             self.emit("JFalse", cond=self.get(screen, "closeOnValidate"), offset=0),
         ))
-        current = self.get(user, "heroSkin")
+        current = self.get(user, user_field)
         end.append(self.emit("JNull", reg=current, offset=0))
         generation = self.get(screen, "uniqId")
         inspect = self.emit("JNull", reg=identifier, offset=0)
@@ -590,29 +602,41 @@ class LiveUpdate:
         self.jump_to(inspect, len(self.instructions))
         end.append(self.emit("JNotEq", a=action, b=self.constant(0), offset=0))
         self.jump_to(valid, len(self.instructions))
-        self.emit("Mov", dst=outcome, src=self.literal("outfit_unavailable"))
+        self.emit("Mov", dst=outcome, src=self.literal(unavailable))
 
         comma = self.literal(",")
         self.emit("Mov", dst=detail, src=self.call(20, self.call(20, self.as_string(generation), comma), current))
-        choices = self.get(screen, "skins")
+        choices = self.get(screen, choices_field)
         index, count, storage = self.constant(0), self.get(choices, "length"), self.get(choices, "array")
         start = self.emit("Label")
         finished = self.emit("JSGte", a=index, b=count, offset=0)
-        row, option = self.register(9), self.register(24795)  # SkinSelector's native choice shape
+        row, option = self.register(9), self.register(choice_type)
         self.emit("GetArray", dst=row, array=storage, index=index)
         self.emit("ToVirtual", dst=option, src=row)
         choice_id = self.get(option, "id")
         advance = [
-            self.emit("JTrue", cond=self.call(24607, screen, index), offset=0),  # isEntryLocked
-            self.emit("JTrue", cond=self.call(24608, screen, index), offset=0),  # isEntryIncompatible
+            self.emit("JTrue", cond=self.call(locked, screen, index), offset=0),  # isEntryLocked
+            self.emit("JTrue", cond=self.call(incompatible, screen, index), offset=0),  # isEntryIncompatible
         ]
         listing = self.emit("JNull", reg=identifier, offset=0)
         advance.append(self.emit("JNotEq", a=choice_id, b=identifier, offset=0))
+        if head:
+            old_head = self.get(hero, "heroHead")
+            end.extend((
+                self.emit("JEq", a=choice_id, b=current, offset=0),
+                self.emit("JNull", reg=old_head, offset=0),
+            ))
         # This is the accepted stock path, not a direct write to User or disk.
-        self.set(screen, "userSkin", choice_id)
-        self.call(24616, screen)  # SkinSelector.close calls Hero.applySkin and retires the menu
+        self.set(screen, selected_field, choice_id)
+        self.call(close, screen)
         self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
-        changed = self.get(user, "heroSkin")
+        if head:
+            new_head = self.get(hero, "heroHead")
+            end.extend((
+                self.emit("JNull", reg=new_head, offset=0),
+                self.emit("JEq", a=old_head, b=new_head, offset=0),
+            ))
+        changed = self.get(user, user_field)
         end.extend((
             self.emit("JNotEq", a=choice_id, b=changed, offset=0),
             self.emit("JFalse", cond=self.get(screen, "destroyed"), offset=0),
@@ -1377,7 +1401,8 @@ class LiveUpdate:
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
                           outcome, detail)
-        self.outfit(operation, argument, identifier, expected_target, hero, user, outcome, detail)
+        self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail)
+        self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail, head=True)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)
         permanent_runes = self.grant_runes(

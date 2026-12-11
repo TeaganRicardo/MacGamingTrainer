@@ -58,9 +58,10 @@ struct DeadCellsEquipmentSection: View {
             .trainerGroupedRows()
             replacementPanel(item)
             VStack(spacing: 1) {
-                DeadCellsOutfitRow(model: model)
-                    .id(model.liveOutfitSelection?.menuID)
-                editChoice(planned.wearHead, labelKey: planned.wearHead.titleKey)
+                DeadCellsWardrobeRow(model: model, kind: .outfit)
+                    .id(model.wardrobeSelection(for: .outfit)?.menuID)
+                DeadCellsWardrobeRow(model: model, kind: .head)
+                    .id(model.wardrobeSelection(for: .head)?.menuID)
             }
             .trainerGroupedRows()
         }
@@ -173,47 +174,48 @@ struct DeadCellsEquipmentSection: View {
     private func text(_ key: String) -> String { localization.string(key) }
 }
 
-private struct DeadCellsOutfitRow: View {
-    private static let loadID = "loadOutfits"
+private struct DeadCellsWardrobeRow: View {
+    private static let loadID = "loadWardrobe"
     let model: DeadCellsModel
+    let kind: DeadCellsWardrobeKind
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var selection: String?
 
     var body: some View {
-        let function = DeadCellsPlannedFunctions.wearOutfit
+        let function = kind.function
         let title = localization.string(function.titleKey)
-        let availability = model.outfitMenuUnavailable
-        let outfits = model.liveOutfitSelection
-        let choices = outfits?.choices ?? []
+        let availability = model.wardrobeUnavailable(kind)
+        let wardrobe = model.wardrobeSelection(for: kind)
+        let choices = wardrobe?.choices ?? []
         let selected = choices.first { $0.id == selection }
-        let canWear = availability == nil && outfits?.menuID != nil && selected != nil
-            && selected?.id != outfits?.currentID
-        let help = localization.string(availability?.key ?? "deadcells.feature.wearOutfit.help")
+        let canWear = availability == nil && wardrobe?.menuID != nil && selected != nil
+            && selected?.id != wardrobe?.currentID
+        let help = localization.string(availability?.key ?? function.titleKey + ".help")
         return TrainerLabeledControlRow(
             title: title, icon: function.icon, tint: availability == nil ? theme.accent : theme.inactive,
             emphasized: false, helpText: help, layout: .pickerAction
         ) {
             TrainerNestedPopupButton(
-                title: TrainerPopupLabel(primary: (selected ?? outfits?.current).map(name) ?? "—"),
+                title: TrainerPopupLabel(primary: (selected ?? wardrobe?.current).map(name) ?? "—"),
                 entries: [
-                    .item(id: Self.loadID, label: TrainerPopupLabel(primary: localization.string("deadcells.feature.wearOutfit.load")),
+                    .item(id: Self.loadID, label: TrainerPopupLabel(primary: localization.string(function.titleKey + ".load")),
                           enabled: availability == nil, selected: false)
                 ] + choices.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
-                          enabled: availability == nil, selected: choice.id == (selected?.id ?? outfits?.currentID))
+                          enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID))
                 },
                 accessibilityLabel: title,
-                accessibilityIdentifier: "deadcells.wearOutfit.choice"
+                accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
-                if id == Self.loadID { model.loadLiveOutfits() } else { selection = id }
+                if id == Self.loadID { model.loadWardrobe(kind) } else { selection = id }
             }
             .trainerPicker(.rowAction, state: availability == nil ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: canWear, helpText: help, accessibilityLabel: title
             ) {
-                if let selected { model.wearLiveOutfit(selected.id) }
+                if let selected { model.wearWardrobeChoice(selected.id, kind: kind) }
             }
         }
     }

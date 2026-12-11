@@ -245,8 +245,8 @@ class DeadCellsAdapter(GameAdapter):
             state = self.live.grant_rune(params['runId'], params['profileGeneration'], rune)
         elif command == 'live_affix':
             state = self._live_affix(params)
-        elif command == 'live_outfit':
-            state = self._live_outfit(params)
+        elif command in {'live_outfit', 'live_head'}:
+            state = self._live_wardrobe(params, head=command == 'live_head')
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.reforge(params['slot'], params['token'])
@@ -311,10 +311,11 @@ class DeadCellsAdapter(GameAdapter):
             ]
             if options := state.get('affixOptions'):
                 state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
-            if outfits := state.get('outfitSelection'):
-                catalog = self._live_catalog.get('items', {})
-                outfits['current'] = catalog.get(outfits['currentID'])
-                outfits['choices'] = [catalog[key] for key in outfits.pop('choiceIDs') if key in catalog]
+            for key, catalog_key in (('outfitSelection', 'items'), ('headSelection', 'heads')):
+                if selection := state.get(key):
+                    catalog = self._live_catalog.get(catalog_key, {})
+                    selection['current'] = catalog.get(selection['currentID'])
+                    selection['choices'] = [catalog[item] for item in selection.pop('choiceIDs') if item in catalog]
         connected = ready or state['phase'] == 'stale'
         if connected:
             target = observation_target(state['pid'])
@@ -364,20 +365,22 @@ class DeadCellsAdapter(GameAdapter):
         choices = self._live_catalog.get('affixes', {})
         return [choices[identifier] for identifier in ids if identifier in choices]
 
-    def _live_outfit(self, params):
+    def _live_wardrobe(self, params, *, head):
         action = params.get('action')
         keys = {'runId', 'action'} | ({'id', 'menuID'} if action == 'wear' else set())
         if action not in ('options', 'wear') or params.keys() != keys:
             raise _invalid_value()
         self.live.require_observed_run(params['runId'])
         if action == 'options':
-            return self.live.outfit()
+            return self.live.wardrobe(head=head)
         identifier, menu_id = params['id'], params['menuID']
         if not isinstance(identifier, str) or type(menu_id) is not int or not 0 < menu_id < 2**31:
             raise _invalid_value()
-        if identifier not in self._live_catalog.get('items', {}):
+        if identifier not in self._live_catalog.get('heads' if head else 'items', {}):
+            if head:
+                raise AdapterError('head_unavailable', 'deadcells.live.headUnavailable')
             raise AdapterError('outfit_unavailable', 'deadcells.live.outfitUnavailable')
-        return self.live.outfit(identifier, menu_id)
+        return self.live.wardrobe(identifier, menu_id, head=head)
 
     def _decorate_equipment(self, item):
         name = self._live_catalog.get('items', {}).get(item['itemId'])

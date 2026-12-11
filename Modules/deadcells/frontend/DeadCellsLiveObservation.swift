@@ -53,9 +53,10 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
-    let outfitSelection: OutfitSelection?
+    let outfitSelection: WardrobeSelection?
+    let headSelection: WardrobeSelection?
 
-    struct OutfitSelection: Decodable, Equatable {
+    struct WardrobeSelection: Decodable, Equatable {
         let menuID: Int?
         let currentID: String
         let current: DeadCellsLiveChoice?

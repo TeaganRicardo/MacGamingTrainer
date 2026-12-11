@@ -34,6 +34,7 @@ from .fields import (
     EQUIPMENT_SLOTS,
     FIELDS,
     IMMUNE_MALAISE,
+    HEAD,
     OUTFIT,
     GEAR_LEVEL_MAX,
     GEAR_LEVEL_MIN,
@@ -75,6 +76,7 @@ _ATTEMPT_ERRORS = {
     "shop_unavailable": "shopUnavailable",
     "shop_restock_unavailable": "shopRestockUnavailable",
     "outfit_unavailable": "outfitUnavailable",
+    "head_unavailable": "headUnavailable",
     "outcome_unknown": "unknownOutcome",
 }
 
@@ -500,10 +502,11 @@ class DeadCellsLiveSession:
             raise _error("action_unavailable", "actionUnavailable")
         return state
 
-    def outfit(self, identifier=None, menu_id=0):
+    def wardrobe(self, identifier=None, menu_id=0, *, head=False):
         self._require_ready()
         options = identifier is None
-        state, detail = self._attempt(OUTFIT, int(not options), b"" if options else identifier.encode("ascii"), menu_id)
+        operation = HEAD if head else OUTFIT
+        state, detail = self._attempt(operation, int(not options), b"" if options else identifier.encode("ascii"), menu_id)
         menu, _, rest = detail.partition(",")
         current, _, choices = rest.partition(",")
         if options:
@@ -511,7 +514,7 @@ class DeadCellsLiveSession:
                 raise _error("runtime_unavailable", "waitingForRun")
         elif menu != "0" or current != identifier or choices:
             self._unknown_outcome()
-        state["outfitSelection"] = {
+        state["headSelection" if head else "outfitSelection"] = {
             "menuID": int(menu) if options else None,
             "currentID": current,
             "choiceIDs": _identifiers(choices),
@@ -545,7 +548,7 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        query = operation == AFFIX_OPTIONS or (operation == OUTFIT and value == 0)
+        query = operation == AFFIX_OPTIONS or (operation in (OUTFIT, HEAD) and value == 0)
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:

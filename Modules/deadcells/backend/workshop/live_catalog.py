@@ -101,7 +101,11 @@ def read_live_catalog(path: Path) -> dict:
         identifier, label, group = row.get("id"), row.get("desc"), row.get("group")
         if isinstance(identifier, str) and isinstance(label, str) and group in range(len(groups)):
             affixes[identifier] = _choice(identifier, label, names, groups[group], row.get("props"))
-    return {"levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "equipment": equipment}
+    heads = {row["item"]: items[row["item"]] for row in rows.get("customHead", ()) if row.get("item") in items}
+    return {
+        "levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "equipment": equipment,
+        "heads": heads,
+    }
 
 
 def exit_choices(levels: dict, level_id: str, owned_dlc: list[str]) -> list[dict]:
