@@ -94,36 +94,31 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var backendSession: TrainerBackendSession { services.session }
     private var logSink: TrainerLogSink { services.logSink }
     @ObservationIgnored private lazy var api = Hades2API(session: backendSession)
-    // Offline controls need backend access, while the Host shows transport activity.
-    // A request changing busy, operation or feedback must leave offline controls alone.
+    // Offline controls need Core's command admission, while the Host shows
+    // transport activity. A request changing busy, operation or feedback must
+    // leave offline controls alone.
     private struct BackendAccess: Equatable {
-        let available: Bool
-        let protocolCompatible: Bool
-        let requiresTargetRestart: Bool
+        let admission: TrainerBackendAdmission
         let isStartFailure: Bool
-        let hasTargetOwnership: Bool
 
-        init(_ status: TrainerBackendStatus, hasTargetOwnership: Bool) {
-            available = status.backendAvailable
-            protocolCompatible = status.protocolCompatible
-            requiresTargetRestart = status.requiresTargetRestart
+        init(_ status: TrainerBackendStatus) {
+            admission = status.admission
             isStartFailure = status.isStartFailure
-            self.hasTargetOwnership = hasTargetOwnership
         }
     }
 
     private var backendAccess: BackendAccess
     private(set) var backendStatus: TrainerBackendStatus
     private(set) var busy: Bool
-    var backendAvailable: Bool { backendAccess.available }
+    var backendAvailable: Bool { backendAccess.admission.backendAvailable }
     var backendProtocolVersion: Int? { backendStatus.backendProtocolVersion }
     var backendModuleProtocolVersion: Int? { backendStatus.backendModuleProtocolVersion }
-    var protocolCompatible: Bool { backendAccess.protocolCompatible }
+    var protocolCompatible: Bool { backendAccess.admission.protocolCompatible }
     // Completed edits retain FIFO order and may be followed by an explicit
     // action. A queued lifecycle/action request closes admission immediately;
     // backend busy remains the Host's truthful transport/lifecycle observation.
     var canAcceptRuntimeAction: Bool {
-        !backendAccess.requiresTargetRestart && !terminationRequestedFromHost &&
+        !backendAccess.admission.requiresTargetRestart && !terminationRequestedFromHost &&
             pendingBlockingRequests == 0 && (!busy || activeEditRequest != nil)
     }
     var operation: TrainerTextToken { backendStatus.operation }
@@ -148,7 +143,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         TrainerTextToken(key: "hades2.status.runtimeImageRequired")
     }
     var canRefreshFromHost: Bool {
-        if backendAccess.requiresTargetRestart || status == "restart_required" {
+        if backendAccess.admission.requiresTargetRestart || status == "restart_required" {
             return !busy && pendingBlockingRequests == 0 && !terminationRequestedFromHost && !exiting && protocolCompatible
         }
         return hostActionsEnabled
@@ -441,11 +436,12 @@ final class Hades2TrainerModel: TrainerHostModel {
         return presentation("hades2.worldActions.noTarget")
     }
     var occurrenceActionAvailable: Bool { occurrenceActionUnavailable == nil }
-    var canEditDesired: Bool {
-        backendAvailable && backendAccess.hasTargetOwnership && !exiting
-            && (!backendAccess.requiresTargetRestart
-                || !Hades2Command.setDesired.requiresTrustedTarget(connected: connected))
+    /// Core admits a desired edit from the command contract: backend,
+    /// protocol, target ownership, and target trust only while connected.
+    var desiredEditUnavailableReason: TrainerTextToken? {
+        backendAccess.admission.issue(for: Hades2Command.setDesired, connected: connected)
     }
+    var canEditDesired: Bool { !exiting && desiredEditUnavailableReason == nil }
     func canSetVital(_ vital: String) -> Bool {
         let key: String
         switch vital {
@@ -465,8 +461,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
     // Materials follow the loaded save.
     var canMutateMaterials: Bool {
-        canSetResource && backendAccess.hasTargetOwnership && !backendAccess.requiresTargetRestart
-            && protocolCompatible && !terminationRequestedFromHost
+        canSetResource && !terminationRequestedFromHost
+            && backendAccess.admission.issue(for: Hades2Command.setResource, connected: connected) == nil
     }
     var canUseMaterialEditor: Bool {
         canMutateMaterials && !busy && pendingBlockingRequests == 0
@@ -709,7 +705,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         self.shortcutStore = Hades2ShortcutStore(defaults: shortcutDefaults)
         self.backendStatus = services.backendStatus
         self.busy = services.backendStatus.busy
-        self.backendAccess = BackendAccess(services.backendStatus, hasTargetOwnership: services.session.hasTargetOwnership)
+        self.backendAccess = BackendAccess(services.backendStatus)
         services.backendStatusTransitions
             .sink { [weak self] _, current in
                 guard let self else { return }
@@ -790,7 +786,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func refreshFromHost() {
-        if backendAccess.requiresTargetRestart || status == "restart_required" {
+        if backendAccess.admission.requiresTargetRestart || status == "restart_required" {
             send(.observeStatus, title: "host.refreshStatus", announceSuccess: false)
         } else {
             send(connected ? .status : .scan, title: "host.refreshStatus")
@@ -798,7 +794,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func targetOwnershipAcquiredFromHost() {
-        backendAccess = BackendAccess(backendStatus, hasTargetOwnership: backendSession.hasTargetOwnership)
+        backendAccess = BackendAccess(services.backendStatus)
         send(.reloadPreferences, title: "host.refreshStatus", announceSuccess: false)
     }
 
@@ -879,7 +875,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func consumeDeferredLaunchAttachIfPossible() {
-        guard !terminationRequestedFromHost, !backendAccess.requiresTargetRestart else { return }
+        guard !terminationRequestedFromHost, !backendAccess.admission.requiresTargetRestart else { return }
         guard launchAttachGate.consumeIfEligible(
             backendAvailable: backendAvailable,
             busy: busy,
@@ -892,7 +888,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func consumeRunLogReadySignalIfPossible() {
-        guard !terminationRequestedFromHost, !backendAccess.requiresTargetRestart else { return }
+        guard !terminationRequestedFromHost, !backendAccess.admission.requiresTargetRestart else { return }
         guard Hades2RunLogRefreshGate.shouldConsume(
             pending: pendingRunReadySignal,
             connected: connected,
@@ -923,8 +919,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     func prepareDebugging() { send(.prepare, title: "hades2.manage.prepareSigning") }
     func restoreOriginalSignature() { send(.restore, title: "hades2.manage.restoreSigning") }
     var canDisableAll: Bool {
-        backendAvailable && protocolCompatible && !exiting && canAcceptRuntimeAction
-            && backendAccess.hasTargetOwnership
+        !exiting && canAcceptRuntimeAction && backendAccess.admission.issue(
+            for: connected ? Hades2Command.disableAll : .resetDesired, connected: connected
+        ) == nil
     }
 
     func disableAll(completion: ((Bool) -> Void)? = nil) {
@@ -1428,7 +1425,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     private func applyBackendStatus(_ status: TrainerBackendStatus) {
         backendStatus = status
-        backendAccess = BackendAccess(status, hasTargetOwnership: backendSession.hasTargetOwnership)
+        backendAccess = BackendAccess(status)
         busy = status.busy
         localError = nil
         localNotice = nil

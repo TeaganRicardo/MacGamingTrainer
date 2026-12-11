@@ -564,6 +564,10 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
                   "non-owner is offered live and durable control despite the missing lease")
             let ownership = TrainerTextToken(key: "host.liveSession.occupied")
+            check(model.intentUnavailableReason == ownership && model.disableAllUnavailableReason == ownership
+                  && model.intentUnavailableReason
+                      == model.backendStatus.admissionIssue(for: HadesCommand.setFeature, connected: model.connected),
+                  "non-owner intent and Disable All did not use Core's admission")
             let ids = ["hades.gameSpeed", "shortcut.increaseGameSpeed", "numeric.damageMultiplier",
                        "shortcut.moneyMultiplierEnabled", "hades.minimumRarity", "hades.rarity.forceLegendary",
                        "hades.fishing.probability", "hades.chaosGate.probability", "hades.resources", "hades.health"]

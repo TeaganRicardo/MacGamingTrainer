@@ -112,6 +112,11 @@ private extension Hades2WorkbenchEntry {
             }
             return localization.string(genericReason)
         }
+        // A desired edit refused by Core's admission says why, as its control does.
+        func desiredUnavailable(_ available: Bool) -> String? {
+            guard !available else { return nil }
+            return model.desiredEditUnavailableReason.map { localization.string($0) } ?? unavailable(false)
+        }
 
         let speedAvailable = model.canEditDesired && model.featureSupport["gameSpeed"] == true
         if let shortcut {
@@ -122,7 +127,7 @@ private extension Hades2WorkbenchEntry {
             }
             switch shortcut {
             case .decreaseGameSpeed, .increaseGameSpeed:
-                return unavailable(speedAvailable)
+                return desiredUnavailable(speedAvailable)
             case .matureGarden:
                 return unavailable(model.canMatureGarden, reason: "hades2.garden.unavailable")
             case .generateChamberFacility:
@@ -156,8 +161,10 @@ private extension Hades2WorkbenchEntry {
                 if let feature = shortcut.featureKey {
                     let state = model.featurePresentation(feature, enabled: model.isFeatureEnabled(feature))
                         .trainerControlState(using: .standard, localization: localization)
-                    return unavailable(state.isInteractive,
-                        reason: model.supportsFeature(feature) ? nil : "hades2.workbench.unsupported")
+                    guard model.supportsFeature(feature) else {
+                        return unavailable(state.isInteractive, reason: "hades2.workbench.unsupported")
+                    }
+                    return desiredUnavailable(state.isInteractive)
                 }
             }
         }
@@ -169,7 +176,7 @@ private extension Hades2WorkbenchEntry {
             return unavailable(model.canEditStat(String(stat)))
         }
         if Hades2GatheringFamily.allCases.contains(where: { $0.titleKey == titleKey }) {
-            return unavailable(model.canEditDesired)
+            return desiredUnavailable(model.canEditDesired)
         }
 
         switch titleKey {
@@ -184,14 +191,14 @@ private extension Hades2WorkbenchEntry {
         case "hades2.metric.biomeTime":
             return unavailable(model.canEditBiomeTime || (model.biomeTimeLocked && model.canChangeBiomeTimeLock(false)))
         case "hades2.feature.damageMultiplier", "hades2.chaosGate.probability", "hades2.gathering.title":
-            return unavailable(model.canEditDesired)
+            return desiredUnavailable(model.canEditDesired)
         case "hades2.rarity.minimum":
-            return unavailable(model.canEditDesired && model.supportsFeature(.boonRarityEnabled))
+            return desiredUnavailable(model.canEditDesired && model.supportsFeature(.boonRarityEnabled))
         case "hades2.gathering.restoreNative":
             let hasOverride = section == .rooms ? model.chaosGateProbability != nil : !model.gatheringProbabilities.isEmpty
-            return unavailable(model.canEditDesired && hasOverride)
+            return desiredUnavailable(model.canEditDesired && hasOverride)
         case "hades2.feature.forceLegendary", "hades2.feature.forceDuo":
-            return unavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
+            return desiredUnavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
         case "hades2.resource.materials":
             return unavailable(model.canUseMaterialEditor && model.resources.contains { $0.id != "Money" })
         case "hades2.section.elements": return unavailable(model.canSetElements && !model.elements.compactMap { $0.count }.isEmpty)

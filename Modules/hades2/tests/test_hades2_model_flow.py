@@ -511,6 +511,26 @@ struct Main {
         try withModel(expectedNewCommands: 0, targetOccupied: true) { model in
             model.connected = false
             check(!model.canEditDesired, "an occupied target offered edits that the session cannot accept")
+            check(
+                model.desiredEditUnavailableReason == TrainerTextToken(key: "host.liveSession.occupied")
+                    && model.desiredEditUnavailableReason
+                        == model.backendStatus.admissionIssue(for: Hades2Command.setDesired, connected: false),
+                "an occupied target did not explain desired edits with Core's admission"
+            )
+            let occupiedLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            occupiedLocalization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+                Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+            }
+            let occupiedReason = occupiedLocalization.string(TrainerTextToken(key: "host.liveSession.occupied"))
+            let occupiedSearch = Hades2GameModule.workbenchSearch(model: model)!
+            check(
+                ["hades2.chaosGate.probability", "hades2.feature.damageMultiplier"].allSatisfy { key in
+                    occupiedSearch.search(occupiedLocalization.string(key), occupiedLocalization)
+                        .first { $0.id == key }
+                        .map { !$0.isAvailable && $0.unavailableReason == occupiedReason } == true
+                },
+                "occupied-target search did not give its controls' ownership reason"
+            )
             check(!model.canDisableAll, "an occupied target left Disable All enabled")
             let originalSpeed = model.gameSpeed
             let originalRarity = model.boonRarityTarget

@@ -317,7 +317,7 @@ do {
     let tainted = session.currentStatus
     if tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: false) != nil
         || tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: true)?.key
-            != "host.backend.error.targetRestartRequired"
+            != "host.backend.admission.targetRestartRequired"
         || tainted.admissionIssue(for: ReferenceFixtureCommand.diagnostics, connected: true) != nil {
         fail("admission disagreed with what an unknown outcome lets the session send")
     }

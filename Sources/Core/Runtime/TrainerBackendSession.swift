@@ -30,6 +30,15 @@ package struct TrainerBackendStatus: Equatable {
 
     package init() {}
 
+    package var admission: TrainerBackendAdmission {
+        TrainerBackendAdmission(
+            backendAvailable: backendAvailable,
+            protocolCompatible: protocolCompatible,
+            requiresTargetRestart: requiresTargetRestart,
+            targetOwnershipIssue: targetOwnershipIssue
+        )
+    }
+
     /// Why the session would not run `command` now, or nil when it would. A
     /// control, its shortcut and its search result read this from the
     /// module's observed status, so they agree with each other and with
@@ -38,11 +47,25 @@ package struct TrainerBackendStatus: Equatable {
     package func admissionIssue(
         for command: some TrainerCommandContract, connected: Bool
     ) -> TrainerTextToken? {
+        admission.issue(for: command, connected: connected)
+    }
+}
+
+/// The part of `TrainerBackendStatus` that decides command admission. A module
+/// that keeps its controls off request churn (`busy`, `operation`, feedback)
+/// stores this projection instead of the whole status.
+package struct TrainerBackendAdmission: Equatable {
+    package let backendAvailable: Bool
+    package let protocolCompatible: Bool
+    package let requiresTargetRestart: Bool
+    package let targetOwnershipIssue: TrainerTextToken?
+
+    package func issue(for command: some TrainerCommandContract, connected: Bool) -> TrainerTextToken? {
         guard protocolCompatible else { return TrainerTextToken(key: "host.backend.error.protocolMismatch") }
         guard backendAvailable else { return TrainerTextToken(key: "host.backend.error.unavailable") }
         let trusted = command.requiresTrustedTarget(connected: connected)
         if trusted || command.requiresTargetOwnership, let targetOwnershipIssue { return targetOwnershipIssue }
-        if trusted && requiresTargetRestart { return TrainerTextToken(key: "host.backend.error.targetRestartRequired") }
+        if trusted && requiresTargetRestart { return TrainerTextToken(key: "host.backend.admission.targetRestartRequired") }
         return nil
     }
 }
