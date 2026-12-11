@@ -17,7 +17,7 @@
     "swiftModule": "ReferenceFixture",
     "moduleType": "ReferenceFixtureGameModule",
     "architectures": [],
-    "minimumMacOS": "14.0"
+    "minimumMacOS": "26.0"
   },
   "buildRequirements": {
     "lldbPython": false,

@@ -289,7 +289,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         raise ManifestError('frontend.architectures contains duplicates.')
     minimum_macos = frontend.get('minimumMacOS')
     if not isinstance(minimum_macos, str) or not _MACOS_VERSION_RE.fullmatch(minimum_macos):
-        raise ManifestError('frontend.minimumMacOS must look like 14.0 or 14.4.1.')
+        raise ManifestError('frontend.minimumMacOS must look like 26.0 or 26.4.1.')
     frontend_spec = FrontendBuildSpec(
         source_directory, module_type, tuple(arches), minimum_macos, swift_module
     )

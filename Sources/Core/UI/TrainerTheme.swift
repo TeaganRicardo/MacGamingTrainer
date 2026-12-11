@@ -188,26 +188,13 @@ package enum TrainerPickerWidthRole {
     case expanding
 }
 
-private struct TrainerNativeFlexiblePickerSizing: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            // macOS 26+ Pickers default to intrinsic button width. This
-            // opt-in makes the native bezel fill the measured row column.
-            content.buttonSizing(.flexible)
-        } else {
-            content
-        }
-    }
-}
-
 private struct TrainerPickerWidthModifier: ViewModifier {
     @Environment(\.trainerTheme) private var theme
     let role: TrainerPickerWidthRole
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let flexible = content.modifier(TrainerNativeFlexiblePickerSizing())
+        let flexible = content.buttonSizing(.flexible)
         Group {
             switch role {
             case .compactValue:

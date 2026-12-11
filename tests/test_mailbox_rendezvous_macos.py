@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import select
 from pathlib import Path
 import shutil
@@ -336,8 +337,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
 
     slices = {}
     hosts = {}
+    minimum_macos = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))["minimumMacOS"]
     for arch in ("arm64", "x86_64"):
-        compiler = [clang, "-isysroot", sdk, "-arch", arch, "-mmacosx-version-min=14.0",
+        compiler = [clang, "-isysroot", sdk, "-arch", arch, f"-mmacosx-version-min={minimum_macos}",
                     "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
         slices[arch] = tmp / f"libTestRdv.{arch}.dylib"
         hosts[arch] = tmp / f"host_{arch}"
