@@ -21,20 +21,22 @@ def install_hit_knockback_guard(code, encode, enabled_global):
         raise ValueError('The native Dead Cells ordinary-hit bump site was not found.')
 
     # Use the actual attack source, not a projectile or environmental carrier.
-    # Stock uses Entity -> Mob SafeCast followed by JNull in MobSkill.
-    enabled, source, mob, boss, source_team, hero_team = range(len(function.regs), len(function.regs) + 6)
-    function.regs.extend(tIndex(kind) for kind in (7, 171, 446, 526, 401, 401))
+    # A checked HashLink cast throws on a normal Mob that isn't a Boss.
+    enabled, source, mob_class, boss_class, source_team, hero_team = range(len(function.regs), len(function.regs) + 6)
+    function.regs.extend(tIndex(kind) for kind in (7, 171, 966, 889, 401, 401))
     steps = [
         ('GetGlobal', {'dst': enabled, 'global': enabled_global}),
         ('JFalse', {'cond': enabled}),
         ('Field', {'dst': source, 'obj': 1, 'field': 7}),  # AttackData.source
-        ('SafeCast', {'dst': mob, 'src': source}),
-        ('JNull', {'reg': mob}),
-        ('SafeCast', {'dst': boss, 'src': mob}),
-        ('JNotNull', {'reg': boss}),
-        ('Field', {'dst': enabled, 'obj': mob, 'field': 99}),  # Entity.isObstructingTrap
+        ('GetGlobal', {'dst': mob_class, 'global': 397}),  # en.$Mob
+        ('Call2', {'dst': enabled, 'fun': 6007, 'arg0': source, 'arg1': mob_class}),
+        ('JFalse', {'cond': enabled}),
+        ('GetGlobal', {'dst': boss_class, 'global': 341}),  # en.mob.$Boss
+        ('Call2', {'dst': enabled, 'fun': 6007, 'arg0': source, 'arg1': boss_class}),
         ('JTrue', {'cond': enabled}),
-        ('Field', {'dst': source_team, 'obj': mob, 'field': 108}),  # Entity._team
+        ('Field', {'dst': enabled, 'obj': source, 'field': 99}),  # Entity.isObstructingTrap
+        ('JTrue', {'cond': enabled}),
+        ('Field', {'dst': source_team, 'obj': source, 'field': 108}),  # Entity._team
         ('GetThis', {'dst': hero_team, 'field': 108}),
         ('JEq', {'a': source_team, 'b': hero_team}),
         ('Float', {'dst': 53, 'ptr': 1}),  # Existing impulse X register, 0.0

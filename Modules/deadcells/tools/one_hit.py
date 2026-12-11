@@ -20,10 +20,10 @@ def install_one_hit_guard(code, encode, enabled_global):
     ):
         raise ValueError('The native Dead Cells uncapped damage branch was not found.')
 
-    flag, target, boss, source, hero, weapon, source_team, target_team, kind, temp, zero, cap, life = range(
-        len(function.regs), len(function.regs) + 13
+    flag, target, source, hero_class, mob_class, boss_class, weapon, source_team, target_team, kind, temp, zero, cap, life = (
+        range(len(function.regs), len(function.regs) + 14)
     )
-    function.regs.extend(tIndex(index) for index in (7, 446, 526, 171, 323, 322, 401, 401, 382, 3, 6, 6, 3))
+    function.regs.extend(tIndex(index) for index in (7, 446, 171, 935, 966, 889, 322, 401, 401, 382, 3, 6, 6, 3))
     steps = [
         ('GetGlobal', {'dst': flag, 'global': enabled_global}),
         ('JFalse', {'cond': flag}),
@@ -39,17 +39,23 @@ def install_one_hit_guard(code, encode, enabled_global):
         ('Field', {'dst': weapon, 'obj': 1, 'field': 8}),  # AttackData.sourceWeapon
         ('JNull', {'reg': weapon}),
         ('Field', {'dst': source, 'obj': 1, 'field': 7}),  # AttackData.source
-        ('SafeCast', {'dst': hero, 'src': source}),
-        ('JNull', {'reg': hero}),
-        ('SafeCast', {'dst': target, 'src': 0}),
-        ('JNull', {'reg': target}),
-        ('SafeCast', {'dst': boss, 'src': target}),
-        ('JNotNull', {'reg': boss}),
-        ('Field', {'dst': flag, 'obj': target, 'field': 99}),  # Entity.isObstructingTrap
+        # HashLink SafeCast throws on the wrong class. Use stock Std.is
+        # before narrowing the target, and test boss membership without a cast.
+        ('GetGlobal', {'dst': hero_class, 'global': 369}),  # en.$Hero
+        ('Call2', {'dst': flag, 'fun': 6007, 'arg0': source, 'arg1': hero_class}),
+        ('JFalse', {'cond': flag}),
+        ('GetGlobal', {'dst': mob_class, 'global': 397}),  # en.$Mob
+        ('Call2', {'dst': flag, 'fun': 6007, 'arg0': 0, 'arg1': mob_class}),
+        ('JFalse', {'cond': flag}),
+        ('GetGlobal', {'dst': boss_class, 'global': 341}),  # en.mob.$Boss
+        ('Call2', {'dst': flag, 'fun': 6007, 'arg0': 0, 'arg1': boss_class}),
+        ('JTrue', {'cond': flag}),
+        ('UnsafeCast', {'dst': target, 'src': 0}),
+        ('GetThis', {'dst': flag, 'field': 99}),  # Entity.isObstructingTrap
         ('JTrue', {'cond': flag}),
         ('Call1', {'dst': flag, 'fun': 1059, 'arg0': target}),  # Mob.isTrashMob
         ('JFalse', {'cond': flag}),
-        ('Field', {'dst': source_team, 'obj': hero, 'field': 108}),  # Entity._team
+        ('Field', {'dst': source_team, 'obj': source, 'field': 108}),  # Entity._team
         ('GetThis', {'dst': target_team, 'field': 108}),
         ('JEq', {'a': source_team, 'b': target_team}),
         # A low original hit may enter this branch even on a soft-capped
