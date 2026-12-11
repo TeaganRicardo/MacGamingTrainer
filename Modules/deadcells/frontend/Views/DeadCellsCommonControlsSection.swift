@@ -24,14 +24,17 @@ struct DeadCellsCommonControlsSection: View {
                             model.toggle(cheat)
                         }
                     case .planned(let function):
-                        if function.id == DeadCellsPlannedFunctions.freezeTimer.id {
+                        switch function.id {
+                        case DeadCellsPlannedFunctions.freezeTimer.id:
                             TrainerFeatureToggleRow(
                                 title: localization.string(function.titleKey), icon: function.icon,
                                 state: model.freezeTimerPresentation.trainerControlState(using: theme, localization: localization),
                                 shortcutText: model.shortcutText(.freezeTimer),
                                 action: model.toggleFreezeTimer
                             )
-                        } else {
+                        case DeadCellsPlannedFunctions.noMalaise.id:
+                            DeadCellsLiveToggleRow(model: model, function: function)
+                        default:
                             DeadCellsPlannedToggleRow(model: model, function: function)
                         }
                     }
@@ -41,7 +44,12 @@ struct DeadCellsCommonControlsSection: View {
                 switch toggle {
                 case .infiniteHealth: model.shortcutText(.infiniteHealth)
                 case .planned(let function):
-                    model.runShortcutText(function.id) ?? DeadCellsShortcutStore.plannedShortcutText(function)
+                    switch function.id {
+                    case DeadCellsPlannedFunctions.freezeTimer.id, DeadCellsPlannedFunctions.noMalaise.id:
+                        model.runShortcutText(function.id)
+                    default:
+                        DeadCellsShortcutStore.plannedShortcutText(function)
+                    }
                 }
             })
             .trainerGroupedRows()

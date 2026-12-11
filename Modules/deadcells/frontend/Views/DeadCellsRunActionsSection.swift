@@ -13,10 +13,18 @@ struct DeadCellsRunActionsSection: View {
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             VStack(spacing: 1) {
                 ForEach(planned.runToggles) { function in
-                    DeadCellsPlannedToggleRow(model: model, function: function)
+                    if function.id == planned.unlimitedJumps.id {
+                        DeadCellsLiveToggleRow(model: model, function: function)
+                    } else {
+                        DeadCellsPlannedToggleRow(model: model, function: function)
+                    }
                 }
             }
-            .trainerShortcutBadgeLane(planned.runToggles.map(DeadCellsShortcutStore.plannedShortcutText))
+            .trainerShortcutBadgeLane(planned.runToggles.map { function in
+                function.id == planned.unlimitedJumps.id
+                    ? model.runShortcutText(function.id)
+                    : DeadCellsShortcutStore.plannedShortcutText(function)
+            })
             .trainerGroupedRows()
             VStack(spacing: 1) {
                 liveActionRow(planned.refillFlasks)
