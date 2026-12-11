@@ -179,7 +179,10 @@ enum ReferenceFixtureRequest {
 @Observable
 final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
+    /// What the backend last reported.
     private(set) var enabled = false
+    /// Queued toggles; each request settles only its own entry.
+    private var pendingFeature: TrainerDesiredIntents<Bool>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -246,7 +249,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
             ?? (busy ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
     }
 
-    var featureUnavailableReason: TrainerTextToken? { unavailableReason(.setEnabled) }
+    /// A desired edit queues behind requests in flight, so only Core's answer
+    /// holds it back.
+    var featureUnavailableReason: TrainerTextToken? {
+        backendStatus.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: connected)
+    }
+
+    /// The newest queued value, else what the backend reported.
+    var featureEnabled: Bool { pendingFeature?.visible ?? enabled }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
         guard let sampleIssueArgument else { return [] }
@@ -289,9 +299,19 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func setEnabled(_ value: Bool) {
+        // Queue first: a request refused before it is sent settles here too.
+        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        var intents = pendingFeature ?? .init(acknowledged: enabled)
+        intents.enqueue(entry)
+        pendingFeature = intents
         send(
             .setEnabled(value),
-            operation: value ? "host.feature.enable" : "host.feature.disable"
+            operation: value ? "host.feature.enable" : "host.feature.disable",
+            completion: { [weak self] _ in
+                // The reply has been applied; only this request's entry retires.
+                guard let self, var intents = self.pendingFeature, intents.settle(entry.id) else { return }
+                self.pendingFeature = intents.pending.isEmpty ? nil : intents
+            }
         )
     }
 
@@ -301,12 +321,12 @@ final class ReferenceFixtureModel: TrainerHostModel {
         let observedEnabled = supported && enabled
         let unavailableReason = featureUnavailableReason
         return TrainerFeaturePresentation(
-            enabled: observedEnabled,
+            enabled: supported && featureEnabled,
             supported: supported,
             connected: connected,
             active: connected && observedEnabled,
             dormant: false,
-            activationPending: false,
+            activationPending: supported && pendingFeature != nil,
             canActivate: connected,
             canEditDesired: unavailableReason == nil,
             unavailableReason: unavailableReason
@@ -315,7 +335,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func toggle(_ cheat: TrainerCheatDefinition) {
         guard cheat.id == ReferenceFixtureCheats.sampleFeature.id else { return }
-        setEnabled(!enabled)
+        setEnabled(!featureEnabled)
     }
 
     func disableAll() {
@@ -424,7 +444,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         switch action {
         case .toggleFeature:
             guard featureUnavailableReason == nil else { return }
-            setEnabled(!enabled)
+            setEnabled(!featureEnabled)
         case .disableAll:
             disableAll()
         }
@@ -503,6 +523,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
         diagnostics = []
         connected = false
         enabled = false
+        // The requests the stopped backend held are gone.
+        pendingFeature = nil
     }
 }
 

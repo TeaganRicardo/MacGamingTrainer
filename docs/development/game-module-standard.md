@@ -169,7 +169,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 2. **Observed State Never Pretends Desired State (Hard Rule #6)** `[Hard review rule]`
    - Always render what the target process actually reports back. Dispatching or queueing a request may only enter `.pending` while in flight; never mark a cheat active merely because the user requested it.
-   - A module that lets the player queue desired edits keeps each value in [`TrainerDesiredIntents`](../../Sources/Core/Runtime/TrainerDesiredIntents.swift): the control shows the newest queued value, else the acknowledged one, and a request that settles or is refused removes only its own entry. Drop the value once nothing is pending, and when the backend stops or restarts (the requests it held are gone).
+   - A module that lets the player queue desired edits keeps each value in [`TrainerDesiredIntents`](../../Sources/Core/Runtime/TrainerDesiredIntents.swift): the control shows the newest queued value, else the acknowledged one, and a request that settles or is refused removes only its own entry. Drop the value once nothing is pending, and when the backend stops or restarts (the requests it held are gone). A desired edit skips the module's request lane so it can queue behind requests in flight; the reference template's toggle shows the pattern.
 
 3. **Sparse-Reply Catalog Preservation (`#720`, `#760`)** `[Hard review rule]`
    - When status refreshes omit optional catalog fields or return sparse partial payloads, preserve previously populated catalog/option metadata rather than erasing UI selection lists on partial polls.
