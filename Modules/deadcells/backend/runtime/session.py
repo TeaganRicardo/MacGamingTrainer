@@ -319,9 +319,11 @@ class DeadCellsLiveSession:
         self._require_ready()
         mask = sum(1 << bit for bit, name in enumerate(PREFERENCE_FLAGS) if fields[name])
         speed = round(fields["gameSpeed"] * DECIMAL_SCALE)
-        state, _ = self._attempt(APPLY_PREFERENCES, mask, b"", speed)
+        chance = fields["blueprintDropChance"]
+        packed = mask | ((chance + 1) << len(PREFERENCE_FLAGS))
+        state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", speed)
         actual = {row["id"]: row["value"] for row in state["rows"]}
-        if round(actual["gameSpeed"] * DECIMAL_SCALE) != speed or any(
+        if actual["blueprintDropChance"] != chance or round(actual["gameSpeed"] * DECIMAL_SCALE) != speed or any(
             actual[name] is not fields[name] for name in PREFERENCE_FLAGS
         ):
             self._unknown_outcome()

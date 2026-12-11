@@ -18,9 +18,9 @@ from .runtime.session import LiveValueMismatch
 _PROFILE_SCHEMA_VERSION = 1
 GAME_SPEED_MIN = 0.25
 GAME_SPEED_MAX = 3.0
-DESIRED_FIELDS = {'infiniteHealth': 'lifeLock', 'gameSpeed': 'gameSpeed',
+DESIRED_FIELDS = {'infiniteHealth': 'lifeLock', 'gameSpeed': 'gameSpeed', 'blueprintDropChance': 'blueprintDropChance',
                   **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'}}
-DESIRED_DEFAULTS = {name: 1.0 if name == 'gameSpeed' else False for name in DESIRED_FIELDS}
+DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {'gameSpeed': 1.0, 'blueprintDropChance': -1}
 
 
 def _invalid_value():
@@ -29,6 +29,10 @@ def _invalid_value():
 
 def desired_value(feature, value):
     """Return the stored form of one desired setting, or raise for a bad value."""
+    if feature == 'blueprintDropChance':
+        if type(value) is not int or not -1 <= value <= 100:
+            raise _invalid_value()
+        return value
     if feature in DESIRED_FIELDS and feature != 'gameSpeed':
         if type(value) is not bool:
             raise _invalid_value()

@@ -76,6 +76,7 @@ class LiveUpdate:
         self.infinite_ammo = self.new_global(7)
         self.free_cell_investments = self.new_global(7)
         self.free_shop_purchases = self.new_global(7)
+        self.blueprint_drop_chance = self.new_global(3)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
@@ -1239,6 +1240,10 @@ class LiveUpdate:
                 self.jump_to(enabled, len(self.instructions))
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
+        elif name == "blueprintDropChance":
+            stored = self.register(3)
+            self.emit("Add", dst=stored, a=value, b=self.constant(1))
+            self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": stored})
         else:
             raise ValueError(f"No Dead Cells live action for {name}")
 
@@ -1248,6 +1253,7 @@ class LiveUpdate:
         for flag in self.feature_flags.values():
             self.emit("SetGlobal", **{"global": flag, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
+        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": self.constant(0)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
@@ -1255,7 +1261,7 @@ class LiveUpdate:
     def apply_preferences(self, operation, mask, speed, hero, data, outcome):
         end = [
             self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
-            self.emit("JUGte", a=mask, b=self.constant(1 << len(PREFERENCE_FLAGS)), offset=0),
+            self.emit("JUGte", a=mask, b=self.constant(102 << len(PREFERENCE_FLAGS)), offset=0),
             self.emit("JSLt", a=speed, b=self.constant(25), offset=0),
             self.emit("JSLt", a=self.constant(300), b=speed, offset=0),
         ]
@@ -1267,6 +1273,9 @@ class LiveUpdate:
             else:
                 self.apply_field(name, value, hero, data, None, None, None)
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": speed})
+        percent = self.register(3)
+        self.emit("UShr", dst=percent, a=mask, b=self.constant(len(PREFERENCE_FLAGS)))
+        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": percent})
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in end:
             self.jump_to(jump, len(self.instructions))
@@ -1403,6 +1412,10 @@ class LiveUpdate:
                 observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
+            elif field.name == "blueprintDropChance":
+                percent = self.register(3)
+                self.emit("Sub", dst=percent, a=self.read_global(self.blueprint_drop_chance, 3), b=self.constant(1))
+                observed = self.as_string(percent)
             else:
                 owner = hero if field.name in ("cells", "life", "maxLife", "curseCounter") else data
                 observed = self.as_string(self.get(owner, field.name))

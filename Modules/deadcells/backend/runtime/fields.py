@@ -98,6 +98,7 @@ FIELDS = (
     RuntimeField('combat', 'infiniteAmmo', 'boolean'),
     *PROGRESSION_FIELDS,
     *RUNE_STATE,
+    integer('world', 'blueprintDropChance', 100, -1),
 )
 
 _EFFECT_OPERATIONS = {
@@ -112,6 +113,7 @@ _EFFECT_OPERATIONS = {
     'infiniteAmmo': 134,
     'infiniteGold': 136,
     'infiniteCells': 137,
+    'blueprintDropChance': 143,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)

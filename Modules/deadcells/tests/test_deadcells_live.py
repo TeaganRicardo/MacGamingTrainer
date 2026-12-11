@@ -113,6 +113,7 @@ class GameFixture:
                         self.preferences = {field: str(bool(value & (1 << bit))).lower()
                                             for bit, field in enumerate(PREFERENCE_FLAGS)}
                         self.preferences["gameSpeed"] = str(target / 100)
+                        self.preferences["blueprintDropChance"] = str((value >> len(PREFERENCE_FLAGS)) - 1)
                         outcome = "ok"
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
@@ -989,12 +990,14 @@ class DeadCellsLiveTests(unittest.TestCase):
             for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime"):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
+            adapter.dispatch("set_desired", {"feature": "blueprintDropChance", "value": 20}, None)
             self.assertEqual(game.operations, [])
             selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime"}
             state = adapter._dispatch_live("live_state", {})["live"]
             observed = {row["id"]: row["value"] for row in state["rows"]}
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
             self.assertEqual(observed["gameSpeed"], 0.25)
+            self.assertEqual(observed["blueprintDropChance"], 20)
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
             self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
