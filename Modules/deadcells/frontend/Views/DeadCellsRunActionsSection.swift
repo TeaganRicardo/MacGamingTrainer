@@ -92,7 +92,7 @@ struct DeadCellsRunActionsSection: View {
         return TrainerNestedPopupButton(
             title: TrainerPopupLabel(primary: exits.first { $0.id == selection }?.title ?? "—"),
             entries: exits.map { exit in
-                .item(id: exit.id, label: TrainerPopupLabel(primary: exit.title), selected: exit.id == selection)
+                .item(id: exit.id, label: TrainerPopupLabel(primary: exit.title), enabled: true, selected: exit.id == selection)
             },
             accessibilityLabel: localization.string("deadcells.feature.teleportToExit.exit"),
             accessibilityIdentifier: "deadcells.teleportToExit.exit"
