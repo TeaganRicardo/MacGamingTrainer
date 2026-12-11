@@ -1,7 +1,7 @@
 """Dead Cells first journey: the real Host context, model and backend, offline only.
 
 The module cannot reach the game yet. The player can still set Infinite Health
-and Game Speed, keep them in a profile, reset them and run diagnostics, while
+and Game Speed, keep them in a profile, reset them, run diagnostics and back up a save, while
 Health, Cells and Gold stay unavailable with one reason everywhere they appear.
 """
 
@@ -151,6 +151,38 @@ for check in model.diagnostics {
     let expected: TrainerDiagnosticStatus = check.id == "game_connection" ? .warning : .passed
     if check.status != expected { fail("\(check.id) is \(check.status)") }
 }
+// Save Management is Host-owned. Find it in Search, then use the actual
+// management action and Create Backup button with a temporary on-disk save.
+let saveManagementTitle = localization.localized("host.saveManagement")
+let saveEntry = search.search(saveManagementTitle, localization).first { $0.id == "deadcells.search.saveManagement" }
+if saveEntry?.isAvailable != true || saveEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
+    fail("Save Management is not discoverable from the workbench")
+}
+let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+guard let saveAction = actions.first(where: { $0.id == "saveManagement" }), saveAction.isEnabled else {
+    fail("Host Save Management action is missing")
+}
+enableNativeAccessibility()
+saveAction.perform()
+var saveWindow: NSWindow?
+wait("Save Management did not open") {
+    saveWindow = NSApp.windows.first { $0.title == saveManagementTitle }
+    return saveWindow?.contentView != nil && !context.saveManager.busy
+}
+guard let saveWindow, let root = saveWindow.contentView else { fail("Save Management window has no content") }
+let backupTitle = localization.localized("host.save.createBackup")
+wait("Create Backup was not available") {
+    root.layoutSubtreeIfNeeded()
+    return namedNativeControl(root, role: "AXButton", name: backupTitle)?.enabled == true
+}
+guard namedNativeControl(root, role: "AXButton", name: backupTitle)?.press() == true else {
+    fail("Create Backup button did not dispatch")
+}
+wait("Create Backup did not store the fixture save") {
+    !context.saveManager.busy && context.saveManager.snapshots.count == 1
+}
+context.toolWindows.closeAll()
+
 print("deadcells_model_flow_ok")
 """
 
@@ -159,13 +191,20 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-flow-") as td:
         temp = Path(td).resolve()
         home = temp / "home"
-        home.mkdir()
+        slot = home / "Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat"
+        slot.parent.mkdir(parents=True)
+        original = b"isolated Dead Cells slot\x00\xff"
+        slot.write_bytes(original)
         harness = temp / "main.swift"
         harness.write_text("import AppKit\nimport SwiftUI\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "deadcells-flow"
         compile_swift_test(
             games=("deadcells",),
-            harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", harness],
+            harness_sources=[
+                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                harness,
+            ],
             output=binary,
             cwd=temp,
         )
@@ -190,6 +229,9 @@ def main() -> None:
             result.stderr,
             log.read_text(encoding="utf-8") if log.exists() else "",
         )
+        archives = list(home.glob("**/snap-*/files/local/user_0.dat"))
+        assert len(archives) == 1 and archives[0].read_bytes() == original, archives
+        assert slot.read_bytes() == original, "Backup changed the source save"
     print("deadcells_model_flow_test_ok")
 
 

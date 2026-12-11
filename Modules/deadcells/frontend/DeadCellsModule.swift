@@ -62,6 +62,15 @@ struct DeadCellsGameModule: TrainerGameModule {
                 )
             }
             let diagnosticsUnavailableKey = model.backendActionUnavailableKey
+            // Match the Host Save action: the window may open while other commands are busy.
+            let admission = model.admission
+            let saveUnavailableKey: String? = if !admission.backendAvailable {
+                "host.backend.error.unavailable"
+            } else if !admission.protocolCompatible {
+                "host.backend.error.protocolMismatch"
+            } else {
+                nil
+            }
             let managementResults = [
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "deadcells.search.diagnostics",
@@ -72,6 +81,16 @@ struct DeadCellsGameModule: TrainerGameModule {
                     isAvailable: diagnosticsUnavailableKey == nil,
                     unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
                     // Search reveals the Management entry; the player opens the sheet.
+                    onNavigate: {}
+                ),
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.saveManagement",
+                    title: localization.string("host.saveManagement"),
+                    detail: localization.string(management.titleKey),
+                    icon: TrainerSemanticIcon.Tool.saveManagement,
+                    sectionID: management.id,
+                    isAvailable: saveUnavailableKey == nil && model.canAcceptManagementActionsFromHost,
+                    unavailableReason: saveUnavailableKey.map { localization.string($0) },
                     onNavigate: {}
                 ),
             ]
