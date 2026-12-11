@@ -90,6 +90,7 @@ FIELDS = (
     RuntimeField('combat', 'oneHitKills', 'boolean'),
     RuntimeField('combat', 'invisible', 'boolean'),
     RuntimeField('combat', 'rapidFire', 'boolean'),
+    RuntimeField('resources', 'infiniteGold', 'boolean'),
     RuntimeField('resources', 'infiniteCells', 'boolean'),
     RuntimeField('combat', 'infiniteAmmo', 'boolean'),
     *PROGRESSION_FIELDS,
@@ -106,6 +107,7 @@ _EFFECT_OPERATIONS = {
     'oneHitKills': 130,
     'invisible': 131,
     'infiniteAmmo': 134,
+    'infiniteGold': 136,
     'infiniteCells': 137,
 }
 EDITABLE = {
