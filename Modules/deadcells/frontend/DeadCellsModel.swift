@@ -33,11 +33,13 @@ final class DeadCellsModel: TrainerHostModel {
     /// What the backend last reported.
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+    private var desiredBlueprintDropChance = -1
     /// Queued desired edits; each request settles only its own entry.
     private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
     private var desiredToggles: [String: Bool] = [:]
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
+    private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -465,6 +467,28 @@ final class DeadCellsModel: TrainerHostModel {
         return true
     }
 
+    var blueprintDropChance: Int {
+        liveReady ? (liveValue("blueprintDropChance").flatMap(Int.init(exactly:)) ?? -1)
+            : pendingBlueprintDropChance?.visible ?? desiredBlueprintDropChance
+    }
+
+    func setBlueprintDropChance(_ value: Int) {
+        guard (-1...100).contains(value), value != blueprintDropChance, desiredUnavailableReason == nil else { return }
+        let operation = "deadcells.field.blueprintDropChance"
+        if liveReady {
+            setLive("blueprintDropChance", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
+        var intents = pendingBlueprintDropChance ?? .init(acknowledged: desiredBlueprintDropChance)
+        intents.enqueue(entry)
+        pendingBlueprintDropChance = intents
+        send(.setBlueprintDropChance(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingBlueprintDropChance, current.settle(entry.id) else { return }
+            self.pendingBlueprintDropChance = current.pending.isEmpty ? nil : current
+        })
+    }
+
     /// Validates a finished Game Speed field edit once; no keystroke commits.
     func gameSpeedCompletion(
         _ completion: TrainerTextField.Completion,
@@ -709,6 +733,9 @@ final class DeadCellsModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
         if let desired = payload["desired"] as? [String: Any] {
+            if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
+                desiredBlueprintDropChance = chance
+            }
             let toggles = desired.compactMapValues { $0 as? Bool }
             if desiredToggles != toggles { desiredToggles = toggles }
             if let value = desired[DeadCellsCheats.infiniteHealth.id] as? Bool, value != infiniteHealth {
@@ -794,6 +821,8 @@ final class DeadCellsModel: TrainerHostModel {
         acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
+        pendingBlueprintDropChance = nil
+        desiredBlueprintDropChance = -1
         pendingToggles = [:]
         desiredToggles = [:]
     }

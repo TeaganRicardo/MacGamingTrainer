@@ -56,7 +56,11 @@ struct DeadCellsValuesSection: View {
             VStack(spacing: 0) {
                 TrainerMetricGrid { primaryValues }
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
-                    TrainerMetricGrid { expandedValues }.padding(.top, 12)
+                    VStack(spacing: 8) {
+                        TrainerMetricGrid { expandedValues }
+                        DeadCellsBlueprintChanceRow(model: model)
+                    }
+                    .padding(.top, 12)
                 }
             }
         }
@@ -244,4 +248,61 @@ struct DeadCellsValuesSection: View {
     }
 
     private func text(_ key: String) -> String { localization.string(key) }
+}
+
+
+private struct DeadCellsBlueprintChanceRow: View {
+    let model: DeadCellsModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft: String?
+
+    private var current: String {
+        model.blueprintDropChance < 0 ? "" : String(model.blueprintDropChance)
+    }
+
+    var body: some View {
+        let function = DeadCellsPlannedFunctions.blueprintDropChance
+        let title = localization.string(function.titleKey)
+        let reason = model.desiredUnavailableReason
+        let help = reason.map { localization.string($0) } ?? localization.string("deadcells.blueprintChance.help")
+        return TrainerLabeledControlRow(
+            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: false, helpText: help
+        ) {
+            TrainerNumberField(
+                text: Binding(get: { draft ?? current }, set: { draft = $0 }),
+                placeholder: "deadcells.blueprintChance.stock",
+                accessibilityLabel: title,
+                accessibilityIdentifier: "deadcells.blueprintDropChance.value",
+                width: theme.inlineFieldWidth,
+                enabled: reason == nil,
+                onCommit: commit
+            )
+            Text("%").foregroundStyle(.secondary)
+            TrainerSecondaryActionButton(
+                title: localization.string("deadcells.blueprintChance.reset"),
+                enabled: reason == nil && model.blueprintDropChance >= 0,
+                accessibilityLabel: localization.string("deadcells.blueprintChance.reset")
+            ) {
+                draft = nil
+                model.setBlueprintDropChance(-1)
+            }
+        }
+        .onChange(of: model.blueprintDropChance) { _, _ in draft = nil }
+    }
+
+    private func commit(_ completion: TrainerTextField.Completion) -> String {
+        guard completion.changed else { return completion.text }
+        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty {
+            model.setBlueprintDropChance(-1)
+            return ""
+        }
+        guard let value = Int(raw), (0...100).contains(value) else {
+            return completion.rejected(message: localization.string("deadcells.blueprintChance.invalid"), restoring: current)
+        }
+        model.setBlueprintDropChance(value)
+        return String(value)
+    }
 }

@@ -15,6 +15,7 @@ enum DeadCellsRequest {
     case status
     case setInfiniteHealth(Bool)
     case setGameSpeed(Double)
+    case setBlueprintDropChance(Int)
     case setDesiredToggle(field: String, value: Bool)
     case disableAll
     case listProfiles
@@ -45,7 +46,7 @@ enum DeadCellsRequest {
     var command: DeadCellsCommand {
         switch self {
         case .status: .status
-        case .setInfiniteHealth, .setGameSpeed, .setDesiredToggle: .setDesired
+        case .setInfiniteHealth, .setGameSpeed, .setDesiredToggle, .setBlueprintDropChance: .setDesired
         case .disableAll: .disableAll
         case .listProfiles: .listProfiles
         case .saveProfile: .saveProfile
@@ -83,6 +84,8 @@ enum DeadCellsRequest {
             return ["feature": field, "value": value]
         case .liveResetAll:
             return ["resetDesired": true]
+        case .setBlueprintDropChance(let value):
+            return ["feature": "blueprintDropChance", "value": value]
         case .setGameSpeed(let value):
             return ["feature": DeadCellsCheats.gameSpeed.id, "value": value]
         case .saveProfile(let name, let shortcuts):

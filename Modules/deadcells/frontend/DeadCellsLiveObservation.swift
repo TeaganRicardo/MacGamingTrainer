@@ -79,11 +79,13 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
 
     var effectsCleared: Bool {
         flag("lifeLock") == false && flag("stopGameTime") == false && value("gameSpeed") == 1
+            && (value("blueprintDropChance") ?? -1) == -1
             && !additionalEffects.contains { flag($0) == true }
     }
 
     var hasActiveEffects: Bool {
         flag("lifeLock") == true || flag("stopGameTime") == true || value("gameSpeed").map { $0 != 1 } == true
+            || (value("blueprintDropChance") ?? -1) >= 0
             || additionalEffects.contains { flag($0) == true }
     }
 

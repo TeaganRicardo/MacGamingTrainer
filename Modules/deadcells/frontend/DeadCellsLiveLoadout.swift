@@ -165,6 +165,8 @@ extension DeadCellsModel {
         case "curse": return liveValueUnavailableReason("curseCounter")
         case "malaise": return liveValueUnavailableReason("heroInfection")
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
+        case "blueprintDropChance":
+            return desiredUnavailableReason
         case "areaKills", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":
