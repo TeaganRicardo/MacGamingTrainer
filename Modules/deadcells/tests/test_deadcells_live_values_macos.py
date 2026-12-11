@@ -38,6 +38,9 @@ for line in sys.stdin:
         row = next(row for row in state["rows"] if row["id"] == params["field"])
         if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
             row["value"] = params["value"]
+    if (folder / "wardrobe-status.json").exists() and request["command"] == "live_state":
+        state = json.loads((folder / "wardrobe-status.json").read_text())
+        (folder / "wardrobe-status-read").touch()
     print(json.dumps({
         "type": "result", "id": request["id"], "protocolVersion": 6,
         "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
@@ -233,8 +236,15 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
     wait("the native \(kind) popup did not display the explicitly loaded choice") {
         wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
     }
-    model.applyBackendPayload(["live": status])
-    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    let statusRead = folder.appendingPathComponent("wardrobe-status-read")
+    if FileManager.default.fileExists(atPath: statusRead.path) {
+        try FileManager.default.removeItem(at: statusRead)
+    }
+    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("wardrobe-status.json"))
+    model.refreshFromHost()
+    wait("ordinary refresh did not consume the new native status") {
+        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
+    }
     check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
           "\(kind) lost loaded choices after a successful refresh of the exact same selector")
     let mismatches: [[String: Any]] = [
@@ -259,6 +269,14 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
               "\(kind) repopulated discards without another read")
     }
 }
+_ = loadWardrobe("head", 63)
+model.wearWardrobeChoice("BobbyFlame", kind: .head)
+check(model.wardrobeSelection(for: .head) == nil, "the Head wear dispatch retained old choices")
+wait("the Head wear request did not settle") { !model.busy }
+_ = loadWardrobe("outfit", 64)
+model.disconnectFromHost()
+check(model.wardrobeSelection(for: .outfit) == nil, "detach retained the old Outfit choices")
+wait("the detach request did not settle") { !model.busy }
 print("deadcells_live_values_ui_ok")
 """
 
