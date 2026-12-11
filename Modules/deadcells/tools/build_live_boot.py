@@ -28,6 +28,9 @@ from games.deadcells.runtime.fields import (  # noqa: E402
 )
 
 
+HERO_CAN_RECEIVE_ATTACK = 2041
+
+
 class LiveUpdate:
     def __init__(self, code: Bytecode) -> None:
         self.code = code
@@ -43,6 +46,7 @@ class LiveUpdate:
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
         self.speed_percent = self.new_global(3)
+        self.invincible = self.new_global(7)
         self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
 
     def new_global(self, kind):
@@ -61,6 +65,32 @@ class LiveUpdate:
     def emit(self, instruction, **operands):
         self.instructions.append(self.encode(instruction, operands))
         return len(self.instructions) - 1
+
+    def install_hero_attack_guard(self):
+        hero_can_receive_attack = self.code.fn(HERO_CAN_RECEIVE_ATTACK)
+        signature = hero_can_receive_attack.resolve_fun(self.code)
+        if (
+            self.code.full_func_name(hero_can_receive_attack) != "en.Hero.canReceiveAttack"
+            or [kind.value for kind in signature.args] != [self.types["en.Hero"], self.types["tool.atk.AttackData"]]
+            or signature.ret.value != 7
+            or len(hero_can_receive_attack.ops) != 27
+        ):
+            raise ValueError("The supported Hero.canReceiveAttack body was not found.")
+
+        # This override only owns the hero. Keep the original body and its
+        # relative branches unchanged, including null-source handling.
+        shield = len(hero_can_receive_attack.regs)
+        hero_can_receive_attack.regs.append(tIndex(7))
+        prefix = (
+            self.encode("GetGlobal", {"dst": shield, "global": self.invincible}),
+            self.encode("JFalse", {"cond": shield, "offset": 2}),
+            self.encode("Bool", {"dst": shield, "value": False}),
+            self.encode("Ret", {"ret": shield}),
+        )
+        hero_can_receive_attack.ops[:0] = prefix
+        hero_can_receive_attack.debuginfo.value[:0] = [hero_can_receive_attack.debuginfo.value[0]] * len(prefix)
+        hero_can_receive_attack.nops.value = len(hero_can_receive_attack.ops)
+        hero_can_receive_attack.nregs.value = len(hero_can_receive_attack.regs)
 
     def jump_to(self, jump, target):
         self.instructions[jump].df["offset"].value = target - jump - 1
@@ -621,8 +651,9 @@ class LiveUpdate:
             self.jump_to(disabled, len(self.instructions))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
-        elif name in ("lifeLock", "unlimitedJumps"):
-            flag = self.health_lock if name == "lifeLock" else self.unlimited_jumps
+        elif name in ("lifeLock", "unlimitedJumps", "invincible"):
+            flag = {"lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
+                    "invincible": self.invincible}[name]
             self.emit("SetGlobal", **{"global": flag, "src": self.boolean_from(value)})
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
@@ -635,6 +666,7 @@ class LiveUpdate:
         self.emit("SetGlobal", **{"global": self.health_lock, "src": off})
         self.emit("SetGlobal", **{"global": self.no_malaise, "src": off})
         self.emit("SetGlobal", **{"global": self.unlimited_jumps, "src": off})
+        self.emit("SetGlobal", **{"global": self.invincible, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.jump_to(other_action, len(self.instructions))
@@ -647,6 +679,7 @@ class LiveUpdate:
 
     def install(self):
         install_malaise_guard(self.code, self.encode, self.no_malaise)
+        self.install_hero_attack_guard()
         multiplier = self.speed_multiplier()
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
@@ -736,6 +769,8 @@ class LiveUpdate:
                 observed = self.as_string(self.read_global(self.no_malaise, 7))
             elif field.name == "unlimitedJumps":
                 observed = self.as_string(self.read_global(self.unlimited_jumps, 7))
+            elif field.name == "invincible":
+                observed = self.as_string(self.read_global(self.invincible, 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
             else:
@@ -770,7 +805,7 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK)]
     update = LiveUpdate(code)
     update.install()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
