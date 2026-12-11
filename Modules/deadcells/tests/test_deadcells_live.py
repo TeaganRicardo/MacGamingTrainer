@@ -547,6 +547,46 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "shop_unavailable")
             self.assertEqual(game.money, 1)
 
+    def test_shop_refusals_return_current_native_scene_or_run_without_replaying(self):
+        for reason, run_change in (("stale_scene", False), ("stale_run", True)):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                session = live.DeadCellsLiveSession(None, path)
+                session.directory = path
+                session.process = game = GameFixture(path)
+                context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=path)
+                adapter = DeadCellsAdapter(context)
+                adapter._live = session
+                router = JsonlRequestRouter(adapter, save_data_root=path, target_running_probe=lambda: False)
+                session.state()
+                before = {"runId": game.run_id, "sceneId": game.scene}
+
+                game.scene += 1
+                if run_change:
+                    game.run_id += 1
+                game.shop_focus = "reroll"
+                stale = {"id": "stale", "command": "live_refresh_shop", "params": before}
+                with patch.object(live, "REPLY_SECONDS", 0.05), self.assertLogs(level="ERROR"):
+                    refused = router.handle(stale)
+
+                self.assertFalse(refused["ok"])
+                self.assertEqual(refused["error"]["code"], reason)
+                self.assertEqual((game.shop_uses, game.money), (2, 7))
+                self.assertEqual(refused["targetScope"], {"kind": "process", "pid": game.pid})
+                observed = refused["state"]["live"]
+                self.assertEqual(observed["runId"], game.run_id)
+                self.assertEqual(observed["encounter"]["sceneId"], game.scene)
+                self.assertFalse(session.uncertain)
+                operations = list(game.operations)
+                self.assertEqual(router.handle(stale), refused)
+                self.assertEqual(game.operations, operations)
+
+                current = {"runId": observed["runId"], "sceneId": observed["encounter"]["sceneId"]}
+                applied = router.handle({"id": "manual", "command": "live_refresh_shop", "params": current})
+                self.assertTrue(applied["ok"], applied)
+                self.assertEqual(game.shop_uses, 1)
+                self.assertEqual(game.operations, operations + [(REFRESH_SHOP, 0)])
+
     def test_shop_restock_keeps_refusal_distinct_from_an_unknown_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

@@ -13,7 +13,7 @@ from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 from .runtime.fields import PREFERENCE_FLAGS
-from .runtime.session import LiveValueMismatch
+from .runtime.session import LiveTargetChanged, LiveValueMismatch
 
 _PROFILE_SCHEMA_VERSION = 1
 GAME_SPEED_MIN = 0.25
@@ -205,7 +205,7 @@ class DeadCellsAdapter(GameAdapter):
     def _live_command(self, command, params):
         try:
             return self._dispatch_live(command, params)
-        except LiveValueMismatch as error:
+        except (LiveTargetChanged, LiveValueMismatch) as error:
             self._live_error_state = self._live_payload(error.state)
             raise
         except ValueError as error:

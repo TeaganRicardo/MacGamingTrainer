@@ -87,6 +87,14 @@ def _error(code, key, detail=None):
     return AdapterError(code, "deadcells.live." + key, diagnostic=detail)
 
 
+class LiveTargetChanged(AdapterError):
+    """The game refused the old target and confirmed a current observation."""
+
+    def __init__(self, state, code, key):
+        super().__init__(code, "deadcells.live." + key)
+        self.state = state
+
+
 class LiveValueMismatch(AdapterError):
     """A same-run receipt reported a different or unavailable value."""
 
@@ -623,6 +631,8 @@ class DeadCellsLiveSession:
         outcome, detail = reply.pop("result")
         if outcome == "outcome_unknown":
             self._unknown_outcome()
+        if outcome == "stale_scene":
+            raise LiveTargetChanged(reply, outcome, _ATTEMPT_ERRORS[outcome])
         if outcome != "ok":
             raise _error(outcome, _ATTEMPT_ERRORS[outcome])
         return reply, detail
@@ -653,15 +663,19 @@ class DeadCellsLiveSession:
                 numbers = response.read_text(encoding="ascii").split()
                 if len(numbers) == 2 + len(FIELDS) + 13 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
                     observation, outcome, detail = _observation(numbers)
-                    if include_result and outcome != "ok" and outcome not in (*_ATTEMPT_ERRORS, "outcome_unknown"):
-                        raise ValueError("Unrecognized action receipt")
-                    if include_result and outcome == "outcome_unknown":
-                        self._unknown_outcome()
+                    run_changed = operation != 0 and issued_run != observation["runId"]
+                    if include_result:
+                        if outcome == "outcome_unknown":
+                            self._unknown_outcome()
+                        # The native handler lowers an old-run action to a
+                        # status request; only this mismatch permits "-" here.
+                        if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
+                            raise ValueError("Unrecognized action receipt")
                     self.run_id = observation["runId"]
                     self.observed = observation
-                    if operation and issued_run != self.run_id:
-                        raise _error("stale_run", "staleRun")
                     reply = {"phase": "ready", "pid": self.process.pid, **observation}
+                    if run_changed:
+                        raise LiveTargetChanged(reply, "stale_run", "staleRun")
                     if include_result:
                         reply["result"] = (outcome, detail)
                     return reply
