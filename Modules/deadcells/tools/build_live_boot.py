@@ -362,6 +362,14 @@ class LiveUpdate:
             self.emit("JNull", reg=replacement, offset=0),
             self.emit("JNotNull", reg=self.get(replacement, "pairedItem"), offset=0),
         ))
+        # Dual weapons may not yet have populated pairedItem on a newly constructed item.
+        # A single-slot operation must not create or unlink half of a paired weapon.
+        for tag in ("DualWeaponBase", "DualWeaponOffhand"):
+            native_tag = self.literal(tag)
+            end.extend(
+                self.emit("JTrue", cond=self.call(500, candidate, native_tag), offset=0)
+                for candidate in (item, replacement)
+            )
         # Inventory.replace accepts native weapon groups 4–6 and active skill groups 0–3.
         group = self.get(item_data, "group")
         end.extend((
