@@ -50,6 +50,7 @@ _COMMAND_SPECS = (
     _spec('live_gear_quality', inner=2.5),
     _spec('live_reforge', inner=2.5),
     _spec('live_replace_equipment', inner=2.5),
+    _spec('live_outfit', inner=2.5),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}

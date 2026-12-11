@@ -31,6 +31,7 @@ from .fields import (
     EQUIPMENT_SLOTS,
     FIELDS,
     IMMUNE_MALAISE,
+    OUTFIT,
     GEAR_LEVEL_MAX,
     GEAR_LEVEL_MIN,
     GRANT_RUNE,
@@ -69,6 +70,7 @@ _ATTEMPT_ERRORS = {
     "blocked": "actionUnavailable",
     "shop_unavailable": "shopUnavailable",
     "shop_restock_unavailable": "shopRestockUnavailable",
+    "outfit_unavailable": "outfitUnavailable",
     "outcome_unknown": "unknownOutcome",
 }
 
@@ -440,6 +442,24 @@ class DeadCellsLiveSession:
             raise _error("action_unavailable", "actionUnavailable")
         return state
 
+    def outfit(self, identifier=None, menu_id=0):
+        self._require_ready()
+        options = identifier is None
+        state, detail = self._attempt(OUTFIT, int(not options), b"" if options else identifier.encode("ascii"), menu_id)
+        menu, _, rest = detail.partition(",")
+        current, _, choices = rest.partition(",")
+        if options:
+            if not menu.isdecimal() or not 0 < int(menu) < 2**31 or not current:
+                raise _error("runtime_unavailable", "waitingForRun")
+        elif menu != "0" or current != identifier or choices:
+            self._unknown_outcome()
+        state["outfitSelection"] = {
+            "menuID": int(menu) if options else None,
+            "currentID": current,
+            "choiceIDs": _identifiers(choices),
+        }
+        return state
+
     def _attempt(self, operation, value, payload, target=0):
         reply = self._request(operation, value, payload, target, include_result=True)
         outcome, detail = reply.pop("result")
@@ -467,7 +487,8 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        changes_game = operation not in (0, AFFIX_OPTIONS)
+        query = operation == AFFIX_OPTIONS or (operation == OUTFIT and value == 0)
+        changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
@@ -496,7 +517,7 @@ class DeadCellsLiveSession:
                     raise
                 break
             time.sleep(0.025)
-        if operation == AFFIX_OPTIONS:
+        if query:
             raise _error("runtime_unavailable", "waitingForRun")
         self.run_id = None
         self.observed = {}

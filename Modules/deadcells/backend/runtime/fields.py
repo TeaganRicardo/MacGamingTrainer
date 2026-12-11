@@ -149,3 +149,4 @@ DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "P
 DECIMAL_SCALE = 100
 
 GRANT_RUNE = 135
+OUTFIT = 141

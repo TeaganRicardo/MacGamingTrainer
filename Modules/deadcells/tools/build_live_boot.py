@@ -33,8 +33,8 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
-    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL, SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS,
-    REPLACE_EQUIPMENT,
+    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, OUTFIT,
 )
 
 
@@ -510,25 +510,30 @@ class LiveUpdate:
         for jump in skip:
             self.jump_to(jump, len(self.instructions))
 
+    def frontmost_ui(self, name, class_global, unavailable):
+        # ui.Process.ALL appends at creation and removes on disposal. Use the
+        # top entry only; a stock confirmation on top already owns the action.
+        screens = self.get(self.read_global(298, "ui.$Process"), "ALL")
+        index = self.get(screens, "length")
+        unavailable.append(self.emit("JSGte", a=self.constant(0), b=index, offset=0))
+        self.emit("Decr", dst=index)
+        candidate = self.register(9)
+        self.emit("GetArray", dst=candidate, array=self.get(screens, "array"), index=index)
+        package, type_name = name.rsplit(".", 1)
+        screen_class = self.read_global(class_global, f"{package}.${type_name}")
+        unavailable.append(self.emit("JFalse", cond=self.call(6007, candidate, screen_class), offset=0))  # Std.is
+        screen = self.register(name)
+        self.emit("UnsafeCast", dst=screen, src=candidate)
+        unavailable.append(self.emit("JTrue", cond=self.get(screen, "destroyed"), offset=0))
+        return screen
+
     def reset_mutations(self, operation, length, game, hero, inventory, data, outcome):
         end = [
             self.emit("JNotEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
             self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
         ]
-        # ui.Process.ALL appends at creation and removes on disposal. Use the
-        # top entry only; a stock confirmation on top already owns the action.
-        screens = self.get(self.read_global(298, "ui.$Process"), "ALL")
-        index = self.get(screens, "length")
-        end.append(self.emit("JSGte", a=self.constant(0), b=index, offset=0))
-        self.emit("Decr", dst=index)
-        candidate = self.register(9)
-        self.emit("GetArray", dst=candidate, array=self.get(screens, "array"), index=index)
-        screen_class = self.read_global(7663, "ui.$PerkSelect")
-        end.append(self.emit("JFalse", cond=self.call(6007, candidate, screen_class), offset=0))  # Std.is
-        screen = self.register("ui.PerkSelect")
-        self.emit("UnsafeCast", dst=screen, src=candidate)
+        screen = self.frontmost_ui("ui.PerkSelect", 7663, end)
         end.extend((
-            self.emit("JTrue", cond=self.get(screen, "destroyed"), offset=0),
             self.emit("JNotEq", a=self.get(screen, "hero"), b=hero, offset=0),
             self.emit("JFalse", cond=self.call(25972, screen), offset=0),  # isRemainingPerksCanBeRerolled
         ))
@@ -559,6 +564,69 @@ class LiveUpdate:
             self.emit("JNotEq", a=resets, b=self.get(data, "perkResetCount"), offset=0),
             self.emit("JSGte", a=self.call(450, inventory, perks), b=count, offset=0),
         ))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
+    def outfit(self, operation, action, identifier, expected, hero, user, outcome, detail):
+        end = [self.emit("JNotEq", a=operation, b=self.constant(OUTFIT), offset=0)]
+        self.emit("Mov", dst=outcome, src=self.literal("outfit_unavailable"))
+        screen = self.frontmost_ui("ui.sel.SkinSelector", 6914, end)
+        end.extend((
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+            self.emit("JFalse", cond=self.get(screen, "closeOnValidate"), offset=0),
+        ))
+        current = self.get(user, "heroSkin")
+        end.append(self.emit("JNull", reg=current, offset=0))
+        generation = self.get(screen, "uniqId")
+        inspect = self.emit("JNull", reg=identifier, offset=0)
+        end.append(self.emit("JNotEq", a=action, b=self.constant(1), offset=0))
+        self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
+        end.append(self.emit("JNotEq", a=generation, b=expected, offset=0))
+        valid = self.emit("JAlways", offset=0)
+        self.jump_to(inspect, len(self.instructions))
+        end.append(self.emit("JNotEq", a=action, b=self.constant(0), offset=0))
+        self.jump_to(valid, len(self.instructions))
+        self.emit("Mov", dst=outcome, src=self.literal("outfit_unavailable"))
+
+        comma = self.literal(",")
+        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, self.as_string(generation), comma), current))
+        choices = self.get(screen, "skins")
+        index, count, storage = self.constant(0), self.get(choices, "length"), self.get(choices, "array")
+        start = self.emit("Label")
+        finished = self.emit("JSGte", a=index, b=count, offset=0)
+        row, option = self.register(9), self.register(24795)  # SkinSelector's native choice shape
+        self.emit("GetArray", dst=row, array=storage, index=index)
+        self.emit("ToVirtual", dst=option, src=row)
+        choice_id = self.get(option, "id")
+        advance = [
+            self.emit("JTrue", cond=self.call(24607, screen, index), offset=0),  # isEntryLocked
+            self.emit("JTrue", cond=self.call(24608, screen, index), offset=0),  # isEntryIncompatible
+        ]
+        listing = self.emit("JNull", reg=identifier, offset=0)
+        advance.append(self.emit("JNotEq", a=choice_id, b=identifier, offset=0))
+        # This is the accepted stock path, not a direct write to User or disk.
+        self.set(screen, "userSkin", choice_id)
+        self.call(24616, screen)  # SkinSelector.close calls Hero.applySkin and retires the menu
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        changed = self.get(user, "heroSkin")
+        end.extend((
+            self.emit("JNotEq", a=choice_id, b=changed, offset=0),
+            self.emit("JFalse", cond=self.get(screen, "destroyed"), offset=0),
+        ))
+        self.emit("Mov", dst=detail, src=self.call(20, self.literal("0,"), changed))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        end.append(self.emit("JAlways", offset=0))
+
+        self.jump_to(listing, len(self.instructions))
+        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, detail, comma), choice_id))
+        for jump in advance:
+            self.jump_to(jump, len(self.instructions))
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        self.jump_to(finished, len(self.instructions))
+        end.append(self.emit("JNotNull", reg=identifier, offset=0))
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in end:
             self.jump_to(jump, len(self.instructions))
@@ -1235,6 +1303,7 @@ class LiveUpdate:
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
                           outcome, detail)
+        self.outfit(operation, argument, identifier, expected_target, hero, user, outcome, detail)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)
         permanent_runes = self.grant_runes(

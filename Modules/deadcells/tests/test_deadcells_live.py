@@ -20,11 +20,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, RESTOCK_SHOP,
+    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, RESTOCK_SHOP, OUTFIT,
 )
 
 
@@ -72,6 +73,11 @@ class GameFixture:
         self.equipment = {}
         self.replace_outcome = "ok"
         self.replace_receipt = None
+        self.outfit_menu = None
+        self.current_outfit = "SkinBase"
+        self.wearable_outfits = ("SkinBase", "SkinRed")
+        self.outfit_calls = []
+        self.confirm_outfit = True
 
     def finish_stock_flask(self, *, cancelled=False):
         if not cancelled and self.flasks > 0 and not self.unlimited_flasks:
@@ -172,6 +178,20 @@ class GameFixture:
                             outcome = "stale_scene"
                         else:
                             outcome, detail = self.restock_result
+                    elif operation == OUTFIT:
+                        outcome = "outfit_unavailable"
+                        if self.outfit_menu is not None:
+                            if value == 0:
+                                outcome = "ok"
+                                detail = ",".join((str(self.outfit_menu), self.current_outfit, *self.wearable_outfits))
+                            elif target != self.outfit_menu:
+                                outcome = "stale_scene"
+                            elif identifier in self.wearable_outfits:
+                                self.outfit_calls.append((requested_run, target, identifier))
+                                self.outfit_menu = None
+                                if self.confirm_outfit:
+                                    self.current_outfit = identifier
+                                outcome, detail = "ok", f"0,{self.current_outfit}"
                     elif operation == REFRESH_SHOP:
                         outcome = "stale_scene"
                         if target == self.scene:
@@ -438,6 +458,75 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.restock_shop(game.scene)
             self.assertEqual(unknown.exception.code, "outcome_unknown")
             self.assertTrue(session.uncertain)
+
+    def test_outfit_command_uses_current_menu_identity_and_authoritative_owned_choices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter._live_catalog = {"items": {
+                key: {"id": key, "title": title, "names": {"en": title, "zh-CN": localized}}
+                for key, title, localized in (
+                    ("SkinBase", "Default", "默认"),
+                    ("SkinRed", "Red Outfit", "红色装束"),
+                    ("SkinLocked", "Locked Outfit", "未解锁装束"),
+                )
+            }}
+            run = session.state()["runId"]
+            options = {"runId": run, "action": "options"}
+            with self.assertRaises(AdapterError) as unavailable:
+                adapter._dispatch_live("live_outfit", options)
+            self.assertEqual(unavailable.exception.code, "outfit_unavailable")
+            game.outfit_menu = 60
+            choice = adapter._dispatch_live("live_outfit", options)["live"]["outfitSelection"]
+            self.assertEqual(choice["menuID"], 60)
+            self.assertEqual(choice["currentID"], "SkinBase")
+            self.assertEqual(choice["current"]["names"]["zh-CN"], "默认")
+            self.assertEqual([(row["id"], row["names"]["zh-CN"]) for row in choice["choices"]],
+                             [("SkinBase", "默认"), ("SkinRed", "红色装束")])
+            wear = {"runId": run, "action": "wear", "menuID": 60, "id": "SkinRed"}
+            game.outfit_menu = 61  # Close and reopen in the same run.
+            with self.assertRaises(AdapterError) as stale:
+                adapter._dispatch_live("live_outfit", wear)
+            self.assertEqual(stale.exception.code, "stale_scene")
+            with self.assertRaises(AdapterError) as locked:
+                adapter._dispatch_live("live_outfit", {**wear, "menuID": 61, "id": "SkinLocked"})
+            self.assertEqual(locked.exception.code, "outfit_unavailable")
+            self.assertEqual(game.outfit_calls, [])
+            selected = adapter._dispatch_live("live_outfit", {**wear, "menuID": 61})["live"]["outfitSelection"]
+            self.assertIsNone(selected["menuID"])
+            self.assertEqual(selected["currentID"], "SkinRed")
+            self.assertEqual(selected["current"]["title"], "Red Outfit")
+            self.assertEqual(selected["choices"], [])
+            self.assertEqual(game.outfit_calls, [(run, 61, "SkinRed")])
+            self.assertIsNone(game.outfit_menu)
+
+    def test_outfit_list_timeout_is_read_only_but_mismatched_wear_is_uncertain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            run = session.state()["runId"]
+            game.accepting = False
+            with patch.object(live, "REPLY_SECONDS", 0.04), self.assertRaises(AdapterError) as timeout:
+                session.outfit()
+            self.assertEqual(timeout.exception.code, "runtime_unavailable")
+            self.assertFalse(session.uncertain)
+            self.assertEqual(session.run_id, run)
+            game.accepting = True
+            game.confirm_outfit = False
+            game.outfit_menu = 61
+            with self.assertRaises(AdapterError) as wrong:
+                session.outfit("SkinRed", 61)
+            self.assertEqual(wrong.exception.code, "outcome_unknown")
+            self.assertTrue(session.uncertain)
+            self.assertEqual(game.outfit_calls, [(run, 61, "SkinRed")])
 
     def test_gear_level_edits_only_exact_slot_item_and_quarantines_uncertain_result(self):
         with tempfile.TemporaryDirectory() as directory:

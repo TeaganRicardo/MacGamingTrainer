@@ -203,6 +203,8 @@ class DeadCellsAdapter(GameAdapter):
             state = self.live.grant_rune(params['runId'], params['profileGeneration'], rune)
         elif command == 'live_affix':
             state = self._live_affix(params)
+        elif command == 'live_outfit':
+            state = self._live_outfit(params)
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.reforge(params['slot'], params['token'])
@@ -264,6 +266,10 @@ class DeadCellsAdapter(GameAdapter):
             ]
             if options := state.get('affixOptions'):
                 state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
+            if outfits := state.get('outfitSelection'):
+                catalog = self._live_catalog.get('items', {})
+                outfits['current'] = catalog.get(outfits['currentID'])
+                outfits['choices'] = [catalog[key] for key in outfits.pop('choiceIDs') if key in catalog]
         if ready:
             target = observation_target(state.get('pid'))
         else:
@@ -311,6 +317,21 @@ class DeadCellsAdapter(GameAdapter):
     def _affix_choices(self, ids):
         choices = self._live_catalog.get('affixes', {})
         return [choices[identifier] for identifier in ids if identifier in choices]
+
+    def _live_outfit(self, params):
+        action = params.get('action')
+        keys = {'runId', 'action'} | ({'id', 'menuID'} if action == 'wear' else set())
+        if action not in ('options', 'wear') or params.keys() != keys:
+            raise _invalid_value()
+        self.live.require_observed_run(params['runId'])
+        if action == 'options':
+            return self.live.outfit()
+        identifier, menu_id = params['id'], params['menuID']
+        if not isinstance(identifier, str) or type(menu_id) is not int or not 0 < menu_id < 2**31:
+            raise _invalid_value()
+        if identifier not in self._live_catalog.get('items', {}):
+            raise AdapterError('outfit_unavailable', 'deadcells.live.outfitUnavailable')
+        return self.live.outfit(identifier, menu_id)
 
     def _decorate_equipment(self, item):
         name = self._live_catalog.get('items', {}).get(item['itemId'])
