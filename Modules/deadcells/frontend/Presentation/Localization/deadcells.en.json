@@ -69,7 +69,7 @@
     "deadcells.feature.clearMalaise.action": "Clear",
     "deadcells.feature.addScroll": "Scroll of Power",
     "deadcells.feature.addScroll.action": "Add",
-    "deadcells.saveEditor.title": "Game Settings Editor",
+    "deadcells.saveEditor.title": "Save Editor",
     "deadcells.status.notImplemented": "Planned; not implemented yet.",
     "deadcells.section.mutations": "Mutations",
     "deadcells.section.equipment": "Equipment",
