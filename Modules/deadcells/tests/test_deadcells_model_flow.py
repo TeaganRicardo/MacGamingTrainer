@@ -206,6 +206,7 @@ wait("Game Settings Editor did not read native options") {
 context.toolWindows.closeAll()
 
 // Workshop may open offline; Export needs a source archive, not just an open window.
+wait("closing the Game Settings Editor left the backend busy") { model.hostActionsEnabled }
 let workshopTitle = localization.string("deadcells.workshop.title")
 guard let workshopAction = actions.first(where: { $0.id == "workshop" }), workshopAction.isEnabled else {
     fail("Workshop Export action is missing")
