@@ -1172,12 +1172,13 @@ class LiveUpdate:
         self.emit("New", dst=selector)
         self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
         self.call(18952, selector, hero, hero, item)  # TierSelect constructor
+        # Confirm the exact native modal, not the contents of its layout
+        # array, which the stock resize callback builds and rebuilds.
         screen = self.frontmost_ui("ui.TierSelect", 4538, end)
         end.extend((
             self.emit("JNotEq", a=screen, b=selector, offset=0),
             self.emit("JTrue", cond=self.get(screen, "closing"), offset=0),
             self.emit("JFalse", cond=self.get(game, "paused"), offset=0),
-            self.emit("JNotEq", a=self.get(self.get(screen, "tiers"), "length"), b=self.constant(3), offset=0),
         ))
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in end:
