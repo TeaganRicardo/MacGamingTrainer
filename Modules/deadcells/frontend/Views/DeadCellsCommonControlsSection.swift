@@ -77,21 +77,20 @@ private struct DeadCellsGameSpeedRow: View {
     var body: some View {
         let definition = DeadCellsCheats.gameSpeed
         let enabled = model.desiredUnavailableReason == nil
+        let generation = model.editGeneration
         TrainerTimeWarpRow(
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
             helpText: definition.help?.resolve(using: localization) ?? "",
             input: inputBinding,
-            sliderValue: sliderValue,
-            mapping: model.liveReady
-                ? .anchoredLogarithmic(
-                    values: [0.25, 0.5, 1, 2, 3],
-                    step: 0.05,
-                    detents: [0.5, 1, 2],
-                    magnetDistance: 0.10,
-                    settleDistance: 0.04
-                )
-                : TrainerTimeWarpRow.defaultMapping,
+            sliderValue: sliderValue(generation: generation),
+            mapping: .anchoredLogarithmic(
+                values: [0.25, 0.5, 1, 2, 3],
+                step: 0.05,
+                detents: [0.5, 1, 2],
+                magnetDistance: 0.10,
+                settleDistance: 0.04
+            ),
             placeholder: DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
@@ -100,12 +99,23 @@ private struct DeadCellsGameSpeedRow: View {
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),
             onEditingChanged: { editing = $0 },
-            onCommit: { model.gameSpeedCompletion($0, localization: localization) },
+            onCommit: { editing in
+                guard generation == model.editGeneration else { return model.gameSpeedText(model.gameSpeed) }
+                return model.gameSpeedCompletion(editing, localization: localization)
+            },
             onPreviewValue: { value in
+                guard generation == model.editGeneration else { return }
                 preview = value.map(model.gameSpeedText)
                 if value == nil && !editing { input = model.gameSpeedText(model.gameSpeed) }
             }
         )
+        .id(generation)
+        .environment(\.trainerDraftGeneration, generation)
+        .onChange(of: generation) { _, _ in
+            editing = false
+            preview = nil
+            input = model.gameSpeedText(model.gameSpeed)
+        }
         .onChange(of: model.gameSpeed, initial: true) { _, value in
             if preview == nil && !editing { input = model.gameSpeedText(value) }
         }
@@ -121,14 +131,14 @@ private struct DeadCellsGameSpeedRow: View {
         )
     }
 
-    private var sliderValue: Binding<Double> {
+    private func sliderValue(generation: UInt64) -> Binding<Double> {
         Binding(
             get: { Double(input) ?? model.gameSpeed },
             set: { value in
                 preview = nil
-                guard model.desiredUnavailableReason == nil else { return }
-                input = model.gameSpeedText(value)
+                guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
                 model.setGameSpeed(value)
+                input = model.gameSpeedText(model.gameSpeed)
             }
         )
     }

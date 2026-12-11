@@ -255,6 +255,7 @@
     "deadcells.field.curseCounter": "剩余诅咒计数",
     "deadcells.field.heroInfection": "疫病累积量",
     "deadcells.field.blueprintDropChance": "蓝图掉落率",
+    "deadcells.blueprintChance.probability": "概率",
     "deadcells.blueprintChance.stock": "原版",
     "deadcells.blueprintChance.reset": "恢复原版",
     "deadcells.blueprintChance.help": "进入下一个新生成的区域时生效。只修改普通怪随机掉落的非外观蓝图，不改保底掉落。",

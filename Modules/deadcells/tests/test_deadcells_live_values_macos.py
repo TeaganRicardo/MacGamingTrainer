@@ -36,7 +36,8 @@ for line in sys.stdin:
             time.sleep(0.005)
         assert (folder / "reply").exists(), "Host never released the Gold reply"
         row = next(row for row in state["rows"] if row["id"] == params["field"])
-        row["value"] = params["value"]
+        if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
+            row["value"] = params["value"]
     print(json.dumps({
         "type": "result", "id": request["id"], "protocolVersion": 6,
         "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
@@ -89,6 +90,11 @@ let maximumLabel = localization.localized("host.input.maximumValue", arguments: 
 let currentLabel = localization.localized("host.input.currentValue", arguments: [healthTitle])
 let goldLabel = localization.string("deadcells.metric.gold")
 let malaiseLabel = localization.string("deadcells.metric.malaise")
+let blueprintTitle = localization.string("deadcells.field.blueprintDropChance")
+func blueprintField() -> NSTextField? {
+    host.layoutSubtreeIfNeeded()
+    return fields(host).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
+}
 
 func fields(_ view: NSView) -> [NSTextField] {
     ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
@@ -150,6 +156,15 @@ wait("Gold readback never reached the field") {
     model.liveValue("money") == 25 && !model.busy && field(goldLabel)?.stringValue == "25"
 }
 
+wait("Blueprint chance is missing from the expanded Values") { blueprintField()?.stringValue == "20" }
+type("50", into: blueprintField()!)
+finish()
+wait("Blueprint request did not settle") { writes().count == 2 && !model.busy }
+check(writes()[1]["field"] as? String == "blueprintDropChance" && writes()[1]["value"] as? Int == 50,
+      "Blueprint chance wrote a different field or value")
+check(model.blueprintDropChance == 20 && blueprintField()?.stringValue == "20",
+      "Blueprint chance retained an unacknowledged edit")
+
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
 model.applyBackendPayload(["live": nextRun])
@@ -157,7 +172,7 @@ wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
 }
 finish()
-check(writes().count == 1, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
 print("deadcells_live_values_ui_ok")
 """
 
@@ -170,7 +185,7 @@ def main() -> None:
         module = json.loads((ROOT / "Modules/deadcells/module.json").read_text())
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
-        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5}
+        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5, "blueprintDropChance": 20}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,

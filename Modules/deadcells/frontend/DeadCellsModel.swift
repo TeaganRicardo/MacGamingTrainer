@@ -20,6 +20,7 @@ final class DeadCellsModel: TrainerHostModel {
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
     var selectedLiveExitID: String?
 
+    private(set) var editGeneration: UInt64 = 0
     var liveReady: Bool { !detached && hasReadyOwnedRun }
 
     private var hasReadyOwnedRun: Bool {
@@ -505,7 +506,7 @@ final class DeadCellsModel: TrainerHostModel {
             return completion.rejected(message: localization.string(message), restoring: current)
         }
         setGameSpeed(value)
-        return gameSpeedText(normalizedGameSpeed(value))
+        return gameSpeedText(gameSpeed)
     }
 
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
@@ -575,7 +576,9 @@ final class DeadCellsModel: TrainerHostModel {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
         send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
-            if success, let self, self.liveReady { self.refreshFromHost() }
+            guard success, let self else { return }
+            self.editGeneration &+= 1
+            if self.liveReady { self.refreshFromHost() }
         })
     }
 
@@ -770,17 +773,22 @@ final class DeadCellsModel: TrainerHostModel {
                 switch connectionChange {
                 case .detach(let pid) where pid == observation.pid:
                     if observation.effectsCleared {
+                        if !detached { editGeneration &+= 1 }
                         detached = true
                         selectedLiveExitID = nil
                     } else {
                         runtimeIssue = .init(key: "deadcells.live.actionUnavailable")
                     }
                 case .reconnect(let pid) where pid == observation.pid:
+                    if detached { editGeneration &+= 1 }
                     detached = false
                 default: break
                 }
             }
             if observation.phase != .waiting { stopStartupProbe() }
+            if live?.pid != observation.pid || live?.runId != observation.runId {
+                editGeneration &+= 1
+            }
             if live?.pid != observation.pid || live?.runId != observation.runId
                 || live?.encounter?.sceneId != observation.encounter?.sceneId
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
@@ -795,6 +803,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     private func clearLiveObservation() {
         stopStartupProbe()
+        if live != nil { editGeneration &+= 1 }
         live = nil
         detached = false
         connectionChange = nil

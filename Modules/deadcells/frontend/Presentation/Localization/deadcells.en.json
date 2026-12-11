@@ -255,6 +255,7 @@
     "deadcells.field.curseCounter": "Curse counter",
     "deadcells.field.heroInfection": "Malaise buildup",
     "deadcells.field.blueprintDropChance": "Blueprint Drop Chance",
+    "deadcells.blueprintChance.probability": "Probability",
     "deadcells.blueprintChance.stock": "Stock",
     "deadcells.blueprintChance.reset": "Restore Stock",
     "deadcells.blueprintChance.help": "The next newly generated biome uses this chance for one optional non-outfit blueprint from ordinary enemies. Guaranteed drops are unchanged.",

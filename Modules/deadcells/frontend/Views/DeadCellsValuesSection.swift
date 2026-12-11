@@ -254,8 +254,8 @@ struct DeadCellsValuesSection: View {
 private struct DeadCellsBlueprintChanceRow: View {
     let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerTheme) private var theme
     @State private var draft: String?
+    @State private var editing = false
 
     private var current: String {
         model.blueprintDropChance < 0 ? "" : String(model.blueprintDropChance)
@@ -263,46 +263,48 @@ private struct DeadCellsBlueprintChanceRow: View {
 
     var body: some View {
         let function = DeadCellsPlannedFunctions.blueprintDropChance
-        let title = localization.string(function.titleKey)
         let reason = model.desiredUnavailableReason
-        let help = reason.map { localization.string($0) } ?? localization.string("deadcells.blueprintChance.help")
-        return TrainerLabeledControlRow(
-            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
-            emphasized: false, helpText: help
-        ) {
-            TrainerNumberField(
-                text: Binding(get: { draft ?? current }, set: { draft = $0 }),
-                placeholder: "deadcells.blueprintChance.stock",
-                accessibilityLabel: title,
-                accessibilityIdentifier: "deadcells.blueprintDropChance.value",
-                width: theme.inlineFieldWidth,
-                enabled: reason == nil,
-                onCommit: commit
-            )
-            Text("%").foregroundStyle(.secondary)
-            TrainerSecondaryActionButton(
-                title: localization.string("deadcells.blueprintChance.reset"),
-                enabled: reason == nil && model.blueprintDropChance >= 0,
-                accessibilityLabel: localization.string("deadcells.blueprintChance.reset")
-            ) {
+        let generation = model.editGeneration
+        TrainerPercentageSettingRow(
+            title: localization.string(function.titleKey),
+            icon: function.icon,
+            input: Binding(get: { draft ?? current }, set: { draft = $0 }),
+            hasOverride: model.blueprintDropChance >= 0,
+            enabled: reason == nil,
+            probabilityLabel: localization.string("deadcells.blueprintChance.probability"),
+            nativeLabel: "deadcells.blueprintChance.stock",
+            resetLabel: localization.string("deadcells.blueprintChance.reset"),
+            probabilityHelp: reason.map { localization.string($0) } ?? localization.string("deadcells.blueprintChance.help"),
+            onEditingChanged: { editing = $0 },
+            onCommit: { commit($0, generation: generation) },
+            onReset: {
+                guard generation == model.editGeneration else { return }
                 draft = nil
                 model.setBlueprintDropChance(-1)
             }
+        )
+        .id(generation)
+        .environment(\.trainerDraftGeneration, generation)
+        .onChange(of: generation) { _, _ in
+            editing = false
+            draft = nil
         }
-        .onChange(of: model.blueprintDropChance) { _, _ in draft = nil }
+        .onChange(of: model.blueprintDropChance) { _, _ in
+            if !editing { draft = nil }
+        }
     }
 
-    private func commit(_ completion: TrainerTextField.Completion) -> String {
-        guard completion.changed else { return completion.text }
+    private func commit(_ completion: TrainerTextField.Completion, generation: UInt64) -> String {
+        guard completion.changed, generation == model.editGeneration,
+              model.desiredUnavailableReason == nil else { return current }
         let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.isEmpty {
             model.setBlueprintDropChance(-1)
-            return ""
-        }
-        guard let value = Int(raw), (0...100).contains(value) else {
+        } else if let value = Int(raw), (0...100).contains(value) {
+            model.setBlueprintDropChance(value)
+        } else {
             return completion.rejected(message: localization.string("deadcells.blueprintChance.invalid"), restoring: current)
         }
-        model.setBlueprintDropChance(value)
-        return String(value)
+        return current
     }
 }
