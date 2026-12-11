@@ -80,8 +80,8 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":
             return canEditLiveEquipment ? nil : liveValueUnavailableReason
-        case "unlimitedJumps", "noMalaise":
-            return liveTogglePresentation(function.id).unavailableReason
+        case "invincibility", "unlimitedJumps", "noMalaise":
+            return liveToggleUnavailableReason(function.id)
         default: return function.reason
         }
     }

@@ -354,18 +354,25 @@ final class DeadCellsModel: TrainerHostModel {
         }
     }
 
+    private func nativeToggleField(_ id: String) -> String { id == "invincibility" ? "invincible" : id }
+
+    func liveToggleUnavailableReason(_ id: String) -> TrainerTextToken? {
+        liveReady && live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
+    }
+
     func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
-        let state = liveReady ? live?.flag(id) : nil
-        let issue = state == nil ? liveValueUnavailableReason : unavailableReason(.liveSet)
+        let state = liveReady ? live?.flag(nativeToggleField(id)) : nil
+        let issue = liveToggleUnavailableReason(id)
         return .init(enabled: state == true, supported: true, connected: liveReady, active: state == true,
                      dormant: false, activationPending: false, canActivate: issue == nil,
                      canEditDesired: issue == nil, unavailableReason: issue)
     }
 
     func toggleLiveFeature(_ id: String) {
-        guard let state = live?.flag(id), liveTogglePresentation(id).canActivate,
+        let field = nativeToggleField(id)
+        guard liveToggleUnavailableReason(id) == nil, let state = live?.flag(field),
               let function = DeadCellsPlannedFunctions.all.first(where: { $0.id == id }) else { return }
-        setLive(id, value: !state, operation: function.titleKey)
+        setLive(field, value: !state, operation: function.titleKey)
     }
 
     private var freezeTimerUnavailableReason: TrainerTextToken? {
@@ -610,7 +617,7 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .noMalaise, .unlimitedJumps:
+        case .invincibility, .noMalaise, .unlimitedJumps:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit:

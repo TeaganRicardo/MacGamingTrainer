@@ -32,7 +32,7 @@ struct DeadCellsCommonControlsSection: View {
                                 shortcutText: model.shortcutText(.freezeTimer),
                                 action: model.toggleFreezeTimer
                             )
-                        case DeadCellsPlannedFunctions.noMalaise.id:
+                        case DeadCellsPlannedFunctions.invincibility.id, DeadCellsPlannedFunctions.noMalaise.id:
                             DeadCellsLiveToggleRow(model: model, function: function)
                         default:
                             DeadCellsPlannedToggleRow(model: model, function: function)
@@ -45,7 +45,8 @@ struct DeadCellsCommonControlsSection: View {
                 case .infiniteHealth: model.shortcutText(.infiniteHealth)
                 case .planned(let function):
                     switch function.id {
-                    case DeadCellsPlannedFunctions.freezeTimer.id, DeadCellsPlannedFunctions.noMalaise.id:
+                    case DeadCellsPlannedFunctions.invincibility.id, DeadCellsPlannedFunctions.freezeTimer.id,
+                         DeadCellsPlannedFunctions.noMalaise.id:
                         model.runShortcutText(function.id)
                     default:
                         DeadCellsShortcutStore.plannedShortcutText(function)
