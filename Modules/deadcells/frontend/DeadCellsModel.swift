@@ -317,9 +317,9 @@ final class DeadCellsModel: TrainerHostModel {
         case "liftCurse": return liveValueUnavailableReason("curseCounter")
         case "clearMalaise": return liveValueUnavailableReason("heroInfection")
         case "freezeTimer": return freezeTimerUnavailableReason
-        case "refreshShop":
+        case "refreshShop", "restockShop":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
-            return unavailableReason(.liveRefreshShop)
+            return unavailableReason(id == "refreshShop" ? .liveRefreshShop : .liveRestockShop)
         case "revealMap", "teleportToExit":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             if let issue = unavailableReason(.liveEncounter) { return issue }
@@ -349,6 +349,9 @@ final class DeadCellsModel: TrainerHostModel {
         case "refreshShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
             send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsPlannedFunctions.refreshShop.titleKey)
+        case "restockShop":
+            guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsPlannedFunctions.restockShop.titleKey)
         case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
         default: break
         }
@@ -636,7 +639,7 @@ final class DeadCellsModel: TrainerHostModel {
              .oneHitKills, .invisible, .rapidFire, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
-             .teleportToExit:
+             .teleportToExit, .restockShop:
             performRunShortcut(action.rawValue)
         }
     }

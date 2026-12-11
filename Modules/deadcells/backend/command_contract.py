@@ -45,6 +45,7 @@ _COMMAND_SPECS = (
     _spec('live_add_scroll', inner=2.5),
     _spec('live_refill_flasks', inner=2.5),
     _spec('live_refresh_shop', inner=2.5),
+    _spec('live_restock_shop', inner=2.5),
     _spec('live_gear_level', inner=2.5),
     _spec('live_reforge', inner=2.5),
     _spec('live_replace_equipment', inner=2.5),

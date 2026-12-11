@@ -33,6 +33,7 @@ enum DeadCellsRequest {
     case liveAddScroll(runID: Int, stat: String)
     case liveRefillFlasks(runID: Int)
     case liveRefreshShop(runID: Int, sceneID: Int)
+    case liveRestockShop(runID: Int, sceneID: Int)
     case liveGearLevel(runID: Int, slot: String, token: Int, level: Int)
     case liveReforge(runID: Int, slot: String, token: Int)
     case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int)
@@ -61,6 +62,7 @@ enum DeadCellsRequest {
         case .liveAddScroll: .liveAddScroll
         case .liveRefillFlasks: .liveRefillFlasks
         case .liveRefreshShop: .liveRefreshShop
+        case .liveRestockShop: .liveRestockShop
         case .liveGearLevel: .liveGearLevel
         case .liveReforge: .liveReforge
         case .liveReplaceEquipment: .liveReplaceEquipment
@@ -100,7 +102,7 @@ enum DeadCellsRequest {
             return ["runId": runID, "stat": stat]
         case .liveRefillFlasks(let runID):
             return ["runId": runID]
-        case .liveRefreshShop(let runID, let sceneID):
+        case .liveRefreshShop(let runID, let sceneID), .liveRestockShop(let runID, let sceneID):
             return ["runId": runID, "sceneId": sceneID]
         case .liveGearLevel(let runID, let slot, let token, let level):
             return ["runId": runID, "slot": slot, "token": token, "level": level]

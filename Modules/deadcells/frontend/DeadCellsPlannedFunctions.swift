@@ -123,6 +123,7 @@ enum DeadCellsPlannedFunctions {
     static let addScroll = planned("addScroll", .runActions, DeadCellsIcon.scroll)
     static let revealMap = planned("revealMap", .runActions, DeadCellsIcon.map)
     static let refreshShop = planned("refreshShop", .runActions, DeadCellsIcon.shop)
+    static let restockShop = planned("restockShop", .runActions, DeadCellsIcon.shop)
     static let teleportToExit = planned("teleportToExit", .runActions, DeadCellsIcon.teleportToExit)
 
     // MARK: Mutations.
@@ -205,7 +206,7 @@ enum DeadCellsPlannedFunctions {
         .planned(infiniteGold), .planned(infiniteCells), .planned(noMalaise), .planned(freezeTimer),
     ]
     static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement]
-    static let runActions = [refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit]
+    static let runActions = [refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit, restockShop]
     static let mutations = [removeMutation, resetMutations, acquireMutation]
     static let equipment = [
         gearLevel, quality, makeLegendary, reforge, setModifier, acquireEquipment, wearOutfit, wearHead,

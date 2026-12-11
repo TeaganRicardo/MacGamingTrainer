@@ -38,6 +38,7 @@ struct DeadCellsRunActionsSection: View {
                 liveActionRow(planned.teleportToExit, layout: .pickerAction) {
                     exitPicker
                 }
+                liveActionRow(planned.restockShop)
             }
             .trainerShortcutBadgeLane(planned.runActions.map(shortcutText))
             .trainerGroupedRows()
@@ -50,7 +51,7 @@ struct DeadCellsRunActionsSection: View {
         case DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
              DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
              DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
-             DeadCellsPlannedFunctions.teleportToExit.id:
+             DeadCellsPlannedFunctions.teleportToExit.id, DeadCellsPlannedFunctions.restockShop.id:
             model.runShortcutText(function.id)
         default:
             DeadCellsShortcutStore.plannedShortcutText(function)
@@ -67,8 +68,8 @@ struct DeadCellsRunActionsSection: View {
         @ViewBuilder picker: () -> Picker
     ) -> some View {
         let unavailable = model.runActionUnavailableReason(function.id).map { localization.string($0) }
-        let help = unavailable ?? (function.id == DeadCellsPlannedFunctions.refreshShop.id
-            ? localization.string("deadcells.feature.refreshShop.help") : "")
+        let shopActions = [DeadCellsPlannedFunctions.refreshShop.id, DeadCellsPlannedFunctions.restockShop.id]
+        let help = unavailable ?? (shopActions.contains(function.id) ? localization.string(function.titleKey + ".help") : "")
         return TrainerLabeledControlRow(
             title: localization.string(function.titleKey),
             icon: function.icon,

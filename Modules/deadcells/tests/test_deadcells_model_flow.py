@@ -72,7 +72,7 @@ let liveRunActions: Set = [
     DeadCellsPlannedFunctions.clearMalaise.id,
     DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
     DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
-    DeadCellsPlannedFunctions.teleportToExit.id,
+    DeadCellsPlannedFunctions.teleportToExit.id, DeadCellsPlannedFunctions.restockShop.id,
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }

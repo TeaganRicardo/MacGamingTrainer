@@ -25,6 +25,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     case revealMap
     case refreshShop
     case teleportToExit
+    case restockShop
 
     var labelKey: String {
         switch self {
@@ -33,7 +34,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
         case .invincibility, .noSkillCooldowns, .noKnockback, .oneHitKills, .invisible, .rapidFire, .infiniteCells,
              .infiniteAmmo, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
-             .teleportToExit:
+             .teleportToExit, .restockShop:
             "deadcells.feature.\(rawValue)"
         }
     }
@@ -60,7 +61,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .liftCurse: DeadCellsIcon.curse
         case .clearMalaise: DeadCellsIcon.malaise
         case .revealMap: DeadCellsIcon.map
-        case .refreshShop: TrainerSemanticIcon.Concept.refresh
+        case .refreshShop, .restockShop: TrainerSemanticIcon.Concept.refresh
         case .teleportToExit: DeadCellsIcon.teleportToExit
         }
     }

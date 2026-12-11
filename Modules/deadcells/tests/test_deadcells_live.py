@@ -24,7 +24,7 @@ from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_VINE_RUNE,
+    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_VINE_RUNE, RESTOCK_SHOP,
 )
 
 
@@ -164,6 +164,11 @@ class GameFixture:
                             self.vine_owned = True
                             self.vine_active = self.confirm_vine_inventory
                             outcome = "ok"
+                    elif operation == RESTOCK_SHOP:
+                        if target != self.scene:
+                            outcome = "stale_scene"
+                        else:
+                            outcome, detail = self.restock_result
                     elif operation == REFRESH_SHOP:
                         outcome = "stale_scene"
                         if target == self.scene:
@@ -400,6 +405,30 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session.refresh_shop(game.scene)
             self.assertEqual(error.exception.code, "shop_unavailable")
             self.assertEqual(game.money, 1)
+
+    def test_shop_restock_keeps_refusal_distinct_from_an_unknown_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            session.state()
+            game.restock_result = ("ok", "2")
+            with self.assertRaises(AdapterError) as stale:
+                session.restock_shop(game.scene - 1)
+            self.assertEqual(stale.exception.code, "stale_scene")
+            self.assertEqual(session.restock_shop(game.scene)["shopRestock"], {"stocked": 2})
+            game.restock_result = ("shop_restock_unavailable", "-")
+            with self.assertRaises(AdapterError) as unavailable:
+                session.restock_shop(game.scene)
+            self.assertEqual(unavailable.exception.code, "shop_restock_unavailable")
+            self.assertFalse(session.uncertain)
+            game.restock_result = ("ok", "4")
+            with self.assertRaises(AdapterError) as unknown:
+                session.restock_shop(game.scene)
+            self.assertEqual(unknown.exception.code, "outcome_unknown")
+            self.assertTrue(session.uncertain)
 
     def test_gear_level_edits_only_exact_slot_item_and_quarantines_uncertain_result(self):
         with tempfile.TemporaryDirectory() as directory:

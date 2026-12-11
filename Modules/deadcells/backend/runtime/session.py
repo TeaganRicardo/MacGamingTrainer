@@ -37,6 +37,7 @@ from .fields import (
     REFILL_FLASKS,
     REFORGE_AFFIXES,
     REFRESH_SHOP,
+    RESTOCK_SHOP,
     REMOVE_AFFIX,
     REMOVE_MUTATION,
     REPLACEABLE_SLOTS,
@@ -64,6 +65,7 @@ _ATTEMPT_ERRORS = {
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
     "shop_unavailable": "shopUnavailable",
+    "shop_restock_unavailable": "shopRestockUnavailable",
     "outcome_unknown": "unknownOutcome",
 }
 
@@ -334,6 +336,14 @@ class DeadCellsLiveSession:
         state, detail = self._attempt(REFRESH_SHOP, 0, b"", scene_id)
         previous, remaining = map(int, detail.split(","))
         state["shopReroll"] = {"previousUses": previous, "remainingUses": remaining}
+        return state
+
+    def restock_shop(self, scene_id):
+        self._require_ready()
+        state, detail = self._attempt(RESTOCK_SHOP, 0, b"", scene_id)
+        if detail not in {"1", "2", "3"}:
+            self._unknown_outcome()
+        state["shopRestock"] = {"stocked": int(detail)}
         return state
 
     def reset_mutations(self):
