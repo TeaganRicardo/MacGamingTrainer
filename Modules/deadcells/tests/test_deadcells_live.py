@@ -23,7 +23,7 @@ from core.adapter import AdapterError  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
-    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
+    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT,
 )
 
@@ -40,6 +40,8 @@ class GameFixture:
         self.immune_malaise = False
         self.confirm_immunity = True
         self.mutations = []
+        self.progression = dict(bossStemCells=4, forgeInvestedPlus=88, forgeInvestedPlusPlus=26,
+                                forgeInvestedS=7, recyclingLevel=2, goldReservesLevel=3)
         self.scene = 35
         self.biome = "PrisonStart"
         self.token = 2
@@ -156,6 +158,7 @@ class GameFixture:
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
+                    str(self.progression[field.name]) if field.name in self.progression else
                     str(self.flasks) if field.name == "healings" else
                     str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
                     str(self.no_knockback).lower() if field.name == "noKnockback" else
@@ -606,6 +609,30 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.change("noKnockback", True)
             assert value(session.disable_effects()) is False
             assert game.operations[-1] == (DISABLE_EFFECTS, 0)
+
+
+    def test_permanent_progress_reports_only_loaded_profile_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            game.accepting = False
+            with patch.object(live, "STATE_REPLY_SECONDS", 0.05):
+                assert session.state() == {"phase": "waiting", "pid": game.pid, "rows": []}
+            game.accepting = True
+            for gold_reserves in (3, 0):
+                game.progression["goldReservesLevel"] = gold_reserves
+                rows = session.state()["rows"]
+                progress = [row for row in rows if row["category"] == "progression"]
+                assert [row["id"] for row in progress] == [field.name for field in PROGRESSION_FIELDS]
+                assert {row["id"]: row["value"] for row in progress} == game.progression
+                assert all(row["editable"] is False for row in progress)
+            status_requests = list(game.operations)
+            with self.assertRaises(ValueError):
+                session.change("bossStemCells", 5)
+            assert status_requests and all(request == (0, 0) for request in status_requests)
+            assert game.operations == status_requests
 
 
     def test_travel_is_acknowledged_before_the_new_scene_is_observed(self):

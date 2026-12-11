@@ -843,8 +843,12 @@ class LiveUpdate:
         self.skip("JNull", reg=map_data)
         inventory = self.get(hero, "inventory")
         self.skip("JNull", reg=inventory)
+        user = self.get(game, "user")
+        self.skip("JNull", reg=user)
+        profile = self.get(user, "itemMeta")
+        self.skip("JNull", reg=profile)
         self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
-        has_infection = self.call(233, self.get(game, "user"))  # User.br_hasInfection
+        has_infection = self.call(233, user)  # User.br_hasInfection
         run = self.get(data, "curRunId")
         same_run = self.emit("JEq", a=run, b=expected_run, offset=0)
         self.emit("Mov", dst=operation, src=self.constant(0))
@@ -888,8 +892,18 @@ class LiveUpdate:
 
         separator = self.literal(" ")
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
+        progression = {
+            "bossStemCells": self.call(222, user),  # User.br_numGot, not the active difficulty.
+            "forgeInvestedPlus": self.call(5578, profile, self.constant(0)),
+            "forgeInvestedPlusPlus": self.call(5578, profile, self.constant(1)),
+            "forgeInvestedS": self.call(5578, profile, self.constant(2)),
+            "recyclingLevel": self.call(5567, profile),  # ItemMetaManager.getRecycleCount
+            "goldReservesLevel": self.call(5565, profile),  # ItemMetaManager.getMetaMoneyCount
+        }
         for field in FIELDS:
-            if field.name == "heroInfection":
+            if field.name in progression:
+                observed = self.as_string(progression[field.name])
+            elif field.name == "heroInfection":
                 observed = self.literal("-")
                 disabled = self.emit("JFalse", cond=has_infection, offset=0)
                 self.emit("Mov", dst=observed, src=self.as_string(self.get(data, field.name)))

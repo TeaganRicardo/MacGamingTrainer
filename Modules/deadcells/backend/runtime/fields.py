@@ -48,6 +48,15 @@ SCROLL_ITEMS = {
 }
 SCROLL_STATS = {'brutality': 'brutalityTier', 'tactics': 'tacticTier', 'survival': 'survivalTier'}
 
+PROGRESSION_FIELDS = (
+    integer('progression', 'bossStemCells', 5),
+    integer('progression', 'forgeInvestedPlus', 99_999),
+    integer('progression', 'forgeInvestedPlusPlus', 99_999),
+    integer('progression', 'forgeInvestedS', 99_999),
+    integer('progression', 'recyclingLevel', 2),
+    integer('progression', 'goldReservesLevel', 5),
+)
+
 # Ordering and numerical bounds are part of the existing versioned overlay.
 FIELDS = (
     integer('resources', 'money', 99_999_999),
@@ -71,6 +80,7 @@ FIELDS = (
     RuntimeField('combat', 'noSkillCooldowns', 'boolean'),
     RuntimeField('combat', 'noKnockback', 'boolean'),
     RuntimeField('combat', 'unlimitedFlasks', 'boolean'),
+    *PROGRESSION_FIELDS,
 )
 
 _EFFECT_OPERATIONS = {
@@ -83,7 +93,7 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
+    if field not in PROGRESSION_FIELDS and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
