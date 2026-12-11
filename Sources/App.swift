@@ -123,20 +123,12 @@ private struct WindowTitleBridge: View {
                 .environmentObject(localization)
                 .environment(\.trainerUnifiedTopBar, true)
                 .toolbar {
-                    if #available(macOS 26.0, *) {
-                        ToolbarItem(placement: .automatic) {
-                            Color.clear.frame(width: 1, height: 1)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    } else {
-                        ToolbarItem(placement: .automatic) {
-                            Color.clear.frame(width: 1, height: 1)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                    ToolbarItem(placement: .automatic) {
+                        Color.clear.frame(width: 1, height: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
                 .toolbarBackground(.hidden, for: .windowToolbar)
                 .background(WindowTitleBridge(delegate: delegate, application: application, appDisplayName: appDisplayName)

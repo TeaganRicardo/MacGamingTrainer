@@ -70,7 +70,7 @@ def build_library(project, uuid, architecture, target_sha256):
     tool(
         checkout, "build_module_native.py", native_plan, module, staging,
         "--output-dir", staged_native, "--clang", xcrun("-f", "clang"), "--sdk", xcrun("--show-sdk-path"),
-        "--minimum-macos", "14.0", "--architectures", architecture,
+        "--minimum-macos", manifest["frontend"]["minimumMacOS"], "--architectures", architecture,
     )
     return backend, staged_native / LIBRARY
 

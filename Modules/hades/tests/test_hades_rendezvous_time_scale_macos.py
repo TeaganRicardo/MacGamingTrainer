@@ -417,6 +417,7 @@ if "--worker" not in sys.argv:
 clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
 sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
 manifest = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))
+minimum_macos = manifest["frontend"]["minimumMacOS"]
 
 with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
     tmp = Path(temp)
@@ -431,7 +432,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
         clang=clang,
         sdk=sdk,
         architectures=["arm64", "x86_64"],
-        minimum_macos="14.0",
+        minimum_macos=minimum_macos,
         output_dir=native_out,
     )
     dylib_path = native_out / "libMGTHadesCommandMailbox.dylib"
@@ -465,7 +466,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
             sdk,
             "-arch",
             "x86_64",
-            "-mmacosx-version-min=14.0",
+            f"-mmacosx-version-min={minimum_macos}",
             "-std=c11",
             "-Wall",
             "-Wextra",

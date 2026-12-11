@@ -170,7 +170,7 @@ Rules are tagged by how they are enforced:
 1. **Single Presentation Owner & Accessibility Titles** `[Regression-tested]` `[Hard review rule]`
    - Every in-window SwiftUI `Picker` MUST supply a real localized accessibility title (`Picker(text("..."), selection: ...)`, **never `Picker("", ...)`**), apply `.labelsHidden()` when a sibling label owns the row title, and use [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48).
    - Attach [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48) on `TrainerNestedPopupButton` too (matching [`Hades2RoomsSection.swift`](../../Modules/hades2/frontend/Views/Hades2RoomsSection.swift#L344-L362)) so width allocation, availability state, and animation suppression align cleanly with sibling `Picker`s.
-   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L183-L237)), all applying macOS 26+ `.buttonSizing(.flexible)` so native popups fill their allocated width:
+   - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L182-L229)), all applying macOS 26+ `.buttonSizing(.flexible)` so native popups fill their allocated width:
      - `.compactValue`: fixed `152pt` (comparison/slot selectors)
      - `.rowValue`: fixed `216pt` (standard row selectors, Save Editor domain picker)
      - `.rowAction`: `minWidth: 216pt`, `maxWidth: .infinity` (single-picker action rows)
@@ -183,7 +183,7 @@ Rules are tagged by how they are enforced:
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
    - **Never** apply raw `.disabled(...)` directly to a `Picker`; pass `state: .interactive` or `state: .unavailable` to `.trainerPicker(...)` so availability maps strictly to the two canonical native popup states.
    - **Never** repaint the popup bezel, draw a fake chevron, or bridge AppKit views to override `Picker` drawing. On macOS 26+, SwiftUI renders `Picker` directly with **no `NSPopUpButton` in the view tree**; repaints leave native graphics visible underneath.
-   - **Never** omit `.trainerPicker(...)` on flexible pickers: macOS 26+ defaults pickers to intrinsic button width rather than filling the proposed row allocation (`TrainerNativeFlexiblePickerSizing` applies `.buttonSizing(.flexible)`).
+   - **Never** omit `.trainerPicker(...)` on flexible pickers: macOS 26+ defaults pickers to intrinsic button width rather than filling the proposed row allocation (`TrainerPickerWidthModifier` applies `.buttonSizing(.flexible)`).
    - Ancestor animations are stripped automatically by `.trainerPickerWidth` (`transaction.animation = nil; disablesAnimations = true`) so section expansion/selection never animates popup contents.
 
 3. **All Non-Primary Dropdown Metadata, Explanations, Warnings & Disabled Reasons Must Be Muted (`#763`, `#765`, `#834`, `#889`, `#901`)** `[Hard review rule]`
