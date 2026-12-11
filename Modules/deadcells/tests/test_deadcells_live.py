@@ -115,6 +115,8 @@ class GameFixture:
                         self.preferences["gameSpeed"] = str(target / 100)
                         self.preferences["blueprintDropChance"] = str((value >> len(PREFERENCE_FLAGS)) - 1)
                         outcome = "ok"
+                    if operation == EDITABLE["blueprintDropChance"][0]:
+                        self.preferences["blueprintDropChance"] = str(value)
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
                             self.immune_malaise = bool(value)
@@ -238,6 +240,7 @@ class GameFixture:
                 }
                 observations = [
                     self.preferences[field.name] if field.name in self.preferences else
+                    "-1" if field.name == "blueprintDropChance" else
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else

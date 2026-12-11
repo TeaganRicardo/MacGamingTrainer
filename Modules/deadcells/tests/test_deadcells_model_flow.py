@@ -77,6 +77,7 @@ let liveRunActions: Set = [
 let prelaunchToggles: Set<String> = [
     "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
     "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
+    "blueprintDropChance",
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
@@ -141,6 +142,11 @@ wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPr
 if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
 wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
 if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
+
+model.setBlueprintDropChance(20)
+wait("Blueprint drop chance is staged offline") { !model.busy && model.blueprintDropChance == 20 }
+model.setBlueprintDropChance(-1)
+wait("Stock blueprint drop is restored") { !model.busy && model.blueprintDropChance == -1 }
 
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
