@@ -37,6 +37,8 @@ from .fields import (
     REFRESH_SHOP,
     REMOVE_AFFIX,
     REMOVE_MUTATION,
+    REPLACEABLE_SLOTS,
+    REPLACE_EQUIPMENT,
     REPLY_SECONDS,
     REQUEST_HEADER,
     REVEAL_MAP,
@@ -248,6 +250,26 @@ class DeadCellsLiveSession:
             raise _error("spawn_unavailable", "spawnUnavailable")
         return receipt
 
+    def replace_equipment(self, slot: str, token: int, item_id: str, level: int) -> dict[str, Any]:
+        self._require_ready()
+        if type(level) is not int or not 1 <= level <= 50:
+            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+        if slot not in REPLACEABLE_SLOTS:
+            raise _error("blocked", "actionUnavailable")
+        if not any(item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]):
+            raise _error("stale_item", "staleItem")
+        payload = _LENGTH.pack(level) + item_id.encode("ascii")
+        state, _ = self._attempt(REPLACE_EQUIPMENT, EQUIPMENT_SLOTS.index(slot), payload, token)
+        if not any(
+            item["slot"] == slot
+            and item["token"] == self.sequence
+            and item["itemId"] == item_id
+            and item["level"] == level
+            for item in state["loadout"]
+        ):
+            self._unknown_outcome()
+        return state
+
     def disable_effects(self):
         self._require_ready()
         return self._request(DISABLE_EFFECTS, 0)
@@ -343,6 +365,8 @@ class DeadCellsLiveSession:
     def _attempt(self, operation, value, payload, target=0):
         reply = self._request(operation, value, payload, target, include_result=True)
         outcome, detail = reply.pop("result")
+        if outcome == "outcome_unknown":
+            self._unknown_outcome()
         if outcome != "ok":
             raise _error(outcome, _ATTEMPT_ERRORS[outcome])
         return reply, detail
@@ -372,7 +396,7 @@ class DeadCellsLiveSession:
                 numbers = response.read_text(encoding="ascii").split()
                 if len(numbers) == 2 + len(FIELDS) + 12 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
                     observation, outcome, detail = _observation(numbers)
-                    if include_result and outcome != "ok" and outcome not in _ATTEMPT_ERRORS:
+                    if include_result and outcome != "ok" and outcome not in (*_ATTEMPT_ERRORS, "outcome_unknown"):
                         raise ValueError("Unrecognized action receipt")
                     if include_result and outcome == "outcome_unknown":
                         self.uncertain = True
@@ -399,9 +423,14 @@ class DeadCellsLiveSession:
         self.run_id = None
         self.observed = {}
         if changes_game:
-            self.uncertain = True
-            raise _error("outcome_unknown", "unknownOutcome")
+            self._unknown_outcome()
         return self._waiting() if self.process.poll() is None else {"phase": "stopped", "rows": []}
+
+    def _unknown_outcome(self):
+        self.run_id = None
+        self.observed = {}
+        self.uncertain = True
+        raise _error("outcome_unknown", "unknownOutcome")
 
     def close(self):
         if self.directory is not None and (self.process is None or self.process.poll() is not None):
