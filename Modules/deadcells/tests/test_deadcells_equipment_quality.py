@@ -215,3 +215,7 @@ class EquipmentQualityTests(unittest.TestCase):
             lambda gear, slots: gear.affixes.remove("QualityUp"),
         ):
             assert run_command(Gear([]), 1, contradiction=contradict) == ("outcome_unknown", ["add"])
+
+
+if __name__ == "__main__":
+    unittest.main()

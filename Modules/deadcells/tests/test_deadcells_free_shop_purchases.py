@@ -153,3 +153,7 @@ class FreeShopPurchaseTests(unittest.TestCase):
         assert run(shop, SHOP_ON_ACTIVATE, quote(0), False) == ("unaffordable", [])
         assert run(shop, SHOP_ON_ACTIVATE, quote(0, mimic=True), True) == (False, [])
         assert run(shop, SHOP_ON_ACTIVATE, quote(100, mimic=True), False) == (False, [1977, 819])
+
+
+if __name__ == "__main__":
+    unittest.main()
