@@ -12,9 +12,10 @@ DUAL_BOW_SHOOT = 35307
 DUAL_BOW = 15757
 MAGIC_BOW = 15796
 INFANTRY_BOW = 15742
+SINGLE_RANGED = {15735: 3860, 15831: 3956, 15844: 3969}
 CLASSES = {
     15742: 3867, 15757: 3882, 15763: 3888, 15766: 3891, 15778: 3903,
-    15793: 3918, 15796: 3921, 15798: 3923, 15811: 3936, 15837: 3962,
+    15793: 3918, 15796: 3921, 15798: 3923, 15811: 3936, 15837: 3962, **SINGLE_RANGED,
 }
 
 
@@ -207,6 +208,13 @@ class AmmoGuardTests(unittest.TestCase):
             enabled = Shot(self.code, bow, ammo=1, assist=True, credit=False)
             self.assertEqual(stock.shoot(3), (1, [False] * 3))
             self.assertEqual(enabled.shoot(3), (1, [False] * 3))
+
+    def test_single_projectile_with_poison_bleed_or_dynamic_charge(self):
+        for weapon in SINGLE_RANGED:
+            with self.subTest(weapon=weapon):
+                self.assertEqual(Shot(self.code, weapon, ammo=1).shoot(1), (1, [False]))
+                self.assertEqual(Shot(self.code, weapon, ammo=1, enabled=False).shoot(1), (0, [True]))
+                self.assertEqual(Shot(self.code, weapon, ammo=0).shoot(1), (0, []))
 
     def test_stock_partial_volley_and_changed_native_slot(self):
         for bow in DUAL_BOW, MAGIC_BOW:

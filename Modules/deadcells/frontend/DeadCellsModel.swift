@@ -397,7 +397,7 @@ final class DeadCellsModel: TrainerHostModel {
         let armed = liveReady ? live?.flag(field) == true : desiredToggle(field)
         let itemIDs: [String] = switch id {
         case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
-        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow"]
+        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife"]
         default: []
         }
         let equipped = itemIDs.isEmpty || liveEquipment.contains {

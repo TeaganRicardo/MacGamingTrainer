@@ -1,12 +1,12 @@
-"""Preserve equipped bow ammunition without creating recoverable free arrows."""
+"""Preserve equipped ranged ammunition without assigning recovery credit to free shots."""
 
 BASE_CONSUME_AMMO = 1845
 BULLET_SHOOT_FROM_WEAPON = 1741
 DUAL_BOW_SHOOT = 35307
 
-_BOW_CLASSES = (
-    (15742, 3867), (15757, 3882), (15763, 3888), (15766, 3891), (15778, 3903),
-    (15793, 3918), (15796, 3921), (15798, 3923), (15811, 3936), (15837, 3962),
+_AMMO_CLASSES = (
+    (15735, 3860), (15742, 3867), (15757, 3882), (15763, 3888), (15766, 3891), (15778, 3903),
+    (15793, 3918), (15796, 3921), (15798, 3923), (15811, 3936), (15831, 3956), (15837, 3962), (15844, 3969),
 )
 
 
@@ -111,12 +111,12 @@ def install_ammo_guards(code, encode, enabled_global):
         or _shape(volley.ops[433]) != ("CallMethod", {"dst": 2, "field": 125, "args": [50, 0, 51, 52, 53]})
         or _shape(volley.ops[730]) != ("JAlways", {"offset": -354})
         or code.global_types[enabled_global].value != 7
-        or any(code.global_types[index].value != kind for index, kind in _BOW_CLASSES)
+        or any(code.global_types[index].value != kind for index, kind in _AMMO_CLASSES)
     ):
-        raise ValueError("The native Dead Cells bow ammo debit, projectile ownership or volley did not match.")
+        raise ValueError("The native Dead Cells ranged ammo debit, projectile ownership or volley did not match.")
 
-    _insert_guard(debit, encode, 301, enabled_global, 0, classes=_BOW_CLASSES)
-    length = _insert_guard(link, encode, 286, enabled_global, 1, classes=_BOW_CLASSES)
+    _insert_guard(debit, encode, 301, enabled_global, 0, classes=_AMMO_CLASSES)
+    length = _insert_guard(link, encode, 286, enabled_global, 1, classes=_AMMO_CLASSES)
     link.ops[284].df["offset"].value += length
     length = _insert_guard(volley, encode, 379, enabled_global, 0, volley_exit=731)
     volley.ops[378].df["offset"].value += length
