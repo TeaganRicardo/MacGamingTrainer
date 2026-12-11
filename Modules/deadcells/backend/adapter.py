@@ -18,8 +18,12 @@ from .runtime.session import LiveValueMismatch
 _PROFILE_SCHEMA_VERSION = 1
 GAME_SPEED_MIN = 0.25
 GAME_SPEED_MAX = 3.0
-DESIRED_FIELDS = {'infiniteHealth': 'lifeLock', 'gameSpeed': 'gameSpeed', 'blueprintDropChance': 'blueprintDropChance',
-                  **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'}}
+DESIRED_FIELDS = {
+    'infiniteHealth': 'lifeLock',
+    'gameSpeed': 'gameSpeed',
+    'blueprintDropChance': 'blueprintDropChance',
+    **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'},
+}
 DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {'gameSpeed': 1.0, 'blueprintDropChance': -1}
 
 
@@ -47,7 +51,10 @@ def desired_value(feature, value):
 
 
 def _normalize_profile_features(payload, _version):
-    if not isinstance(payload, dict) or not {'infiniteHealth', 'gameSpeed'} <= payload.keys() <= DESIRED_DEFAULTS.keys():
+    if (
+        not isinstance(payload, dict)
+        or not {'infiniteHealth', 'gameSpeed'} <= payload.keys() <= DESIRED_DEFAULTS.keys()
+    ):
         raise ValueError('Profile features do not match the Dead Cells settings')
     features = {**DESIRED_DEFAULTS, **payload}
     # Older profiles could store speeds the native runtime never accepted.
@@ -162,12 +169,19 @@ class DeadCellsAdapter(GameAdapter):
             owned = runtime is not None and runtime.process is not None and runtime.process.poll() is None
             ready = owned and runtime.run_id is not None and not runtime.uncertain
             detail = (
-                'host.connected' if ready else
-                'host.backend.admission.targetRestartRequired' if owned and runtime.uncertain else
-                'deadcells.status.waiting' if owned else 'deadcells.status.connectionUnavailable'
+                'host.connected'
+                if ready
+                else 'host.backend.admission.targetRestartRequired'
+                if owned and runtime.uncertain
+                else 'deadcells.status.waiting'
+                if owned
+                else 'deadcells.status.connectionUnavailable'
             )
             report.add(
-                'game_connection', 'deadcells.diagnostics.connection.name', ready, detail,
+                'game_connection',
+                'deadcells.diagnostics.connection.name',
+                ready,
+                detail,
                 status='passed' if ready else 'warning',
             )
             report.add(
@@ -224,7 +238,9 @@ class DeadCellsAdapter(GameAdapter):
                 state = self.live.change(params['field'], params['value'])
             for key, field in DESIRED_FIELDS.items():
                 if field == params['field']:
-                    self.desired[key] = desired_value(key, next(row['value'] for row in state['rows'] if row['id'] == field))
+                    self.desired[key] = desired_value(
+                        key, next(row['value'] for row in state['rows'] if row['id'] == field)
+                    )
                     break
         elif command == 'live_disable' and (not params or params == {'resetDesired': True}):
             state = self.live.disable_effects()

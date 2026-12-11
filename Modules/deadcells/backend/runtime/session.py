@@ -94,8 +94,9 @@ class LiveValueMismatch(AdapterError):
         if outcome == "unavailable" and identifier == "heroInfection":
             super().__init__("malaise_unavailable", "deadcells.live.malaiseUnavailable", diagnostic=diagnostic)
         elif outcome == "different":
-            super().__init__("value_adjusted", "deadcells.live.valueAdjusted",
-                             diagnostic=diagnostic, arguments=(expected, actual))
+            super().__init__(
+                "value_adjusted", "deadcells.live.valueAdjusted", diagnostic=diagnostic, arguments=(expected, actual)
+            )
         else:
             super().__init__("action_unavailable", "deadcells.live.actionUnavailable", diagnostic=diagnostic)
 
@@ -289,7 +290,9 @@ class DeadCellsLiveSession:
         recipe_id = hashlib.sha256(json.dumps(patch, sort_keys=True).encode("ascii")).hexdigest()[:12]
         logging.info(
             "DeadCellsLaunch pid=%s steam_build=%s overlay=%s",
-            self.process.pid, supported["steamBuildID"], recipe_id,
+            self.process.pid,
+            supported["steamBuildID"],
+            recipe_id,
         )
         return self._waiting()
 
@@ -323,8 +326,10 @@ class DeadCellsLiveSession:
         packed = mask | ((chance + 1) << len(PREFERENCE_FLAGS))
         state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", speed)
         actual = {row["id"]: row["value"] for row in state["rows"]}
-        if actual["blueprintDropChance"] != chance or round(actual["gameSpeed"] * DECIMAL_SCALE) != speed or any(
-            actual[name] is not fields[name] for name in PREFERENCE_FLAGS
+        if (
+            actual["blueprintDropChance"] != chance
+            or round(actual["gameSpeed"] * DECIMAL_SCALE) != speed
+            or any(actual[name] is not fields[name] for name in PREFERENCE_FLAGS)
         ):
             self._unknown_outcome()
         return state
@@ -443,7 +448,12 @@ class DeadCellsLiveSession:
 
     def set_gear_quality(self, slot, token, quality):
         self._require_ready()
-        if type(quality) is not int or quality not in range(4) or not isinstance(slot, str) or slot not in REPLACEABLE_SLOTS:
+        if (
+            type(quality) is not int
+            or quality not in range(4)
+            or not isinstance(slot, str)
+            or slot not in REPLACEABLE_SLOTS
+        ):
             raise ValueError("Invalid Dead Cells equipment quality or slot.")
         if type(token) is not int or not any(
             item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]
@@ -504,7 +514,9 @@ class DeadCellsLiveSession:
         self._require_ready()
         options = identifier is None
         operation = HEAD if head else OUTFIT
-        state, detail = self._attempt(operation, int(not options), b"" if options else identifier.encode("ascii"), menu_id)
+        state, detail = self._attempt(
+            operation, int(not options), b"" if options else identifier.encode("ascii"), menu_id
+        )
         menu, _, rest = detail.partition(",")
         current, _, choices = rest.partition(",")
         if options:
