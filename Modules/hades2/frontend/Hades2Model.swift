@@ -99,9 +99,11 @@ final class Hades2TrainerModel: TrainerHostModel {
     // Completed edits retain FIFO order and may be followed by an explicit
     // action. A queued lifecycle/action request closes admission immediately;
     // backend busy remains the Host's truthful transport/lifecycle observation.
+    private var canAcceptActionRequest: Bool {
+        !terminationRequestedFromHost && pendingBlockingRequests == 0 && (!busy || activeEditRequest != nil)
+    }
     var canAcceptRuntimeAction: Bool {
-        !backendAccess.admission.requiresTargetRestart && !terminationRequestedFromHost &&
-            pendingBlockingRequests == 0 && (!busy || activeEditRequest != nil)
+        !backendAccess.admission.requiresTargetRestart && canAcceptActionRequest
     }
     var operation: TrainerTextToken { backendStatus.operation }
     /// Version plus PID as one token. An undetected version is its own key so
@@ -437,15 +439,18 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canSetRerolls: Bool { connected && capabilities["setRerolls"] == true && !exiting }
     var canSetSpellCharge: Bool { connected && capabilities["setSpellCharge"] == true && !exiting }
     var canSetBiomeTime: Bool { connected && capabilities["setBiomeTime"] == true && !exiting }
-    var canSetResource: Bool { connected && capabilities["setResource"] == true && !exiting }
+    var resourceEditUnavailableReason: TrainerTextToken? {
+        guard connected else { return nil }
+        return backendAccess.admission.issue(for: Hades2Command.setResource, connected: connected)
+    }
+    var canSetResource: Bool {
+        connected && capabilities["setResource"] == true && !exiting && resourceEditUnavailableReason == nil
+    }
     func canEditVital(_ vital: String, field: String) -> Bool {
         canSetVital(vital) && vitalValue(vital, field: field) != nil
     }
     // Materials follow the loaded save.
-    var canMutateMaterials: Bool {
-        canSetResource && !terminationRequestedFromHost
-            && backendAccess.admission.issue(for: Hades2Command.setResource, connected: connected) == nil
-    }
+    var canMutateMaterials: Bool { canSetResource && !terminationRequestedFromHost }
     var canUseMaterialEditor: Bool {
         canMutateMaterials && !busy && pendingBlockingRequests == 0
     }
@@ -901,9 +906,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     func prepareDebugging() { send(.prepare, title: "hades2.manage.prepareSigning") }
     func restoreOriginalSignature() { send(.restore, title: "hades2.manage.restoreSigning") }
     var canDisableAll: Bool {
-        !exiting && canAcceptRuntimeAction && backendAccess.admission.issue(
+        !exiting && backendAccess.admission.issue(
             for: connected ? Hades2Command.disableAll : .resetDesired, connected: connected
-        ) == nil
+        ) == nil && canAcceptActionRequest
     }
 
     func disableAll(completion: ((Bool) -> Void)? = nil) {

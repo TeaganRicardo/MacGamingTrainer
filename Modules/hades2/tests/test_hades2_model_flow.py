@@ -283,6 +283,8 @@ for raw in sys.stdin:
     elif cmd == 'disconnect':
         state['connected'] = False
         payload = json.loads(json.dumps(state))
+    elif cmd == 'reset_desired':
+        payload = {'connected': False, 'status': 'restart_required', 'damageMultiplier': 1}
     reply['result' if reply['ok'] else 'state'] = payload
     print(json.dumps(reply), flush=True)
     if cmd == 'open_sell_traits' and 'protocol_fault' in pathlib.Path(__file__).name:
@@ -565,6 +567,23 @@ struct Main {
             check(rarityAccepted == false && model.boonRarityTarget == originalRarity
                 && !model.boonForceLegendary && !model.boonForceDuo, "the rejected rarity changed the visible value")
             check(disableAllAccepted == false, "the occupied Disable All call did not fail closed")
+
+            model.applyBackendPayload([
+                "connected": true, "capabilities": ["setResource": true],
+                "money": 100, "resources": [["id": "MetaCurrency", "name": "Ashes", "count": 17]],
+            ])
+            let resourceCoreIssue = model.backendStatus.admissionIssue(for: Hades2Command.setResource, connected: true)
+            check(resourceCoreIssue?.key == "host.liveSession.occupied" && !model.canEditRunGold && !model.canUseMaterialEditor,
+                  "occupied live resource controls disagree with Core admission")
+            check(["hades2.vital.runGold", "hades2.resource.materials"].allSatisfy { key in
+                occupiedSearch.search(occupiedLocalization.string(key), occupiedLocalization)
+                    .first { $0.id == key }
+                    .map { !$0.isAvailable && $0.unavailableReason == occupiedReason } == true
+            }, "occupied live resource search disagrees with destination controls")
+            model.setResource("Money", amount: "101")
+            model.lockResource("Money", locked: true)
+            check(model.backendStatus.errorCode != "target_ownership_unavailable",
+                  "a blocked gold edit still attempted a Core send")
         }
         let trait = makeTrait()
         let chaosTrait = makeTrait(
@@ -1338,8 +1357,10 @@ struct Main {
         model.dismissFeedback(unknown.id)
         check(model.feedbackNotice == nil, "dismissing overlay did not clear active unknown notice")
 
-        check(model.canRefreshFromHost && !model.hostActionsEnabled,
-              "unknown outcome did not allow refresh independently of runtime actions")
+        check(model.canRefreshFromHost && !model.hostActionsEnabled
+                && model.connected && !model.canDisableAll
+                && model.backendStatus.admissionIssue(for: Hades2Command.disableAll, connected: true) != nil,
+              "unknown outcome did not keep live Disable All blocked while permitting refresh")
         check(model.health == 73, "fixture did not start with a previous runtime observation")
         model.refreshFromHost()
         waitFeedback("read-only refresh projects recovery") {
@@ -1355,6 +1376,22 @@ struct Main {
         check(feedbackCommands.last == "observe_status"
                 && feedbackCommands.filter { $0 == "open_sell_traits" }.count == 8,
               "read-only observation replayed an action")
+        check(!model.connected && model.backendStatus.requiresTargetRestart
+                && model.backendStatus.admissionIssue(for: Hades2Command.resetDesired, connected: false) == nil,
+              "the fixture did not reach detached-owner recovery with offline reset admitted")
+        check(model.canDisableAll, "detached Disable All blocked a Core-admitted offline reset")
+        let disableAllEntry = Hades2GameModule.workbenchSearch(model: model)?
+            .search(localization.string("host.disableAll"), localization)
+            .first { $0.id == "shortcut.disableAll" }
+        check(disableAllEntry?.isAvailable == true, "search did not reflect the available offline reset")
+        let beforeReset = commands(at: commandLog).count
+        var resetAccepted: Bool?
+        model.disableAll(completion: { resetAccepted = $0 })
+        waitFeedback("detached durable reset completed") { resetAccepted != nil && !model.busy }
+        let resetCommands = commands(at: commandLog).dropFirst(beforeReset).compactMap { $0["command"] as? String }
+        check(resetAccepted == true && resetCommands == ["reset_desired"] && model.damageMultiplier == 1
+                && model.backendStatus.requiresTargetRestart && !model.hostActionsEnabled,
+              "detached durable reset touched runtime or cleared target recovery: \(resetCommands)")
         model.applyBackendPayload(["desiredLocks": [String: Any]()])
 
         model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 1))
