@@ -540,14 +540,19 @@ class DeadCellsLiveSession:
             raise _error("stale_item", "staleItem")
         state, _ = self._attempt(MAKE_LEGENDARY, EQUIPMENT_SLOTS.index(slot), b"", token)
         converted = next((item for item in state["loadout"] if item["slot"] == slot), None)
+
         def other_bindings(loadout):
-            return [(item["slot"], item["token"], item["itemId"], item["level"])
-                    for item in loadout if item["slot"] != slot]
+            return [
+                (item["slot"], item["token"], item["itemId"], item["level"]) for item in loadout if item["slot"] != slot
+            ]
 
         if (
-            converted is None or converted["itemId"] != target["itemId"] or converted["token"] != token
+            converted is None
+            or converted["itemId"] != target["itemId"]
+            or converted["token"] != token
             or converted["level"] != target["level"]
-            or not {"Legendary", "Colorless"}.issubset(converted["affixes"]) or "QualityUp" in converted["affixes"]
+            or not {"Legendary", "Colorless"}.issubset(converted["affixes"])
+            or "QualityUp" in converted["affixes"]
             or other_bindings(state["loadout"]) != other_bindings(before)
         ):
             self._unknown_outcome()

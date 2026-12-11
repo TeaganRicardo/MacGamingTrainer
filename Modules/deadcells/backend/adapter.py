@@ -421,7 +421,8 @@ class DeadCellsAdapter(GameAdapter):
 
     def _legendary_candidate(self, item):
         return (
-            item['slot'] != 'amulet' and 'Legendary' not in item['affixes']
+            item['slot'] != 'amulet'
+            and 'Legendary' not in item['affixes']
             and item['itemId'] in self._live_catalog.get('legendaryCandidates', ())
         )
 
