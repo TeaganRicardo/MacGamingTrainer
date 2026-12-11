@@ -80,7 +80,13 @@ def execute(reg_types, ops, target, source, *, enabled=True, damage_type=0, succ
         elif op == "Field":
             r[a["dst"]] = r[a["obj"]][1][a["field"]]
         elif op == "Call1":
-            r[a["dst"]] = {1814: successful, 1059: True}[a["fun"]]
+            if a["fun"] == 1814:
+                r[a["dst"]] = successful
+            elif a["fun"] == 1059:
+                # Native Mob.isTrashMob reads only the explicit CastleDB props flag.
+                r[a["dst"]] = r[a["arg0"]][1].get(129, {}).get("props", {}).get("isTrashMob") is True
+            else:
+                raise AssertionError(a["fun"])
         elif op == "Call2" and a["fun"] == 6007:
             r[a["dst"]] = is_class(r[a["arg0"]], r[a["arg1"]])
         elif op in ("SafeCast", "UnsafeCast"):
@@ -112,8 +118,14 @@ class CombatGuards(unittest.TestCase):
     def test_lethal_hit_changes_only_eligible_stock_damage(self):
         regs, ops = emitted("one_hit.py", "install_one_hit_guard")
         player = typed(HERO, f108="player")
-        enemy = typed(MOB, f51=40, f55=-1, f56=-1, f99=False, f108="enemy")
-        self.assertEqual(execute(regs, ops, enemy, player)[0], 40)
+        # Real stock ordinary enemies in the pinned CastleDB omit props.isTrashMob.
+        for identifier, group in (("Zombie", 0), ("Runner", 0), ("Archer", 1), ("Demon", 2)):
+            with self.subTest(mob=identifier):
+                enemy = typed(MOB, f51=40, f55=-1, f56=-1, f99=False, f108="enemy",
+                              f129={"id": identifier, "group": group, "props": {}})
+                self.assertEqual(execute(regs, ops, enemy, player)[0], 40)
+        enemy = typed(MOB, f51=40, f55=-1, f56=-1, f99=False, f108="enemy",
+                      f129={"id": "Zombie", "group": 0, "props": {}})
         for target, source, options in (
             (enemy, player, {"enabled": False}), (enemy, player, {"weapon": False}),
             (enemy, player, {"damage_type": 1}), (enemy, player, {"successful": False}),
