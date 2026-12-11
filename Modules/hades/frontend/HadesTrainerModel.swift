@@ -37,7 +37,7 @@ final class HadesTrainerModel: TrainerHostModel {
     /// Outstanding speed requests in submission order. Keep earlier requests
     /// until they settle in case the backend refuses a later submission.
     private var pendingGameSpeedIntents: [PendingGameSpeed] = []
-    private var pendingBoonRarityIntent: PendingBoonRarityIntent?
+    private var pendingBoonRarityIntents: TrainerDesiredIntents<BoonRarityIntent>?
     struct OccurrenceActionOwner: Equatable {
         let launch: TrainerTargetObservation
         let hero: HadesHeroTarget
@@ -353,7 +353,7 @@ final class HadesTrainerModel: TrainerHostModel {
         backendRestartGeneration &+= 1
         for state in featureStates.values { state.pending = nil }
         pendingGameSpeedIntents.removeAll()
-        pendingBoonRarityIntent = nil
+        pendingBoonRarityIntents = nil
         pendingBlockingRequests = 0
         pendingRepeatableSpawns = 0
         activeResourceStatusRequestID = nil
@@ -631,9 +631,9 @@ final class HadesTrainerModel: TrainerHostModel {
             unavailableReason: intentUnavailableReason
         )
     }
-    var effectiveBoonRarityTarget: String { pendingBoonRarityIntent?.target ?? boonRarityTarget }
-    var effectiveBoonForceLegendary: Bool { pendingBoonRarityIntent?.forceLegendary ?? boonForceLegendary }
-    var effectiveBoonForceDuo: Bool { pendingBoonRarityIntent?.forceDuo ?? boonForceDuo }
+    var effectiveBoonRarityTarget: String { pendingBoonRarityIntents?.visible.target ?? boonRarityTarget }
+    var effectiveBoonForceLegendary: Bool { pendingBoonRarityIntents?.visible.forceLegendary ?? boonForceLegendary }
+    var effectiveBoonForceDuo: Bool { pendingBoonRarityIntents?.visible.forceDuo ?? boonForceDuo }
     func setBoonRarityTarget(_ target: String) {
         setBoonRarity(
             target: target,
@@ -661,18 +661,19 @@ final class HadesTrainerModel: TrainerHostModel {
             return
         }
         let requestID = UUID()
-        pendingBoonRarityIntent = PendingBoonRarityIntent(
-            requestID: requestID,
-            target: target,
-            forceLegendary: forceLegendary,
-            forceDuo: forceDuo
-        )
+        var intents = pendingBoonRarityIntents ?? .init(acknowledged: .init(
+            target: boonRarityTarget, forceLegendary: boonForceLegendary, forceDuo: boonForceDuo
+        ))
+        intents.enqueue(.init(id: requestID, value: .init(
+            target: target, forceLegendary: forceLegendary, forceDuo: forceDuo
+        )))
+        pendingBoonRarityIntents = intents
         send(
             .setBoonRarity(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo),
             operation: "hades.boonRarityEnabled"
         ) { [weak self] ok in
-            if let self, self.pendingBoonRarityIntent?.requestID == requestID {
-                self.pendingBoonRarityIntent = nil
+            if let self, var intents = self.pendingBoonRarityIntents, intents.settle(requestID) {
+                self.pendingBoonRarityIntents = intents.pending.isEmpty ? nil : intents
             }
             completion?(ok)
         }
@@ -1827,8 +1828,7 @@ private struct PendingGameSpeed: Equatable {
     let requiresTrustedTarget: Bool
 }
 
-private struct PendingBoonRarityIntent: Equatable {
-    let requestID: UUID
+private struct BoonRarityIntent: Equatable {
     let target: String
     let forceLegendary: Bool
     let forceDuo: Bool
