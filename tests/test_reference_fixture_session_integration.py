@@ -337,9 +337,31 @@ guard waitUntil(2.0, { directCompletion != nil && model.enabled == false }) else
 }
 if directCompletion != true { fail("direct session request failed") }
 
+// A desired edit queues behind the request in flight. The toggle shows the
+// newest queued value as pending, never as observed, until its own request settles.
+let queuedTheme = TrainerTheme.standard
+let queuedLocalization = TrainerLocalizationStore(defaults: localizationDefaults)
+func toggleState() -> TrainerFeatureControlState {
+    model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
+        .trainerControlState(using: queuedTheme, localization: queuedLocalization)
+}
 model.setEnabled(true)
+if !model.busy || model.featureUnavailableReason != nil || !toggleState().isInteractive {
+    fail("a desired edit waited for the request in flight")
+}
+model.setEnabled(false)
+model.setEnabled(true)
+let queuedToggle = toggleState()
+if model.enabled || !queuedToggle.isOn || queuedToggle.indicatorColor != queuedTheme.accent
+    || !queuedToggle.helpText.isEmpty {
+    fail("the toggle did not show its newest queued value as pending")
+}
 guard waitUntil(2.0, { model.enabled && !model.busy }) else {
     fail("fixture could not re-enable through session")
+}
+let settledToggle = toggleState()
+if !settledToggle.isOn || settledToggle.indicatorColor != queuedTheme.accent || !model.featureEnabled {
+    fail("the settled toggle did not show the observed value")
 }
 
 let protocolBeforeLanguageChange = model.backendStatus.backendProtocolVersion
@@ -549,13 +571,15 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     ] {
         searchLocalization.language = language
         let items = catalog.search("", searchLocalization)
-        // The profile count and the independent Save Editor entry stay reachable.
-        let availableIDs = ["referenceFixture.search.profiles", "referenceFixture.search.saveEditor"]
+        // The profile count, the queueable toggle and the independent Save
+        // Editor entry stay reachable.
+        let availableIDs = ["referenceFixture.search.profiles", "referenceFixture.search.sampleFeature",
+                            "referenceFixture.search.saveEditor"]
         let controls = items.filter { !availableIDs.contains($0.id) }
         let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
             .trainerControlState(using: .standard, localization: searchLocalization)
-        guard !toggle.isInteractive, toggle.helpText == reason,
-              items.count == 4, controls.count == 2,
+        guard toggle.isInteractive, toggle.helpText != reason,
+              items.count == 4, controls.count == 1,
               items.filter({ availableIDs.contains($0.id) }).allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }),
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
