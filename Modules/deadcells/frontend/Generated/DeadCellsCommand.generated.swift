@@ -27,6 +27,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case liveRefreshShop = "live_refresh_shop"
     case liveRestockShop = "live_restock_shop"
     case liveGearLevel = "live_gear_level"
+    case liveGearQuality = "live_gear_quality"
     case liveReforge = "live_reforge"
     case liveReplaceEquipment = "live_replace_equipment"
 

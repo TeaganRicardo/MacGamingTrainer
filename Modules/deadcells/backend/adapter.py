@@ -218,6 +218,9 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_gear_level' and params.keys() == {'runId', 'slot', 'token', 'level'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.set_gear_level(params['slot'], params['token'], params['level'])
+        elif command == 'live_gear_quality' and params.keys() == {'runId', 'slot', 'token', 'quality'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.set_gear_quality(params['slot'], params['token'], params['quality'])
         elif command == 'live_replace_equipment' and params.keys() == {'runId', 'slot', 'token', 'id', 'level'}:
             observed = self.live.require_observed_run(params['runId'])
             slot, identifier = params['slot'], params['id']
@@ -310,6 +313,8 @@ class DeadCellsAdapter(GameAdapter):
             **item,
             'title': name['title'] if name else '',
             'names': name['names'] if name else {},
+            'quality': item['affixes'].count('QualityUp'),
+            'legendary': 'Legendary' in item['affixes'],
             'affixes': self._affix_choices(item['affixes']),
             'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
         }

@@ -120,6 +120,8 @@
     "deadcells.feature.gearLevel": "Gear Level",
     "deadcells.feature.gearLevel.action": "Apply",
     "deadcells.feature.quality": "Quality",
+    "deadcells.feature.quality.normal": "Normal",
+    "deadcells.feature.quality.legendary": "Legendary",
     "deadcells.feature.quality.action": "Apply",
     "deadcells.feature.makeLegendary": "Make Legendary",
     "deadcells.feature.makeLegendary.action": "Apply",

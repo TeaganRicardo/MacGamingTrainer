@@ -7,6 +7,8 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let title: String
     let names: [String: String]
     let level: Int
+    let quality: Int
+    let legendary: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
 }
@@ -64,6 +66,18 @@ extension DeadCellsModel {
               liveEquipment.contains(item), let runID = liveEquipmentGeneration else { return }
         send(.liveGearLevel(runID: runID, slot: item.slot, token: item.token, level: level),
              operation: DeadCellsPlannedFunctions.gearLevel.titleKey)
+    }
+
+    func canEditLiveGearQuality(_ item: DeadCellsLiveEquipment) -> Bool {
+        item.slot != "amulet" && !item.legendary && (0...3).contains(item.quality)
+            && liveEquipment.contains(item) && unavailableReason(.liveGearQuality) == nil
+    }
+
+    func setLiveGearQuality(_ quality: Int, item: DeadCellsLiveEquipment) {
+        guard (0...3).contains(quality), quality != item.quality,
+              canEditLiveGearQuality(item), let runID = liveEquipmentGeneration else { return }
+        send(.liveGearQuality(runID: runID, slot: item.slot, token: item.token, quality: quality),
+             operation: DeadCellsPlannedFunctions.quality.titleKey)
     }
 
     func liveReplacementChoices(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice] {
@@ -133,6 +147,8 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
+        case "quality":
+            return liveEquipment.contains(where: canEditLiveGearQuality) ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":
             return canEditLiveEquipment ? nil : liveValueUnavailableReason
         case "acquireEquipment":

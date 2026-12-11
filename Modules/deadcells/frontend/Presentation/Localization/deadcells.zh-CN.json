@@ -120,6 +120,8 @@
     "deadcells.feature.gearLevel": "装备等级",
     "deadcells.feature.gearLevel.action": "应用",
     "deadcells.feature.quality": "品质",
+    "deadcells.feature.quality.normal": "普通",
+    "deadcells.feature.quality.legendary": "传奇",
     "deadcells.feature.quality.action": "应用",
     "deadcells.feature.makeLegendary": "变为传奇",
     "deadcells.feature.makeLegendary.action": "应用",

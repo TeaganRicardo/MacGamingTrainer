@@ -50,6 +50,7 @@ from .fields import (
     SCROLL_STATS,
     SESSION_PLACEHOLDER,
     SET_GEAR_LEVEL,
+    SET_GEAR_QUALITY,
     SPAWN_ENEMY,
     SPAWN_EQUIPMENT,
     STATE_REPLY_SECONDS,
@@ -370,6 +371,17 @@ class DeadCellsLiveSession:
         self._require_ready()
         slot_index = EQUIPMENT_SLOTS.index(slot)
         state, _ = self._attempt(SET_GEAR_LEVEL, slot_index, _INT32.pack(level), token)
+        return state
+
+    def set_gear_quality(self, slot, token, quality):
+        self._require_ready()
+        if type(quality) is not int or quality not in range(4) or not isinstance(slot, str) or slot not in REPLACEABLE_SLOTS:
+            raise ValueError("Invalid Dead Cells equipment quality or slot.")
+        if type(token) is not int or not any(
+            item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]
+        ):
+            raise _error("stale_item", "staleItem")
+        state, _ = self._attempt(SET_GEAR_QUALITY, EQUIPMENT_SLOTS.index(slot), _INT32.pack(quality), token)
         return state
 
     def reforge(self, slot, token):

@@ -23,7 +23,12 @@ struct DeadCellsEquipmentSection: View {
                         levelField(id: "equipment.edit.level", reason: reason(planned.gearLevel))
                     }
                 }
-                editChoice(planned.quality, labelKey: planned.quality.titleKey)
+                if let item {
+                    DeadCellsGearQualityRow(model: model, item: item)
+                        .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))
+                } else {
+                    editChoice(planned.quality, labelKey: planned.quality.titleKey)
+                }
                 DeadCellsPlannedActionRow(model: model, function: planned.makeLegendary)
                 if let item {
                     DeadCellsEquipmentModifierRow(model: model, item: item)
@@ -165,6 +170,61 @@ struct DeadCellsEquipmentSection: View {
 
     private func reason(_ function: DeadCellsPlannedFunction) -> String { localization.string(function.reason) }
     private func text(_ key: String) -> String { localization.string(key) }
+}
+
+private struct DeadCellsGearQualityRow: View {
+    let model: DeadCellsModel
+    let item: DeadCellsLiveEquipment
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft: Int?
+
+    var body: some View {
+        let function = DeadCellsPlannedFunctions.quality
+        let title = localization.string(function.titleKey)
+        let editable = model.canEditLiveGearQuality(item)
+        let selected = draft ?? item.quality
+        TrainerLabeledControlRow(
+            title: title, icon: function.icon, tint: editable ? theme.accent : theme.inactive,
+            emphasized: false, layout: .pickerAction
+        ) {
+            if editable {
+                TrainerNestedPopupButton(
+                    title: TrainerPopupLabel(primary: qualityTitle(selected)),
+                    entries: (0...3).map { grade in
+                        .item(id: String(grade), label: TrainerPopupLabel(primary: qualityTitle(grade)),
+                              enabled: true, selected: grade == selected)
+                    },
+                    accessibilityLabel: title,
+                    accessibilityIdentifier: "deadcells.equipment.edit.quality"
+                ) { value in draft = Int(value) }
+                .trainerPicker(.rowAction)
+            } else {
+                Text(item.legendary ? localization.string("deadcells.feature.quality.legendary")
+                     : qualityTitle(item.quality))
+            }
+            TrainerShortcutBadgeSlot(text: nil)
+            TrainerSecondaryActionButton(
+                title: localization.string(function.titleKey + ".action"),
+                enabled: editable && selected != item.quality,
+                accessibilityLabel: title
+            ) {
+                model.setLiveGearQuality(selected, item: item)
+                draft = nil
+            }
+            .accessibilityIdentifier("deadcells.quality.action")
+        }
+    }
+
+    private func qualityTitle(_ quality: Int) -> String {
+        switch quality {
+        case 0: localization.string("deadcells.feature.quality.normal")
+        case 1: "+"
+        case 2: "++"
+        case 3: "S"
+        default: "—"
+        }
+    }
 }
 
 /// The existing Apply button writes only an explicit, changed draft.
