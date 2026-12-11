@@ -894,12 +894,14 @@ class LiveUpdate:
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
         progression = {
             "bossStemCells": self.call(222, user),  # User.br_numGot, not the active difficulty.
-            "forgeInvestedPlus": self.call(5578, profile, self.constant(0)),
-            "forgeInvestedPlusPlus": self.call(5578, profile, self.constant(1)),
-            "forgeInvestedS": self.call(5578, profile, self.constant(2)),
             "recyclingLevel": self.call(5567, profile),  # ItemMetaManager.getRecycleCount
             "goldReservesLevel": self.call(5565, profile),  # ItemMetaManager.getMetaMoneyCount
         }
+        # ForgeLegendary iterates native tier IDs 1 (+), 2 (++), and 3 (S).
+        for tier, quality in enumerate(("Plus", "PlusPlus", "S"), start=1):
+            cells = self.register(3)
+            self.emit("ToInt", dst=cells, src=self.call(5578, profile, self.constant(tier)))
+            progression[f"forgeInvested{quality}"] = cells
         for field in FIELDS:
             if field.name in progression:
                 observed = self.as_string(progression[field.name])
