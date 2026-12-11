@@ -34,7 +34,7 @@ struct DeadCellsEquipmentSection: View {
                 DeadCellsPlannedActionRow(model: model, function: planned.reforge)
             }
             .trainerGroupedRows()
-            replacementPanel
+            replacementPanel(item)
             VStack(spacing: 1) {
                 editChoice(planned.wearOutfit, labelKey: planned.wearOutfit.titleKey)
                 editChoice(planned.wearHead, labelKey: planned.wearHead.titleKey)
@@ -115,10 +115,9 @@ struct DeadCellsEquipmentSection: View {
         }
     }
 
-    private var replacementPanel: some View {
-        let planned = DeadCellsPlannedFunctions.self
-        let function = planned.acquireEquipment
-        let detail = reason(function)
+    private func replacementPanel(_ item: DeadCellsLiveEquipment?) -> some View {
+        let function = DeadCellsPlannedFunctions.acquireEquipment
+        let target = item.map { EquippedTarget(run: model.liveEquipmentGeneration, slot: $0.slot, token: $0.token) }
         return TrainerAcquisitionPanel(
             title: text(function.titleKey), icon: function.icon, search: $model.equipmentSearch,
             searchPlaceholder: text("deadcells.feature.acquireEquipment.search"),
@@ -126,39 +125,10 @@ struct DeadCellsEquipmentSection: View {
         ) {
             EmptyView()
         } rows: {
-            VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-                TrainerEmptyState(text: text("deadcells.feature.acquireEquipment.empty"))
-                    .help(detail)
-                VStack(spacing: 1) {
-                    replacementRow(planned.gearLevel.titleKey, icon: planned.gearLevel.icon, detail: detail) {
-                        levelField(id: "acquireEquipment.level", reason: detail)
-                    }
-                    replacementRow(planned.quality.titleKey, icon: planned.quality.icon, detail: detail) {
-                        DeadCellsPlannedPicker(labelKey: planned.quality.titleKey,
-                            identifier: "acquireEquipment.quality", role: .rowValue, reason: detail, emptyTitle: "—")
-                    }
-                    replacementRow("deadcells.feature.modifier", icon: planned.setModifier.icon, detail: detail) {
-                        DeadCellsPlannedPicker(labelKey: "deadcells.feature.modifier",
-                            identifier: "acquireEquipment.modifier", role: .rowValue, reason: detail, emptyTitle: "—")
-                    }
-                    replacementRow("deadcells.feature.equipment.replaceIn", icon: function.icon, detail: detail) {
-                        Text(slotTitle).foregroundStyle(.secondary)
-                        TrainerSecondaryActionButton(
-                            title: text("deadcells.feature.equipment.replace"), enabled: false,
-                            helpText: detail, accessibilityLabel: text(function.titleKey)
-                        ) {}
-                    }
-                }
-                .trainerGroupedRows()
-            }
+            DeadCellsEquipmentReplacementRows(model: model, item: item, slotTitle: slotTitle, currentName: item.map(itemName))
+                .id(target)
         }
-    }
-
-    private func replacementRow<Control: View>(
-        _ key: String, icon: String, detail: String, @ViewBuilder control: () -> Control
-    ) -> some View {
-        TrainerLabeledControlRow(title: text(key), icon: icon, tint: theme.inactive,
-                                 emphasized: false, helpText: detail, controls: control)
+        .onChange(of: target) { _, _ in model.equipmentSearch = "" }
     }
 
     private func editChoice(_ function: DeadCellsPlannedFunction, labelKey: String) -> some View {
@@ -223,13 +193,13 @@ private struct DeadCellsGearLevelRow: View {
     }
 
     private var editedLevel: Int? {
-        guard let draft, let level = parse(draft), level != item.level else { return nil }
+        guard let draft, let level = parseEquipmentLevel(draft), level != item.level else { return nil }
         return level
     }
 
     private func complete(_ completion: TrainerTextField.Completion) -> String {
         guard completion.changed else { return completion.text }
-        guard let level = parse(completion.text) else {
+        guard let level = parseEquipmentLevel(completion.text) else {
             return completion.rejected(
                 message: localization.string("deadcells.error.invalidValue"),
                 restoring: String(item.level)
@@ -238,11 +208,153 @@ private struct DeadCellsGearLevelRow: View {
         return String(level)
     }
 
-    private func parse(_ text: String) -> Int? {
-        guard let level = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1 ... 50).contains(level) else { return nil }
-        return level
+}
+
+private func parseEquipmentLevel(_ text: String) -> Int? {
+    guard let level = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+          (1 ... 50).contains(level) else { return nil }
+    return level
+}
+
+private struct DeadCellsEquipmentReplacementRows: View {
+    let model: DeadCellsModel
+    let item: DeadCellsLiveEquipment?
+    let slotTitle: String
+    let currentName: String?
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var selection: String?
+    @State private var levelDraft: String?
+
+    var body: some View {
+        let planned = DeadCellsPlannedFunctions.self
+        let available = item.map(model.liveReplacementChoices) ?? []
+        let choices = matching(available)
+        let chosen = available.first { $0.id == selection }
+        let level = parseEquipmentLevel(levelDraft ?? initialLevel)
+        let canReplace = chosen != nil && level != nil && model.canEditLiveEquipment
+        let reason = if item == nil || item?.slot == "amulet" {
+            text("deadcells.feature.acquireEquipment.destinationUnavailable")
+        } else if available.isEmpty {
+            text("deadcells.feature.acquireEquipment.empty")
+        } else {
+            ""
+        }
+        VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+            if available.isEmpty {
+                TrainerEmptyState(text: reason)
+            } else if choices.isEmpty {
+                TrainerEmptyState(text: text("host.resource.noMatches"))
+            }
+            VStack(spacing: 1) {
+                row("deadcells.feature.acquireEquipment.item", icon: planned.acquireEquipment.icon,
+                    enabled: !choices.isEmpty, help: reason) {
+                    itemPicker(choices, chosen: chosen)
+                }
+                row(planned.gearLevel.titleKey, icon: planned.gearLevel.icon, enabled: !available.isEmpty, help: reason) {
+                    TrainerNumberField(
+                        text: Binding(get: { levelDraft ?? initialLevel }, set: { levelDraft = $0 }),
+                        placeholder: "—",
+                        accessibilityLabel: text(planned.gearLevel.titleKey),
+                        accessibilityIdentifier: "deadcells.acquireEquipment.level",
+                        width: theme.inlineFieldWidth,
+                        enabled: !available.isEmpty,
+                        onCommit: validateLevel
+                    )
+                }
+                row(planned.quality.titleKey, icon: planned.quality.icon, help: localization.string(planned.quality.reason)) {
+                    plannedPicker(planned.quality.titleKey, id: "acquireEquipment.quality", function: planned.quality)
+                }
+                row("deadcells.feature.modifier", icon: planned.setModifier.icon,
+                    help: localization.string(planned.setModifier.reason)) {
+                    plannedPicker("deadcells.feature.modifier", id: "acquireEquipment.modifier", function: planned.setModifier)
+                }
+                row("deadcells.feature.equipment.replaceIn", icon: planned.acquireEquipment.icon,
+                    enabled: canReplace, help: reason) {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(slotTitle)
+                        if let currentName, !currentName.isEmpty {
+                            Text(currentName).foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.trailing)
+                    TrainerSecondaryActionButton(
+                        title: text("deadcells.feature.equipment.replace"),
+                        enabled: canReplace,
+                        accessibilityLabel: text(planned.acquireEquipment.titleKey),
+                        role: .destructive
+                    ) {
+                        guard model.canEditLiveEquipment, let item, let chosen, let level else { return }
+                        model.replaceLiveEquipment(chosen.id, level: level, item: item)
+                    }
+                    .accessibilityIdentifier("deadcells.acquireEquipment.action")
+                }
+            }
+            .trainerGroupedRows()
+        }
+        .onChange(of: available.map(\.id)) { _, ids in
+            if let selection, !ids.contains(selection) { self.selection = nil }
+        }
     }
+
+    private var initialLevel: String {
+        guard let level = item?.level, (1 ... 50).contains(level) else { return "" }
+        return String(level)
+    }
+
+    private func validateLevel(_ completion: TrainerTextField.Completion) -> String {
+        guard completion.changed else { return completion.text }
+        guard let level = parseEquipmentLevel(completion.text) else {
+            return completion.rejected(message: text("deadcells.error.invalidValue"), restoring: initialLevel)
+        }
+        return String(level)
+    }
+
+    private func matching(_ available: [DeadCellsLiveChoice]) -> [DeadCellsLiveChoice] {
+        let query = model.equipmentSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let locale = Locale(identifier: localization.language.rawValue)
+        return available.filter { item in
+            query.isEmpty || ([item.title] + (item.names.map { Array($0.values) } ?? []))
+                .contains { $0.localizedStandardContains(query) }
+        }
+        .sorted { first, second in
+            let order = name(first).compare(name(second), options: [.caseInsensitive, .numeric], locale: locale)
+            return order == .orderedSame ? first.id < second.id : order == .orderedAscending
+        }
+    }
+
+    private func itemPicker(_ choices: [DeadCellsLiveChoice], chosen: DeadCellsLiveChoice?) -> some View {
+        TrainerNestedPopupButton(
+            title: TrainerPopupLabel(primary: chosen.map(name) ?? text("deadcells.feature.acquireEquipment.chooseItem")),
+            entries: choices.map { choice in
+                .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)), enabled: true, selected: choice.id == selection)
+            },
+            accessibilityLabel: text("deadcells.feature.acquireEquipment.item"),
+            accessibilityIdentifier: "deadcells.acquireEquipment.item"
+        ) { selection = $0 }
+        .trainerPicker(.rowValue, state: choices.isEmpty ? .unavailable : .interactive)
+    }
+
+    private func plannedPicker(_ key: String, id: String, function: DeadCellsPlannedFunction) -> some View {
+        DeadCellsPlannedPicker(
+            labelKey: key, identifier: id, role: .rowValue, reason: localization.string(function.reason), emptyTitle: "—"
+        )
+    }
+
+    private func row<Control: View>(
+        _ key: String, icon: String, enabled: Bool = false, help: String, @ViewBuilder controls: () -> Control
+    ) -> some View {
+        TrainerLabeledControlRow(
+            title: text(key), icon: icon, tint: enabled ? theme.accent : theme.inactive,
+            emphasized: false, helpText: help, controls: controls
+        )
+    }
+
+    private func name(_ choice: DeadCellsLiveChoice) -> String {
+        choice.names?[localization.language.rawValue] ?? choice.title
+    }
+
+    private func text(_ key: String) -> String { localization.string(key) }
 }
 
 private struct DeadCellsEquipmentModifierRow: View {
