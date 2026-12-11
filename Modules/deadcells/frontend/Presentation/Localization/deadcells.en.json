@@ -323,7 +323,7 @@
     "deadcells.feature.equipment.addModifier": "Add",
     "deadcells.feature.equipment.removeModifier": "Remove",
     "deadcells.feature.equipment.loadModifiers": "Check compatibility",
-    "deadcells.live.shopUnavailable": "Focus the shop’s available reroll device with enough gold.",
-    "deadcells.feature.refreshShop.help": "Use the focused shop reroll device. The game charges its normal price."
+    "deadcells.live.shopUnavailable": "Focus an available shop reroll device.",
+    "deadcells.feature.refreshShop.help": "Reroll at the focused shop device, using one of its remaining uses."
   }
 }
