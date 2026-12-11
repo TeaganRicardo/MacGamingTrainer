@@ -57,11 +57,12 @@ PROGRESSION_FIELDS = (
     integer('progression', 'goldReservesLevel', 5),
 )
 
-VINE_RUNE_STATE = (
+PERMANENT_RUNES = ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
+RUNE_STATUS_KEYS = ("available", "owned", "active")
+RUNE_STATE = (
     integer('progression', 'runeProfileGeneration', 2_147_483_647),
-    RuntimeField('progression', 'vineRuneAvailable', 'boolean'),
-    RuntimeField('progression', 'vineRuneOwned', 'boolean'),
-    RuntimeField('progression', 'vineRuneActive', 'boolean'),
+    *(RuntimeField('progression', f'{rune}.{key}', 'boolean')
+      for rune in PERMANENT_RUNES for key in RUNE_STATUS_KEYS),
 )
 
 # Ordering and numerical bounds are part of the existing versioned overlay.
@@ -94,7 +95,7 @@ FIELDS = (
     RuntimeField('resources', 'infiniteCells', 'boolean'),
     RuntimeField('combat', 'infiniteAmmo', 'boolean'),
     *PROGRESSION_FIELDS,
-    *VINE_RUNE_STATE,
+    *RUNE_STATE,
 )
 
 _EFFECT_OPERATIONS = {
@@ -113,7 +114,7 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field not in (*PROGRESSION_FIELDS, *VINE_RUNE_STATE) and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
+    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE) and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
@@ -147,4 +148,4 @@ REPLACEABLE_SLOTS = frozenset({"weapon1", "weapon2", "skill1", "skill2", "backpa
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100
 
-GRANT_VINE_RUNE = 135
+GRANT_RUNE = 135

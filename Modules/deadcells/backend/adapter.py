@@ -196,8 +196,11 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_reset_mutations' and params.keys() == {'runId'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.reset_mutations()
-        elif command == 'live_grant_vine' and params.keys() == {'runId', 'profileGeneration'}:
-            state = self.live.grant_vine_rune(params['runId'], params['profileGeneration'])
+        elif command == 'live_grant_rune' and params.keys() == {'runId', 'profileGeneration', 'runeId'}:
+            rune = params['runeId']
+            if not isinstance(rune, str) or rune not in self._live_catalog.get('items', {}):
+                raise _invalid_value()
+            state = self.live.grant_rune(params['runId'], params['profileGeneration'], rune)
         elif command == 'live_affix':
             state = self._live_affix(params)
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
@@ -250,8 +253,10 @@ class DeadCellsAdapter(GameAdapter):
             state['mutationChoices'] = [item for item in known_mutations.values() if item['canAdd']]
             state['activeMutations'] = [known_mutations[key] for key in state['mutations'] if key in known_mutations]
             state['equipment'] = [self._decorate_equipment(item) for item in state['loadout']]
-            if vine := state.get('vineRune'):
-                vine['choice'] = self._live_catalog.get('items', {}).get('LadderKey')
+            if progression := state.get('permanentRunes'):
+                item_choices = self._live_catalog.get('items', {})
+                for rune in progression['grants']:
+                    rune['choice'] = item_choices.get(rune['id'])
             state['replacementChoices'] = [
                 {k: item[k] for k in ('id', 'title', 'names', 'category')}
                 for item in self._live_catalog.get('equipment', {}).values()

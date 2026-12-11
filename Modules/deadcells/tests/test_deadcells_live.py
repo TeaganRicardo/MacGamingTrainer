@@ -24,7 +24,7 @@ from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_VINE_RUNE, RESTOCK_SHOP,
+    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, RESTOCK_SHOP,
 )
 
 
@@ -41,10 +41,10 @@ class GameFixture:
         self.confirm_immunity = True
         self.mutations = []
         self.profile_generation = 41
-        self.vine_owned = False
-        self.vine_active = False
-        self.confirm_vine_inventory = True
-        self.vine_grants = []
+        self.owned_runes = set()
+        self.active_runes = set()
+        self.confirm_rune_inventory = True
+        self.rune_grants = []
         self.progression = dict(bossStemCells=4, forgeInvestedPlus=88, forgeInvestedPlusPlus=26,
                                 forgeInvestedS=7, recyclingLevel=2, goldReservesLevel=3)
         self.scene = 35
@@ -154,16 +154,19 @@ class GameFixture:
                             outcome = "ok"
                         else:
                             outcome = self.replace_outcome
-                    elif operation == GRANT_VINE_RUNE:
+                    elif operation == GRANT_RUNE:
                         if target != self.profile_generation:
                             outcome = "stale_profile"
-                        elif self.vine_owned or self.vine_active:
-                            outcome = "blocked"
                         else:
-                            self.vine_grants.append((requested_run, target))
-                            self.vine_owned = True
-                            self.vine_active = self.confirm_vine_inventory
-                            outcome = "ok"
+                            rune = PERMANENT_RUNES[value]
+                            if rune in self.owned_runes or rune in self.active_runes:
+                                outcome = "blocked"
+                            else:
+                                self.rune_grants.append((requested_run, target, rune))
+                                self.owned_runes.add(rune)
+                                if self.confirm_rune_inventory:
+                                    self.active_runes.add(rune)
+                                outcome = "ok"
                     elif operation == RESTOCK_SHOP:
                         if target != self.scene:
                             outcome = "stale_scene"
@@ -183,6 +186,14 @@ class GameFixture:
                         outcome = "stale_scene"
                         if target == self.scene:
                             outcome, detail = "ok", identifier
+                rune_fields = {
+                    f"{rune}.{key}": active
+                    for rune in PERMANENT_RUNES
+                    for key, active in (
+                        ("owned", rune in self.owned_runes), ("active", rune in self.active_runes),
+                        ("available", rune not in (self.owned_runes | self.active_runes)),
+                    )
+                }
                 observations = [
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
@@ -190,9 +201,7 @@ class GameFixture:
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.progression[field.name]) if field.name in self.progression else
                     str(self.profile_generation) if field.name == "runeProfileGeneration" else
-                    str(not (self.vine_owned or self.vine_active)).lower() if field.name == "vineRuneAvailable" else
-                    str(self.vine_owned).lower() if field.name == "vineRuneOwned" else
-                    str(self.vine_active).lower() if field.name == "vineRuneActive" else
+                    str(rune_fields[field.name]).lower() if field.name in rune_fields else
                     str(self.flasks) if field.name == "healings" else
                     str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
                     str(self.no_knockback).lower() if field.name == "noKnockback" else
@@ -688,47 +697,59 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert game.operations[-1] == (DISABLE_EFFECTS, 0)
 
 
-    def test_vine_rune_grant_requires_the_current_loaded_profile_and_is_not_a_toggle(self):
+    def test_rune_grant_requires_current_profile_and_changes_only_the_selected_rune(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
             session.directory = root
             session.process = game = GameFixture(root)
-            assert session.state()["vineRune"] == {
-                "profileGeneration": 41, "available": True, "owned": False, "active": False,
-            }
+            runes = session.state()["permanentRunes"]
+            assert runes["profileGeneration"] == 41
+            assert [rune["id"] for rune in runes["grants"]] == list(PERMANENT_RUNES)
+            assert all(rune["available"] for rune in runes["grants"])
             # A different save can have the same run ID in the same game process.
             game.profile_generation = 42
             with self.assertRaises(AdapterError) as stale:
-                session.grant_vine_rune(12, 41)
+                session.grant_rune(12, 41, "LadderKey")
             assert stale.exception.code == "stale_profile"
-            assert not game.vine_grants
+            assert not game.rune_grants
 
-            state = session.grant_vine_rune(12, 42)
-            assert state["vineRune"] == {
-                "profileGeneration": 42, "available": False, "owned": True, "active": True,
-            }
-            assert game.vine_grants == [(12, 42)]
+            for ordinal, selected in ((2, "BreakableGroundKey"), (0, "LadderKey"),
+                                      (3, "WallJumpKey"), (1, "TeleportKey")):
+                before = session.observed["permanentRunes"]
+                state = session.grant_rune(12, 42, selected)
+                runes = state["permanentRunes"]
+                assert runes["profileGeneration"] == 42
+                assert game.operations[-1] == (GRANT_RUNE, ordinal)
+                assert runes["grants"][ordinal] == {
+                    "id": selected, "available": False, "owned": True, "active": True,
+                }
+                assert [entry for entry in runes["grants"] if entry["id"] != selected] == [
+                    entry for entry in before["grants"] if entry["id"] != selected
+                ]
+
             operations = len(game.operations)
             with self.assertRaises(AdapterError) as duplicate:
-                session.grant_vine_rune(12, 42)
+                session.grant_rune(12, 42, "TeleportKey")
             assert duplicate.exception.code == "blocked"
+            with self.assertRaises(ValueError):
+                session.grant_rune(12, 42, "BossRune1")
             assert len(game.operations) == operations
 
-    def test_vine_rune_grant_requires_both_permanent_and_current_run_readback(self):
+    def test_rune_grant_requires_both_permanent_and_current_run_readback(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
             session.directory = root
             session.process = game = GameFixture(root)
-            game.confirm_vine_inventory = False
+            game.confirm_rune_inventory = False
             session.state()
             with self.assertRaises(AdapterError) as uncertain:
-                session.grant_vine_rune(12, 41)
+                session.grant_rune(12, 41, "TeleportKey")
             assert uncertain.exception.code == "outcome_unknown"
             with self.assertRaises(AdapterError):
-                session.grant_vine_rune(12, 41)
-            assert game.vine_grants == [(12, 41)]
+                session.grant_rune(12, 41, "TeleportKey")
+            assert game.rune_grants == [(12, 41, "TeleportKey")]
 
     def test_permanent_progress_reports_only_loaded_profile_values(self):
         with tempfile.TemporaryDirectory() as directory:
