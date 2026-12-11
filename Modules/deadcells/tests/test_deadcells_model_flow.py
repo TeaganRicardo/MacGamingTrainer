@@ -70,7 +70,9 @@ if !search.search("Gold", localization).contains(where: { $0.id == "deadcells.se
 let liveRunActions: Set = [
     DeadCellsPlannedFunctions.freezeTimer.id, DeadCellsPlannedFunctions.liftCurse.id,
     DeadCellsPlannedFunctions.clearMalaise.id,
-    DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.teleportToExit.id,
+    DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
+    DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
+    DeadCellsPlannedFunctions.teleportToExit.id,
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
@@ -136,7 +138,7 @@ model.saveProfile("Speedrun") { saved = $0 }
 wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
-    keyCode: 0, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "A"
+    keyCode: 3, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F"
 )
 if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { fail("the shortcut was not set") }
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }
