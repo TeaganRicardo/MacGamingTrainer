@@ -31,7 +31,24 @@ struct DeadCellsEquipmentSection: View {
                 } else {
                     editChoice(planned.setModifier, labelKey: "deadcells.feature.modifier")
                 }
-                DeadCellsPlannedActionRow(model: model, function: planned.reforge)
+                if let item, item.slot != "amulet" {
+                    TrainerLabeledControlRow(
+                        title: text(planned.reforge.titleKey), icon: planned.reforge.icon,
+                        tint: theme.accent, emphasized: false,
+                        helpText: text("deadcells.feature.reforge.help")
+                    ) {
+                        TrainerSecondaryActionButton(
+                            title: text("deadcells.feature.reforge.action"),
+                            enabled: model.canReforgeLiveEquipment(item),
+                            helpText: text("deadcells.feature.reforge.help"),
+                            accessibilityLabel: text(planned.reforge.titleKey)
+                        ) {
+                            model.reforgeLiveEquipment(item)
+                        }
+                    }
+                } else {
+                    DeadCellsPlannedActionRow(model: model, function: planned.reforge)
+                }
             }
             .trainerGroupedRows()
             replacementPanel(item)

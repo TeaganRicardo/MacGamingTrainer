@@ -34,6 +34,7 @@ from .fields import (
     GEAR_LEVEL_MAX,
     GEAR_LEVEL_MIN,
     REFILL_FLASKS,
+    REFORGE_AFFIXES,
     REFRESH_SHOP,
     REMOVE_AFFIX,
     REMOVE_MUTATION,
@@ -327,6 +328,15 @@ class DeadCellsLiveSession:
         slot_index = EQUIPMENT_SLOTS.index(slot)
         state, _ = self._attempt(SET_GEAR_LEVEL, slot_index, _INT32.pack(level), token)
         return state
+
+    def reforge(self, slot, token):
+        self._require_ready()
+        if not isinstance(slot, str) or slot not in REPLACEABLE_SLOTS or type(token) is not int:
+            raise ValueError("Invalid occupied Dead Cells forge slot.")
+        if not any(item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]):
+            raise _error("stale_item", "staleItem")
+        result, _ = self._attempt(REFORGE_AFFIXES, EQUIPMENT_SLOTS.index(slot), b"", token)
+        return result
 
     def affix(self, action, slot, token, identifier=None, choices=()):
         self._require_ready()

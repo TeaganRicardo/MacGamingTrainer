@@ -80,6 +80,16 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
     }
 
+    func canReforgeLiveEquipment(_ item: DeadCellsLiveEquipment) -> Bool {
+        liveReady && item.slot != "amulet" && liveEquipment.contains(item) && unavailableReason(.liveReforge) == nil
+    }
+
+    func reforgeLiveEquipment(_ item: DeadCellsLiveEquipment) {
+        guard canReforgeLiveEquipment(item), let runID = liveEquipmentGeneration else { return }
+        send(.liveReforge(runID: runID, slot: item.slot, token: item.token),
+             operation: DeadCellsPlannedFunctions.reforge.titleKey)
+    }
+
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
@@ -101,6 +111,8 @@ extension DeadCellsModel {
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
+        case "reforge":
+            return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":
             return canEditLiveEquipment ? nil : liveValueUnavailableReason
         case "acquireEquipment":

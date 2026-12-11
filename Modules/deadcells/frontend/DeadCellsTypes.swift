@@ -34,6 +34,7 @@ enum DeadCellsRequest {
     case liveRefillFlasks(runID: Int)
     case liveRefreshShop(runID: Int, sceneID: Int)
     case liveGearLevel(runID: Int, slot: String, token: Int, level: Int)
+    case liveReforge(runID: Int, slot: String, token: Int)
     case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int)
     case liveMutation(action: String, runID: Int, id: String)
     case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
@@ -59,6 +60,7 @@ enum DeadCellsRequest {
         case .liveRefillFlasks: .liveRefillFlasks
         case .liveRefreshShop: .liveRefreshShop
         case .liveGearLevel: .liveGearLevel
+        case .liveReforge: .liveReforge
         case .liveReplaceEquipment: .liveReplaceEquipment
         case .liveMutation: .liveMutation
         case .liveAffix: .liveAffix
@@ -100,6 +102,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "slot": slot, "token": token, "level": level]
         case .liveReplaceEquipment(let runID, let slot, let token, let id, let level):
             return ["runId": runID, "slot": slot, "token": token, "id": id, "level": level]
+        case .liveReforge(let runID, let slot, let token):
+            return ["runId": runID, "slot": slot, "token": token]
         case .workshopCatalog(let source):
             return ["source": source.path]
         case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:

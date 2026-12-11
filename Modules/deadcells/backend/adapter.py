@@ -195,6 +195,9 @@ class DeadCellsAdapter(GameAdapter):
             state = self._live_mutation(params)
         elif command == 'live_affix':
             state = self._live_affix(params)
+        elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.reforge(params['slot'], params['token'])
         elif command == 'live_add_scroll' and params.keys() == {'runId', 'stat'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.add_scroll(params['stat'])
