@@ -100,6 +100,7 @@ FIELDS = (
     integer('world', 'blueprintDropChance', 100, -1),
     integer('world', 'scrollFragments', 2_147_483_647),
     integer('world', 'activeBossCells', 5),
+    RuntimeField('world', 'freeMovement', 'boolean'),
 )
 
 _EFFECT_OPERATIONS = {
@@ -115,6 +116,7 @@ _EFFECT_OPERATIONS = {
     'infiniteGold': 136,
     'infiniteCells': 137,
     'blueprintDropChance': 143,
+    'freeMovement': 144,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)

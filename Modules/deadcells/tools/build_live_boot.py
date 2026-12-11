@@ -20,6 +20,7 @@ from blueprint_drop import install_blueprint_drop
 from bow_recovery import install_bow_recovery
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
+from free_movement import install_free_movement
 from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, SHOP_PURCHASE_TYPES, install_free_shop_purchases
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
@@ -69,6 +70,7 @@ class LiveUpdate:
         self.health_lock = self.new_global(7)
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
+        self.free_movement = self.new_global(7)
         self.speed_percent = self.new_global(3)
         self.invincible = self.new_global(7)
         self.no_skill_cooldown = self.new_global(7)
@@ -83,7 +85,7 @@ class LiveUpdate:
         self.free_shop_purchases = self.new_global(7)
         self.blueprint_drop_chance = self.new_global(3)
         self.feature_flags = {
-            "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
+            "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
             "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
             "infiniteAmmo": self.infinite_ammo, "infiniteGold": self.free_shop_purchases,
@@ -1492,6 +1494,7 @@ def recipe(source: bytes) -> list[list]:
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
+    function_indices.extend(install_free_movement(code, update.encode, update.free_movement))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
     function_indices.extend(install_blueprint_drop(code, update.encode, update.blueprint_drop_chance, tIndex))

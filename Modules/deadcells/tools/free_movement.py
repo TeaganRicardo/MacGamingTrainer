@@ -1,6 +1,5 @@
 """Pinned Dead Cells flight: steer through stock physics, not around it."""
 
-FREE_MOVEMENT_ACTION = 144
 _HERO_UPDATE = 2155
 _ENTITY_UPDATE = 950
 _POSITION_UPDATE = 949

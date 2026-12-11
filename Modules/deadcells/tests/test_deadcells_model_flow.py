@@ -4,12 +4,12 @@ The player can set desired values and profiles, use the save and Workshop tools,
 and browse the workbench while live actions and observations are disconnected.
 """
 
-MGT_PLATFORM = "macos"
-
 import os
 from pathlib import Path
 import sys
 import tempfile
+
+MGT_PLATFORM = "macos"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
@@ -77,7 +77,7 @@ let liveRunActions: Set = [
 let prelaunchToggles: Set<String> = [
     "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
     "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
-    "blueprintDropChance",
+    "blueprintDropChance", "freeMovement",
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
@@ -136,6 +136,10 @@ if health != desiredOnly { fail("Infinite Health presentation is \(health)") }
 
 model.toggleLiveFeature("infiniteGold")
 wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
+guard let movementShortcut = model.runShortcutText("freeMovement"),
+      movementShortcut != model.runShortcutText("noKnockback") else { fail("Free Movement is missing its own Run Actions shortcut") }
+model.toggleLiveFeature("freeMovement")
+wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePresentation("freeMovement") == desiredOnly && !model.busy }
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
 
@@ -159,10 +163,14 @@ let changedSpeedDown = HotkeyChord(
 if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { fail("the shortcut was not set") }
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }
 model.disableAll()
-wait("Disable All did not reset") { !model.infiniteHealth && model.acknowledgedGameSpeed == 1.0 && !model.busy }
+wait("Disable All did not reset") {
+    !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
+        && model.acknowledgedGameSpeed == 1.0 && !model.busy
+}
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
+        && model.liveTogglePresentation("freeMovement") == desiredOnly
         && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }

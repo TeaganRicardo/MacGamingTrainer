@@ -145,12 +145,15 @@ class GameFixture:
                         outcome = "ok"
                     if operation == EDITABLE["blueprintDropChance"][0]:
                         self.preferences["blueprintDropChance"] = str(value)
+                    if operation == EDITABLE["freeMovement"][0]:
+                        self.preferences["freeMovement"] = str(bool(value)).lower()
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
                             self.immune_malaise = bool(value)
                         outcome = "ok"
                     if operation == DISABLE_EFFECTS:
                         self.immune_malaise = False
+                        self.preferences.clear()
                     if operation == ADD_SCROLL:
                         assert value == target == 0 and not payload
                         if self.can_open_scroll and not self.scroll_open:
@@ -1154,12 +1157,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter._live = session
             adapter._live_catalog = {}
             adapter.desired = dict(DESIRED_DEFAULTS)
-            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime"):
+            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
             adapter.dispatch("set_desired", {"feature": "blueprintDropChance", "value": 20}, None)
             self.assertEqual(game.operations, [])
-            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime"}
+            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
             state = adapter._dispatch_live("live_state", {})["live"]
             observed = {row["id"]: row["value"] for row in state["rows"]}
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
@@ -1168,6 +1171,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
             self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
+            for enabled in (False, True):
+                reply = session.change("freeMovement", enabled)
+                self.assertIs(next(row["value"] for row in reply["rows"] if row["id"] == "freeMovement"), enabled)
+                self.assertEqual(game.operations[-1], (144, int(enabled)))
+            disabled = session.disable_effects()
+            self.assertIs(next(row["value"] for row in disabled["rows"] if row["id"] == "freeMovement"), False)
 
     def test_diagnostics_use_the_owned_runtime_without_issuing_a_request(self):
         from types import SimpleNamespace

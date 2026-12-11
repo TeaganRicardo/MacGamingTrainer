@@ -264,6 +264,7 @@
     "deadcells.blueprintChance.reset": "Restore Stock",
     "deadcells.blueprintChance.help": "The next newly generated biome uses this chance for one optional non-outfit blueprint from ordinary enemies. Guaranteed drops are unchanged.",
     "deadcells.blueprintChance.invalid": "Enter a whole percent from 0 to 100.",
+    "deadcells.field.freeMovement": "Free Movement",
     "deadcells.field.areaKills": "Enemies Defeated in This Area",
     "deadcells.field.gameTimeS": "Run time in seconds",
     "deadcells.field.stopGameTime": "Freeze Run Timer",
