@@ -76,8 +76,13 @@ def discoverable_blueprint_ids(rows: dict) -> set[str]:
     # skin.head marks a body outfit's built-in head graphics; wearable heads
     # separately use item group 14 and the customHead sheet.
     excluded = {
-        "AutoUnlocked", "Deprecated", "DualWeaponBase", "DualWeaponOffhand", "FlawlessBlueprint",
-        "NeedManualUnlock", "UnlockInPublicEvent",
+        "AutoUnlocked",
+        "Deprecated",
+        "DualWeaponBase",
+        "DualWeaponOffhand",
+        "FlawlessBlueprint",
+        "NeedManualUnlock",
+        "UnlockInPublicEvent",
     }
     return {
         item["id"]
@@ -85,8 +90,11 @@ def discoverable_blueprint_ids(rows: dict) -> set[str]:
         if item.get("id") in DISCOVERABLE_BLUEPRINTS
         and item["id"] in sources
         and (
-            item["id"] in DISCOVERABLE_GEAR_BLUEPRINTS and item.get("group") in (4, 5, 6)
-            or item["id"] in DISCOVERABLE_OUTFIT_BLUEPRINTS and item.get("group") == 13 and item["id"] in body_skins
+            item["id"] in DISCOVERABLE_GEAR_BLUEPRINTS
+            and item.get("group") in (4, 5, 6)
+            or item["id"] in DISCOVERABLE_OUTFIT_BLUEPRINTS
+            and item.get("group") == 13
+            and item["id"] in body_skins
         )
         and item.get("droppable") is True
         and not item.get("dlc")
@@ -147,7 +155,8 @@ def read_live_catalog(path: Path) -> dict:
     return {
         "discoverableBlueprints": {
             key: {**items[key], "category": "outfit" if key in DISCOVERABLE_OUTFIT_BLUEPRINTS else "gear"}
-            for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items
+            for key in DISCOVERABLE_BLUEPRINTS
+            if key in discovery and key in items
         },
         "levels": levels,
         "items": items,

@@ -376,8 +376,9 @@ class DeadCellsLiveSession:
         chance = fields["blueprintDropChance"]
         packed = mask | ((chance + 1) << len(PREFERENCE_FLAGS))
         multipliers = {name: round(fields[name] * DECIMAL_SCALE) for name in PREFERENCE_MULTIPLIERS}
-        packed_multipliers = sum(value << (slot * PREFERENCE_MULTIPLIER_BITS)
-                                 for slot, value in enumerate(multipliers.values()))
+        packed_multipliers = sum(
+            value << (slot * PREFERENCE_MULTIPLIER_BITS) for slot, value in enumerate(multipliers.values())
+        )
         state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", packed_multipliers)
         actual = {row["id"]: row["value"] for row in state["rows"]}
         if (
