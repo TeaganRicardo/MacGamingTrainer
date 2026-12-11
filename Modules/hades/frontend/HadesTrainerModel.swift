@@ -144,27 +144,19 @@ final class HadesTrainerModel: TrainerHostModel {
     // Busy describes a request; backend access describes which controls the
     // user may actually use. Offline controls observe only the latter.
     private struct BackendAccess: Equatable {
-        let available: Bool
-        let protocolCompatible: Bool
-        let requiresTargetRestart: Bool
+        let admission: TrainerBackendAdmission
         let requiresExplicitReconnect: Bool
         let isStartFailure: Bool
-        let detachedIntentIssue: TrainerTextToken?
-        let connectedIntentIssue: TrainerTextToken?
-        let detachedDisableAllIssue: TrainerTextToken?
-        let connectedDisableAllIssue: TrainerTextToken?
+
+        var available: Bool { admission.backendAvailable }
+        var protocolCompatible: Bool { admission.protocolCompatible }
+        var requiresTargetRestart: Bool { admission.requiresTargetRestart }
 
         init(_ status: TrainerBackendStatus) {
-            available = status.backendAvailable
-            protocolCompatible = status.protocolCompatible
-            requiresTargetRestart = status.requiresTargetRestart
+            admission = status.admission
             requiresExplicitReconnect = ["outcome_unknown", "restart_required", "debugger_protocol", "debugger_lost"]
                 .contains(status.errorCode)
             isStartFailure = status.isStartFailure
-            detachedIntentIssue = status.admissionIssue(for: HadesCommand.setFeature, connected: false)
-            connectedIntentIssue = status.admissionIssue(for: HadesCommand.setFeature, connected: true)
-            detachedDisableAllIssue = status.admissionIssue(for: HadesCommand.disableAll, connected: false)
-            connectedDisableAllIssue = status.admissionIssue(for: HadesCommand.disableAll, connected: true)
         }
     }
 
@@ -193,7 +185,7 @@ final class HadesTrainerModel: TrainerHostModel {
     /// Durable edits are allowed without a running game, but not from a
     /// second Host instance. Core still enforces that lease on transport.
     var intentUnavailableReason: TrainerTextToken? {
-        if let issue = connected ? backendAccess.connectedIntentIssue : backendAccess.detachedIntentIssue {
+        if let issue = backendAccess.admission.issue(for: HadesCommand.setFeature, connected: connected) {
             return issue
         }
         if backendAccess.requiresExplicitReconnect && (connected || !backendAccess.requiresTargetRestart) {
@@ -441,7 +433,7 @@ final class HadesTrainerModel: TrainerHostModel {
     /// the Host trusts no live request. Status and diagnostics then take the
     /// read-only route, which never calls the runtime.
     private var readsWithoutRuntime: Bool {
-        !session.hasTargetOwnership || backendAccess.requiresTargetRestart
+        backendAccess.admission.targetOwnershipIssue != nil || backendAccess.requiresTargetRestart
     }
     private var diagnosticsRequest: HadesRequest {
         readsWithoutRuntime ? .observeStatus(diagnostics: true) : .diagnostics
@@ -1188,8 +1180,8 @@ final class HadesTrainerModel: TrainerHostModel {
     /// Use Core's live-session reason even while detached: only the owner
     /// can reset durable settings for this target.
     var disableAllUnavailableReason: TrainerTextToken? {
-        let issue = connected ? backendAccess.connectedDisableAllIssue : backendAccess.detachedDisableAllIssue
-        return issue ?? (hostActionsEnabled ? nil : Self.workbenchUnavailable)
+        backendAccess.admission.issue(for: HadesCommand.disableAll, connected: connected)
+            ?? (hostActionsEnabled ? nil : Self.workbenchUnavailable)
     }
     var canDisableAll: Bool { disableAllUnavailableReason == nil }
     func disableAll(completion: ((Bool) -> Void)? = nil) {

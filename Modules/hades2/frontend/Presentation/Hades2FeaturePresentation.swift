@@ -12,7 +12,8 @@ extension Hades2TrainerModel {
             dormant: dormantFeatures[key.rawValue] ?? false,
             activationPending: isFeatureActivationPending(key),
             canActivate: canSetFeature,
-            canEditDesired: canEditDesired
+            canEditDesired: canEditDesired,
+            unavailableReason: desiredEditUnavailableReason
         )
     }
 }
