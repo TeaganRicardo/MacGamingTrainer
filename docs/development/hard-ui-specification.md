@@ -12,6 +12,49 @@ Rules are tagged by how they are enforced:
 
 ---
 
+## 0. Host Shell Blueprint, Ownership Boundaries & Core Component Map
+
+Use this map before sketching a module. Host renders the shell; the module supplies game presentation, sections, search destinations, and management actions.
+
+### 0.1 Host and Module Ownership
+
+```text
+Host sidebar                     Workbench
+------------------------------   --------------------------------------
+Game card, connection, refresh   Host: full-width search, feedback overlay
+Section navigation               Module: Values, Common Controls,
+Current Issues (when active)             and game-specific sections
+                                 Module mounts Game Management
+                                 using Core groups supplied by Host
+```
+
+Health, mana, and specific management actions are examples chosen per game. See [§3](#3-workbench-information-architecture-copy--player-facing-naming) for section order, [§4](#4-window-geometry-theme-tokens--cross-module-visual-parity) for the sidebar and geometry, and [§10](#10-feedback-current-issues-workbench-search-management--tool-windows) for search and management. Keep Host-owned controls out of module views.
+
+### 0.2 Choose the Core Component
+
+Use the shared component that matches the player's task. Its layout and tokens follow [§4](#4-window-geometry-theme-tokens--cross-module-visual-parity), [§5](#5-native-macos-26-picker--hierarchical-popup-contract), and [§6](#6-action-buttons-semantic-icons-7-phase-features--shared-controls).
+
+| Player task | Core component |
+| --- | --- |
+| Edit a vital, a lockable amount, or a lockless counter or multiplier | [Metric cards](../../Sources/Core/UI/Components/TrainerStatControls.swift): `TrainerVitalMetricCard`, `TrainerAmountMetricCard` / `TrainerStatMetricCard`, or `TrainerCounterMetricCard` / `TrainerMultiplierMetricCard` |
+| Toggle a feature, edit a multiplier, or run a one-shot action | Typed cheat catalog and [Core cheat rows](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) |
+| Change game speed | [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) |
+| Find and acquire an item or reward | [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift) |
+| Browse grouped resources and edit quantities | [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift) |
+| Choose and act, choose a pair, or override a percentage | `TrainerLabeledControlRow(..., layout: .pickerAction)`, `TrainerDualPickerActionRow`, or `TrainerPercentageSettingRow` (§6) |
+| Supply management actions | `TrainerManagementCatalog`; mount the Host-supplied groups with `TrainerManagementGroups` (§10) |
+
+### 0.3 Where Feedback Goes
+
+| Scope | Shared surface |
+| --- | --- |
+| Persistent target or session issue | Sidebar Current Issues (§10) |
+| Transient operation result or warning | Host feedback toast (§10) |
+| Guidance or recovery limited to one workflow | Inline notice in that panel or sheet (§10) |
+| Caveat or refusal limited to one dropdown choice | Muted metadata on that choice and, when selected, the closed summary (§5) |
+
+---
+
 ## 1. Core Product-UI Principles (Owner Decisions)
 
 1. **Permanent Controls Stay Mounted and Visible (`#638`, `#648`, `#754`)** `[Hard review rule]`
@@ -30,7 +73,7 @@ Rules are tagged by how they are enforced:
    - Put supplemental control instructions in contextual help without replacing the control's existing status or validation help. Keep actionable warnings, hard refusal and recovery reasons, and observed outcomes available without hover. For dropdown choices, use the muted inline treatment in [§5.3](#5-native-macos-26-picker--hierarchical-popup-contract).
 
 4. **Reversible / Lease Actions Toggle Verb to Subdued Latched Cancel (`#721`, `#728`, `#1048`)** `[Hard review rule]`
-   - Actions that arm a temporary game hook or queued lease (e.g., staged reward override, pending spawn/replacement) MUST toggle smoothly via [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L167-L232) from an action verb (`Apply` / `Queue`) to a cancel verb (`Cancel` / `Undo`) with `latched: true, subduedLatched: true`. This keeps active state unmistakable without competing visually with primary prominent controls.
+   - Actions that arm a temporary game hook or queued lease (e.g., staged reward override, pending spawn/replacement) MUST toggle smoothly via [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L172-L244) from an action verb (`Apply` / `Queue`) to a cancel verb (`Cancel` / `Undo`) with `latched: true, subduedLatched: true`. This keeps active state unmistakable without competing visually with primary prominent controls.
 
 5. **Strict Active-UI-Language Only & Zero Raw SwiftUI Controls in Modules (`#749`, `#751`, `#754`, `#755`, `#645`)** `[Hard review rule]`
    - Display every trainer label and game-catalog entry strictly in the active App UI language via Core localization — **never synthesize bilingual `"CN · EN"` / `"EN · CN"` strings or proactively append translations**. (If the game's own active-language text naturally uses a foreign-language proper noun or loanword, keep it as authored by the game without adding extra translation suffixes.)
@@ -43,16 +86,16 @@ Rules are tagged by how they are enforced:
 
 ## 2. Appearance, Color & Surface Ownership
 
-1. **Single App-Level Dark Appearance Owner (`#702`, `#753`)** `[Regression-tested]` `[Hard review rule]`
+1. **Single App-Level Dark Appearance Owner (`#702`, `#753`)** `[Hard review rule]`
    - The product is dark-only. [`AppDelegate.applicationWillFinishLaunching`](../../Sources/App.swift#L10-L16) sets `NSApp.appearance = NSAppearance(named: .darkAqua)` once at startup, and [`TrainerToolWindowStore`](../../Sources/Core/UI/TrainerToolWindows.swift#L97) sets `window.appearance = NSAppearance(named: .darkAqua)` on every Core-managed tool window.
    - **Never** set `.preferredColorScheme(...)` per module view, sheet, or row to fix dark-mode rendering, and **never** use translucent light/glass materials that bypass the opaque graphite palette.
 
-2. **Single Product Accent Color Owner** `[Regression-tested]`
-   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L77) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
-   - `.tint(theme.accent)` is scoped to accent-bearing controls ([`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L158), latched [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L211-L215), [`TrainerToggleControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L55), and [`TrainerCheckboxControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L86)) rather than window roots or [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L26-L32), so SwiftUI `Picker`s keep neutral native dark chrome matching `TrainerNestedPopupButton` and unlatched `.bordered` buttons stay neutral under macOS 26+ SDK rendering.
+2. **Single Product Accent Color Owner** `[Hard review rule]`
+   - Product purple is [`TrainerTheme.standard.accent`](../../Sources/Core/UI/TrainerTheme.swift#L83) (`Color(red: 0.64, green: 0.51, blue: 1.0)`), matching the bundle accent catalog (`NSAccentColorName` / `Resources/Assets.xcassets/AccentColor`).
+   - `.tint(theme.accent)` is scoped to accent-bearing controls ([`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L158-L169), latched [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L218-L231), [`TrainerToggleControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L55), and [`TrainerCheckboxControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L86)) rather than window roots or [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L27-L32), so SwiftUI `Picker`s keep neutral native dark chrome matching `TrainerNestedPopupButton` and unlatched `.bordered` buttons stay neutral under macOS 26+ SDK rendering.
 
 3. **All Colors, Surfaces & Borders Come from `@Environment(\.trainerTheme)`** `[Hard review rule]`
-   - Never hardcode background hex/RGB colors or custom corner radii in a game module. Use [`.trainerSurface(_:cornerRadius:)`](../../Sources/Core/UI/TrainerTheme.swift#L243-L302) or `.trainerPanel()` on [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L66-L139):
+   - Never hardcode background hex/RGB colors or custom corner radii in a game module. Use [`.trainerSurface(_:cornerRadius:)`](../../Sources/Core/UI/TrainerTheme.swift#L277-L336) or `.trainerPanel()` on [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L79-L145):
 
 | Token / Role | Exact Value (`TrainerTheme.standard`) | Purpose |
 | --- | --- | --- |
@@ -71,7 +114,7 @@ Rules are tagged by how they are enforced:
 | `inactive` | `.gray` | Off/idle/disconnected feature icons & indicators |
 
 4. **High-Contrast Adaptation & State Opacities** `[Hard review rule]`
-   - Card/panel/divider borders MUST resolve via `theme.boundaryColor(for: contrast)` (`Color.primary.opacity(0.42)` when `colorSchemeContrast == .increased`, else `separator`), and selection bars via `theme.selectionMarkerWidth(for: contrast)` (`3pt` vs `2pt`) — see [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L132-L138).
+   - Card/panel/divider borders MUST resolve via `theme.boundaryColor(for: contrast)` (`Color.primary.opacity(0.42)` when `colorSchemeContrast == .increased`, else `separator`), and selection bars via `theme.selectionMarkerWidth(for: contrast)` (`3pt` vs `2pt`) — see [`TrainerTheme`](../../Sources/Core/UI/TrainerTheme.swift#L173-L179).
    - Use `disabledOpacity = 0.45` for unsupported/disabled rows (`TrainerFeaturePresentation`, unavailable workbench search items) and `unavailableOpacity = 0.65` for temporarily unavailable stat cards (`TrainerStatMetricCard`).
 
 5. **Metric Card Semantic Tint Palette** `[Hard review rule]`
@@ -106,7 +149,7 @@ Rules are tagged by how they are enforced:
    | Current-run Force override | Explicit `强制…（本轮）` | Explicit `Force … for This Run` | Unqualified ambiguous `Force` |
 
 3. **Plain-Language Primary Copy With Concise Troubleshooting Facts** `[Hard review rule]`
-   - Lead player-facing labels, tooltips, status lines, banners, and error messages with plain, non-developer wording and **never** expose internal implementation vocabulary (`params`, `desired-state`, `JSONL`, `Hook`, `Lease`, `Phase`, `Waiting`/`Mismatch`/`Detached`, `ViewThatFits`, `Core`, `TrainerNestedPopupButton`, internal symbol/data IDs such as `SecretPoint`/`StoryResetData`, `"runtime observation"`, or `Dummy Preview`).
+   - Lead player-facing labels, tooltips, status lines, banners, and error messages with plain, non-developer wording and **never** expose internal implementation vocabulary (`params`, `desired-state`, `JSONL`, `Hook`, `Lease`, `Phase`, `Waiting`/`Mismatch`/`Detached`, `ViewThatFits`, `Core`, `TrainerNestedPopupButton`, internal symbol/data IDs such as `SecretPoint`/`StoryResetData`, `"runtime observation"`, or `Dummy Preview`). Keep implementation-roadmap labels such as “First journey,” “Next,” and “Later” out of player-facing UI.
    - On build-mismatch or debugger/launch failure errors, you **may** include concise human-comparable troubleshooting facts alongside the plain-language explanation (such as game version, Steam build ID, image UUID, or a brief failure reason) so players can compare versions or report issues cleanly; reserve deep protocol/diagnostic dumps for `TrainerDiagnosticsView` and logs.
 
 4. **Punctuation & Label Formatting** `[Hard review rule]`
@@ -118,9 +161,9 @@ Rules are tagged by how they are enforced:
 
 ## 4. Window Geometry, Theme Tokens & Cross-Module Visual Parity
 
-1. **Standardized Dimensions & Rhythm (`TrainerTheme.standard`)** `[Regression-tested]` `[Hard review rule]`
+1. **Standardized Dimensions & Rhythm (`TrainerTheme.standard`)** `[Hard review rule]`
 
-   All tokens live in [`Sources/Core/UI/TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L66-L130), [`Sources/App.swift`](../../Sources/App.swift#L57-L110), and [`Sources/Core/UI/Components/TrainerSaveEditorShell.swift`](../../Sources/Core/UI/Components/TrainerSaveEditorShell.swift#L234-L318):
+   All tokens live in [`Sources/Core/UI/TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L79-L145), [`Sources/App.swift`](../../Sources/App.swift#L57-L110), and [`Sources/Core/UI/Components/TrainerSaveEditorShell.swift`](../../Sources/Core/UI/Components/TrainerSaveEditorShell.swift#L234-L318):
 
    | Category | Token / View | Exact Specification |
    | --- | --- | --- |
@@ -159,17 +202,17 @@ Rules are tagged by how they are enforced:
    - **Header-to-card spacing**: Measured painted gap between a `TrainerSection` title and the top edge of the first card must stay in `8–18pt` and match sibling modules within `1.5pt`.
    - **Full-size icon badges**: `TrainerIconLabel` MUST keep its `40 × 40` pt badge footprint with a minimum painted icon span of `≥ 36 × 36` pt without clipping (verified in both `zh-CN` and `en` during owner visual acceptance).
 
-3. **Sidebar Card, Lock & Section Selection Polish (`#639`, `#641`, `#642`, `#645`, `#648`)** `[Hard review rule]`
-   - [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) owns sidebar card chrome: header disclosure uses `.focusable(true, interactions: .activate)` + `.focusEffectDisabled()` so no spurious focus ring wraps collapsed/expanded headers, collapsed cards install a full padded click overlay button across the whole card surface, status uses a **single** `8×8` dot, and the purple selection marker bar belongs on the active section row rather than the outer game card.
+3. **Sidebar Card, Lock & Section Selection Polish (`#639`, `#641`, `#642`, `#645`, `#648`, `#1108`)** `[Hard review rule]`
+   - [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) owns sidebar card chrome: it renders the module's `24 × 24` official game icon declared via [`TrainerGamePresentation`](../../Sources/Core/Host/TrainerGameModule.swift#L32-L43) (`moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns"`, packaged via `appResources`), a single trailing `8×8` status dot, and the expanded [`TrainerConnectionStatusCard`](../../Sources/Core/UI/Components/TrainerStatusControls.swift#L3-L154) above the section list. Header disclosure uses `.focusable(true, interactions: .activate)` + `.focusEffectDisabled()` so no spurious focus ring wraps collapsed/expanded headers, collapsed cards install a full padded click overlay button across the whole card surface, and the purple selection marker bar belongs on the active section row rather than the outer game card. Keep build and status subtitles out of the card header; use the connection card and its help and accessibility detail.
    - Card locks MUST use Core borderless `TrainerLockButton` styling from [`TrainerToggleControl.swift`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift).
 
 ---
 
 ## 5. Native macOS 26+ `Picker` & Hierarchical Popup Contract
 
-1. **Single Presentation Owner & Accessibility Titles** `[Regression-tested]` `[Hard review rule]`
-   - Every in-window SwiftUI `Picker` MUST supply a real localized accessibility title (`Picker(text("..."), selection: ...)`, **never `Picker("", ...)`**), apply `.labelsHidden()` when a sibling label owns the row title, and use [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48).
-   - Attach [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L43-L48) on `TrainerNestedPopupButton` too (matching [`Hades2RoomsSection.swift`](../../Modules/hades2/frontend/Views/Hades2RoomsSection.swift#L344-L362)) so width allocation, availability state, and animation suppression align cleanly with sibling `Picker`s.
+1. **Single Presentation Owner & Accessibility Titles** `[Hard review rule]`
+   - Every in-window SwiftUI `Picker` MUST supply a real localized accessibility title (`Picker(text("..."), selection: ...)`, **never `Picker("", ...)`**), apply `.labelsHidden()` when a sibling label owns the row title, and use [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L38-L43).
+   - Attach [`.trainerPicker(_:state:)`](../../Sources/Core/UI/Primitives/TrainerPicker.swift#L38-L43) on `TrainerNestedPopupButton` too (matching [`Hades2RoomsSection.swift`](../../Modules/hades2/frontend/Views/Hades2RoomsSection.swift#L344-L362)) so width allocation, availability state, and animation suppression align cleanly with sibling `Picker`s.
    - Allowed `TrainerPickerWidthRole` values ([`TrainerTheme.swift`](../../Sources/Core/UI/TrainerTheme.swift#L182-L229)), all applying macOS 26+ `.buttonSizing(.flexible)` so native popups fill their allocated width:
      - `.compactValue`: fixed `152pt` (comparison/slot selectors)
      - `.rowValue`: fixed `216pt` (standard row selectors, Save Editor domain picker)
@@ -179,7 +222,7 @@ Rules are tagged by how they are enforced:
      - `.expanding`: `minWidth: 216pt`, `maxWidth: .infinity` (`TrainerResourceEditor`, stacked `TrainerGroupedOptionPicker`)
    - In Rooms & Rewards, Modify Exit's two native pickers share the overall picker lane of Next Occurrence. Size both rows' shortcut lanes from the same live bindings: leave no slot when neither is bound and reserve the wider badge for both when either is bound.
 
-2. **Hard Prohibitions on `Picker`** `[Regression-tested]` `[Hard review rule]`
+2. **Hard Prohibitions on `Picker`** `[Hard review rule]`
    - **Never** set custom `.frame(width:)` or content-driven max widths on an in-window `Picker`.
    - **Never** apply raw `.disabled(...)` directly to a `Picker`; pass `state: .interactive` or `state: .unavailable` to `.trainerPicker(...)` so availability maps strictly to the two canonical native popup states.
    - **Never** repaint the popup bezel, draw a fake chevron, or bridge AppKit views to override `Picker` drawing. On macOS 26+, SwiftUI renders `Picker` directly with **no `NSPopUpButton` in the view tree**; repaints leave native graphics visible underneath.
@@ -200,10 +243,10 @@ Rules are tagged by how they are enforced:
 ## 6. Action Buttons, Semantic Icons, 7-Phase Features & Shared Controls
 
 1. **Verb Buttons Are Icon-Free Text-Only & Reversible Leases Latch Subdued (`#721`, `#728`, `#1048`)** `[Hard review rule]`
-   - [`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L132-L165) (`.borderedProminent` + `theme.accent`) and [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L167-L232) (`.bordered`, optional `latched` / `subduedLatched`) MUST own every text-bearing action/verb button — **including destructive buttons such as `Remove` / `Cancel`**. Verb buttons render **text only — never icons**. Labels use `allowsTightening(true)` and `minimumScaleFactor(0.78)`. They are single-line except for secondary actions in a managed row, which may use two lines.
+   - [`TrainerPrimaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L137-L170) (`.borderedProminent` + `theme.accent`) and [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L172-L244) (`.bordered`, optional `latched` / `subduedLatched`) MUST own every text-bearing action/verb button — **including destructive buttons such as `Remove` / `Cancel`**. Verb buttons render **text only — never icons**. Labels use `allowsTightening(true)` and `minimumScaleFactor(0.78)`. They are single-line except for secondary actions in a managed row, which may use two lines.
    - Use `latched: true, subduedLatched: true` when an active hook/lease transforms the button from `Apply` / `Queue` into `Cancel` / `Undo`.
    - Size action buttons exclusively via `TrainerActionWidthRole` (`.automatic`, `.compactRow` = `88pt`, `.managedRow` = `132pt`, `.connection` = `160pt`, `.sheet` = `minWidth 88pt`). **Never** use `.sheet` on main-workbench controls, and **never** cap label/button containers with hardcoded narrow `maxWidth` values (such as `.frame(maxWidth: 88)`) that clip localized text.
-   - Reserve icons for [`TrainerSectionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L35-L84), [`TrainerResetButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L4-L33) (`26 × 24`, `.mini`), [`TrainerSelectionControl`](../../Sources/Core/UI/Components/TrainerListControls.swift#L251-L288) (`24 × 24`), [`TrainerOverflowMenu`](../../Sources/Core/UI/Components/TrainerListControls.swift#L290-L316) (`ellipsis`), and compact toolbar icon buttons.
+   - Reserve icons for [`TrainerSectionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L35-L84), [`TrainerResetButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L4-L33) (`26 × 24`, `.mini`), [`TrainerSelectionControl`](../../Sources/Core/UI/Components/TrainerListControls.swift#L263-L300) (`24 × 24`), [`TrainerOverflowMenu`](../../Sources/Core/UI/Components/TrainerListControls.swift#L302-L328) (`ellipsis`), and compact toolbar icon buttons.
 
 2. **Semantic Icons** `[Hard review rule]`
    - Select symbols from [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.swift) (`Section`, `Concept`, `Tool`, `Action`, `Feedback`) whenever a multi-module semantic role exists. Supply a custom [`TrainerGlyph`](../../Sources/Core/UI/Primitives/TrainerGlyph.swift) or module-owned SF Symbol literal only for truly game-specific mechanics.
@@ -222,30 +265,30 @@ Rules are tagged by how they are enforced:
 | `.detached` | `!connected` | `theme.warning` | `canEditDesired` |
 
    - **`activationPending` is request-scoped only**: `true` solely while an explicit desired-intent request is in flight awaiting reply/observation — **never drive it with a wall-clock timer**.
-   - **Tooltip placement rule**: Feature description `helpText` MUST be attached to the leading `TrainerIconLabel` only (as [`TrainerFeatureToggleRow`](../../Sources/Core/UI/Components/TrainerFeatureControls.swift#L123-L151) does) — **never attach `.help(...)` to the whole row**, or it replaces the switch's own phase explanation tooltip (`host.feature.phase.*`).
+   - **Tooltip placement rule**: Feature description `helpText` MUST be attached to the leading `TrainerIconLabel` only (as [`TrainerFeatureToggleRow`](../../Sources/Core/UI/Components/TrainerFeatureControls.swift#L132-L165) does) — **never attach `.help(...)` to the whole row**, or it replaces the switch's own phase explanation tooltip (`host.feature.phase.*`).
 
 4. **Shared Composites, Declarative Cheat Renderers & Card Composition (`#828`, `#833`, `#841`, `#881`)** `[Hard review rule]`
    - **Toggles & Checkboxes**: Use [`TrainerToggleControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L8-L63) (`.switch`, `.regular`, `.fixedSize()`) and [`TrainerCheckboxControl`](../../Sources/Core/UI/Primitives/TrainerToggleControl.swift#L68-L90).
    - **Declarative Cheat Renderers (`#828`, `#841`)**: New modules with standard toggle, multiplier/value, lock, or one-shot cheats MUST bind their typed catalog (`TrainerCheatCatalog`, `TrainerCheatDefinition`, `TrainerCheatKind`) to Core renderers in [`TrainerCheatRenderer.swift`](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) (`TrainerCheatToggleRow`, `TrainerCheatMultiplierRow`, `TrainerCheatMultiplierCard`, `TrainerCheatOneShotRow`).
    - **Grouped Cards & `VStack(spacing: 1)` Row Separation**: Inside `.trainerGroupedRows()`, stack sibling `TrainerRow` / `TrainerLabeledControlRow` controls with **`VStack(spacing: 1)`** (NEVER `VStack(spacing: 0)` paired with manual `Divider()`). Keep one cohesive control family per card, separating distinct cards by `theme.sectionSpacing` (`12pt`), and **never nest [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) inside another `.trainerGroupedRows()` card** (it applies `.trainerGroupedRows()` itself).
-   - **Dynamic Multi-Row Caption & Shortcut-Lane Equalization (`#833`, `#881`)**: Equalize stacked dual-picker captions via a hidden `ZStack` of sibling captions, AND equalize panel-local trailing shortcut badge lanes via a `ZStack(alignment: .leading)` holding `.hidden()` copies of every sibling row's live [`TrainerShortcutBadgeSlot`](../../Sources/Core/UI/Primitives/TrainerBadge.swift#L25-L37) (`Hades2BoonAcquisitionPanel.exactBoonShortcut` pattern in [`Hades2BoonAcquisitionPanel.swift`](../../Modules/hades2/frontend/Views/Hades2BoonAcquisitionPanel.swift#L363-L387)) — **never hardcode `Color.clear.frame(width: theme.shortcutBadgeMinimumWidth)`**, which breaks when a player rebinds a wider shortcut chord (e.g., `⌃⌥⇧⌘F12`).
+   - **Dynamic Multi-Row Caption & Shortcut-Lane Equalization (`#833`, `#881`)**: Equalize stacked dual-picker captions via a hidden `ZStack` of sibling captions, AND equalize panel-local trailing shortcut badge lanes via [`.trainerShortcutBadgeLane(_:)`](../../Sources/Core/UI/Primitives/TrainerBadge.swift#L33-L38) or a `ZStack(alignment: .leading)` holding `.hidden()` copies of every sibling row's live [`TrainerShortcutBadgeSlot`](../../Sources/Core/UI/Primitives/TrainerBadge.swift#L43-L72) (`Hades2BoonAcquisitionPanel.exactBoonShortcut` pattern in [`Hades2BoonAcquisitionPanel.swift`](../../Modules/hades2/frontend/Views/Hades2BoonAcquisitionPanel.swift#L363-L387)) — **never hardcode `Color.clear.frame(width: theme.shortcutBadgeMinimumWidth)`**, which breaks when a player rebinds a wider shortcut chord (e.g., `⌃⌥⇧⌘F12`).
    - **Inline Option Wrapping Inside `64pt` Rows (`#833`)**: Optional inline checkboxes/toggles sharing a `64pt` row MUST wrap labels cleanly using `.fixedSize()` + `ViewThatFits` (or equivalent width-preserving container) so neither `en` nor `zh-CN` overlaps adjacent controls.
-   - **Resource Editors & Selection Repair**: [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift#L26-L132) MUST keep `.id(selection)` on its `TrainerNumberField` AND reconcile `selection` when search filtering or catalog updates exclude the active ID (using [`TrainerOrderedOptionReconciler`](../../Sources/Core/UI/TrainerOrderedOptionReconciler.swift#L17-L25) or catalog observers) so the Picker never goes blank while its amount field targets a hidden item.
+   - **Resource Editors & Selection Repair**: [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift#L26-L165) MUST keep `.id(selection)` on its `TrainerNumberField` AND reconcile `selection` when search filtering or catalog updates exclude the active ID (using [`TrainerOrderedOptionReconciler`](../../Sources/Core/UI/TrainerOrderedOptionReconciler.swift#L17-L25) or catalog observers) so the Picker never goes blank while its amount field targets a hidden item.
    - **Game Time Scale & Standard Shortcuts**: Simulation / game-speed controls MUST use [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) (`defaultMapping`: anchored log `[0.1, 0.5, 1.0, 2.0, 5.0]`, detents `[0.5, 1.0, 2.0]`, slider width `200pt`), without a separate actual/pending speed caption, and wire `decreaseGameSpeed` / `increaseGameSpeed` shortcuts (`decreaseShortcut:` / `increaseShortcut:`). Always bind them as dedicated chords **`⌃⌥−`** (`Control+Option+-`, `keyCode: 27`) and **`⌃⌥+`** (`Control+Option++`, `keyCode: 24`) via `TrainerHotkeyLayout.defaultLayout(..., dedicated:)` so they never consume the sequential `⌃⌥1`–`⌃⌥0` digit hotkeys.
-   - **Other Standard Rows**: [`TrainerDualPickerActionRow`](../../Sources/Core/UI/Components/TrainerDualPickerActionRow.swift), [`TrainerDualInlinePickerLayout`](../../Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift), [`TrainerGroupedOptionPicker`](../../Sources/Core/UI/Components/TrainerResourceControls.swift#L134-L251), [`TrainerPercentageSettingRow`](../../Sources/Core/UI/Components/TrainerPercentageSettingRow.swift), [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift), [`TrainerManagedRowLayout`](../../Sources/Core/UI/Components/TrainerManagedRowLayout.swift).
+   - **Other Standard Rows**: [`TrainerDualPickerActionRow`](../../Sources/Core/UI/Components/TrainerDualPickerActionRow.swift), [`TrainerDualInlinePickerLayout`](../../Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift), [`TrainerGroupedOptionPicker`](../../Sources/Core/UI/Components/TrainerResourceControls.swift#L168-L265), [`TrainerPercentageSettingRow`](../../Sources/Core/UI/Components/TrainerPercentageSettingRow.swift), [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift), [`TrainerManagedRowLayout`](../../Sources/Core/UI/Components/TrainerManagedRowLayout.swift).
 
 ---
 
 ## 7. Responsive Layout, Disclosure & View Identity Stability
 
-1. **No View-Branch Switching for Responsive Layout** `[Regression-tested]` `[Hard review rule]`
+1. **No View-Branch Switching for Responsive Layout** `[Hard review rule]`
    - **Never** switch structural containers by width, e.g. `if isNarrow { VStack { ... } } else { HStack { ... } }`. Rebuilding the view tree drops AppKit first-responder focus, cancels active IME composition, and loses unsaved drafts on window resize or `en` ↔ `zh-CN` switching.
    - Instead, rearrange subviews with custom SwiftUI `Layout` implementations (`TrainerSheetHeaderLayout` in [`TrainerSheetScaffold.swift`](../../Sources/Core/UI/Components/TrainerSheetScaffold.swift#L55-L106), [`TrainerPickerActionLayout`](../../Sources/Core/UI/TrainerPickerActionLayout.swift), [`TrainerDualInlinePickerLayout`](../../Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift), `TrainerDualPickerActionLayout`).
 
-2. **`TrainerPickerActionLayout` Direct-Children Rule** `[Regression-tested]` `[Hard review rule]`
+2. **`TrainerPickerActionLayout` Direct-Children Rule** `[Hard review rule]`
    - When using `TrainerLabeledControlRow(..., layout: .pickerAction)`, pass the Picker and trailing controls (e.g., `TrainerShortcutBadgeSlot`, `TrainerSecondaryActionButton`) as direct siblings — **never wrap trailing controls in an intermediate `HStack`**. Nested `HStack`s under-report intrinsic badge (`52pt` minimum) and compact action (`88pt` minimum) widths to [`TrainerPickerActionSizing`](../../Sources/Core/UI/TrainerPickerActionSizing.swift), causing clipping next to a flexible `Picker`. Also note that nil/empty `TrainerShortcutBadgeSlot` views report `< 0.5pt` width and collapse with zero phantom gap.
 
-3. **Retaining Children Across Expand/Collapse & Accordion Height Animation** `[Regression-tested]` `[Hard review rule]`
+3. **Retaining Children Across Expand/Collapse & Accordion Height Animation** `[Hard review rule]`
    - **Never** gate collapsible panels containing controls/inputs behind `if expanded { ... }`. Always wrap them in [`TrainerDisclosure`](../../Sources/Core/UI/Components/TrainerDisclosure.swift#L6-L51) paired with [`TrainerDisclosureButton`](../../Sources/Core/UI/Components/TrainerDisclosure.swift#L53-L89), which keeps the view tree mounted, disables hit-testing/accessibility when collapsed, and keeps scrolled-to outside editors visible via `TrainerDisclosureFocusAnchor`.
    - **No `.frame(height: expanded ? nil : 0)` animation**: Switching SwiftUI frame height between `nil` and `0` snaps instantaneously on macOS even inside `withAnimation`. Accordions that clip variable content (see [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift#L6-L157)) MUST measure the unclipped intrinsic height into `@State` using a `PreferenceKey` (updated in a non-animated `Transaction`) and animate a numeric `CGFloat` via `AnimatableModifier`.
 
@@ -261,14 +304,14 @@ Rules are tagged by how they are enforced:
    - **No keystroke commits**: Modules validate once inside `onCommit(TrainerTextField.Completion)`. Return commits by calling `window?.makeFirstResponder(nil)` and consuming the Return event (`return true`) so AppKit does not re-select text and leave the editor open.
    - **IME-safe Escape**: Escape checks `!textView.hasMarkedText()` before cancelling; marked composition stays native. Confirmed Escape restores `initial` and `initialValidationMessage`, then fires `onCancel?()`.
    - **Sticky validation errors**: Returning `completion.rejected(message:restoring:)` displays an immediate `1.5pt` dashed (`[3, 2]`) `NSColor.systemOrange` `CAShapeLayer` outline (no fade animation) plus `toolTip` and `accessibilityHelp`. Re-focusing and blurring an unchanged rejected draft preserves the error until corrected, cancelled, or superseded by a new background observation (`refreshObservation()`).
-   - **Disclosure suspension**: [`TrainerTextEditingDismissal`](../../Sources/Core/UI/Primitives/TrainerTextField.swift#L526-L538) (installed via `.trainerDismissTextEditingOnClickAway()` on the shell and Save Editor windows) checks [`TrainerDisclosureClickIntent.contains(event)`](../../Sources/Core/UI/Components/TrainerDisclosure.swift#L94-L123) so clicking a collapse button suspends the draft (`suspendForDisclosure`) without committing or discarding it, preserving unfinished IME composition.
+   - **Disclosure suspension**: [`TrainerTextEditingDismissal`](../../Sources/Core/UI/Primitives/TrainerTextField.swift#L615-L648) (installed via `.trainerDismissTextEditingOnClickAway()` on the shell and Save Editor windows) checks [`TrainerDisclosureClickIntent.contains(event)`](../../Sources/Core/UI/Components/TrainerDisclosure.swift#L94-L123) so clicking a collapse button suspends the draft (`suspendForDisclosure`) without committing or discarding it, preserving unfinished IME composition.
 
-2. **AppKit `NSViewRepresentable` Guardrails** `[Regression-tested]` `[Hard review rule]`
+2. **AppKit `NSViewRepresentable` Guardrails** `[Hard review rule]`
    - **Compare before assigning in `updateNSView`**: Every `NSTextField` property assignment (`placeholderString`, `font`, `alignment`, `isEnabled`, `isBezeled`, `drawsBackground`, `textColor`, accessibility fields) MUST be guarded by `if field.prop != desired`. Assigning unchanged properties during SwiftUI updates triggers AppKit layout invalidation and can crash/re-enter `AttributeGraph` after edit blur.
    - **Never assign `NSTextField.isBordered`**: Setting `isBordered` — even `false` — causes AppKit to clear a `.roundedBezel` border (`TrainerTextField.configure` uses `isBezeled`, `bezelStyle = .roundedBezel`, `drawsBackground = false`).
-   - **Never synchronously notify end-editing during `dismantleNSView`**: [`TrainerTextField.Coordinator.cancel`](../../Sources/Core/UI/Primitives/TrainerTextField.swift#L234-L249) queues `onEditingChanged(false)` asynchronously with generation/owner checks so teardown inside a SwiftUI update cannot mutate `@Published` state synchronously or clear a replacement editor sharing the same logical focus key.
+   - **Never synchronously notify end-editing during `dismantleNSView`**: [`TrainerTextField.Coordinator.cancel`](../../Sources/Core/UI/Primitives/TrainerTextField.swift#L290-L319) queues `onEditingChanged(false)` asynchronously with generation/owner checks so teardown inside a SwiftUI update cannot mutate `@Published` state synchronously or clear a replacement editor sharing the same logical focus key.
 
-3. **Modal Sheets (`TrainerSheetScaffold`, `TrainerSheetLifetime` & `.trainerSheetDoneGestures`) (`#749`, `#753`, `#757`, `#758`)** `[Regression-tested]` `[Hard review rule]`
+3. **Modal Sheets (`TrainerSheetScaffold`, `TrainerSheetLifetime` & `.trainerSheetDoneGestures`) (`#749`, `#753`, `#757`, `#758`)** `[Hard review rule]`
    - Modal sheets MUST use [`TrainerSheetScaffold`](../../Sources/Core/UI/Components/TrainerSheetScaffold.swift#L6-L51) (`padding: 28`, `spacing: 16`, reflowing `TrainerSheetHeaderLayout`, `.trainerSurface(.canvas)`).
    - Guard async work or delayed callbacks tied to a presented sheet with [`TrainerSheetLifetime`](../../Sources/Core/UI/Components/TrainerSheetLifetime.swift) (`appear()`, `invalidate()`, `accepts(presentationID)`) so closing and re-opening a sheet never applies stale async completions to the new presentation.
    - Wire sheet completion through [`.trainerSheetDoneGestures(enabled:outsideWindowClicks:perform:)`](../../Sources/Core/UI/Components/TrainerSheetScaffold.swift#L112-L125) and matching `.defaultAction` / `.cancelAction` footer bindings. Return (`keyCode 36`), numeric Enter (`76`), Escape (`53`) without modifiers, and clicks on the parent window all invoke the **exact same Done callback** as the footer Done button:
@@ -316,6 +359,7 @@ Rules are tagged by how they are enforced:
 1. **Ephemeral Toasts vs Persistent Current Issues** `[Hard review rule]`
    - [`TrainerFeedbackNotice`](../../Sources/Core/UI/TrainerFeedbackOverlay.swift#L10-L19) is an ephemeral event (`UUID()` identity per event, even for identical copy). [`TrainerFeedbackTiming`](../../Sources/Core/UI/TrainerFeedbackTiming.swift) holds ordinary notices for `6s` and warnings for `8s` (+ `0.25s` fade), pausing on hover, action focus, open Details popover, or hidden game page, and announces once via `NSAccessibility.post(.announcementRequested)`.
    - [`TrainerCurrentIssue`](../../Sources/Core/UI/TrainerCurrentIssues.swift#L5-L15) (`model.hostCurrentIssues`) MUST be a **bounded projection of current unresolved owner state** — never an append-only notification history. The sidebar entry disappears and closes its Details popover as soon as `issues.isEmpty` or the page hides.
+   - Use [`TrainerInlineNotice`](../../Sources/Core/UI/Components/TrainerListControls.swift) inside the panel or sheet that owns workflow-specific guidance or recovery. Keep persistent session warnings in the Host sidebar; do not add a module-wide banner above the controls.
 
 2. **Workbench Search Contract** `[Regression-tested]` `[Hard review rule]`
    - `TrainerWorkbenchSearchCatalog` uses [`TrainerWorkbenchSearch.matches`](../../Sources/Core/UI/TrainerWorkbenchSearch.swift#L5-L14) (case/diacritic-insensitive `en_US_POSIX` multi-word match preserving module destination order) and [`TrainerWorkbenchSearchField`](../../Sources/Core/UI/Components/TrainerWorkbenchSearchField.swift).
@@ -331,6 +375,7 @@ Rules are tagged by how they are enforced:
 
 4. **Shared Management, Shortcuts, Diagnostics & Core Save Foundation (`#607`, `#749`, `#752`, `#757`, `#758`, `#902`, `#996`)** `[Regression-tested]` `[Hard review rule]`
    - Route sidebar/page/menu management actions through `TrainerManagementCatalog` (`TrainerManagementGroups`), Profiles through `TrainerProfileManagerView` ([`TrainerProfileSelection`](../../Sources/Core/UI/Components/TrainerProfileSelection.swift) + `isNewer` newer-schema visibility), and Diagnostics through [`TrainerDiagnosticsView`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift).
+   - Use one Game Management panel with the shared wrapping text-action groups (`Daily`, `Settings`, `Maintenance`) when they have actions. Use the catalog's Host defaults for log utilities and Save Management where supported. Keep Launch, Connect, and Disconnect in the sidebar connection card.
    - **Save Editor Foundation vs Per-Game Customization**: Because save structures differ deeply per game, Save Editors are expected to be customized per game while relying on Core strictly as the **foundation layer** (Core Save transactions, [`TrainerStructuredSaveEditorClient`](../../Sources/Core/Save/TrainerStructuredSaveEditorClient.swift), `.trainerSaveEditorWindow()`, and reusable [`TrainerSaveEditorShell`](../../Sources/Core/UI/Components/TrainerSaveEditorShell.swift) chrome such as `TrainerSaveEditorWindowHeader`, `TrainerSaveEditorWorkbenchBar`, `TrainerSaveEditorWorkspace`, `TrainerSaveEditorReviewHeader`, and failure/recovery banners). Modules whose save data fits generic tabular catalogs may use [`TrainerSaveEditorModel.makeWindow`](../../Sources/Core/Save/TrainerSaveEditorModel.swift) / [`TrainerSaveEditorView`](../../Sources/Core/Save/TrainerSaveEditorView.swift) directly; customized Save Editors MUST build on those Core foundation controls and transactions rather than re-inventing chrome or transactional semantics. See [`docs/reference/core/management-workflows.md`](../reference/core/management-workflows.md).
    - **Fixed Panic Chord Display (`#607`, `#749`, `#752`)**: [`TrainerShortcutSettingsView`](../../Sources/Core/UI/Components/TrainerShortcutSettingsView.swift) displays the non-editable global Disable-All hotkey `⌃⌥⌫` ([`TrainerHotkeyLayout.disableAllChord`](../../Sources/Core/Input/HotkeyChord.swift)). Never duplicate Disable-All with a menu `.keyboardShortcut(...)` or show an inline badge on row controls.
    - **Honest Diagnostics Counters**: `TrainerDiagnosticsView` (`TrainerDiagnosticStatus`: `.passed`, `.warning`, `.failed`, `.unknown`) MUST compute totals from **actually displayed checks** — `.unknown` MUST NEVER be rolled into `.passed`, and warnings keep distinct warning styling rather than looking like hard failures.
