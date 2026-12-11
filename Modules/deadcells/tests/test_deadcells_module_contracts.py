@@ -1,0 +1,57 @@
+"""Dead Cells module-owned manifest, contract, localization and isolation checks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
+
+from core.registry import create_adapter  # noqa: E402
+from module_contract_helpers import (  # noqa: E402
+    check_command_budget_audit,
+    check_command_contract_codegen,
+    check_module_fixture_preference_isolation,
+    check_module_localization,
+    check_module_test_isolation,
+    check_single_module_production_isolation,
+)
+import module_support  # noqa: E402
+
+# 1. The checkout resolves the module from its manifest, with no bridge files.
+manifest = module_support.load_manifest("deadcells")
+assert ROOT / manifest.backend_source_directory == ROOT / "Modules/deadcells/backend"
+assert ROOT / manifest.frontend.source_directory == ROOT / "Modules/deadcells/frontend"
+assert manifest.frontend.swift_module == "DeadCells"
+assert not (ROOT / "Backend/games/deadcells").exists()
+assert not (ROOT / "Sources/DeadCells").exists()
+with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
+    adapter = create_adapter("deadcells", ROOT / "Modules", home=Path(home))
+    try:
+        assert adapter.metadata()["id"] == "deadcells"
+        assert adapter.context.module_dir == ROOT / "Modules/deadcells"
+    finally:
+        adapter.close()
+
+# 2. Generated Swift bindings match the backend command contract, within budget.
+check_command_contract_codegen("deadcells")
+check_command_budget_audit("deadcells")
+
+# 3. Every key the module uses exists in English and Simplified Chinese.
+check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)
+
+# 4. Fixtures use in-memory preferences, and the module stays inside its own folder.
+check_module_fixture_preference_isolation(
+    "deadcells",
+    model_file="test_deadcells_model_flow.py",
+    model_ctor="DeadCellsModel",
+    defaults_label="defaults",
+)
+assert not check_module_test_isolation(ROOT, "deadcells"), check_module_test_isolation(ROOT, "deadcells")
+assert not check_single_module_production_isolation(ROOT, "deadcells"), (
+    check_single_module_production_isolation(ROOT, "deadcells")
+)
+
+print("deadcells_module_contracts_ok")

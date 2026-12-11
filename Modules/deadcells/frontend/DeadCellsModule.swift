@@ -1,0 +1,147 @@
+import Foundation
+import SwiftUI
+import TrainerCore
+
+struct DeadCellsGameModule: TrainerGameModule {
+    static let presentation = TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")
+
+    static func makeModel(services: TrainerModuleServices) -> DeadCellsModel {
+        DeadCellsModel(services: services)
+    }
+
+    static func makeContent(model: DeadCellsModel) -> DeadCellsView {
+        DeadCellsView(model: model)
+    }
+
+    static func workbenchSections(model: DeadCellsModel) -> [TrainerWorkbenchSectionItem] {
+        DeadCellsWorkbenchSection.allCases.map(\.item)
+    }
+
+    /// Search only navigates. Each result reads the same reason as its
+    /// control, inside the closure so building the catalog reads no state.
+    static func workbenchSearch(model: DeadCellsModel) -> TrainerWorkbenchSearchCatalog? {
+        let queryBinding = Binding(
+            get: { model.searchQuery },
+            set: { model.searchQuery = $0 }
+        )
+        return TrainerWorkbenchSearchCatalog(
+            query: queryBinding,
+            placeholderKey: "deadcells.workbench.search",
+            emptyLabelKey: "deadcells.workbench.searchEmpty"
+        ) { query, localization in
+            let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let common = DeadCellsWorkbenchSection.common
+            let management = DeadCellsWorkbenchSection.management
+            let plannedResults = DeadCellsPlannedFunctions.all.map { function in
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.\(function.id)",
+                    title: localization.string(function.titleKey),
+                    detail: localization.string(function.detailKey ?? function.section.titleKey),
+                    icon: function.icon,
+                    sectionID: function.section.id,
+                    isAvailable: false,
+                    unavailableReason: localization.string(function.reason),
+                    onNavigate: {
+                        if DeadCellsPlannedFunctions.expandedValues.contains(where: { $0.id == function.id }) {
+                            model.numericControlsExpanded = true
+                        }
+                    }
+                )
+            }
+            let desiredReason = model.desiredUnavailableReason.map { localization.string($0) }
+            let commonResults = DeadCellsCheats.catalog.definitions.map { cheat in
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.\(cheat.id)",
+                    title: cheat.label.resolve(using: localization),
+                    detail: localization.string(common.titleKey),
+                    icon: cheat.icon,
+                    sectionID: common.id,
+                    isAvailable: desiredReason == nil,
+                    unavailableReason: desiredReason,
+                    onNavigate: {}
+                )
+            }
+            let diagnosticsUnavailableKey = model.backendActionUnavailableKey
+            let managementResults = [
+                TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.diagnostics",
+                    title: localization.string("deadcells.manage.diagnostics"),
+                    detail: localization.string(management.titleKey),
+                    icon: TrainerSemanticIcon.Tool.diagnostics,
+                    sectionID: management.id,
+                    isAvailable: diagnosticsUnavailableKey == nil,
+                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
+                    // Search reveals the Management entry; the player opens the sheet.
+                    onNavigate: {}
+                ),
+            ]
+            let results = plannedResults + commonResults + managementResults
+            guard !normalized.isEmpty else { return results }
+            return TrainerWorkbenchSearch.matches(normalized, entries: results) {
+                [$0.title, $0.detail]
+            }
+        }
+    }
+
+    static func makeManagementCatalog(
+        model: DeadCellsModel,
+        localization: TrainerLocalizationStore,
+        toolWindows: TrainerToolWindowActions
+    ) -> TrainerManagementCatalog? {
+        let canStartBackendAction = { model.hostActionsEnabled }
+        return TrainerManagementCatalog(
+            refresh: .init(
+                .refreshStatus,
+                localization: localization,
+                enabled: canStartBackendAction,
+                action: model.refreshFromHost
+            ),
+            disableAll: .init(
+                .disableAll,
+                localization: localization,
+                enabled: { model.unavailableReason(.disableAll) == nil },
+                action: model.disableAll
+            ),
+            profiles: .init(
+                id: "profiles",
+                title: localization.string("deadcells.manage.profiles"),
+                icon: TrainerSemanticIcon.Tool.profiles,
+                enabled: canStartBackendAction
+            ) {
+                model.profilesPresented = true
+                model.listProfiles()
+            },
+            shortcuts: .init(.shortcuts, localization: localization) {
+                model.shortcutSettingsPresented = true
+            },
+            diagnostics: .init(
+                id: "diagnostics",
+                title: localization.string("deadcells.manage.diagnostics"),
+                icon: TrainerSemanticIcon.Tool.diagnostics,
+                enabled: canStartBackendAction,
+                action: model.openDiagnostics
+            ),
+            // Planned: no save codec exists yet, so the entry stays disabled.
+            // Search gives its reason.
+            saveEditor: .init(
+                id: DeadCellsPlannedFunctions.saveEditor.id,
+                title: localization.string(DeadCellsPlannedFunctions.saveEditor.titleKey),
+                icon: DeadCellsPlannedFunctions.saveEditor.icon,
+                enabled: { false },
+                action: {}
+            )
+        )
+    }
+
+    // A module owns its own key namespace and resolves its packaged string
+    // table through Core's TrainerModuleStringTable without touching Core.
+    static let presentationKeyPrefix = "deadcells."
+
+    static func presentationText(
+        key: String,
+        arguments: [String],
+        language: TrainerPresentationLanguage
+    ) -> String {
+        DeadCellsPresentation.text(key, arguments: arguments, language: language)
+    }
+}

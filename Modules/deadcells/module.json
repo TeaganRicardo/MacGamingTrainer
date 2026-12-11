@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "deadcells",
+  "displayName": "Dead Cells",
+  "protocolVersion": 1,
+  "backend": {
+    "sourceDirectory": "backend",
+    "adapter": "games.deadcells.adapter:DeadCellsAdapter"
+  },
+  "commandContract": {
+    "metadata": "games.deadcells.command_contract:command_metadata",
+    "enumName": "DeadCellsCommand",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "frontend": {
+    "sourceDirectory": "frontend",
+    "swiftModule": "DeadCells",
+    "moduleType": "DeadCellsGameModule",
+    "minimumMacOS": "26.0"
+  },
+  "steamAppId": "588650",
+  "buildRequirements": {
+    "lldbPython": false,
+    "debuggerEntitlement": false
+  },
+  "targetApplication": {
+    "processName": "deadcells",
+    "bundleIdentifier": "",
+    "executablePathSuffix": "Dead Cells/deadcells"
+  },
+  "appResources": [
+    {
+      "source": "frontend/Presentation/Localization/deadcells.zh-CN.json",
+      "destination": "deadcells.zh-CN.json"
+    },
+    {
+      "source": "frontend/Presentation/Localization/deadcells.en.json",
+      "destination": "deadcells.en.json"
+    },
+    {
+      "source": "frontend/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
+    }
+  ]
+}

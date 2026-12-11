@@ -1,0 +1,102 @@
+import SwiftUI
+import TrainerCore
+
+/// Common Controls uses one numbered group, followed by Game Speed.
+struct DeadCellsCommonControlsSection: View {
+    let model: DeadCellsModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    var body: some View {
+        let section = DeadCellsWorkbenchSection.common
+        TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
+            VStack(spacing: 1) {
+                ForEach(DeadCellsPlannedFunctions.commonToggles) { toggle in
+                    switch toggle {
+                    case .infiniteHealth:
+                        let cheat = DeadCellsCheats.infiniteHealth
+                        TrainerCheatToggleRow(
+                            definition: cheat,
+                            state: model.featurePresentation(cheat)
+                                .trainerControlState(using: theme, localization: localization),
+                            shortcutText: model.shortcutText(.infiniteHealth)
+                        ) {
+                            model.toggle(cheat)
+                        }
+                    case .planned(let function):
+                        DeadCellsPlannedToggleRow(model: model, function: function)
+                    }
+                }
+            }
+            .trainerShortcutBadgeLane(DeadCellsPlannedFunctions.commonToggles.map { toggle in
+                switch toggle {
+                case .infiniteHealth: model.shortcutText(.infiniteHealth)
+                case .planned(let function): DeadCellsShortcutStore.plannedShortcutText(function)
+                }
+            })
+            .trainerGroupedRows()
+            DeadCellsGameSpeedRow(model: model)
+        }
+        .trainerSectionTarget(section.id)
+    }
+}
+
+/// Game Speed is a desired setting, so it stays editable without the game.
+private struct DeadCellsGameSpeedRow: View {
+    let model: DeadCellsModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    @State private var editing = false
+    @State private var input = DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue)
+    @State private var preview: String?
+
+    var body: some View {
+        let definition = DeadCellsCheats.gameSpeed
+        let enabled = model.desiredUnavailableReason == nil
+        TrainerTimeWarpRow(
+            title: definition.label.resolve(using: localization),
+            icon: definition.icon,
+            helpText: definition.help?.resolve(using: localization) ?? "",
+            input: inputBinding,
+            sliderValue: sliderValue,
+            placeholder: DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue),
+            accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
+            accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
+            enabled: enabled,
+            emphasized: enabled,
+            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
+            increaseShortcut: model.shortcutText(.increaseGameSpeed),
+            onEditingChanged: { editing = $0 },
+            onCommit: { model.gameSpeedCompletion($0, localization: localization) },
+            onPreviewValue: { value in
+                preview = value.map(DeadCellsGameSpeed.text)
+                if value == nil && !editing { input = DeadCellsGameSpeed.text(model.gameSpeed) }
+            }
+        )
+        .onChange(of: model.gameSpeed, initial: true) { _, value in
+            if preview == nil && !editing { input = DeadCellsGameSpeed.text(value) }
+        }
+    }
+
+    private var inputBinding: Binding<String> {
+        Binding(
+            get: { preview ?? input },
+            set: {
+                preview = nil
+                input = $0
+            }
+        )
+    }
+
+    private var sliderValue: Binding<Double> {
+        Binding(
+            get: { Double(input) ?? model.gameSpeed },
+            set: { value in
+                preview = nil
+                guard model.desiredUnavailableReason == nil else { return }
+                input = DeadCellsGameSpeed.text(value)
+                model.setGameSpeed(value)
+            }
+        )
+    }
+}
