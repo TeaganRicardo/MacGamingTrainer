@@ -14,6 +14,7 @@ from pathlib import Path
 
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
+from air_jump import patch_air_jump
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -40,6 +41,7 @@ class LiveUpdate:
         self.last_sequence = self.new_global(3)
         self.health_lock = self.new_global(7)
         self.no_malaise = self.new_global(7)
+        self.unlimited_jumps = self.new_global(7)
         self.speed_percent = self.new_global(3)
         self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
 
@@ -619,8 +621,9 @@ class LiveUpdate:
             self.jump_to(disabled, len(self.instructions))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
-        elif name == "lifeLock":
-            self.emit("SetGlobal", **{"global": self.health_lock, "src": self.boolean_from(value)})
+        elif name in ("lifeLock", "unlimitedJumps"):
+            flag = self.health_lock if name == "lifeLock" else self.unlimited_jumps
+            self.emit("SetGlobal", **{"global": flag, "src": self.boolean_from(value)})
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
         else:
@@ -631,6 +634,7 @@ class LiveUpdate:
         off = self.boolean_from(self.constant(0))
         self.emit("SetGlobal", **{"global": self.health_lock, "src": off})
         self.emit("SetGlobal", **{"global": self.no_malaise, "src": off})
+        self.emit("SetGlobal", **{"global": self.unlimited_jumps, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.jump_to(other_action, len(self.instructions))
@@ -730,6 +734,8 @@ class LiveUpdate:
                 observed = self.as_string(self.read_global(self.health_lock, 7))
             elif field.name == "noMalaise":
                 observed = self.as_string(self.read_global(self.no_malaise, 7))
+            elif field.name == "unlimitedJumps":
+                observed = self.as_string(self.read_global(self.unlimited_jumps, 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
             else:
@@ -767,6 +773,7 @@ def recipe(source: bytes) -> list[list]:
     function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION)]
     update = LiveUpdate(code)
     update.install()
+    function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets

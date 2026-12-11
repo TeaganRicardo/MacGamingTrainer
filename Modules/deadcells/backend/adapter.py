@@ -1,10 +1,4 @@
-"""Dead Cells backend.
-
-The module cannot connect to the game yet (its model is offline-only), so the
-backend never reports a game value. It keeps the player's desired settings
-(Infinite Health and Game Speed) for its lifetime, saves them in profiles and
-runs the diagnostics.
-"""
+"""Dead Cells launch-owned live commands, profiles, Save Editor and Workshop."""
 
 import json
 import math
@@ -189,7 +183,10 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_set' and params.keys() == {'field', 'value'}:
             if params['field'] in ('brutalityTier', 'tacticTier', 'survivalTier'):
                 raise _invalid_value()
-            state = self.live.change(params['field'], params['value'])
+            if params['field'] == 'noMalaise':
+                state = self.live.set_immune_malaise(params['value'])
+            else:
+                state = self.live.change(params['field'], params['value'])
         elif command == 'live_disable' and not params:
             state = self.live.disable_effects()
         elif command == 'live_encounter':
@@ -210,6 +207,9 @@ class DeadCellsAdapter(GameAdapter):
             if type(scene_id) is not int or observed['encounter']['sceneId'] != scene_id:
                 raise AdapterError('stale_scene', 'deadcells.live.staleScene')
             state = self.live.refresh_shop(scene_id)
+        elif command == 'live_gear_level' and params.keys() == {'runId', 'slot', 'token', 'level'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.set_gear_level(params['slot'], params['token'], params['level'])
         else:
             raise _invalid_value()
         ready = state['phase'] == 'ready'

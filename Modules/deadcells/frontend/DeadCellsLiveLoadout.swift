@@ -54,6 +54,13 @@ extension DeadCellsModel {
              operation: operation)
     }
 
+    func setLiveGearLevel(_ level: Int, item: DeadCellsLiveEquipment) {
+        guard (1...50).contains(level), level != item.level, liveReady, unavailableReason(.liveGearLevel) == nil,
+              liveEquipment.contains(item), let runID = liveEquipmentGeneration else { return }
+        send(.liveGearLevel(runID: runID, slot: item.slot, token: item.token, level: level),
+             operation: DeadCellsPlannedFunctions.gearLevel.titleKey)
+    }
+
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
@@ -71,8 +78,10 @@ extension DeadCellsModel {
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
-        case "setModifier":
+        case "setModifier", "gearLevel":
             return canEditLiveEquipment ? nil : liveValueUnavailableReason
+        case "unlimitedJumps", "noMalaise":
+            return liveTogglePresentation(function.id).unavailableReason
         default: return function.reason
         }
     }

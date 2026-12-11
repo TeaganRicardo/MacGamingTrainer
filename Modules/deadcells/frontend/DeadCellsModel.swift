@@ -354,6 +354,20 @@ final class DeadCellsModel: TrainerHostModel {
         }
     }
 
+    func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
+        let state = liveReady ? live?.flag(id) : nil
+        let issue = state == nil ? liveValueUnavailableReason : unavailableReason(.liveSet)
+        return .init(enabled: state == true, supported: true, connected: liveReady, active: state == true,
+                     dormant: false, activationPending: false, canActivate: issue == nil,
+                     canEditDesired: issue == nil, unavailableReason: issue)
+    }
+
+    func toggleLiveFeature(_ id: String) {
+        guard let state = live?.flag(id), liveTogglePresentation(id).canActivate,
+              let function = DeadCellsPlannedFunctions.all.first(where: { $0.id == id }) else { return }
+        setLive(id, value: !state, operation: function.titleKey)
+    }
+
     private var freezeTimerUnavailableReason: TrainerTextToken? {
         guard liveReady, live?.flag("stopGameTime") != nil else { return liveValueUnavailableReason }
         return unavailableReason(.liveSet)
@@ -596,6 +610,8 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
+        case .noMalaise, .unlimitedJumps:
+            toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit:
             performRunShortcut(action.rawValue)

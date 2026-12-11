@@ -56,11 +56,15 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
 
     var effectsCleared: Bool {
         flag("lifeLock") == false && flag("stopGameTime") == false && value("gameSpeed") == 1
+            && !additionalEffects.contains { flag($0) == true }
     }
 
     var hasActiveEffects: Bool {
         flag("lifeLock") == true || flag("stopGameTime") == true || value("gameSpeed").map { $0 != 1 } == true
+            || additionalEffects.contains { flag($0) == true }
     }
+
+    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps"] }
 
     func value(_ id: String) -> Double? {
         guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }

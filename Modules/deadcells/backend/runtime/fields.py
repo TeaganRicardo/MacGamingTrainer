@@ -66,10 +66,11 @@ FIELDS = (
     RuntimeField('combat', 'lifeLock', 'boolean'),
     RuntimeField('world', 'gameSpeed', 'number', 0.25, 3),
     RuntimeField('world', 'noMalaise', 'boolean'),
+    RuntimeField('world', 'unlimitedJumps', 'boolean'),
 )
 
 EDITABLE = {
-    field.name: (index, field)
+    field.name: (121 if field.name == 'unlimitedJumps' else index, field)
     for index, field in enumerate(FIELDS, 1)
     if field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
 }
