@@ -79,7 +79,7 @@
     "deadcells.metric.levelTime": "Run time (seconds)",
     "deadcells.metric.activeBossCells": "Active Boss Cells",
     "deadcells.metric.bossStemCells": "Boss Stem Cells",
-    "deadcells.metric.forgeLevel": "Forge Level",
+    "deadcells.metric.forgeLevel": "Legendary Forge investment",
     "deadcells.metric.recyclingLevel": "Recycling Level",
     "deadcells.metric.goldReservesLevel": "Gold Reserves Level",
     "deadcells.feature.movementSpeed": "Movement Speed",
@@ -329,6 +329,9 @@
     "deadcells.feature.acquireEquipment.chooseItem": "Choose Equipment",
     "deadcells.feature.acquireEquipment.destinationUnavailable": "Select an occupied weapon, skill, or backpack slot.",
     "deadcells.feature.noSkillCooldowns.help": "Finishes cooldowns after ordinary single-use skills in either equipped slot.",
-    "deadcells.feature.noKnockback.help": "Removes the added impulse from ordinary enemy hits; scripted and trap movement stay native."
+    "deadcells.feature.noKnockback.help": "Removes the added impulse from ordinary enemy hits; scripted and trap movement stay native.",
+    "deadcells.metric.forgeInvestedPlus": "Legendary Forge +",
+    "deadcells.metric.forgeInvestedPlusPlus": "Legendary Forge ++",
+    "deadcells.metric.forgeInvestedS": "Legendary Forge S"
   }
 }

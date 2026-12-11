@@ -95,6 +95,10 @@ extension DeadCellsModel {
         case "curse": return liveValueUnavailableReason("curseCounter")
         case "malaise": return liveValueUnavailableReason("heroInfection")
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
+        case "bossStemCells", "recyclingLevel", "goldReservesLevel":
+            return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
+        case "forgeLevel":
+            return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":

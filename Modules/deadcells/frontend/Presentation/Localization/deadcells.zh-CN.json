@@ -79,7 +79,7 @@
     "deadcells.metric.levelTime": "本局用时（秒）",
     "deadcells.metric.activeBossCells": "激活的Boss细胞数",
     "deadcells.metric.bossStemCells": "Boss起源细胞",
-    "deadcells.metric.forgeLevel": "锻造等级",
+    "deadcells.metric.forgeLevel": "传奇铸造所投入",
     "deadcells.metric.recyclingLevel": "物品回收等级",
     "deadcells.metric.goldReservesLevel": "保留金币等级",
     "deadcells.feature.movementSpeed": "移动速度",
@@ -329,6 +329,9 @@
     "deadcells.feature.acquireEquipment.chooseItem": "选择装备",
     "deadcells.feature.acquireEquipment.destinationUnavailable": "请选择已有装备的武器、技能或背包栏位。",
     "deadcells.feature.noSkillCooldowns.help": "普通单次技能使用后立即结束冷却；适用于两个装备技能栏。",
-    "deadcells.feature.noKnockback.help": "消除普通敌人命中的额外冲量，保留机关和剧情位移。"
+    "deadcells.feature.noKnockback.help": "消除普通敌人命中的额外冲量，保留机关和剧情位移。",
+    "deadcells.metric.forgeInvestedPlus": "传奇铸造所 +",
+    "deadcells.metric.forgeInvestedPlusPlus": "传奇铸造所 ++",
+    "deadcells.metric.forgeInvestedS": "传奇铸造所 S"
   }
 }

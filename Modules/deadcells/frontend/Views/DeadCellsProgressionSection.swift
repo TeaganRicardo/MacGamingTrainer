@@ -1,10 +1,7 @@
 import SwiftUI
 import TrainerCore
 
-/// Progression: permanent unlocks in the running game. The Save Editor plans
-/// the same data as save fields. Levels are read from the game, so their cards
-/// show "—"; the unlock lists come from the game's data, so those pickers are
-/// empty. Every control is disabled with one reason.
+/// Observed permanent progress for the native profile currently in use.
 struct DeadCellsProgressionSection: View {
     private enum Field: Hashable {
         case value(String)
@@ -21,18 +18,13 @@ struct DeadCellsProgressionSection: View {
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerMetricGrid {
                 ForEach(planned.progressionValues) { function in
-                    TrainerCounterMetricCard(
-                        title: localization.string(function.titleKey),
-                        icon: function.icon,
-                        tint: theme.accent,
-                        text: .constant(""),
-                        focus: $focusedField,
-                        focusValue: .value(function.id),
-                        detail: nil,
-                        editable: false,
-                        observed: false
-                    )
-                    .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
+                    if function.id == planned.forgeLevel.id {
+                        metric("deadcells.metric.forgeInvestedPlus", field: "forgeInvestedPlus", icon: function.icon)
+                        metric("deadcells.metric.forgeInvestedPlusPlus", field: "forgeInvestedPlusPlus", icon: function.icon)
+                        metric("deadcells.metric.forgeInvestedS", field: "forgeInvestedS", icon: function.icon)
+                    } else {
+                        metric(function.titleKey, field: function.id, icon: function.icon)
+                    }
                 }
             }
             VStack(spacing: 1) {
@@ -47,5 +39,17 @@ struct DeadCellsProgressionSection: View {
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
+    }
+
+    private func metric(_ titleKey: String, field: String, icon: String) -> some View {
+        let observed = model.liveValue(field).flatMap(Int.init(exactly:))
+        return TrainerCounterMetricCard(
+            title: localization.string(titleKey), icon: icon, tint: theme.accent,
+            text: .constant(observed.map(String.init) ?? ""),
+            focus: $focusedField, focusValue: .value(field), detail: nil,
+            editable: false, observed: observed != nil
+        )
+        .environment(\.trainerUnavailableFieldHelp,
+                     observed == nil ? localization.string(model.liveValueUnavailableReason) : "")
     }
 }
