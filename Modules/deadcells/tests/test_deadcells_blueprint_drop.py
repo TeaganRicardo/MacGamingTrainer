@@ -285,3 +285,7 @@ class BlueprintDropTests(unittest.TestCase):
         self.assertEqual(engine.global_writes, writes)
         engine.globals[0] = 101
         self.assertEqual(engine.biome(weight=0)[9], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
