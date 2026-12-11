@@ -1,7 +1,8 @@
-"""The normal Host admits a launch receipt, then detaches only after native reset."""
+"""Exercise Dead Cells' launch-owned lifecycle and repeated player actions through the Host."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -21,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 root = Path(os.environ["MGT_DEADCELLS_FIXTURE_REPO"])
 sys.path.insert(0, str(root / "Backend"))
@@ -36,7 +38,8 @@ home = Path.home()
 pid = 1234
 effects = {"lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25}
 cleared = {"lifeLock": False, "stopGameTime": False, "gameSpeed": 1}
-unknown = os.environ["MGT_DEADCELLS_FIXTURE_MODE"] == "unknown"
+mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
+scroll_count = 0
 
 
 def ready():
@@ -61,15 +64,30 @@ def ready():
 class LifecycleFixture(DeadCellsAdapter):
     def dispatch(self, command, params, request_id):
         if command == "live_launch":
-            (home / "native.pid").touch()
+            (home / "native.pid").write_text(str(pid), encoding="ascii")
             return ScopedReply(
                 {"live": {"phase": "waiting", "pid": pid, "rows": []}, "connected": False},
                 {"kind": "independent"},
             )
         if command == "live_disable":
-            if unknown:
+            if mode == "unknown":
                 raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
             effects.update(cleared)
+        elif command == "live_add_scroll":
+            global scroll_count
+            scroll_count += 1
+            trace = home / "scroll-requests.jsonl"
+            with trace.open("a", encoding="ascii") as stream:
+                stream.write(json.dumps({"id": request_id, "params": params}) + "\n")
+            # Hold the first receipt until the player has queued the burst.
+            if scroll_count == 1:
+                release = home / "release-scroll"
+                deadline = time.monotonic() + 8
+                while not release.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert release.exists(), "Host fixture did not release the first scroll receipt"
+                if mode == "scroll-unknown":
+                    raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
         elif command == "live_set":
             effects[params["field"]] = params["value"]
         elif command != "live_state":
@@ -106,8 +124,9 @@ NSApplication.shared.setActivationPolicy(.accessory)
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // An unbundled executable publishes no NSWorkspace launch notice. Only
     // a Host presence refresh can read this later process observation.
-    let started = FileManager.default.fileExists(atPath: home.appendingPathComponent("native.pid").path)
-    return TrainerTargetObservation(isRunning: started, launchGeneration: 0, processIdentifier: started ? 1234 : nil)
+    let file = home.appendingPathComponent("native.pid")
+    let identifier = (try? String(contentsOf: file, encoding: .ascii)).flatMap(Int32.init)
+    return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: 0, processIdentifier: identifier)
 })
 let session = TrainerBackendSession(client: BackendClient(
     process: BackendProcess(executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: ["-u"])
@@ -126,34 +145,68 @@ precondition(monitor.targetObservation.processIdentifier == 1234)
 precondition(requests().first == "live_launch" && requests().contains("live_state"))
 precondition(model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
 
-let unknown = env["MGT_DEADCELLS_FIXTURE_MODE"] == "unknown"
-model.disconnectFromHost()
-if unknown {
-    wait("an unknown reset must close the target trust gate") {
-        model.backendStatus.requiresTargetRestart && !model.busy
+let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
+if mode != "unknown" {
+    precondition(model.runShortcutText("addScroll") == "⌃⌥O")
+    precondition(model.canPerformRunAction("addScroll"))
+    model.liveScrollStat = "brutality"
+    model.performRunShortcut("addScroll")
+    model.performRunShortcut("addScroll")
+    model.liveScrollStat = "survival"
+    model.performRunShortcut("addScroll")
+    wait("one scroll should be active while later intents are queued") {
+        model.busy && requests().filter { $0 == "live_add_scroll" }.count == 1
     }
-    precondition(!model.liveReady)
-} else {
-    wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
-    precondition(model.live?.effectsCleared == true)
-    let reads = requests()
-    model.refreshFromHost()
-    wait("detached refresh should finish without reconnecting") { !model.busy }
-    precondition(requests() == reads && !model.liveReady)
-    model.connectFromHost(reason: .manual)
-    wait("manual reconnect should observe, not reapply, effects") { model.liveReady && !model.busy }
-    precondition(model.live?.effectsCleared == true && requests().last == "live_state")
-    model.setInfiniteHealth(true)
-    wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
+    if mode == "scroll-replaced" {
+        try "4321".write(to: home.appendingPathComponent("native.pid"), atomically: true, encoding: .ascii)
+        monitor.refresh()
+        precondition(!model.liveReady && monitor.targetObservation.processIdentifier == 4321)
+    }
+    try Data().write(to: home.appendingPathComponent("release-scroll"))
+    wait("the scroll request lane should settle") { !model.busy }
+    if mode == "scroll-unknown" {
+        precondition(model.backendStatus.requiresTargetRestart && !model.liveReady)
+    } else if mode == "clean" {
+        precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 3)
+    }
+}
+
+if mode == "clean" || mode == "unknown" {
+    model.disconnectFromHost()
+    if mode == "unknown" {
+        wait("an unknown reset must close the target trust gate") {
+            model.backendStatus.requiresTargetRestart && !model.busy
+        }
+        precondition(!model.liveReady)
+    } else {
+        wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
+        precondition(model.live?.effectsCleared == true)
+        let reads = requests()
+        model.refreshFromHost()
+        wait("detached refresh should finish without reconnecting") { !model.busy }
+        precondition(requests() == reads && !model.liveReady)
+        model.connectFromHost(reason: .manual)
+        wait("manual reconnect should observe, not reapply, effects") { model.liveReady && !model.busy }
+        precondition(model.live?.effectsCleared == true && requests().last == "live_state")
+        model.setInfiniteHealth(true)
+        wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
+    }
 }
 
 context.beginTermination()
 var terminated = false
 context.prepareForTermination { terminated = true }
 wait("trainer shutdown should finish after the owned worker settles") { terminated }
-let expected = unknown
-    ? ["live_launch", "live_disable"]
-    : ["live_launch", "live_disable", "live_set", "live_disable"]
+let expected: [String]
+switch mode {
+case "unknown":
+    expected = ["live_launch", "live_disable"]
+case "clean":
+    expected = ["live_launch", "live_add_scroll", "live_add_scroll", "live_add_scroll",
+                "live_disable", "live_set", "live_disable"]
+default:
+    expected = ["live_launch", "live_add_scroll"]
+}
 precondition(requests().filter { $0 != "live_state" } == expected, "unexpected game mutations: \(requests())")
 print("deadcells_live_lifecycle_fixture_ok")
 """
@@ -173,14 +226,14 @@ def main() -> None:
             output=binary,
             cwd=temp,
         )
-        for mode in ("clean", "unknown"):
+        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced"):
             home = temp / mode
             home.mkdir()
             result = launch_fixture(
                 [str(binary), FixtureWorker(sys.executable), str(worker)],
                 journey=f"deadcells.live_lifecycle.{mode}",
                 provisional=True,
-                diagnostics=[home / "host.log", home / "live-requests.log"],
+                diagnostics=[home / "host.log", home / "live-requests.log", home / "scroll-requests.jsonl"],
                 cwd=temp,
                 env={
                     **os.environ,
@@ -201,6 +254,15 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode != "unknown":
+                records = [
+                    json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
+                ]
+                stats = ["brutality", "brutality", "survival"] if mode == "clean" else ["brutality"]
+                assert [record["params"] for record in records] == [{"runId": 12, "stat": stat} for stat in stats], (
+                    records
+                )
+                assert len({record["id"] for record in records}) == len(stats), records
     print("deadcells_live_lifecycle_test_ok")
 
 
