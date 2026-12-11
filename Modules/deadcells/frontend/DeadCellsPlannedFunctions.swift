@@ -99,7 +99,10 @@ enum DeadCellsPlannedFunctions {
         id: "damageMultiplier", titleKey: "deadcells.feature.damageMultiplier", icon: TrainerSemanticIcon.Concept.impact,
         section: .values, blocker: .connection, detailKey: "deadcells.damageMultiplier.help"
     )
-    static let cellsMultiplier = planned("cellsMultiplier", .values, TrainerSemanticIcon.Concept.item)
+    static let cellsMultiplier = Function(
+        id: "cellsMultiplier", titleKey: "deadcells.field.cellsMultiplier", icon: TrainerSemanticIcon.Concept.item,
+        section: .values, blocker: .connection, detailKey: "deadcells.cellsMultiplier.help"
+    )
     static let goldMultiplier = planned("goldMultiplier", .values, TrainerSemanticIcon.Concept.currency)
     static let movementSpeed = Function(
         id: "movementSpeed", titleKey: "deadcells.feature.movementSpeed", icon: TrainerSemanticIcon.Concept.movement,

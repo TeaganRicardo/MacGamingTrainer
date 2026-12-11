@@ -36,12 +36,14 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
     private var desiredBlueprintDropChance = -1
     private var desiredMultipliers: [DeadCellsLocalMultiplier: Double] = [:]
+    private var desiredCellsMultiplier = 1
     /// Queued desired edits; each request settles only its own entry.
     private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
     private var desiredToggles: [String: Bool] = [:]
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
     private var pendingMultipliers: [DeadCellsLocalMultiplier: TrainerDesiredIntents<Double>] = [:]
+    private var pendingCellsMultiplier: TrainerDesiredIntents<Int>?
     private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
@@ -516,6 +518,36 @@ final class DeadCellsModel: TrainerHostModel {
         })
     }
 
+    var cellsMultiplier: Int {
+        liveReady ? (liveValue("cellsMultiplier").flatMap(Int.init(exactly:)) ?? 1)
+            : pendingCellsMultiplier?.visible ?? desiredCellsMultiplier
+    }
+
+    var cellsMultiplierRange: ClosedRange<Int> { 1 ... 20 }
+
+    var cellsMultiplierUnavailableReason: TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason("cellsMultiplier") : desiredUnavailableReason
+    }
+
+    func setCellsMultiplier(_ value: Int) {
+        guard cellsMultiplierRange.contains(value), value != cellsMultiplier, cellsMultiplierUnavailableReason == nil else {
+            return
+        }
+        let operation = "deadcells.field.cellsMultiplier"
+        if liveReady {
+            setLive("cellsMultiplier", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
+        var intents = pendingCellsMultiplier ?? .init(acknowledged: desiredCellsMultiplier)
+        intents.enqueue(entry)
+        pendingCellsMultiplier = intents
+        send(.setCellsMultiplier(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingCellsMultiplier, current.settle(entry.id) else { return }
+            self.pendingCellsMultiplier = current.pending.isEmpty ? nil : current
+        })
+    }
+
     var blueprintDropChance: Int {
         liveReady ? (liveValue("blueprintDropChance").flatMap(Int.init(exactly:)) ?? -1)
             : pendingBlueprintDropChance?.visible ?? desiredBlueprintDropChance
@@ -796,6 +828,9 @@ final class DeadCellsModel: TrainerHostModel {
                     desiredMultipliers[field] = value
                 }
             }
+            if let cells = desired["cellsMultiplier"] as? Int, cells != desiredCellsMultiplier {
+                desiredCellsMultiplier = cells
+            }
             let toggles = desired.compactMapValues { $0 as? Bool }
             if desiredToggles != toggles { desiredToggles = toggles }
             if let value = desired[DeadCellsCheats.infiniteHealth.id] as? Bool, value != infiniteHealth {
@@ -907,6 +942,8 @@ final class DeadCellsModel: TrainerHostModel {
         pendingGameSpeed = nil
         pendingMultipliers = [:]
         desiredMultipliers = [:]
+        pendingCellsMultiplier = nil
+        desiredCellsMultiplier = 1
         pendingBlueprintDropChance = nil
         desiredBlueprintDropChance = -1
         pendingToggles = [:]

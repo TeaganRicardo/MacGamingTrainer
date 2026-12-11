@@ -19,6 +19,7 @@ from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards
 from blueprint_drop import install_blueprint_drop
 from bow_recovery import install_bow_recovery
+from enemy_cell_drops import install_enemy_cell_drops
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from equipment_legendary import emit_legendary_conversion
 from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
@@ -41,6 +42,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
+    BLUEPRINT_CHANCE_SHIFT, BLUEPRINT_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, CELL_DROP_MULTIPLIER_MAX,
 )
 
 
@@ -89,6 +91,7 @@ class LiveUpdate:
         self.collector_completion = self.new_global(self.types["tool.ItemProgress"])
         self.free_shop_purchases = self.new_global(7)
         self.blueprint_drop_chance = self.new_global(3)
+        self.enemy_cell_bonus = self.new_global(3)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
@@ -1322,6 +1325,10 @@ class LiveUpdate:
                 self.jump_to(enabled, len(self.instructions))
         elif name in self.multiplier_slots:
             self.emit("SetGlobal", **{"global": self.multiplier_slots[name], "src": value})
+        elif name == "cellsMultiplier":
+            bonus = self.register(3)
+            self.emit("Sub", dst=bonus, a=value, b=self.constant(1))
+            self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": bonus})
         elif name == "blueprintDropChance":
             stored = self.register(3)
             self.emit("Add", dst=stored, a=value, b=self.constant(1))
@@ -1337,15 +1344,23 @@ class LiveUpdate:
         stock_multiplier = self.constant(DECIMAL_SCALE)
         for slot in self.multiplier_slots.values():
             self.emit("SetGlobal", **{"global": slot, "src": stock_multiplier})
-        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": self.constant(0)})
+        stock = self.constant(0)
+        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": stock})
+        self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": stock})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
 
     def apply_preferences(self, operation, mask, packed_multipliers, hero, data, outcome):
+        other = self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0)
+        chance, cell_bonus = self.register(3), self.register(3)
+        self.emit("UShr", dst=chance, a=mask, b=self.constant(BLUEPRINT_CHANCE_SHIFT))
+        self.emit("And", dst=chance, a=chance, b=self.constant(BLUEPRINT_CHANCE_MASK))
+        self.emit("UShr", dst=cell_bonus, a=mask, b=self.constant(CELL_DROP_BONUS_SHIFT))
         end = [
-            self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
-            self.emit("JUGte", a=mask, b=self.constant(102 << len(PREFERENCE_FLAGS)), offset=0),
+            other,
+            self.emit("JUGte", a=chance, b=self.constant(102), offset=0),
+            self.emit("JUGte", a=cell_bonus, b=self.constant(CELL_DROP_MULTIPLIER_MAX), offset=0),
         ]
         percentages = []
         minimum, maximum = self.constant(25), self.constant(300)
@@ -1373,9 +1388,8 @@ class LiveUpdate:
                 self.apply_field(name, value, hero, data, None, None, None)
         for name, percent in percentages:
             self.apply_field(name, percent, hero, data, None, None, None)
-        percent = self.register(3)
-        self.emit("UShr", dst=percent, a=mask, b=self.constant(len(PREFERENCE_FLAGS)))
-        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": percent})
+        self.emit("SetGlobal", **{"global": self.blueprint_drop_chance, "src": chance})
+        self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": cell_bonus})
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in end:
             self.jump_to(jump, len(self.instructions))
@@ -1524,6 +1538,10 @@ class LiveUpdate:
                 observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
             elif field.name in self.multiplier_slots:
                 observed = self.as_string(self.speed_multiplier(self.multiplier_slots[field.name]))
+            elif field.name == "cellsMultiplier":
+                multiplier = self.register(3)
+                self.emit("Add", dst=multiplier, a=self.read_global(self.enemy_cell_bonus, 3), b=self.constant(1))
+                observed = self.as_string(multiplier)
             elif field.name == "blueprintDropChance":
                 percent = self.register(3)
                 self.emit("Sub", dst=percent, a=self.read_global(self.blueprint_drop_chance, 3), b=self.constant(1))
@@ -1569,6 +1587,7 @@ def recipe(source: bytes) -> list[list]:
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
+    function_indices.append(install_enemy_cell_drops(code, update.encode, update.enemy_cell_bonus))
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))

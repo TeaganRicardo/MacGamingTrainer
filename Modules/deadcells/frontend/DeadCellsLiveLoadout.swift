@@ -308,6 +308,7 @@ extension DeadCellsModel {
             return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
         case "blueprintDropChance":
             return desiredUnavailableReason
+        case "cellsMultiplier": return cellsMultiplierUnavailableReason
         case "movementSpeed":
             return localMultiplierUnavailableReason(.movementSpeed)
         case "damageMultiplier":

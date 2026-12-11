@@ -77,7 +77,7 @@ let liveRunActions: Set = [
 let prelaunchToggles: Set<String> = [
     "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
     "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
-    "blueprintDropChance", "freeMovement", "movementSpeed", "damageMultiplier",
+    "blueprintDropChance", "freeMovement", "movementSpeed", "damageMultiplier", "cellsMultiplier",
 ]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
@@ -158,6 +158,11 @@ wait("Weapon Hit Damage was not staged independently") {
 model.setLocalMultiplier(.damageMultiplier, 3.1)
 if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Weapon Hit Damage was sent") }
 
+model.setCellsMultiplier(20)
+wait("Enemy Cell Drops did not stage offline") { !model.busy && model.cellsMultiplier == 20 }
+model.setCellsMultiplier(21)
+if model.cellsMultiplier != 20 { fail("Out-of-range enemy cell drops were sent") }
+
 if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
 wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
 if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
@@ -181,6 +186,7 @@ model.disableAll()
 wait("Disable All did not reset") {
     !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
         && model.localMultiplier(.movementSpeed) == 1.0 && model.localMultiplier(.damageMultiplier) == 1.0
+        && model.cellsMultiplier == 1
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.loadProfile("Speedrun")
@@ -188,6 +194,7 @@ wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
         && model.liveTogglePresentation("freeMovement") == desiredOnly
         && model.localMultiplier(.movementSpeed) == 1.75 && model.localMultiplier(.damageMultiplier) == 2.25
+        && model.cellsMultiplier == 20
         && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }

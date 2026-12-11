@@ -24,6 +24,8 @@ from .fields import (
     ADD_AFFIX,
     APPLY_PREFERENCES,
     AREA_KILLS,
+    BLUEPRINT_CHANCE_SHIFT,
+    CELL_DROP_BONUS_SHIFT,
     ADD_MUTATION,
     ADD_SCROLL,
     AFFIX_OPTIONS,
@@ -374,7 +376,8 @@ class DeadCellsLiveSession:
         self._require_ready()
         mask = sum(1 << bit for bit, name in enumerate(PREFERENCE_FLAGS) if fields[name])
         chance = fields["blueprintDropChance"]
-        packed = mask | ((chance + 1) << len(PREFERENCE_FLAGS))
+        cell_drops = fields["cellsMultiplier"]
+        packed = mask | ((chance + 1) << BLUEPRINT_CHANCE_SHIFT) | ((cell_drops - 1) << CELL_DROP_BONUS_SHIFT)
         multipliers = {name: round(fields[name] * DECIMAL_SCALE) for name in PREFERENCE_MULTIPLIERS}
         packed_multipliers = sum(
             value << (slot * PREFERENCE_MULTIPLIER_BITS) for slot, value in enumerate(multipliers.values())
@@ -383,6 +386,7 @@ class DeadCellsLiveSession:
         actual = {row["id"]: row["value"] for row in state["rows"]}
         if (
             actual["blueprintDropChance"] != chance
+            or actual["cellsMultiplier"] != cell_drops
             or any(round(actual[name] * DECIMAL_SCALE) != value for name, value in multipliers.items())
             or any(actual[name] is not fields[name] for name in PREFERENCE_FLAGS)
         ):

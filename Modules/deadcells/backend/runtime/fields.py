@@ -41,6 +41,9 @@ def integer(category, name, maximum, minimum=0):
     return RuntimeField(category, name, 'integer', minimum, maximum)
 
 
+CELL_DROP_MULTIPLIER_MAX = 20
+
+
 AREA_KILLS = integer("world", "areaKills", 2_147_483_647)
 
 
@@ -103,6 +106,7 @@ FIELDS = (
     RuntimeField('world', 'freeMovement', 'boolean'),
     RuntimeField('world', 'movementSpeed', 'number', 0.25, 3),
     RuntimeField('combat', 'damageMultiplier', 'number', 0.25, 3),
+    integer('resources', 'cellsMultiplier', CELL_DROP_MULTIPLIER_MAX, 1),
 )
 
 _EFFECT_OPERATIONS = {
@@ -121,6 +125,7 @@ _EFFECT_OPERATIONS = {
     'freeMovement': 144,
     'movementSpeed': 153,
     'damageMultiplier': 154,
+    'cellsMultiplier': 155,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
@@ -203,3 +208,8 @@ DISCOVERABLE_OUTFIT_BLUEPRINTS = (
 )
 DISCOVERABLE_BLUEPRINTS = DISCOVERABLE_GEAR_BLUEPRINTS + DISCOVERABLE_OUTFIT_BLUEPRINTS
 PREFERENCE_FLAGS = tuple(field.name for field in FIELDS if field.kind == 'boolean' and field not in RUNE_STATE)
+# APPLY_PREFERENCES argument: low toggle bits, 7-bit Blueprint chance, 5-bit cell bonus.
+BLUEPRINT_CHANCE_SHIFT = len(PREFERENCE_FLAGS)
+BLUEPRINT_CHANCE_BITS = 7
+BLUEPRINT_CHANCE_MASK = (1 << BLUEPRINT_CHANCE_BITS) - 1
+CELL_DROP_BONUS_SHIFT = BLUEPRINT_CHANCE_SHIFT + BLUEPRINT_CHANCE_BITS

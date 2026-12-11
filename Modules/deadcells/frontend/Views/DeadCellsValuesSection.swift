@@ -28,7 +28,7 @@ struct DeadCellsValuesSection: View {
     }
 
     private enum Field: Hashable {
-        case live(LiveField), planned(String), multiplier(DeadCellsLocalMultiplier)
+        case live(LiveField), planned(String), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
     }
 
     private struct RunOwner: Equatable {
@@ -126,7 +126,7 @@ struct DeadCellsValuesSection: View {
         counterCard(planned.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
         counterCard(planned.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
         liveMultiplierCard(planned.damageMultiplier, field: .damageMultiplier, tint: theme.metricTint(.impact))
-        multiplierCard(planned.cellsMultiplier, tint: theme.accent)
+        enemyCellDropsCard
         multiplierCard(planned.goldMultiplier, tint: theme.metricTint(.currency))
         liveMultiplierCard(planned.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))
     }
@@ -211,6 +211,36 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
     }
 
+    private var enemyCellDropsCard: some View {
+        let function = DeadCellsPlannedFunctions.cellsMultiplier
+        let generation = model.editGeneration
+        let unavailable = model.cellsMultiplierUnavailableReason
+        return TrainerMultiplierMetricCard(
+            title: text(function.titleKey),
+            icon: function.icon,
+            tint: theme.accent,
+            text: $drafts.binding(.cellsMultiplier, default: String(model.cellsMultiplier)),
+            focus: $focusedField,
+            focusValue: .cellsMultiplier,
+            suffix: "×",
+            editable: unavailable == nil,
+            onCommit: { input in
+                let current = String(model.cellsMultiplier)
+                guard input.changed, generation == model.editGeneration,
+                      model.cellsMultiplierUnavailableReason == nil else { return current }
+                let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let value = raw.isEmpty ? 1 : Int(raw), model.cellsMultiplierRange.contains(value) else {
+                    return input.rejected(message: text("deadcells.error.cellsMultiplierRange"), restoring: current)
+                }
+                model.setCellsMultiplier(value)
+                return String(model.cellsMultiplier)
+            }
+        )
+        .help(text("deadcells.cellsMultiplier.help"))
+        .environment(\.trainerDraftGeneration, generation)
+        .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
+    }
+
     private func liveMultiplierCard(
         _ function: DeadCellsPlannedFunction, field: DeadCellsLocalMultiplier, tint: Color
     ) -> some View {
@@ -254,6 +284,7 @@ struct DeadCellsValuesSection: View {
         for field in DeadCellsLocalMultiplier.allCases {
             observed[.multiplier(field)] = model.gameSpeedText(model.localMultiplier(field))
         }
+        observed[.cellsMultiplier] = String(model.cellsMultiplier)
         return observed
     }
 

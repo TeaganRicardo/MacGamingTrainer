@@ -146,6 +146,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     var effectsCleared: Bool {
         flag("lifeLock") == false && flag("stopGameTime") == false && value("gameSpeed") == 1
             && DeadCellsLocalMultiplier.allCases.allSatisfy { (value($0.rawValue) ?? 1) == 1 }
+            && (value("cellsMultiplier") ?? 1) == 1
             && (value("blueprintDropChance") ?? -1) == -1
             && !additionalEffects.contains { flag($0) == true }
     }
@@ -153,6 +154,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     var hasActiveEffects: Bool {
         flag("lifeLock") == true || flag("stopGameTime") == true || value("gameSpeed").map { $0 != 1 } == true
             || DeadCellsLocalMultiplier.allCases.contains { value($0.rawValue).map { $0 != 1 } == true }
+            || value("cellsMultiplier").map { $0 != 1 } == true
             || (value("blueprintDropChance") ?? -1) >= 0
             || additionalEffects.contains { flag($0) == true }
     }
