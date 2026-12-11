@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import shutil
@@ -242,6 +243,11 @@ class DeadCellsLiveSession:
         self.run_id = None
         self.uncertain = False
         self.observed = {}
+        recipe_id = hashlib.sha256(json.dumps(patch, sort_keys=True).encode("ascii")).hexdigest()[:12]
+        logging.info(
+            "DeadCellsLaunch pid=%s steam_build=%s overlay=%s",
+            self.process.pid, supported["steamBuildID"], recipe_id,
+        )
         return self._waiting()
 
     def state(self):
