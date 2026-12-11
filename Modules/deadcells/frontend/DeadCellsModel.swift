@@ -369,8 +369,13 @@ final class DeadCellsModel: TrainerHostModel {
     func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
         let state = liveReady ? live?.flag(nativeToggleField(id)) : nil
         let issue = liveToggleUnavailableReason(id)
-        return .init(enabled: state == true, supported: true, connected: liveReady, active: state == true,
-                     dormant: false, activationPending: false, canActivate: issue == nil,
+        let armed = state == true
+        let hasSupportedBow = liveEquipment.contains {
+            ($0.slot == "weapon1" || $0.slot == "weapon2") && ($0.itemId == "LongBow" || $0.itemId == "CloseCombatBow")
+        }
+        let equipped = id != "rapidFire" || hasSupportedBow
+        return .init(enabled: armed, supported: true, connected: liveReady, active: armed && equipped,
+                     dormant: armed && !equipped, activationPending: false, canActivate: issue == nil,
                      canEditDesired: issue == nil, unavailableReason: issue)
     }
 
@@ -624,7 +629,7 @@ final class DeadCellsModel: TrainerHostModel {
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .noSkillCooldowns, .noKnockback,
-             .oneHitKills, .invisible:
+             .oneHitKills, .invisible, .rapidFire:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit:

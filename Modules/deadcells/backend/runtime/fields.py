@@ -82,6 +82,7 @@ FIELDS = (
     RuntimeField('combat', 'unlimitedFlasks', 'boolean'),
     RuntimeField('combat', 'oneHitKills', 'boolean'),
     RuntimeField('combat', 'invisible', 'boolean'),
+    RuntimeField('combat', 'rapidFire', 'boolean'),
     *PROGRESSION_FIELDS,
 )
 
@@ -91,6 +92,7 @@ _EFFECT_OPERATIONS = {
     'unlimitedFlasks': 126,
     'noSkillCooldowns': 127,
     'noKnockback': 128,
+    'rapidFire': 129,
     'oneHitKills': 130,
     'invisible': 131,
 }

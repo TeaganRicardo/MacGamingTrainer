@@ -15,6 +15,7 @@ from pathlib import Path
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
+from bow_recovery import OLD_SKILL_EXECUTE, install_bow_recovery
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
@@ -63,10 +64,11 @@ class LiveUpdate:
         self.one_hit_kills = self.new_global(7)
         self.unlimited_flasks = self.new_global(7)
         self.invisible = self.new_global(7)
+        self.bow_recovery = self.new_global(7)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
-            "invisible": self.invisible,
+            "invisible": self.invisible, "rapidFire": self.bow_recovery,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
         }
@@ -1058,6 +1060,7 @@ def recipe(source: bytes) -> list[list]:
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
+    function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets
