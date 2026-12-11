@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import _read_database, _sheet_rows
 from .archive import Pak, WorkshopError
+from ..runtime.fields import DISCOVERABLE_BLUEPRINTS
 
 
 def _translation_table(data: bytes) -> dict[str, str]:
@@ -61,6 +62,28 @@ def _choice(identifier, label, names, category=None, props=None):
     return {"id": identifier, "title": localized["en"], "names": localized, "category": category}
 
 
+def discoverable_blueprint_ids(rows: dict) -> set[str]:
+    """Current CastleDB witnesses for the pinned ordinary weapon subset."""
+    rarity_chances = {row["id"]: row["chance"] for row in rows.get("blueprintDrop", ())}
+    sources = {
+        drop["item"]
+        for mob in rows.get("mob", ())
+        if mob.get("active") is True and mob.get("group") in range(4) and not mob.get("dlc")
+        for drop in mob.get("blueprints", ())
+        if drop.get("minDifficulty") == 0 and 0 < rarity_chances.get(drop.get("rarity"), 0) < 1
+    }
+    excluded = {"AutoUnlocked", "Deprecated", "DualWeaponBase", "DualWeaponOffhand", "UnlockInPublicEvent"}
+    return {
+        item["id"]
+        for item in rows.get("item", ())
+        if item.get("id") in DISCOVERABLE_BLUEPRINTS and item["id"] in sources
+        and item.get("group") in (4, 5, 6) and item.get("droppable") is True
+        and not item.get("dlc") and item.get("cellCost", 0) > 0
+        and not excluded.intersection(tag.get("tag") for tag in item.get("tags", ()))
+        and not any(key.startswith("req") or key == "item" for key in item.get("commonProps", {}))
+    }
+
+
 def read_live_catalog(path: Path) -> dict:
     names = _localization(Pak(path))
     rows = _sheet_rows(_read_database(path))
@@ -108,7 +131,9 @@ def read_live_catalog(path: Path) -> dict:
         if isinstance(identifier, str) and isinstance(label, str) and group in range(len(groups)):
             affixes[identifier] = _choice(identifier, label, names, groups[group], row.get("props"))
     heads = {row["item"]: items[row["item"]] for row in rows.get("customHead", ()) if row.get("item") in items}
+    discovery = discoverable_blueprint_ids(rows)
     return {
+        "discoverableBlueprints": {key: items[key] for key in DISCOVERABLE_BLUEPRINTS if key in discovery and key in items},
         "levels": levels,
         "items": items,
         "mutations": mutations,

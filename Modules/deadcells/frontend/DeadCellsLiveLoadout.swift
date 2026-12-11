@@ -213,6 +213,29 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
     }
 
+    var liveDiscoveryChoices: [DeadCellsLiveChoice]? {
+        liveReady ? live?.blueprintDiscovery?.choices : nil
+    }
+
+    var blueprintDiscoveryUnavailable: TrainerTextToken? {
+        liveReady ? unavailableReason(.liveBlueprintDiscovery) : liveValueUnavailableReason
+    }
+
+    func loadDiscoverableBlueprints() {
+        guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
+              let generation = livePermanentRunes?.profileGeneration else { return }
+        send(.liveBlueprintDiscovery(runID: runID, profileGeneration: generation, id: nil),
+             operation: "deadcells.feature.unlockBlueprint.load", announceSuccess: false)
+    }
+
+    func discoverBlueprint(_ id: String) {
+        guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
+              let generation = livePermanentRunes?.profileGeneration,
+              liveDiscoveryChoices?.contains(where: { $0.id == id }) == true else { return }
+        send(.liveBlueprintDiscovery(runID: runID, profileGeneration: generation, id: id),
+             operation: DeadCellsPlannedFunctions.unlockBlueprint.titleKey)
+    }
+
     var liveCollectorSelection: DeadCellsLiveObservation.CollectorSelection? {
         liveReady ? live?.collectorSelection : nil
     }
@@ -297,6 +320,7 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "makeLegendary": return equipmentUnavailableReason(.liveMakeLegendary, item: selectedLiveEquipment)
         case "reforge": return equipmentUnavailableReason(.liveReforge, item: selectedLiveEquipment)
+        case "unlockBlueprint": return blueprintDiscoveryUnavailable
         case "collectorProgress": return collectorUnavailable
         case "wearOutfit":
             return wardrobeUnavailable(.outfit)

@@ -259,6 +259,17 @@ class DeadCellsAdapter(GameAdapter):
             if not isinstance(rune, str) or rune not in self._live_catalog.get('items', {}):
                 raise _invalid_value()
             state = self.live.grant_rune(params['runId'], params['profileGeneration'], rune)
+        elif command == 'live_blueprint_discovery':
+            action = params.get('action')
+            keys = {'runId', 'profileGeneration', 'action'} | ({'id'} if action == 'discover' else set())
+            if action not in ('options', 'discover') or keys != params.keys():
+                raise _invalid_value()
+            identifier = params.get('id')
+            if action == 'discover' and (
+                not isinstance(identifier, str) or identifier not in self._live_catalog.get('discoverableBlueprints', {})
+            ):
+                raise _invalid_value()
+            state = self.live.discover_blueprint(params['runId'], params['profileGeneration'], identifier)
         elif command == 'live_complete_collector' and params.keys() == {'runId', 'profileGeneration', 'menuID', 'id'}:
             identifier = params['id']
             if not isinstance(identifier, str) or identifier not in self._live_catalog.get('items', {}):
@@ -336,6 +347,9 @@ class DeadCellsAdapter(GameAdapter):
                 item_choices = self._live_catalog.get('items', {})
                 for rune in progression['grants']:
                     rune['choice'] = item_choices.get(rune['id'])
+            if discovery := state.get('blueprintDiscovery'):
+                choices = self._live_catalog.get('discoverableBlueprints', {})
+                state['blueprintDiscovery'] = {'choices': [choices[key] for key in discovery['choiceIDs'] if key in choices]}
             if selected := state.get('collectorSelection'):
                 state['collectorSelection'] = {
                     **selected,

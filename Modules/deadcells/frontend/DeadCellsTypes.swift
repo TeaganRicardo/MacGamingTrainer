@@ -44,6 +44,7 @@ enum DeadCellsRequest {
     case liveWearHead(runID: Int, menuID: Int, id: String)
     case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
     case liveCompleteCollector(runID: Int, profileGeneration: Int, menuID: Int, id: String)
+    case liveBlueprintDiscovery(runID: Int, profileGeneration: Int, id: String?)
     case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
@@ -78,6 +79,7 @@ enum DeadCellsRequest {
         case .liveHeadOptions, .liveWearHead: .liveHead
         case .liveGrantRune: .liveGrantRune
         case .liveCompleteCollector: .liveCompleteCollector
+        case .liveBlueprintDiscovery: .liveBlueprintDiscovery
         case .liveAffix: .liveAffix
         case .exportWorkshop: .exportWorkshop
         }
@@ -137,6 +139,11 @@ enum DeadCellsRequest {
             return ["runId": runID, "action": "wear", "menuID": menuID, "id": id]
         case .liveGrantRune(let runID, let generation, let runeID):
             return ["runId": runID, "profileGeneration": generation, "runeId": runeID]
+        case .liveBlueprintDiscovery(let runID, let generation, let id):
+            var args: [String: Any] = ["runId": runID, "profileGeneration": generation,
+                                       "action": id == nil ? "options" : "discover"]
+            if let id { args["id"] = id }
+            return args
         case .liveCompleteCollector(let runID, let generation, let menuID, let id):
             return ["runId": runID, "profileGeneration": generation, "menuID": menuID, "id": id]
         case .workshopCatalog(let source):

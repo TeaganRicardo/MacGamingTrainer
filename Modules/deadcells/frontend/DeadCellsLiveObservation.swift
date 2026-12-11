@@ -58,6 +58,11 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     private(set) var outfitSelection: WardrobeSelection?
     private(set) var headSelection: WardrobeSelection?
     let collectorSelection: CollectorSelection?
+    let blueprintDiscovery: BlueprintDiscovery?
+
+    struct BlueprintDiscovery: Decodable, Equatable {
+        let choices: [DeadCellsLiveChoice]
+    }
 
     struct CollectorSelection: Decodable, Equatable {
         let menuID: Int

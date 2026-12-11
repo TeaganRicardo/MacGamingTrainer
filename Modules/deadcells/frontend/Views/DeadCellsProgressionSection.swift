@@ -28,7 +28,8 @@ struct DeadCellsProgressionSection: View {
                 }
             }
             VStack(spacing: 1) {
-                plannedPicker(planned.unlockBlueprint)
+                DeadCellsBlueprintDiscoveryRow(model: model)
+                    .id(model.livePermanentRunes?.profileGeneration)
                 if let runes = model.livePermanentRunes {
                     DeadCellsRuneGrantRow(model: model, runes: runes)
                         .id(runes.profileGeneration)
@@ -88,6 +89,53 @@ struct DeadCellsProgressionSection: View {
     }
 }
 
+
+private struct DeadCellsBlueprintDiscoveryRow: View {
+    let model: DeadCellsModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var selection: String?
+
+    var body: some View {
+        let function = DeadCellsPlannedFunctions.unlockBlueprint
+        let title = localization.string(function.titleKey)
+        let reason = model.blueprintDiscoveryUnavailable
+        let choices = model.liveDiscoveryChoices ?? []
+        let selected = choices.first { $0.id == selection } ?? choices.first
+        let help = localization.string(reason?.key ?? (model.liveDiscoveryChoices?.isEmpty == true
+            ? "deadcells.feature.unlockBlueprint.empty" : "deadcells.feature.unlockBlueprint.help"))
+        TrainerLabeledControlRow(
+            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: false, helpText: help, layout: .pickerAction
+        ) {
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: selected.map(name) ?? "—"),
+                entries: [
+                    .item(id: "$load", label: TrainerPopupLabel(primary: localization.string("deadcells.feature.unlockBlueprint.load")),
+                          enabled: reason == nil, selected: false)
+                ] + choices.map { choice in
+                    .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
+                          enabled: reason == nil, selected: choice.id == selected?.id)
+                },
+                accessibilityLabel: title,
+                accessibilityIdentifier: "deadcells.unlockBlueprint.choice"
+            ) { id in
+                if id == "$load" { model.loadDiscoverableBlueprints() } else { selection = id }
+            }
+            .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
+            TrainerSecondaryActionButton(
+                title: localization.string(function.titleKey + ".action"),
+                enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
+            ) {
+                if let selected { model.discoverBlueprint(selected.id) }
+            }
+        }
+    }
+
+    private func name(_ choice: DeadCellsLiveChoice) -> String {
+        choice.names?[localization.language.rawValue] ?? choice.title
+    }
+}
 
 private struct DeadCellsRuneGrantRow: View {
     let model: DeadCellsModel

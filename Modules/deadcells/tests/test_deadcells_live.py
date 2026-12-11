@@ -27,7 +27,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
-    COLLECTOR_COMPLETE,
+    COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     MAKE_LEGENDARY,
 )
 
@@ -104,6 +104,11 @@ class GameFixture:
         self.collector_unlocked_prerequisite = True
         self.collector_confirm = True
         self.collector_actions = []
+        self.discoverable_ids = {"IceShield", "Whip"}
+        self.discovered_ids = set()
+        self.held_blueprints = set()
+        self.blueprint_actions = []
+        self.blueprint_ack = None
 
     def choose_scroll(self, tier):
         assert self.scroll_open, "The game has not opened a scroll"
@@ -126,6 +131,19 @@ class GameFixture:
                 identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
+                    if operation == DISCOVER_BLUEPRINT:
+                        choices = self.discoverable_ids - self.discovered_ids - self.held_blueprints
+                        if target != self.profile_generation:
+                            outcome = "stale_profile"
+                        elif value == -1:
+                            outcome, detail = "ok", "-" + "".join("," + row for row in sorted(choices))
+                        elif 0 <= value < len(DISCOVERABLE_BLUEPRINTS) and DISCOVERABLE_BLUEPRINTS[value] in choices:
+                            blueprint = DISCOVERABLE_BLUEPRINTS[value]
+                            self.discovered_ids.add(blueprint)
+                            self.blueprint_actions.append(blueprint)
+                            outcome, detail = "ok", self.blueprint_ack or blueprint
+                        else:
+                            outcome = "blocked"
                     if operation == COLLECTOR_COMPLETE:
                         if value != self.profile_generation:
                             outcome = "stale_profile"
@@ -1370,6 +1388,59 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 session.grant_rune(12, 41, "TeleportKey")
             assert game.rune_grants == [(12, 41, "TeleportKey")]
+
+    def test_explicit_discovery_is_profile_owned_and_never_purchases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            session.process = game = GameFixture(path)
+            session.state()
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter.desired = dict(DESIRED_DEFAULTS)
+            adapter._live_catalog = {"discoverableBlueprints": {
+                "IceShield": {"id": "IceShield", "title": "Ice Shield"},
+                "Whip": {"id": "Whip", "title": "Valmont's Whip"},
+            }}
+            params = {"runId": 12, "profileGeneration": 41}
+            game.held_blueprints.add("Whip")
+            before = [row.copy() for row in session.observed["rows"]]
+            read = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
+            assert read["blueprintDiscovery"]["choices"] == [{"id": "IceShield", "title": "Ice Shield"}]
+            assert not game.blueprint_actions and game.held_blueprints == {"Whip"}
+            with self.assertRaises(AdapterError):
+                adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "QuestOutfit"})
+            with self.assertRaises(AdapterError):
+                adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "Whip"})
+            state = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "IceShield"})["live"]
+            assert state["blueprintDiscovery"]["choices"] == []
+            assert state["rows"] == before and state["collectorSelection"] is None
+            assert game.discovered_ids == {"IceShield"} and game.held_blueprints == {"Whip"}
+            assert game.blueprint_actions == ["IceShield"] and game.collector_actions == []
+            with self.assertRaises(AdapterError) as refusal:
+                session.discover_blueprint(12, 41, "IceShield")
+            assert refusal.exception.code == "blocked" and game.blueprint_actions == ["IceShield"]
+
+    def test_blueprint_discovery_revalidates_profile_and_never_retries_uncertain_outcome(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            session.process = game = GameFixture(path)
+            session.state()
+            session.discover_blueprint(12, 41)
+            game.profile_generation = 42
+            with self.assertRaises(AdapterError) as stale:
+                session.discover_blueprint(12, 41, "IceShield")
+            assert stale.exception.code == "stale_profile" and not game.discovered_ids
+            session.discover_blueprint(12, 42)
+            game.blueprint_ack = "Whip"
+            for _ in range(2):
+                with self.assertRaises(AdapterError) as uncertain:
+                    session.discover_blueprint(12, 42, "IceShield")
+                assert uncertain.exception.code == "outcome_unknown"
+            assert game.discovered_ids == {"IceShield"} and game.blueprint_actions == ["IceShield"]
 
     def test_collector_offers_only_the_selected_existing_blueprint_and_verifies_purchase(self):
         with tempfile.TemporaryDirectory() as directory:

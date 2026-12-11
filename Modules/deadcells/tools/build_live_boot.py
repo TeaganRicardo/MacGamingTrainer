@@ -43,6 +43,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
 
 
 from collector_progress import observe_collector  # noqa: E402
+from discover_blueprint import discover_blueprint  # noqa: E402
 
 
 HERO_CAN_RECEIVE_ATTACK = 2041
@@ -1464,6 +1465,8 @@ class LiveUpdate:
             operation, argument, profile_generation, expected_target, user, profile, inventory, hero, stage, hud, outcome
         )
 
+        discover_blueprint(self, operation, argument, expected_target, profile_generation, game, user, profile,
+                           hero, outcome, detail)
         collector = observe_collector(self, operation, identifier, argument, expected_target, profile_generation,
                                       user, profile, hero, stage, outcome, detail)
 

@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.workshop.archive import Pak, WorkshopError, workshop_pak  # noqa: E402
 from games.deadcells.workshop import catalog, export  # noqa: E402
+from games.deadcells.workshop.live_catalog import discoverable_blueprint_ids  # noqa: E402
 
 
 class DeadCellsWorkshopTests(unittest.TestCase):
@@ -98,6 +99,36 @@ class DeadCellsWorkshopTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkshopError, "changes no values"):
             export(archive, tmp_path, {"health": 2, "gravity": 1.5})
         assert set(tmp_path.iterdir()) == {game, output}
+
+    def test_discovery_requires_a_pinned_base_ordinary_enemy_drop(self):
+        def item(identifier, **kwargs):
+            return {"id": identifier, "group": 4, "droppable": True, "cellCost": 20, **kwargs}
+
+        def drop(identifier, rarity="Common", difficulty=0):
+            return {"item": identifier, "rarity": rarity, "minDifficulty": difficulty}
+
+        def mob(*drops, **kwargs):
+            return {"active": True, "group": 0, "blueprints": drops, **kwargs}
+
+        rows = {
+            "blueprintDrop": [{"id": "Common", "chance": 0.1}, {"id": "Always", "chance": 1.0}],
+            "item": [
+                item("IceShield"), item("Whip", dlc="Paid"), item("Anathema"), item("Tombstone"),
+                item("Misericord", commonProps={"reqItem": "QuestKey"}), item("SpikedBoots"),
+                item("HeavyAxe", cellCost=0), item("OilSword", group=13),
+                item("MoneyShooter"), item("CupidityDagger", tags=[{"tag": "AutoUnlocked"}]),
+                item("BarrelLauncher"), item("UnpinnedWeapon"),
+            ],
+            "mob": [
+                mob(drop("IceShield"), drop("Whip"), drop("Misericord"), drop("Tombstone", "Always"),
+                    drop("HeavyAxe"), drop("OilSword"), drop("MoneyShooter", difficulty=1),
+                    drop("CupidityDagger"), drop("UnpinnedWeapon")),
+                mob(drop("Anathema"), group=5),
+                mob(drop("SpikedBoots"), active=False),
+                mob(drop("BarrelLauncher"), dlc="Paid"),
+            ],
+        }
+        assert discoverable_blueprint_ids(rows) == {"IceShield"}
 
     def test_invalid_archive_does_not_return_unverified_asset(self):
         directory = tempfile.TemporaryDirectory()

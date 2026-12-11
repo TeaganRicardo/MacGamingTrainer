@@ -31,6 +31,8 @@ from .fields import (
     COLLECTOR_COMPLETE,
     DECIMAL_SCALE,
     DISABLE_EFFECTS,
+    DISCOVERABLE_BLUEPRINTS,
+    DISCOVER_BLUEPRINT,
     EDITABLE,
     EQUIPMENT_SLOTS,
     FIELDS,
@@ -405,6 +407,30 @@ class DeadCellsLiveSession:
             self._unknown_outcome()
         return state
 
+    def discover_blueprint(self, run_id: int, profile_generation: int, identifier: str | None = None):
+        observed = self.require_observed_run(run_id)
+        if type(profile_generation) is not int or profile_generation != observed["permanentRunes"]["profileGeneration"]:
+            raise _error("stale_profile", "staleProfile")
+        options = observed.get("blueprintDiscovery", {}).get("choiceIDs", ())
+        if identifier is None:
+            ordinal = -1
+        else:
+            if identifier not in options:
+                raise _error("blocked", "actionUnavailable")
+            ordinal = DISCOVERABLE_BLUEPRINTS.index(identifier)
+        state, detail = self._attempt(DISCOVER_BLUEPRINT, ordinal, b"", profile_generation)
+        if identifier is None:
+            choices = _identifiers(detail)
+            if any(key not in DISCOVERABLE_BLUEPRINTS for key in choices):
+                raise _error("runtime_unavailable", "waitingForRun")
+        else:
+            if detail != identifier or state["permanentRunes"]["profileGeneration"] != profile_generation:
+                self._unknown_outcome()
+            choices = [key for key in options if key != identifier]
+        discovery = {"choiceIDs": choices}
+        self.observed["blueprintDiscovery"] = state["blueprintDiscovery"] = discovery
+        return state
+
     def complete_collector_blueprint(self, run_id: int, profile_generation: int, menu_id: int, identifier: str):
         observed = self.require_observed_run(run_id)
         if type(profile_generation) is not int or profile_generation != observed["permanentRunes"]["profileGeneration"]:
@@ -664,7 +690,11 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        query = operation == AFFIX_OPTIONS or (operation in (OUTFIT, HEAD) and value == 0)
+        query = (
+            operation == AFFIX_OPTIONS
+            or operation in (OUTFIT, HEAD) and value == 0
+            or operation == DISCOVER_BLUEPRINT and value == -1
+        )
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:

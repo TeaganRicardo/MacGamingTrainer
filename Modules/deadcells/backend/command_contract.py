@@ -42,6 +42,7 @@ _COMMAND_SPECS = (
     _spec('live_reset_mutations', inner=2.5),
     _spec('live_grant_rune', inner=2.5),
     _spec('live_complete_collector', inner=2.5),
+    _spec('live_blueprint_discovery', inner=2.5),
     _spec('live_affix', inner=2.5),
     _spec('live_add_scroll', inner=2.5),
     _spec('live_refill_flasks', inner=2.5),
