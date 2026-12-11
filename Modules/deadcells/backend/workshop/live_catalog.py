@@ -40,13 +40,24 @@ def _localization(pak: Pak) -> dict[str, dict[str, str]]:
     return catalogs
 
 
-def _render_name(name: str) -> str:
-    return re.sub(r"\{([^{}@]+)@[^{}]+\}", r"\1", name)
+def _render_name(name: str, props: dict) -> str:
+    def parameter(match):
+        raw = props.get(match[1].lstrip("+"))
+        suffix = match[2] or ""
+        scale = 100 if suffix else 1
+        values = raw if isinstance(raw, list) else [raw]
+        if values and all(type(value) in (int, float) for value in values):
+            return "–".join(f"{value * scale:g}" for value in values) + suffix
+        return (raw if isinstance(raw, str) else "…") + suffix
+
+    text = re.sub(r"::([+*\w]+)::([%％])?", parameter, name)
+    return " ".join(re.sub(r"\{([^{}@]+)@[^{}]+\}", r"\1", text).split())
 
 
-def _choice(identifier, label, names, category=None):
-    localized = {language: _render_name(table[label]) for language, table in names.items() if label in table}
-    localized.setdefault("en", _render_name(label))
+def _choice(identifier, label, names, category=None, props=None):
+    values = props or {}
+    localized = {language: _render_name(table[label], values) for language, table in names.items() if label in table}
+    localized.setdefault("en", _render_name(label, values))
     return {"id": identifier, "title": localized["en"], "names": localized, "category": category}
 
 
@@ -63,13 +74,21 @@ def read_live_catalog(path: Path) -> dict:
             "dlc": row.get("dlc"),
             "exits": tuple(link["level"] for link in row.get("nextLevels", ())),
         }
-    items, mutations = {}, {}
+    items, mutations, equipment = {}, {}, {}
     for row in rows.get("item", ()):
         identifier, label = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(label, str) or not label:
             continue
         items[identifier] = _choice(identifier, label, names)
-        if row.get("group") == 12:
+        group = row.get("group")
+        if group in range(7) and row.get("droppable") is True:
+            category = "weapon" if group in (4, 5, 6) else "skill"
+            equipment[identifier] = {
+                **_choice(identifier, label, names, category),
+                "dlc": row.get("dlc"),
+                "tags": tuple(tag.get("tag") for tag in row.get("tags", ())),
+            }
+        if group == 12:
             mutations[identifier] = {
                 **_choice(identifier, label, names, (row.get("tier1") or "General").lower()),
                 "canAdd": not identifier.endswith("Depleted")
@@ -80,13 +99,8 @@ def read_live_catalog(path: Path) -> dict:
     for row in rows.get("affix", ()):
         identifier, label, group = row.get("id"), row.get("desc"), row.get("group")
         if isinstance(identifier, str) and isinstance(label, str) and group in range(len(groups)):
-            affixes[identifier] = _choice(identifier, label, names, groups[group])
-    legendary = {
-        row["id"]: row["legendaryAffixes"]
-        for row in rows.get("item", ())
-        if isinstance(row.get("id"), str) and isinstance(row.get("legendaryAffixes"), list)
-    }
-    return {"levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "legendary": legendary}
+            affixes[identifier] = _choice(identifier, label, names, groups[group], row.get("props"))
+    return {"levels": levels, "items": items, "mutations": mutations, "affixes": affixes, "equipment": equipment}
 
 
 def exit_choices(levels: dict, level_id: str, owned_dlc: list[str]) -> list[dict]:

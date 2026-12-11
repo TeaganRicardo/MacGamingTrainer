@@ -61,6 +61,25 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.gearLevel.titleKey)
     }
 
+    func liveReplacementChoices(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice] {
+        guard liveReady, liveEquipment.contains(item) else { return [] }
+        let category: String
+        switch item.slot {
+        case "weapon1", "weapon2", "backpack": category = "weapon"
+        case "skill1", "skill2": category = "skill"
+        default: return []
+        }
+        return live?.replacementChoices?.filter { $0.category == category && $0.id != item.itemId } ?? []
+    }
+
+    func replaceLiveEquipment(_ id: String, level: Int, item: DeadCellsLiveEquipment) {
+        guard (1...50).contains(level), unavailableReason(.liveReplaceEquipment) == nil,
+              let runID = liveEquipmentGeneration,
+              liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
+        send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level),
+             operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
+    }
+
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
@@ -80,7 +99,10 @@ extension DeadCellsModel {
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "setModifier", "gearLevel":
             return canEditLiveEquipment ? nil : liveValueUnavailableReason
-        case "invincibility", "unlimitedJumps", "noMalaise":
+        case "acquireEquipment":
+            return liveEquipment.contains(where: { !liveReplacementChoices(for: $0).isEmpty })
+                ? unavailableReason(.liveReplaceEquipment) : liveValueUnavailableReason
+        case "invincibility", "infiniteFlasks", "unlimitedJumps", "noMalaise":
             return liveToggleUnavailableReason(function.id)
         default: return function.reason
         }

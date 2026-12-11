@@ -44,6 +44,7 @@ _COMMAND_SPECS = (
     _spec('live_refill_flasks', inner=2.5),
     _spec('live_refresh_shop', inner=2.5),
     _spec('live_gear_level', inner=2.5),
+    _spec('live_replace_equipment', inner=2.5),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}

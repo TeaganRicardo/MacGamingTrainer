@@ -354,7 +354,13 @@ final class DeadCellsModel: TrainerHostModel {
         }
     }
 
-    private func nativeToggleField(_ id: String) -> String { id == "invincibility" ? "invincible" : id }
+    private func nativeToggleField(_ id: String) -> String {
+        switch id {
+        case "invincibility": "invincible"
+        case "infiniteFlasks": "unlimitedFlasks"
+        default: id
+        }
+    }
 
     func liveToggleUnavailableReason(_ id: String) -> TrainerTextToken? {
         liveReady && live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
@@ -617,7 +623,7 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .invincibility, .noMalaise, .unlimitedJumps:
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit:

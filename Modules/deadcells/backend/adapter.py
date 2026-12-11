@@ -210,6 +210,26 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_gear_level' and params.keys() == {'runId', 'slot', 'token', 'level'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.set_gear_level(params['slot'], params['token'], params['level'])
+        elif command == 'live_replace_equipment' and params.keys() == {'runId', 'slot', 'token', 'id', 'level'}:
+            observed = self.live.require_observed_run(params['runId'])
+            slot, identifier = params['slot'], params['id']
+            if not isinstance(identifier, str) or not isinstance(slot, str):
+                raise _invalid_value()
+            candidate = self._live_catalog.get('equipment', {}).get(identifier)
+            category = {
+                'weapon1': 'weapon',
+                'weapon2': 'weapon',
+                'skill1': 'skill',
+                'skill2': 'skill',
+                'backpack': 'weapon',
+            }.get(slot)
+            if (
+                not candidate
+                or candidate['category'] != category
+                or (candidate['dlc'] and candidate['dlc'] not in observed['ownedDlc'])
+            ):
+                raise AdapterError('action_unavailable', 'deadcells.live.actionUnavailable')
+            state = self.live.replace_equipment(slot, params['token'], identifier, params['level'])
         else:
             raise _invalid_value()
         ready = state['phase'] == 'ready'
@@ -219,6 +239,11 @@ class DeadCellsAdapter(GameAdapter):
             state['mutationChoices'] = [item for item in known_mutations.values() if item['canAdd']]
             state['activeMutations'] = [known_mutations[key] for key in state['mutations'] if key in known_mutations]
             state['equipment'] = [self._decorate_equipment(item) for item in state['loadout']]
+            state['replacementChoices'] = [
+                {k: item[k] for k in ('id', 'title', 'names', 'category')}
+                for item in self._live_catalog.get('equipment', {}).values()
+                if not item['dlc'] or item['dlc'] in state['ownedDlc']
+            ]
             if options := state.get('affixOptions'):
                 state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
         if ready:

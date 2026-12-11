@@ -13,7 +13,7 @@ struct DeadCellsRunActionsSection: View {
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             VStack(spacing: 1) {
                 ForEach(planned.runToggles) { function in
-                    if function.id == planned.unlimitedJumps.id {
+                    if [planned.infiniteFlasks.id, planned.unlimitedJumps.id].contains(function.id) {
                         DeadCellsLiveToggleRow(model: model, function: function)
                     } else {
                         DeadCellsPlannedToggleRow(model: model, function: function)
@@ -21,7 +21,7 @@ struct DeadCellsRunActionsSection: View {
                 }
             }
             .trainerShortcutBadgeLane(planned.runToggles.map { function in
-                function.id == planned.unlimitedJumps.id
+                [planned.infiniteFlasks.id, planned.unlimitedJumps.id].contains(function.id)
                     ? model.runShortcutText(function.id)
                     : DeadCellsShortcutStore.plannedShortcutText(function)
             })
