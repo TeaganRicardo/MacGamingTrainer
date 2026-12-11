@@ -1,8 +1,7 @@
-"""Dead Cells first journey: the real Host context, model and backend, offline only.
+"""Dead Cells first journey before launch: Host context, model and real backend.
 
-The module cannot reach the game yet. The player can still set Infinite Health
-and Game Speed, keep them in a profile, reset them, run diagnostics and back up a save, while
-Health, Cells and Gold stay unavailable with one reason everywhere they appear.
+The player can set desired values and profiles, use the save and Workshop tools,
+and browse the workbench while live actions and observations are disconnected.
 """
 
 MGT_PLATFORM = "macos"
@@ -49,8 +48,10 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 let model = context.model
 wait("the backend did not start") { model.hostActionsEnabled }
 
-// The Host offers no Connect or Launch, and nothing is ever observed.
-if model.connectionMode != .offlineOnly || model.connected { fail("Dead Cells must stay offline-only") }
+// The Host owns the launch, but starting the trainer alone must not show it connected.
+if model.connectionMode != .launchOwned || model.connected {
+    fail("Dead Cells should offer a launch-owned connection and start disconnected")
+}
 
 // Health, Cells and Gold give the same reason in the page and in search.
 let liveReason = localization.string(model.liveValueUnavailableReason)
@@ -65,25 +66,28 @@ if !search.search("Gold", localization).contains(where: { $0.id == "deadcells.se
     fail("Gold is not found by its English name")
 }
 
-// Every planned function is on the page and in search, disabled, with one
-// resolved reason, and never shown as active.
-let notImplemented = localization.string(TrainerTextToken(key: "deadcells.status.notImplemented"))
-if notImplemented == "deadcells.status.notImplemented" { fail("the planned reason did not resolve") }
-let plannedIDs = DeadCellsPlannedFunctions.all.map(\.id)
-if Set(plannedIDs).count != plannedIDs.count { fail("planned function ids repeat: \(plannedIDs)") }
+// Workbench rows stay discoverable and unavailable on the page before launch.
+let liveRunActions: Set = [
+    DeadCellsPlannedFunctions.freezeTimer.id, DeadCellsPlannedFunctions.liftCurse.id,
+    DeadCellsPlannedFunctions.clearMalaise.id,
+    DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.teleportToExit.id,
+]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
     guard matches.count == 1, let result = matches.first else { fail("\(function.id) needs one search result") }
-    let reason = function.blocker == .connection ? liveReason : notImplemented
-    if result.isAvailable || result.unavailableReason != reason || result.sectionID != function.section.id {
+    if result.isAvailable || !result.canNavigate || result.unavailableReason?.isEmpty != false
+        || result.sectionID != function.section.id {
         fail("\(function.id) search result is wrong: \(result)")
     }
-    let presentation = model.plannedPresentation(function)
-    let planned = TrainerFeaturePresentation(
-        enabled: false, supported: false, connected: false, active: false, dormant: false,
-        activationPending: false, canActivate: false, canEditDesired: false, unavailableReason: function.reason
-    )
-    if presentation != planned { fail("\(function.id) presentation is wrong: \(presentation)") }
+    if liveRunActions.contains(function.id) {
+        guard let issue = model.runActionUnavailableReason(function.id),
+              result.unavailableReason == localization.string(issue) else {
+            fail("\(function.id) disagreed with its Run Action")
+        }
+    }
+}
+if results.contains(where: { $0.id.hasPrefix("deadcells.search.saveEditor.") }) {
+    fail("Search exposed a Save Editor field that is not mounted in the workbench")
 }
 // Search reveals a value under Expand.
 if model.numericControlsExpanded { fail("Values must start collapsed") }
@@ -183,6 +187,40 @@ wait("Create Backup did not store the fixture save") {
 }
 context.toolWindows.closeAll()
 
+// The Game Settings Editor reads a native settings document without requiring
+// a running game. Keep progression entries on their own workbench section.
+let saveEditorTitle = localization.string("deadcells.saveEditor.title")
+let saveEditorEntry = search.search(saveEditorTitle, localization).first { $0.id == "deadcells.search.saveEditor" }
+if saveEditorEntry?.isAvailable != true || saveEditorEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
+    fail("Game Settings Editor is not discoverable from the workbench")
+}
+guard let editorAction = actions.first(where: { $0.id == "saveEditor" }), editorAction.isEnabled else {
+    fail("Game Settings Editor action is missing")
+}
+editorAction.perform()
+wait("Game Settings Editor did not read native options") {
+    guard let root = NSApp.windows.first(where: { $0.title == saveEditorTitle })?.contentView else { return false }
+    root.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(root).contains { $0.text == "Show the mod selection menu" }
+}
+context.toolWindows.closeAll()
+
+// Workshop may open offline; Export needs a source archive, not just an open window.
+let workshopTitle = localization.string("deadcells.workshop.title")
+guard let workshopAction = actions.first(where: { $0.id == "workshop" }), workshopAction.isEnabled else {
+    fail("Workshop Export action is missing")
+}
+workshopAction.perform()
+wait("Workshop Export did not present its source and export buttons") {
+    guard let root = NSApp.windows.first(where: { $0.title == workshopTitle })?.contentView else { return false }
+    root.layoutSubtreeIfNeeded()
+    let sourceTitle = localization.string("deadcells.workshop.chooseSource")
+    let exportTitle = localization.string("deadcells.workshop.export")
+    return namedNativeControl(root, role: "AXButton", name: sourceTitle)?.enabled == true
+        && namedNativeControl(root, role: "AXButton", name: exportTitle)?.enabled == false
+}
+context.toolWindows.closeAll()
+
 print("deadcells_model_flow_ok")
 """
 
@@ -195,6 +233,9 @@ def main() -> None:
         slot.parent.mkdir(parents=True)
         original = b"isolated Dead Cells slot\x00\xff"
         slot.write_bytes(original)
+        options = slot.with_name("dc_options.json")
+        settings = b'{"showModsUI":false,"opaque":"keep"}'
+        options.write_bytes(settings)
         harness = temp / "main.swift"
         harness.write_text("import AppKit\nimport SwiftUI\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "deadcells-flow"
@@ -231,7 +272,9 @@ def main() -> None:
         )
         archives = list(home.glob("**/snap-*/files/local/user_0.dat"))
         assert len(archives) == 1 and archives[0].read_bytes() == original, archives
+        assert archives[0].with_name(options.name).read_bytes() == settings
         assert slot.read_bytes() == original, "Backup changed the source save"
+        assert options.read_bytes() == settings, "The read-only journey changed native options"
     print("deadcells_model_flow_test_ok")
 
 
