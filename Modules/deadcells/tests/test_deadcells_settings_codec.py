@@ -111,7 +111,7 @@ class SettingsCodecTests(unittest.TestCase):
             self.assertEqual(opened['target'], option_identity)
             listing = handle('save_editor_query', dict(context, domain='assist', language='zh-CN'))
             row = listing['rows'][0]
-            self.assertEqual((row['id'], row['name'], row['value']), ('assist.revealMap', '揭示地图', False))
+            self.assertEqual((row['id'], row['name'], row['value']), ('assist.revealMap', '显示全地图', False))
             staged = handle('save_editor_stage', dict(context, entryId=row['id'], operation='set', value=True))
             self.assertEqual(staged['count'], 1)
             self.assertEqual(options.read_bytes(), original)
