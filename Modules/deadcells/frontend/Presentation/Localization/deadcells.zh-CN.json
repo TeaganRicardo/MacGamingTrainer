@@ -150,5 +150,16 @@
     "deadcells.saveEditor.runes": "符文",
     "deadcells.saveEditor.outfits": "装束",
     "deadcells.status.notLoaded": "尚未读取"
-  }
+  },
+  "deadcells.workshop.title": "创意工坊导出",
+  "deadcells.workshop.explanation": "导出私有创意工坊模组，用于新一局。",
+  "deadcells.workshop.source": "游戏资源包",
+  "deadcells.workshop.chooseSource": "选择 res.pak…",
+  "deadcells.workshop.sourcePrompt": "选择《死亡细胞》安装目录里的 res.pak。",
+  "deadcells.workshop.startingHealth": "初始生命倍率",
+  "deadcells.workshop.invalidHealth": "请输入 0.25 到 20 之间的倍率。",
+  "deadcells.workshop.export": "导出…",
+  "deadcells.workshop.lastExport": "上次导出的模组",
+  "deadcells.workshop.showExport": "在访达中显示",
+  "deadcells.workshop.exportFailed": "创意工坊模组导出失败。请核对资源包并选择可写的目录。"
 }

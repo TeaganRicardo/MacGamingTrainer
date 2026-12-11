@@ -30,6 +30,7 @@ _COMMAND_SPECS = (
     _spec('load_profile', offline=True),
     _spec('delete_profile', trusted=False),
     _spec('diagnostics', trusted=False),
+    _spec('export_workshop', timeout=30.0, trusted=False),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}

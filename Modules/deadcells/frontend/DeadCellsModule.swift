@@ -129,7 +129,19 @@ struct DeadCellsGameModule: TrainerGameModule {
                 icon: DeadCellsPlannedFunctions.saveEditor.icon,
                 enabled: { false },
                 action: {}
-            )
+            ),
+            additionalMaintenance: [.init(
+                id: "workshop",
+                title: localization.string("deadcells.workshop.title"),
+                icon: TrainerSemanticIcon.Section.settings,
+                enabled: canStartBackendAction
+            ) {
+                toolWindows.open("deadcells-workshop", localization.string("deadcells.workshop.title")) {
+                    TrainerToolWindowContent(canClose: { !model.workshopExportBusy }) {
+                        DeadCellsWorkshopWindow(model: model)
+                    }
+                }
+            }]
         )
     }
 

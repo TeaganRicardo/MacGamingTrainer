@@ -8,6 +8,7 @@ runs the diagnostics.
 
 import json
 import math
+from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
@@ -122,6 +123,8 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
+        if command == 'export_workshop':
+            return self._export_workshop(params)
         if command == 'diagnostics':
             report = DiagnosticReportBuilder()
             report.add(
@@ -143,6 +146,20 @@ class DeadCellsAdapter(GameAdapter):
             )
             return self._state_payload(diagnostics=report.build(include_counts=False, state=self._state_payload()))
         raise AdapterError('invalid_command', 'deadcells.error.invalidCommand')
+
+    @staticmethod
+    def _export_workshop(params):
+        from .workshop import WorkshopError, export
+
+        source, destination, health = (params.get(key) for key in ('source', 'destination', 'health'))
+        if not isinstance(source, str) or not isinstance(destination, str) or type(health) not in (int, float):
+            raise _invalid_value()
+        try:
+            return export(Path(source), Path(destination), {'health': health})
+        except (WorkshopError, OSError) as error:
+            raise AdapterError(
+                'workshop_export_failed', 'deadcells.workshop.exportFailed', diagnostic=str(error)
+            ) from error
 
     def close(self):
         """Nothing to release: the backend holds no game or file handle."""

@@ -26,6 +26,7 @@ enum DeadCellsRequest {
     case loadProfile(name: String)
     case deleteProfile(name: String)
     case diagnostics
+    case exportWorkshop(source: URL, destination: URL, health: Double)
 
     var command: DeadCellsCommand {
         switch self {
@@ -37,6 +38,7 @@ enum DeadCellsRequest {
         case .loadProfile: .loadProfile
         case .deleteProfile: .deleteProfile
         case .diagnostics: .diagnostics
+        case .exportWorkshop: .exportWorkshop
         }
     }
 
@@ -50,6 +52,8 @@ enum DeadCellsRequest {
             return ["name": name, "shortcuts": shortcuts]
         case .loadProfile(let name), .deleteProfile(let name):
             return ["name": name]
+        case .exportWorkshop(let source, let destination, let health):
+            return ["source": source.path, "destination": destination.path, "health": health]
         case .status, .disableAll, .listProfiles, .diagnostics:
             return [:]
         }

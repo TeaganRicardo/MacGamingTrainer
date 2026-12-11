@@ -150,5 +150,16 @@
     "deadcells.saveEditor.runes": "Runes",
     "deadcells.saveEditor.outfits": "Outfits",
     "deadcells.status.notLoaded": "Not read yet"
-  }
+  },
+  "deadcells.workshop.title": "Workshop Export",
+  "deadcells.workshop.explanation": "Export a private Workshop package for use in a new run.",
+  "deadcells.workshop.source": "Game resource archive",
+  "deadcells.workshop.chooseSource": "Choose res.pak…",
+  "deadcells.workshop.sourcePrompt": "Choose res.pak from your Dead Cells installation.",
+  "deadcells.workshop.startingHealth": "Starting health multiplier",
+  "deadcells.workshop.invalidHealth": "Enter a multiplier between 0.25 and 20.",
+  "deadcells.workshop.export": "Export…",
+  "deadcells.workshop.lastExport": "Last exported package",
+  "deadcells.workshop.showExport": "Show in Finder",
+  "deadcells.workshop.exportFailed": "Could not export the Workshop package. Check the archive and choose a writable destination."
 }

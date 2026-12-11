@@ -11,9 +11,13 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case loadProfile = "load_profile"
     case deleteProfile = "delete_profile"
     case diagnostics = "diagnostics"
+    case exportWorkshop = "export_workshop"
 
     var timeout: TimeInterval {
-        return 6.0
+        switch self {
+        case .exportWorkshop: return 30.0
+        default: return 6.0
+        }
     }
 
     var supportsOfflineIntent: Bool {
@@ -32,7 +36,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics: return false
+        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop: return false
         default: return true
         }
     }
