@@ -58,7 +58,7 @@ private struct DeadCellsMutationControls: View {
                     current,
                     selectedID: removal?.id,
                     labelKey: planned.removeMutation.titleKey,
-                    identifier: "deadcells.removeMutation.mutation"
+                    identifier: "deadcells.\(DeadCellsPlannedFunctions.removeMutation.id).mutation"
                 ) { selectedRemoveID = $0 }
                 TrainerShortcutBadgeSlot(text: nil)
                 TrainerSecondaryActionButton(
@@ -100,7 +100,7 @@ private struct DeadCellsMutationControls: View {
                     available,
                     selectedID: addition?.id,
                     labelKey: "deadcells.feature.acquireMutation.mutation",
-                    identifier: "deadcells.acquireMutation.second",
+                    identifier: "deadcells.\(DeadCellsPlannedFunctions.acquireMutation.id).second",
                     role: .layoutAllocated
                 ) { selectedAddID = $0 }
             } shortcut: {
