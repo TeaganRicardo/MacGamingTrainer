@@ -176,6 +176,7 @@ struct Hades2ValuesSection: View {
         ) {
             model.lockResource("Money", locked: !model.moneyLocked)
         }
+        .environment(\.trainerUnavailableFieldHelp, model.resourceEditUnavailableReason.map { localization.string($0) })
     }
 
     private var expandedSessionMetrics: some View {

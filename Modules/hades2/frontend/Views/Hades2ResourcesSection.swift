@@ -194,6 +194,7 @@ struct Hades2ResourcesSection: View {
                 onEditingChanged: tracking(.material),
                 onCommit: model.textCompletion(.resource(selectedMaterial), localization: localization)
             )
+            .environment(\.trainerUnavailableFieldHelp, model.resourceEditUnavailableReason.map { localization.string($0) })
             .trainerPanel()
         }
         .environment(\.trainerDraftGeneration, model.editGeneration)

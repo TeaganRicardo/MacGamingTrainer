@@ -104,8 +104,9 @@ private extension Hades2WorkbenchEntry {
     @MainActor
     func unavailableReason(model: Hades2TrainerModel, localization: TrainerLocalizationStore) -> String? {
         let genericReason = "hades2.workbench.unavailable"
-        func unavailable(_ available: Bool, reason key: String? = nil) -> String? {
+        func unavailable(_ available: Bool, reason key: String? = nil, admissionIssue: TrainerTextToken? = nil) -> String? {
             guard !available else { return nil }
+            if let admissionIssue { return localization.string(admissionIssue) }
             if let key {
                 let text = localization.string(key)
                 if text != key { return text }
@@ -114,8 +115,7 @@ private extension Hades2WorkbenchEntry {
         }
         // A desired edit refused by Core's admission says why, as its control does.
         func desiredUnavailable(_ available: Bool) -> String? {
-            guard !available else { return nil }
-            return model.desiredEditUnavailableReason.map { localization.string($0) } ?? unavailable(false)
+            unavailable(available, admissionIssue: model.desiredEditUnavailableReason)
         }
 
         let speedAvailable = model.canEditDesired && model.featureSupport["gameSpeed"] == true
@@ -184,7 +184,10 @@ private extension Hades2WorkbenchEntry {
         case "hades2.vital.mana": return unavailable(model.canSetVital("mana"))
         case "hades2.vital.armor": return unavailable(model.canSetVital("armor"))
         case "hades2.vital.runGold":
-            return unavailable(model.canEditRunGold || (model.canSetResource && (!model.infiniteMoney || model.moneyLocked)))
+            return unavailable(
+                model.canEditRunGold || (model.canSetResource && (!model.infiniteMoney || model.moneyLocked)),
+                admissionIssue: model.resourceEditUnavailableReason
+            )
         case "hades2.metric.rerolls":
             return unavailable(model.canEditRerolls || (model.canSetRerolls && (!model.infiniteRerolls || model.rerollsLocked)))
         case "hades2.metric.spellCharge": return unavailable(model.canEditSpellCharge)
@@ -200,7 +203,8 @@ private extension Hades2WorkbenchEntry {
         case "hades2.feature.forceLegendary", "hades2.feature.forceDuo":
             return desiredUnavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
         case "hades2.resource.materials":
-            return unavailable(model.canUseMaterialEditor && model.resources.contains { $0.id != "Money" })
+            return unavailable(model.canUseMaterialEditor && model.resources.contains { $0.id != "Money" },
+                               admissionIssue: model.resourceEditUnavailableReason)
         case "hades2.section.elements": return unavailable(model.canSetElements && !model.elements.compactMap { $0.count }.isEmpty)
         case "hades2.traits.manager": return unavailable(!model.currentRunTraits.isEmpty, reason: "hades2.traits.empty")
         case "hades2.traits.targetLevel", "hades2.traits.targetRarity":
