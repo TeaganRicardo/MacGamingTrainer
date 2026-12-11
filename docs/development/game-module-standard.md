@@ -79,7 +79,7 @@ Rules are tagged by how they are enforced:
      - **Swift frontend (`Modules/<id>/frontend/`)**:
        - `Generated/` (`<Prefix>Command.generated.swift`, generated descriptors/feature specs)
        - `<Prefix>Module.swift` (`TrainerGameModule` conformance & catalog/search/management wiring), `<Prefix>Model.swift`, `<Prefix>View.swift` (or `<Prefix>TrainerView.swift`), `<Prefix>Cheats.swift`, `<Prefix>Types.swift`, `<Prefix>CurrentIssues.swift`
-       - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json`
+       - `Presentation/<Prefix>Presentation.swift` + `Presentation/Localization/<id>.{en,zh-CN}.json` + `Presentation/SidebarIcon.icns` (wired via `TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")` and declared in `appResources`)
        - `Services/` (`ShortcutStore`, `WorkbenchNavigation`, `ManagementActions`, log watcher/refresh gate)
        - `Views/` (one view per workbench section, its sub-panels, and `<Prefix>ManagementViews.swift`). `<Prefix>View.swift` only stacks the sections and presents sheets; see [hard UI specification §9.3](hard-ui-specification.md#9-motion--page-visibility-isolation)
      - **Python backend (`Modules/<id>/backend/`)**:
@@ -87,9 +87,11 @@ Rules are tagged by how they are enforced:
        - Group a cohesive domain in a lowercase `snake_case` subpackage with an `__init__.py` when it grows to roughly three or four related implementation files, or earlier when it has an independent boundary worth expressing. This is a review heuristic, not a file-count gate. For example, a larger Save domain could use `save/codec.py`, `save/catalog.py` and `save/provider.py`; a larger runtime domain could use `runtime/`. Keep the Reference fixture's small `save_editor.py` flat; split your copy as its responsibilities grow. Do not create empty subpackages, generic helper layers or shared Core abstractions merely to satisfy the layout.
        - Use relative imports within the game package: `from .save.provider import SaveProvider` at the root, `from .codec import SaveCodec` within `save/`, and `from ..config import settings` from a nested subpackage. Use normal absolute imports for shared Core and other declared dependencies. Keep root entry points focused on composition; avoid cycles and imports from another game or a checkout-specific `Modules.*` path.
        - The manifest remains the owner of import targets. For a hypothetical module `example_game` with `backend.sourceDirectory: "backend"`, a declared `saveManagement.provider` may point to `games.example_game.save.provider:SaveProvider`, and an adapter implemented in `runtime/adapter.py` may use `backend.adapter: "games.example_game.runtime.adapter:ExampleAdapter"`. The suffix after `games.<id>.` follows the resolved Python package hierarchy, independent of the backend directory's filesystem depth. Update the corresponding manifest target when moving a declared entry point (including `commandContract.metadata` if moved); no resolver bridge, new registration in Core or change to `backend.sourceDirectory` is needed merely to introduce a domain subpackage.
-       - From a nested module such as `save/provider.py`, import `module_manifest_path` from `core.module_manifest` and call `module_manifest_path(__package__)` to obtain the selected manifest; use its `.parent` for the module root, in a checkout or the App (see §3.3). Use package-local paths for internal files and the declared resource accessor in §4 for `appResources`. Never infer the module or checkout root by counting parents of `__file__` or modifying `sys.path`.
+       - From a nested module such as `save/provider.py`, import `module_manifest_path` from `core.module_manifest` and call `module_manifest_path(__package__)` to obtain the selected manifest; use its `.parent` for the module root, in a checkout or the App (see §3.5). Use package-local paths for internal files and the declared resource accessor in §4 for `appResources`. Never infer the module or checkout root by counting parents of `__file__` or modifying `sys.path`.
        - Keep game-owned tests, fixtures and helpers in `Modules/<id>/tests/` and game-specific evidence in `Modules/<id>/evidence/`. Shared and cross-game contracts and inputs remain in root `tests/`. When adopting the convention, verify source and staged imports; see the existing [source module import contract](../../tests/test_source_module_import.py) and [resource packaging contract](../../tests/test_module_resource_packaging.py). This convention applies prospectively to new modules; existing Hades backends and shared Core do not need layout-only migrations.
      - **Native code (`Modules/<id>/native/`)**: C sources declared in `nativeLibraries` and the generated `SupportedBuildIdentity.h`. The build places each library at `Contents/Resources/Modules/<id>/native/<filename>` in the App.
+     - **Tests (`Modules/<id>/tests/`)**: game-owned behavior tests (`test_<id>_*.py`), fixtures, helpers, and watchdog budgets (`MGT_PLATFORM = "macos"` when macOS-only). Root `tests/` keeps only shared and cross-game contracts.
+     - **Tools (`Modules/<id>/tools/`)**: optional game-specific offline catalog, Save-ID, or terminology generators.
      - **Evidence (`Modules/<id>/evidence/`)**: everything recorded about this one game: source research, coverage and audit data, incident write-ups and supported-build snapshots. A record tied to one game build goes in that build's snapshot directory (`supportedBuild.referenceDirectory` while it is the supported build), and tests read it from there. Evidence ships only through a declared `appResources` entry. `docs/` keeps only shared platform material and records that span games or Core.
 
 3. **Identifier Formats Across Swift, Wire & Persistence** `[Hard review rule]`
@@ -108,29 +110,26 @@ Rules are tagged by how they are enforced:
    - Reuse `host.*` keys wherever Core already provides the wording rather than duplicating them under `<prefix>`.
    - Follow player-facing copy, punctuation, and jargon bans defined in [`hard-ui-specification.md` §3](hard-ui-specification.md#3-workbench-information-architecture-copy--player-facing-naming).
 
+5. **Single-Folder Checkout, Staging & Layout Validation** `[CI-enforced]`
+   - Copy the Reference template into `Modules/<id>/` and give `frontend.swiftModule` its own unique PascalCase name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. A checkout and the App both resolve `games.<id>` through the manifest in `Modules/<id>/`, including relative imports within the module. Do not add per-game bridges under `Backend/games/`. A backend that needs the manifest during import uses `core.module_manifest.module_manifest_path(__package__)` (or `__name__` in the package initializer), which returns the manifest selected by the resolver. Derive module-root paths from its parent; the Python package can be nested at any depth.
+   - `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App and the runtime lookup key in both environments. A checkout reads the declared source and the App reads the declared destination, even when both paths exist. The staged backend declares the packaged layout explicitly in `Backend/MODULE_LAYOUT`; source checkout directory names do not determine runtime resource resolution. The build plan rejects duplicate or file/directory-overlapping destinations, case/Unicode-conflicting directory prefixes, backend directory aliases and reserved cleanup paths across the module manifest, backend files, native library outputs and app resources. The generated UUID header goes under `native/`.
+   - Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/package_app.py stage-runtime` takes that selection, the checkout root and a fresh `Contents/Resources` directory. The App build and the command generator use this layout so a staged backend loads `games.<id>` and its declared resources from the same tree. In Git checkouts implicit backend, Swift and asset-catalog files come from the index; stage new files before building. A selected diagnostic validates its own inputs and compares declared App identities, while `validate_game_module.py --all` retains strict full-inventory validation.
+
 ---
-
-### 3.3 Single-folder checkout
-
-For a new module, copy the Reference template into `Modules/<id>/`. Give `frontend.swiftModule` its own name. `backend.sourceDirectory` defaults to `backend` and must resolve to a Python package containing `__init__.py`. A checkout and the App both resolve `games.<id>` through the manifest in `Modules/<id>/`, including relative imports within the module. Do not add per-game bridges under `Backend/games/`. A backend that needs the manifest during import uses `core.module_manifest.module_manifest_path(__package__)` (or `__name__` in the package initializer), which returns the manifest selected by the resolver. Derive module-root paths from its parent; the Python package can be nested at any depth.
-
-For the single-folder layout, `appResources.source`, `buildRequirements.entitlements`, `supportedBuild.referenceDirectory` and `nativeLibraries.source` start at the module root. `buildRequirements.luaScripts` starts at the backend package. `appResources.destination` is the resource name in the App and the runtime lookup key in both environments. A checkout reads the declared source and the App reads the declared destination, even when both paths exist. The staged backend declares the packaged layout explicitly in `Backend/MODULE_LAYOUT`; source checkout directory names do not determine runtime resource resolution. The build plan rejects duplicate or file/directory-overlapping destinations, case/Unicode-conflicting directory prefixes, backend directory aliases and reserved cleanup paths across the module manifest, backend files, native library outputs and app resources. The generated UUID header goes under `native/`.
-
-Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/package_app.py stage-runtime` takes that selection, the checkout root and a fresh `Contents/Resources` directory. The App build and the command generator use this layout so a staged backend loads `games.<id>` and its declared resources from the same tree. In Git checkouts implicit backend, Swift and asset-catalog files come from the index; stage new files before building. A selected diagnostic validates its own inputs and compares declared App identities, while `validate_game_module.py --all` retains strict full-inventory validation.
 
 ## 4. Manifest (`module.json`), `Info.plist`, Build & Packaging Invariants
 
 1. **Single Owner per Version, Identity & Build Image (`app.json`, `Info.plist`, `module.json`)** `[CI-enforced]`
    - **Product version** (`CFBundleShortVersionString` / `CFBundleVersion`): lives ONLY in [`Info.plist`](../../Info.plist) and changes ONLY in release PRs (`AGENTS.md`).
    - **Product manifest**: product name, bundle ID, minimum macOS, host architectures, and bundled `modules` live in [`app.json`](../../app.json).
-   - **Supported game build**: exact verified game build (`steamBuildID` or `buildVersion`), binary architecture, and offset/image identity live ONLY under `supportedBuild` in the module's `module.json`.
+   - **Supported game build**: exact verified game build identity lives ONLY under `supportedBuild` in the module's `module.json` (`architecture`, `uuid`, `originalExecutableSHA256`, `referenceDirectory`, optional `nativeUUIDHeader`, `steamBuildID` whenever `steamAppId` is declared, and **exactly one** of `bundleVersion`, `contentBuildInfo`, or `buildVersion` — use `buildVersion` for non-Steam builds, matching [`Tools/supported_build.py`](../../Tools/supported_build.py)).
    - Never hardcode or duplicate versions, build IDs, UUIDs, or SHA-256 hashes in Python/Swift code, workflows, or docs — read them from their owner.
    - Verify native images fail-closed against `supportedBuild` using [`Backend/core/macho.py`](../../Backend/core/macho.py) (`AGENTS.md` Hard Rule #4).
 
 2. **Manifest Blocks & Packaged Resources (`Backend/core/module_manifest.py`)** `[CI-enforced]`
    - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
    - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
-   - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources`.
+   - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources` (including `SidebarIcon.icns`).
    - Access packaged data exclusively via `GameAdapterContext.module_resource_path(destination)` in Python and [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) in Swift using the same resource destination in development staging and the packaged `.app`.
 
 3. **Architecture Separation & Atomic `.app` Publication (`#938`)** `[Hard review rule]`
@@ -156,6 +155,11 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - Status owns current values, capabilities, and context-dependent choices such as room exit targets. A cached definition is not evidence that its action is currently available.
    - A catalog refresh must not decide whether the game is connected or a previous action succeeded. Keep the current valid view through sparse replies. Scope live-derived caches to the build and runtime generation they describe; do not present an incomplete or stale revision as the current snapshot.
    - When a runtime catalog may exceed the transport's result limit, read a single consistent snapshot in byte-bounded pages. Exercise initial connection, generation replacement, and an interrupted oversized catalog read independently from action receipts.
+
+4. **Official Descriptions in Catalog Selectors (`#1132`)** `[Hard review rule]`
+   - Resolve player-facing official descriptions from each game’s supported-build localization by stable content/text ID. Follow description-field inheritance independently of title inheritance. Keep the game’s paragraphs, units, and verified literal numbers; do not guess a rarity/level value or show raw game markup. Document missing source text and unresolved contextual substitutions per language (see [`official-picker-description-audit.md`](official-picker-description-audit.md) for the Hades I / II coverage audit example).
+   - Resolve/cache descriptions with the catalog or localization source, never on hover. Keep offline browsing, action availability, and manual selections unchanged. Core receives optional plain text and does not resolve game IDs or parse game formatting.
+   - Set the leaf’s `toolTip` (including disabled leaves) or supply the shared grouped/resource picker’s `itemDescription`. The closed control derives accessibility help from the selected leaf. Verify real open-menu hover and consider nested, missing, and multiline entries. No inline effect description in item titles.
 
 ---
 
@@ -186,6 +190,10 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 7. **Command Admission Comes From the Contract** `[Regression-tested]`
    - Declare what a command needs in `command_contract.py` (`trusted`, `offline`, `owner`; an offline intent always needs target ownership) and send it with [`TrainerBackendSession.send(_:connected:)`](../../Sources/Core/Runtime/TrainerBackendSession.swift). A control, its shortcut and its search result read [`TrainerBackendStatus.admissionIssue(for:connected:)`](../../Sources/Core/Runtime/TrainerBackendSession.swift) for the same reason, then add the module's own request lane and game readiness. A module that keeps controls off request churn stores `TrainerBackendStatus.admission` (`TrainerBackendAdmission`) and asks it `issue(for:connected:)`, as Hades II does; never copy ownership, trust or protocol flags into a module type.
 
+8. **Idle Zero-Polling, Event-Driven Refresh & State Ownership Boundaries (`#1186`, `#1187`, `#1189`)** `[Hard review rule]`
+   - A connected, idle model or backend MUST NOT emit periodic background polling requests. Trigger status refreshes on explicit user actions or observed game-lifecycle/scene transitions, serialized behind any active in-flight request so one observed transition yields at most one deferred refresh.
+   - Separate save-owned / persistent state (e.g., meta-currencies, permanent unlocks) from active-run / scene-entity state (e.g., current combat room vs hub/base). Gate edits and availability checks against the real state owner rather than assuming a live combat actor exists in hub scenes.
+
 ---
 
 ## 7. Process Discovery, Log Watching & Multi-Instance Target Ownership
@@ -208,6 +216,11 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - Resident Lua identity is automatically derived from the SHA-256 of the shipped Lua source loaded at runtime (`module.json` `buildRequirements.luaScripts`) — no manual hash constants or manual bump integers.
    - Persist runtime injection leases and recover/inspect injected state via [`Backend/core/runtime_recovery.py`](../../Backend/core/runtime_recovery.py) and [`Backend/core/sidecar.py`](../../Backend/core/sidecar.py).
 
+3. **Main-Thread Command Mailbox Split (`Native/CommandMailbox/`, `Backend/core/command_mailbox.py`)** `[Regression-tested]` `[Hard review rule]`
+   - For commands that must run on the game's main thread, start from [`ContractFixtures/reference_module/native/CommandMailbox.c`](../../ContractFixtures/reference_module/native/CommandMailbox.c) and [`ContractFixtures/reference_module/backend/mailbox.py`](../../ContractFixtures/reference_module/backend/mailbox.py) (exercised end-to-end in [`tests/test_reference_module_mailbox_macos.py`](../../tests/test_reference_module_mailbox_macos.py)).
+   - **Core owns** the mailbox protocol (`Native/CommandMailbox/`), pump, install steps, `check_install_status` mapping, and every receipt transition (`Backend/core/command_mailbox.py`); LLDB injection loads the library via [`load_native_image`](../../Backend/debugger/native_image.py#L37).
+   - **Each module owns** its lease, exact-image check (`SupportedBuildIdentity.h`), game update hook, command payload, and `_classify_error` verdict separating a known business `Refusal` from an `UnknownOutcome`.
+
 ---
 
 ## 9. Global Hotkeys & Shortcut Persistence
@@ -219,7 +232,7 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 2. **Visible-Order Digit Allocation, Physical QWERTY Mapping & Dedicated Chords (`HotkeyChord.swift`)** `[Regression-tested]` `[Hard review rule]`
    - Hotkeys use physical ANSI QWERTY keycodes (`HotkeyChord.defaultKeys`) across 4 canonical modifier layers in [`HotkeyChord.swift`](../../Sources/Core/Input/HotkeyChord.swift#L47-L120) so shortcuts stay layout-stable even when a CJK IME is active.
    - `TrainerHotkeyLayout.defaultLayout(orderedActions:dedicated:)` assigns non-dedicated actions in visible top-to-bottom order starting with the easiest-to-remember digit layer (**`⌃⌥1`–`⌃⌥9`, `⌃⌥0`**), followed by physical QWERTY letters (`Q`–`M`) — which is why `common` (`常用功能` / `Common Controls`) places the game's most frequently used toggle cheats immediately after `values`.
-   - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Modules/hades2/frontend/Services/Hades2ShortcutStore.swift#L89-L99) and [`HadesTypes.swift`](../../Modules/hades/frontend/HadesTypes.swift#L457-L467).
+   - Whenever a module includes Game Speed (`decreaseGameSpeed` / `increaseGameSpeed`), register them in `dedicated:` with fixed chords **`⌃⌥−`** (`keyCode: 27`, `keyLabel: "−"`) and **`⌃⌥+`** (`keyCode: 24`, `keyLabel: "+"`) alongside `.disableAll` (`⌃⌥⌫`), matching [`Hades2ShortcutStore.swift`](../../Modules/hades2/frontend/Services/Hades2ShortcutStore.swift#L92-L102) and [`HadesTypes.swift`](../../Modules/hades/frontend/HadesTypes.swift#L498-L508).
 
 3. **Versioned Persistence & `canWrite` Guard (`TrainerShortcutStore.swift`, `#841`)** `[Regression-tested]`
    - Configure module hotkeys through [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) with `<id>.` `UserDefaults` keys. Pass a strict `canWrite` guard so schema mismatches or read-only/unloaded states fail closed instead of clobbering existing user bindings. Read a layout version marker with `TrainerHotkeyLayout.storedLayoutVersion`, so a Boolean, fraction or string is unreadable rather than an older layout to migrate. Use the same predicate for `canRead`.
@@ -251,14 +264,6 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 ---
 
-## Official descriptions in catalog selectors
-
-- Resolve player-facing official descriptions from each game’s supported-build localization by stable content/text ID. Follow description-field inheritance independently of title inheritance. Keep the game’s paragraphs, units, and verified literal numbers; do not guess a rarity/level value or show raw game markup. Document missing source text and unresolved contextual substitutions per language.
-- Resolve/cache descriptions with the catalog or localization source, never on hover. Keep offline browsing, action availability, and manual selections unchanged. Core receives optional plain text and does not resolve game IDs or parse game formatting.
-- Set the leaf’s `toolTip` (including disabled leaves) or supply the shared grouped/resource picker’s `itemDescription`. The closed control derives accessibility help from the selected leaf. Verify real open-menu hover and consider nested, missing, and multiline entries. No inline effect description in item titles.
-
----
-
 ## 11. Test Harness & CI Tribal Knowledge
 
 1. **Test Isolation (Hard Rule #1)** `[CI-enforced]`
@@ -267,10 +272,14 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
    - A temporary `HOME` does not isolate the built App: run App smoke checks as [`AGENTS.md`](../../AGENTS.md) hard rule 1 describes, with a temporary `TMPDIR`.
 
 2. **`git ls-files` Discovery, Per-Game Ownership & Platform Split** `[CI-enforced]`
-   - Put module-owned tests, fixtures, helpers, and budgets under `Modules/<id>/tests/`; keep Core/shared contracts cleanly isolated under `tests/`. Both check runners collect tests via **`git ls-files`** — newly written untracked `test_*.py` files are **skipped silently** until staged/tracked in Git (`git add`)!
+   - Put module-owned tests, fixtures, helpers, and budgets under `Modules/<id>/tests/`; keep Core/shared contracts cleanly isolated under root `tests/`. Both check runners collect tests via **`git ls-files`** — newly written untracked test files (`Modules/<id>/tests/test_*.py` or shared `tests/test_*.py`) are **skipped silently** until staged/tracked in Git (`git add`)!
    - Tag macOS-only tests with `MGT_PLATFORM = "macos"` at module top level; keep all pure backend/codec/manifest/contract tests portable so Linux CI (`backend-contracts`) executes them. Native macOS fixture journeys inherit watchdog protection from [`tests/macos_fixture_policy.py`](../../tests/macos_fixture_policy.py).
 
-3. **Required Checks & Per-Game CI Workflow** `[CI-enforced]` `[Hard review rule]`
+3. **Behavior Contracts Over Implementation Pinning (`#1187`, `#1193`)** `[Hard review rule]`
+   - Write executable behavior-contract tests (state transitions, command/receipt semantics, save round-trips, capability gates, observation boundaries) rather than source-text regex pins, duplicated constant assertions, or brittle offscreen AppKit/rasterized UI geometry harnesses.
+   - Frontend verification splits cleanly into automated headless Swift/Python model & context contract tests (`Modules/<id>/tests/test_<id>_model_flow.py`) plus live rendered-App acceptance by the owner.
+
+4. **Required Checks & Per-Game CI Workflow** `[CI-enforced]` `[Hard review rule]`
    - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, which covers the module's backend package and declared Save provider from its manifest. CI verifies generated Swift bindings through the parity test in §2.2.
    - Build & runtime lanes: `bash Tools/run_linux_checks.sh [--scope core|<id>]`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh [--scope core|<id>]`. On single-module PRs, `Tools/ci_scope.py` scopes `backend-contracts` and `build` exclusively to the changed module (`--scope <id>` + diagnostic App verification); both Linux portable Swift checks and macOS Swift test modules cache compiled test artifacts per scope.
    - Obtain independent review approval on the exact head SHA before squash-merging with `gh pr merge <n> --squash --match-head-commit <sha>`, and record any unverified real-game/real-App steps in the PR description (`AGENTS.md`).
@@ -300,8 +309,26 @@ Before writing any of these in a module, use the Core piece:
 | Workbench search | `TrainerWorkbenchSearchCatalog`, reading the same reason as the control | [UI §10.2](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
 | Profiles, backups and a Save Editor | Profiles: `Backend/core/persistence.py`. Backups, restores and writes: Core Save (`Backend/core/save_service.py`). Editor: `SaveEditorSpec` and `CatalogSaveWorkspace` in `Backend/core/save_editor.py`, `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
 | Diagnostics report and export | `TrainerDiagnosticsService` | [UI §10](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
-| Run commands on the game's main thread | `Native/CommandMailbox/` and `Backend/core/command_mailbox.py`, starting from the template's `native/CommandMailbox.c` | [AGENTS.md](../../AGENTS.md#add-a-game) |
+| Run commands on the game's main thread | `Native/CommandMailbox/` and `Backend/core/command_mailbox.py`, starting from the template's `native/CommandMailbox.c` | [§8.3](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
 
 When a new module needs shared behavior that is not listed and another game already has it, move it into Core first and use it from both. The module writes only game meaning: commands, names, rules and save fields.
 
 [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) records the Hades I / II cleanup and verification evidence. Follow the [UI specification](hard-ui-specification.md) and its verification matrix for changes to player-facing controls.
+
+---
+
+## 13. New Module End-to-End Checklist
+
+1. **Design & Prototype Alignment**
+   - Review [hard UI specification §0](hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map) so Host-owned chrome (sidebar card + connection button, full-width search, 3-group button `Game Management`, `CurrentIssues`, `FeedbackOverlay`) is never duplicated or relocated.
+   - Map every planned control 1:1 to a Core component, benchmark `Common Controls` toggles against mature trainers for the target game, and verify `Values` locks vs `Common Controls` toggles have no conflicting locks.
+2. **Scaffolding & Manifest**
+   - Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) to `Modules/<id>/`, rename identifiers/files, split frontend along §3.2, and add `<id>` to `modules` in [`app.json`](../../app.json).
+   - Fill `Modules/<id>/module.json` (`targetApplication`, `commandContract` with `trusted`/`offline`/`owner` metadata, `supportedBuild` with exact single version field, `appResources` including `Presentation/SidebarIcon.icns`, optional `steamAppId`, `saveManagement`, `nativeLibraries`, `buildRequirements`), then run `python3 Tools/generate_module_commands.py --all`.
+3. **Core Contracts**
+   - Reuse §12 Core pieces rather than reimplementing shared logic: `TrainerBackendSession.send(_:connected:)`, `TrainerBackendAdmission`, `TrainerDesiredIntents`, reply observation provenance, `TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")`, `workbenchSections`, `workbenchSearch`, and `TrainerManagementCatalog`.
+   - Use `@Observable` model + one view per section, `TrainerCheatCatalog` / `TrainerCheatRenderer`, `en` & `zh-CN` localization tables under `<prefix>`, and `<id>.` `UserDefaults` keys.
+   - Implement Core Save transactions (`SaveEditorSpec` / `TrainerSaveEditorShell`) and Command Mailbox (`native/CommandMailbox.c` + `backend/mailbox.py`) where applicable; enforce idle zero-polling and state-owner boundaries (§6.8).
+4. **Verification**
+   - Stage all new files (`git add`), add `Modules/<id>/tests/test_<id>_model_flow.py` (`MGT_PLATFORM = "macos"`) and `Modules/<id>/tests/test_<id>_module_contracts.py` (`check_command_contract_codegen`), and write behavior-contract tests rather than implementation-pinning tests.
+   - Run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py`, `python3 Tools/python_static_checks.py`, `bash Tools/run_linux_checks.sh`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, `bash Tools/run_macos_checks.sh`, and an isolated App smoke check (`AGENTS.md` Hard Rule #1).
