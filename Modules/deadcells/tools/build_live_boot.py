@@ -761,13 +761,20 @@ class LiveUpdate:
 
     def apply_field(self, name, value, hero, data, heal, hud, has_infection):
         if name in ("money", "cells", "debt"):
-            method = {"money": 1976, "cells": 1982, "debt": 1979}[name]
+            # Native adders either reject negative values or clamp them to zero.
+            add, subtract = {"money": (1976, 1977), "cells": (1982, 1983), "debt": (1979, 1980)}[name]
             current = self.get(hero if name == "cells" else data, name)
+            unchanged = self.emit("JEq", a=value, b=current, offset=0)
+            increase = self.emit("JSGt", a=value, b=current, offset=0)
             delta = self.register(3)
+            self.emit("Sub", dst=delta, a=current, b=value)
+            self.call(subtract, hero, delta, self.none(subtract, 2))
+            done = self.emit("JAlways", offset=0)
+            self.jump_to(increase, len(self.instructions))
             self.emit("Sub", dst=delta, a=value, b=current)
-            position = self.register(self.code.fn(method).resolve_fun(self.code).args[2].value)
-            self.emit("Null", dst=position)
-            self.call(method, hero, delta, position)
+            self.call(add, hero, delta, self.none(add, 2))
+            self.jump_to(done, len(self.instructions))
+            self.jump_to(unchanged, len(self.instructions))
         elif name == "life":
             self.call(1991, hero, value, self.constant(0))  # setLifeAndRally
         elif name == "curseCounter":
