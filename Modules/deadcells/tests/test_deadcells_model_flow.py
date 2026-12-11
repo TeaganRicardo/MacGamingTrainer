@@ -87,8 +87,8 @@ for function in DeadCellsPlannedFunctions.all {
         fail("\(function.id) search result is wrong: \(result)")
     }
     if liveRunActions.contains(function.id) {
-        guard let issue = model.runActionUnavailableReason(function.id),
-              result.unavailableReason == localization.string(issue) else {
+        let reason = model.runActionUnavailableReason(function.id).map { localization.string($0) }
+        guard result.unavailableReason == reason else {
             fail("\(function.id) disagreed with its Run Action")
         }
     }
