@@ -6,13 +6,25 @@ import TrainerCore
 /// only the views that read it. The Host tracks only the `TrainerHostModel`
 /// requirements. Mark bookkeeping that no view shows `@ObservationIgnored`.
 ///
-/// The module cannot connect to Dead Cells yet. Its connection mode is
-/// offline-only, so the Host shows no Connect or Launch button and never
-/// connects on its own. No game value is ever observed; only the player's
-/// desired settings (Infinite Health, Game Speed) can change.
+/// Live replies describe a run launched by the trainer. They never update the
+/// stored desired settings or imply a setting is active before game readback.
 @Observable
 final class DeadCellsModel: TrainerHostModel {
-    let connected = false
+    private var target: TrainerTargetObservation
+    private(set) var live: DeadCellsLiveObservation?
+    private var launching = false
+    private var runtimeIssue: TrainerTextToken?
+    @ObservationIgnored private var startupProbe: Task<Void, Never>?
+    var selectedLiveExitID: String?
+
+    var liveReady: Bool {
+        guard let live, live.phase == .ready, let pid = live.pid, live.runId != nil,
+              target.isRunning, !admission.requiresTargetRestart else { return false }
+        return target.processIdentifier.map { $0 == pid } ?? true
+    }
+    var connected: Bool { liveReady }
+    var liveExits: [DeadCellsLiveExit] { liveReady ? live?.exits ?? [] : [] }
+    private var gameRunning: Bool { target.isRunning || live?.pid != nil }
     /// What the backend last reported.
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
@@ -49,11 +61,43 @@ final class DeadCellsModel: TrainerHostModel {
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
 
-    // Language-neutral tokens resolved against the Host / module presentation layer.
-    var statusTitle: TrainerTextToken { TrainerTextToken(key: "host.disconnected") }
-    var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "deadcells.status.connectionUnavailable") }
-    var connectionMode: TrainerHostConnectionMode { .offlineOnly }
-    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
+    var statusTitle: TrainerTextToken {
+        if liveReady { return .init(key: "host.connected") }
+        if launching { return .init(key: "deadcells.status.launching") }
+        if live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
+        return .init(key: "host.disconnected")
+    }
+
+    var connectionDetailText: TrainerTextToken {
+        if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
+        if launching || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
+        if liveReady { return .init(key: "host.connected") }
+        if gameRunning { return .init(key: "deadcells.status.externalGame") }
+        return .init(key: "deadcells.status.connectionUnavailable")
+    }
+
+    var hostCurrentIssues: [TrainerCurrentIssue] {
+        runtimeIssue.map { [.init(id: "deadcells.runtime", text: $0, title: .init(key: "host.refreshStatus"))] } ?? []
+    }
+
+    var connectionMode: TrainerHostConnectionMode { .launchOwned }
+    var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        let launchTitle = TrainerTextToken(key: "host.launchGame")
+        if admission.requiresTargetRestart {
+            return .unavailable(title: launchTitle, reason: connectionDetailText)
+        }
+        if launching || live?.pid != nil {
+            // This is an owned launch, not an attachable session. Refresh is
+            // the adjacent Host action until the owned game exits.
+            return .action(title: statusTitle, enabled: false)
+        }
+        if gameRunning {
+            return .unavailable(title: launchTitle, reason: .init(key: "deadcells.status.exitBeforeLaunch"))
+        }
+        return .action(title: launchTitle, enabled: unavailableReason(.liveLaunch) == nil, perform: launchGame)
+    }
+    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil && !launching }
     var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
 
     var backendActionUnavailableKey: String? {
@@ -74,21 +118,42 @@ final class DeadCellsModel: TrainerHostModel {
     /// A desired edit queues behind requests in flight, so only Core's answer
     /// holds it back.
     var desiredUnavailableReason: TrainerTextToken? {
-        admission.issue(for: DeadCellsCommand.setDesired, connected: connected)
+        if liveReady { return unavailableReason(.liveSet) }
+        return admission.issue(for: DeadCellsCommand.setDesired, connected: false)
     }
 
-    /// Health, Cells and Gold are read from the game, which the module cannot
-    /// reach, so they are never observed. Their cards, locks and search
-    /// results all give this reason.
-    let liveValueUnavailableReason = TrainerTextToken(key: "deadcells.status.connectionUnavailable")
+    var liveValueUnavailableReason: TrainerTextToken {
+        liveReady ? .init(key: "deadcells.status.notAvailableInRun") : connectionDetailText
+    }
 
-    /// The newest queued value, else what the backend reported.
-    var infiniteHealthEnabled: Bool { pendingInfiniteHealth?.visible ?? infiniteHealth }
-    var gameSpeed: Double { pendingGameSpeed?.visible ?? acknowledgedGameSpeed }
+    /// Live controls reflect native readback. Before a run, the same rows
+    /// edit the player's stored desired settings without marking them active.
+    var infiniteHealthEnabled: Bool {
+        liveReady ? live?.flag("lifeLock") == true : pendingInfiniteHealth?.visible ?? infiniteHealth
+    }
+    private static let liveGameSpeedRange = 0.25...3.0
+    var gameSpeedRange: ClosedRange<Double> { liveReady ? Self.liveGameSpeedRange : DeadCellsGameSpeed.range }
+    var gameSpeed: Double {
+        liveReady ? liveValue("gameSpeed") ?? DeadCellsGameSpeed.defaultValue
+            : pendingGameSpeed?.visible ?? acknowledgedGameSpeed
+    }
+
+    func gameSpeedText(_ value: Double) -> String {
+        let tenths = value * 10
+        if liveReady, abs(tenths.rounded() - tenths) > 0.0001 {
+            return String(format: "%.2f", value)
+        }
+        return DeadCellsGameSpeed.text(value)
+    }
+
+    private func normalizedGameSpeed(_ value: Double) -> Double {
+        liveReady ? (value * 100).rounded() / 100 : DeadCellsGameSpeed.normalized(value)
+    }
 
     init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
         self.services = services
         self.shortcuts = DeadCellsShortcutStore(defaults: defaults)
+        target = services.targetObservation
         backendStatus = services.backendStatus
         admission = services.backendStatus.admission
         statusObserver = services.session.observeStatus { [weak self] _, current in
@@ -100,22 +165,153 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     isolated deinit {
+        startupProbe?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
-    /// The Host never asks an offline-only module to connect or disconnect.
-    func connectFromHost(reason: TrainerHostConnectReason) {}
+    func connectFromHost(reason: TrainerHostConnectReason) { refreshFromHost() }
     func disconnectFromHost() {}
-
     func backendDidStart() { refreshFromHost() }
+    func beginTerminationFromHost() { stopStartupProbe() }
 
     func refreshFromHost() {
-        send(.status, operation: "host.refreshStatus", announceSuccess: false)
+        guard hostActionsEnabled else { return }
+        let request: DeadCellsRequest = live?.pid != nil ? .liveState : .status
+        guard unavailableReason(request.command) == nil else { return }
+        send(request, operation: "host.refreshStatus", announceSuccess: false)
+    }
+
+    private func launchGame() {
+        guard hostActionsEnabled, !gameRunning, !admission.requiresTargetRestart,
+              unavailableReason(.liveLaunch) == nil else { return }
+        launching = true
+        runtimeIssue = nil
+        send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
+            guard let self else { return }
+            self.launching = false
+            if success, self.live?.phase == .waiting { self.startStartupProbe() }
+        })
+    }
+
+    func hostDidBecomeActive() {
+        if live?.pid != nil { refreshFromHost() }
+    }
+
+    private func startStartupProbe() {
+        stopStartupProbe()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        startupProbe = Task { @MainActor [weak self] in
+            while !Task.isCancelled && ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+                guard let self, self.live?.phase == .waiting, !self.admission.requiresTargetRestart else { break }
+                if self.unavailableReason(.liveState) == nil {
+                    self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false)
+                }
+            }
+        }
+    }
+
+    private func stopStartupProbe() {
+        startupProbe?.cancel()
+        startupProbe = nil
+    }
+
+    // MARK: Observed gameplay
+
+    func liveValue(_ field: String) -> Double? {
+        liveReady ? live?.value(field) : nil
+    }
+
+    func liveValueUnavailableReason(_ field: String) -> TrainerTextToken? {
+        guard liveValue(field) != nil else { return liveValueUnavailableReason }
+        return unavailableReason(.liveSet)
+    }
+
+    func setLiveValue(_ field: String, value: Double) {
+        guard value.isFinite, liveValueUnavailableReason(field) == nil else { return }
+        if let integer = Int(exactly: value) {
+            setLive(field, value: integer, operation: "host.refreshStatus")
+        } else {
+            setLive(field, value: value, operation: "host.refreshStatus")
+        }
+    }
+
+    private func setLive(
+        _ field: String, value: Any, operation: String, announceSuccess: Bool = true,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard liveReady, unavailableReason(.liveSet) == nil else { completion?(false); return }
+        send(.liveSet(field: field, value: value), operation: operation, announceSuccess: announceSuccess,
+             completion: completion)
+    }
+
+    func performLiveEncounter(_ action: String, exitID: String? = nil) {
+        guard liveReady, unavailableReason(.liveEncounter) == nil,
+              let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+        if action == "exit" {
+            guard let exitID, liveExits.contains(where: { $0.id == exitID }) else { return }
+        }
+        let title = action == "exit" ? DeadCellsPlannedFunctions.teleportToExit.titleKey
+            : DeadCellsPlannedFunctions.revealMap.titleKey
+        send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
+    }
+
+    func runActionUnavailableReason(_ id: String) -> TrainerTextToken? {
+        switch id {
+        case "liftCurse": return liveValueUnavailableReason("curseCounter")
+        case "clearMalaise": return liveValueUnavailableReason("heroInfection")
+        case "freezeTimer": return freezeTimerUnavailableReason
+        case "revealMap", "teleportToExit":
+            guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
+            if let issue = unavailableReason(.liveEncounter) { return issue }
+            if id == "teleportToExit", !liveExits.contains(where: { $0.id == selectedLiveExitID }) {
+                return .init(key: "deadcells.status.noExitSelected")
+            }
+            return nil
+        default: return .init(key: "deadcells.status.notImplemented")
+        }
+    }
+
+    func canPerformRunAction(_ id: String) -> Bool { runActionUnavailableReason(id) == nil }
+
+    func performRunShortcut(_ id: String) {
+        guard canPerformRunAction(id) else { return }
+        switch id {
+        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsPlannedFunctions.liftCurse.titleKey)
+        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsPlannedFunctions.clearMalaise.titleKey)
+        case "freezeTimer": toggleFreezeTimer()
+        case "revealMap": performLiveEncounter("reveal")
+        case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
+        default: break
+        }
+    }
+
+    private var freezeTimerUnavailableReason: TrainerTextToken? {
+        guard liveReady, live?.flag("stopGameTime") != nil else { return liveValueUnavailableReason }
+        return unavailableReason(.liveSet)
+    }
+
+    var freezeTimerPresentation: TrainerFeaturePresentation {
+        let enabled = liveReady && live?.flag("stopGameTime") == true
+        let issue = freezeTimerUnavailableReason
+        return .init(enabled: enabled, supported: true, connected: liveReady, active: enabled,
+                     dormant: false, activationPending: false, canActivate: issue == nil,
+                     canEditDesired: issue == nil, unavailableReason: issue)
+    }
+
+    func toggleFreezeTimer() {
+        guard freezeTimerUnavailableReason == nil else { return }
+        setLive("stopGameTime", value: live?.flag("stopGameTime") != true,
+                operation: DeadCellsPlannedFunctions.freezeTimer.titleKey)
     }
 
     // MARK: Desired settings
 
     func setInfiniteHealth(_ value: Bool) {
+        if liveReady {
+            setLive("lifeLock", value: value, operation: value ? "host.feature.enable" : "host.feature.disable")
+            return
+        }
         // Queue first: a request refused before it is sent settles here too.
         let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
         var intents = pendingInfiniteHealth ?? .init(acknowledged: infiniteHealth)
@@ -134,9 +330,14 @@ final class DeadCellsModel: TrainerHostModel {
 
     @discardableResult
     func setGameSpeed(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) -> Bool {
-        let value = DeadCellsGameSpeed.normalized(rawValue)
-        guard desiredUnavailableReason == nil, DeadCellsGameSpeed.range.contains(value),
-              abs(gameSpeed - value) >= 0.0001 else { return false }
+        guard desiredUnavailableReason == nil, gameSpeedRange.contains(rawValue) else { return false }
+        let value = normalizedGameSpeed(rawValue)
+        guard abs(gameSpeed - value) >= 0.0001 else { return false }
+        if liveReady {
+            setLive("gameSpeed", value: value, operation: "deadcells.status.updatingGameSpeed",
+                    announceSuccess: false, completion: completion)
+            return true
+        }
         let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
         var intents = pendingGameSpeed ?? .init(acknowledged: acknowledgedGameSpeed)
         intents.enqueue(entry)
@@ -161,17 +362,17 @@ final class DeadCellsModel: TrainerHostModel {
         localization: TrainerLocalizationStore
     ) -> String {
         guard completion.changed else { return completion.text }
-        let current = DeadCellsGameSpeed.text(gameSpeed)
+        let current = gameSpeedText(gameSpeed)
         if let reason = desiredUnavailableReason {
             return completion.rejected(message: localization.string(reason), restoring: current)
         }
         let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), value.isFinite, DeadCellsGameSpeed.range.contains(value) else {
-            return completion.rejected(message: localization.string("deadcells.error.gameSpeedRange"), restoring: current)
+        guard let value = Double(raw), gameSpeedRange.contains(value) else {
+            let message = liveReady ? "deadcells.error.liveGameSpeedRange" : "deadcells.error.gameSpeedRange"
+            return completion.rejected(message: localization.string(message), restoring: current)
         }
-        let normalized = DeadCellsGameSpeed.normalized(value)
-        setGameSpeed(normalized)
-        return DeadCellsGameSpeed.text(normalized)
+        setGameSpeed(value)
+        return gameSpeedText(normalizedGameSpeed(value))
     }
 
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
@@ -181,9 +382,9 @@ final class DeadCellsModel: TrainerHostModel {
             enabled: supported && infiniteHealthEnabled,
             supported: supported,
             connected: connected,
-            active: false,
+            active: supported && liveReady && live?.flag("lifeLock") == true,
             dormant: false,
-            activationPending: supported && pendingInfiniteHealth != nil,
+            activationPending: supported && !liveReady && pendingInfiniteHealth != nil,
             canActivate: connected,
             canEditDesired: unavailableReason == nil,
             unavailableReason: unavailableReason
@@ -212,8 +413,15 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func disableAll() {
-        guard unavailableReason(.disableAll) == nil else { return }
-        send(.disableAll, operation: "host.disableAll")
+        let request: DeadCellsRequest = live?.phase == .ready ? .liveDisable : .disableAll
+        guard unavailableReason(request.command) == nil else { return }
+        send(request, operation: "host.disableAll")
+    }
+
+    func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        TrainerSaveEditorModel.makeWindow(
+            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title"
+        )
     }
 
     // MARK: Profiles and diagnostics
@@ -300,6 +508,10 @@ final class DeadCellsModel: TrainerHostModel {
         shortcuts.chord(action).displayText
     }
 
+    func runShortcutText(_ id: String) -> String? {
+        DeadCellsShortcutAction(rawValue: id).map { shortcutText($0) }
+    }
+
     @discardableResult
     func setShortcut(_ action: DeadCellsShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
         switch shortcuts.set(action, chord: chord) {
@@ -340,10 +552,12 @@ final class DeadCellsModel: TrainerHostModel {
             setInfiniteHealth(!infiniteHealthEnabled)
         case .decreaseGameSpeed, .increaseGameSpeed:
             let delta = action == .decreaseGameSpeed ? -DeadCellsGameSpeed.step : DeadCellsGameSpeed.step
-            let range = DeadCellsGameSpeed.range
+            let range = gameSpeedRange
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
+        case .freezeTimer, .liftCurse, .clearMalaise, .revealMap, .teleportToExit:
+            performRunShortcut(action.rawValue)
         }
     }
 
@@ -367,11 +581,9 @@ final class DeadCellsModel: TrainerHostModel {
         )
     }
 
-    /// The rejected reply described an earlier target. Read the state again
-    /// under the current one rather than keep showing what it replaced.
+    /// A retired target's reply only contributes process-independent metadata.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         applyProfileMetadata(payload)
-        refreshFromHost()
     }
 
     private func applyProfileMetadata(_ payload: [String: Any]) {
@@ -401,6 +613,9 @@ final class DeadCellsModel: TrainerHostModel {
 
     func applyBackendPayload(_ payload: [String: Any]) {
         applyProfileMetadata(payload)
+        if let observation = payload["live"] {
+            installLiveObservation(observation)
+        }
         if let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]]
         {
@@ -418,9 +633,47 @@ final class DeadCellsModel: TrainerHostModel {
         }
     }
 
-    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }
+    private func installLiveObservation(_ raw: Any) {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: raw, options: [.fragmentsAllowed])
+            let observation = try JSONDecoder().decode(DeadCellsLiveObservation.self, from: data)
+            if let monitoredPID = target.processIdentifier, let observedPID = observation.pid,
+               monitoredPID != observedPID { return }
+            runtimeIssue = nil
+            if observation.phase != .waiting { stopStartupProbe() }
+            if live?.pid != observation.pid || live?.runId != observation.runId
+                || live?.encounter?.sceneId != observation.encounter?.sceneId
+                || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
+                selectedLiveExitID = nil
+            }
+            let next = observation.phase == .stopped ? nil : observation
+            if live != next { live = next }
+        } catch {
+            clearLiveObservation()
+            runtimeIssue = .init(key: "host.backend.error.protocolError")
+        }
+    }
+
+    private func clearLiveObservation() {
+        stopStartupProbe()
+        live = nil
+        selectedLiveExitID = nil
+        runtimeIssue = nil
+    }
+
+    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        target = observation
+        diagnostics = []
+        if !observation.isRunning || (observation.processIdentifier != nil && live?.pid != observation.processIdentifier) {
+            clearLiveObservation()
+        }
+    }
+
+    func backendWillRestart() { clearLiveObservation() }
 
     func backendDidStop() {
+        launching = false
+        clearLiveObservation()
         diagnostics = []
         // The stopped backend's desired settings and queued requests are gone.
         infiniteHealth = false

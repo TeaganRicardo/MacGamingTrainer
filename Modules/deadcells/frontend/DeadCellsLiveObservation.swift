@@ -1,0 +1,63 @@
+import Foundation
+
+struct DeadCellsLiveExit: Decodable, Equatable, Identifiable {
+    let id: String
+    let title: String
+    let names: [String: String]?
+}
+
+struct DeadCellsLiveChoice: Decodable, Equatable, Identifiable {
+    let id: String
+    let title: String
+    let names: [String: String]?
+    let category: String?
+}
+
+/// A game-side reply, separate from the player's persisted desired settings.
+struct DeadCellsLiveObservation: Decodable, Equatable {
+    enum Phase: String, Decodable { case stopped, waiting, ready }
+
+    struct Encounter: Decodable, Equatable {
+        let sceneId: Int
+    }
+
+    struct Row: Decodable, Equatable {
+        enum Value: Decodable, Equatable {
+            case boolean(Bool)
+            case number(Double)
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let boolean = try? container.decode(Bool.self) {
+                    self = .boolean(boolean)
+                } else {
+                    self = .number(try container.decode(Double.self))
+                }
+            }
+        }
+
+        let id: String
+        let value: Value
+    }
+
+    let phase: Phase
+    let pid: Int32?
+    let runId: Int?
+    let rows: [Row]
+    let encounter: Encounter?
+    let mutations: [String]?
+    let mutationChoices: [DeadCellsLiveChoice]?
+    private let exitChoices: [DeadCellsLiveExit]?
+
+    var exits: [DeadCellsLiveExit] { exitChoices ?? [] }
+
+    func value(_ id: String) -> Double? {
+        guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }
+        return value
+    }
+
+    func flag(_ id: String) -> Bool? {
+        guard case .boolean(let enabled) = rows.first(where: { $0.id == id })?.value else { return nil }
+        return enabled
+    }
+}

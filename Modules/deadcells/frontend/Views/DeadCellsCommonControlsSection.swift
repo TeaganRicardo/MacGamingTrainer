@@ -24,14 +24,24 @@ struct DeadCellsCommonControlsSection: View {
                             model.toggle(cheat)
                         }
                     case .planned(let function):
-                        DeadCellsPlannedToggleRow(model: model, function: function)
+                        if function.id == DeadCellsPlannedFunctions.freezeTimer.id {
+                            TrainerFeatureToggleRow(
+                                title: localization.string(function.titleKey), icon: function.icon,
+                                state: model.freezeTimerPresentation.trainerControlState(using: theme, localization: localization),
+                                shortcutText: model.shortcutText(.freezeTimer),
+                                action: model.toggleFreezeTimer
+                            )
+                        } else {
+                            DeadCellsPlannedToggleRow(model: model, function: function)
+                        }
                     }
                 }
             }
             .trainerShortcutBadgeLane(DeadCellsPlannedFunctions.commonToggles.map { toggle in
                 switch toggle {
                 case .infiniteHealth: model.shortcutText(.infiniteHealth)
-                case .planned(let function): DeadCellsShortcutStore.plannedShortcutText(function)
+                case .planned(let function):
+                    model.runShortcutText(function.id) ?? DeadCellsShortcutStore.plannedShortcutText(function)
                 }
             })
             .trainerGroupedRows()
@@ -59,6 +69,15 @@ private struct DeadCellsGameSpeedRow: View {
             helpText: definition.help?.resolve(using: localization) ?? "",
             input: inputBinding,
             sliderValue: sliderValue,
+            mapping: model.liveReady
+                ? .anchoredLogarithmic(
+                    values: [0.25, 0.5, 1, 2, 3],
+                    step: 0.05,
+                    detents: [0.5, 1, 2],
+                    magnetDistance: 0.10,
+                    settleDistance: 0.04
+                )
+                : TrainerTimeWarpRow.defaultMapping,
             placeholder: DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
@@ -69,12 +88,12 @@ private struct DeadCellsGameSpeedRow: View {
             onEditingChanged: { editing = $0 },
             onCommit: { model.gameSpeedCompletion($0, localization: localization) },
             onPreviewValue: { value in
-                preview = value.map(DeadCellsGameSpeed.text)
-                if value == nil && !editing { input = DeadCellsGameSpeed.text(model.gameSpeed) }
+                preview = value.map(model.gameSpeedText)
+                if value == nil && !editing { input = model.gameSpeedText(model.gameSpeed) }
             }
         )
         .onChange(of: model.gameSpeed, initial: true) { _, value in
-            if preview == nil && !editing { input = DeadCellsGameSpeed.text(value) }
+            if preview == nil && !editing { input = model.gameSpeedText(value) }
         }
     }
 
@@ -94,7 +113,7 @@ private struct DeadCellsGameSpeedRow: View {
             set: { value in
                 preview = nil
                 guard model.desiredUnavailableReason == nil else { return }
-                input = DeadCellsGameSpeed.text(value)
+                input = model.gameSpeedText(value)
                 model.setGameSpeed(value)
             }
         )

@@ -40,11 +40,11 @@ struct DeadCellsShortcutSettingsView: View {
         let common = DeadCellsPlannedFunctions.commonToggles.compactMap { toggle -> TrainerShortcutSettingsEntry? in
             switch toggle {
             case .infiniteHealth: activeEntry(.infiniteHealth)
-            case .planned(let function): plannedEntry(function)
+            case .planned(let function): actionEntry(function)
             }
         }
         return common + [activeEntry(.decreaseGameSpeed), activeEntry(.increaseGameSpeed)]
-            + DeadCellsShortcutStore.runShortcutActions.compactMap { plannedEntry($0) }
+            + DeadCellsShortcutStore.runShortcutActions.compactMap { actionEntry($0) }
             + [activeEntry(.disableAll)]
     }
 
@@ -53,6 +53,11 @@ struct DeadCellsShortcutSettingsView: View {
             id: action.rawValue, title: localization.string(action.labelKey), icon: action.icon,
             chordText: model.shortcutText(action), isEditable: action.isEditable
         )
+    }
+
+    private func actionEntry(_ function: DeadCellsPlannedFunction) -> TrainerShortcutSettingsEntry? {
+        if let action = DeadCellsShortcutAction(rawValue: function.id) { return activeEntry(action) }
+        return plannedEntry(function)
     }
 
     private func plannedEntry(_ function: DeadCellsPlannedFunction) -> TrainerShortcutSettingsEntry? {

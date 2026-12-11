@@ -6,12 +6,19 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     case decreaseGameSpeed
     case increaseGameSpeed
     case disableAll
+    case freezeTimer
+    case liftCurse
+    case clearMalaise
+    case revealMap
+    case teleportToExit
 
     var labelKey: String {
         switch self {
         case .infiniteHealth: DeadCellsCheats.infiniteHealth.label.rawKey
         case .disableAll: "host.disableAll"
         case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
+        case .freezeTimer, .liftCurse, .clearMalaise, .revealMap, .teleportToExit:
+            "deadcells.feature.\(rawValue)"
         }
     }
 
@@ -20,6 +27,11 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .infiniteHealth: DeadCellsCheats.infiniteHealth.icon
         case .decreaseGameSpeed, .increaseGameSpeed: TrainerSemanticIcon.Concept.timeScale
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
+        case .freezeTimer: DeadCellsIcon.freezeTimer
+        case .liftCurse: DeadCellsIcon.curse
+        case .clearMalaise: DeadCellsIcon.malaise
+        case .revealMap: DeadCellsIcon.map
+        case .teleportToExit: DeadCellsIcon.teleportToExit
         }
     }
 
@@ -30,9 +42,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
 
 struct DeadCellsShortcutStore {
     /// Only implemented actions enter storage and global registration.
-    static let orderedActions: [DeadCellsShortcutAction] = [
-        .infiniteHealth, .decreaseGameSpeed, .increaseGameSpeed, .disableAll,
-    ]
+    static let orderedActions = DeadCellsShortcutAction.allCases
     private var core: TrainerShortcutStore<DeadCellsShortcutAction>
 
     static let runShortcutActions = DeadCellsPlannedFunctions.runToggles + DeadCellsPlannedFunctions.runActions
