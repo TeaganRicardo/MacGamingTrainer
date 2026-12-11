@@ -31,6 +31,7 @@ _RUNE_PREFIX = 'progression.rune.'
 _BOSS = tuple(f'BossRune{number}' for number in range(1, 6))
 _BOSS_UNLOCKED = 'progression.unlockedBossCells'
 _BOSS_ACTIVE = 'progression.bossRuneActivated'
+_FORGE_TIERS = {1: '+', 2: '++', 3: 'S'}
 _LIFE, _MAX_LIFE = 'checkpoint.life', 'checkpoint.maxLife'
 _GAME_PREFIX = (('data', hxbit.Property(hxbit.SERIALIZABLE, 'tool.GameData')),)
 
@@ -195,7 +196,7 @@ def _forge_investments(meta: hxbit.Instance) -> dict[str, SlotEntry]:
     seen: dict[int, hxbit.Value] = {}
     duplicate_tiers: set[int] = set()
     for tier, cells in forge.data or ():
-        if tier.kind != hxbit.INT or tier.data not in (0, 1, 2) or cells.kind != hxbit.INT:
+        if tier.kind != hxbit.INT or tier.data not in _FORGE_TIERS or cells.kind != hxbit.INT:
             continue
         if tier.data in seen:
             duplicate_tiers.add(tier.data)
@@ -205,7 +206,7 @@ def _forge_investments(meta: hxbit.Instance) -> dict[str, SlotEntry]:
         if tier not in duplicate_tiers:
             path = ('progression', 'forge', str(tier))
             collected['.'.join(path)] = SlotEntry(
-                _integer('forgeCells', 99_999), path, cells.data, ((_USER, cells),), ('+', '++', 'S')[tier]
+                _integer('forgeCells', 99_999), path, cells.data, ((_USER, cells),), _FORGE_TIERS[tier]
             )
     return collected
 
